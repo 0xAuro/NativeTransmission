@@ -94,7 +94,6 @@ if(WIN32)
         src/plugin/host_log.cpp
         src/plugin/game_prompt.cpp
         src/plugin/gearbox_hook.cpp
-        src/plugin/grind_audio.cpp
         src/plugin/hud.cpp
         src/plugin/input_keyboard.cpp
         src/plugin/input_sdl3.cpp
@@ -102,7 +101,7 @@ if(WIN32)
         src/plugin/plugin_state.cpp
         src/plugin/update_check.cpp
         src/plugin/vehicle_probe.cpp)
-    target_link_libraries(NativeTransmission PRIVATE mt_core mt_vise_sdk mt_minhook mt_warnings winhttp winmm)
+    target_link_libraries(NativeTransmission PRIVATE mt_core mt_vise_sdk mt_minhook mt_warnings winhttp)
     target_compile_definitions(NativeTransmission PRIVATE
         MT_VERSION="${PROJECT_VERSION}"
         WIN32_LEAN_AND_MEAN NOMINMAX)

@@ -48,10 +48,6 @@ stall_engine = false
 engine_damage = true
 engine_damage_scale = 1.0
 
-; Play a metallic gear-grind sound when slamming 1st -> Reverse while moving or on refused downshifts.
-; Optional: place a custom gear_grind.wav next to this INI to override the built-in sound.
-shift_grind_sound = true
-
 ; Refuse a downshift that would rev the engine past this share of the redline (1.0 to 2.0, or "off").
 over_rev_limit = 1.15
 

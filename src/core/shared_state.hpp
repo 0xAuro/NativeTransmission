@@ -54,7 +54,7 @@ inline constexpr float kRedlineBasePerSec = 0.004f;         // 0.4%/sec at scale
 inline constexpr float kMoneyShiftBase = 0.010f;            // 1.0% one-shot hit for an over-revving downshift
 inline constexpr float kRefusedShift = 0.002f;              // 0.2% light grind hit for slamming a refused downshift
 inline constexpr float kReverseShiftDamageSpeedMs = 2.2f;   // > ~5 mph forward when shifting into Reverse deals damage
-inline constexpr float kReverseSlamBase = 0.018f;           // 1.8% base reverse-slam hit (scales 0.5x..3.0x with speed)
+inline constexpr float kReverseSlamBase = 0.006f;           // 0.6% base reverse-slam hit (scales 0.5x..3.0x with speed)
 
 // Computes normalized engine health lost [0..1] during one tick of continuous redlining after grace.
 // Uses smooth cooldown decay below threshold so brief limiter fuel-cut dips do not reset the timer.
@@ -225,7 +225,6 @@ struct SharedState {
     AtomicFloat creep_target_ms;                   // target idle creep speed (m/s) for current gear
     AtomicFloat creep_torque_scale;                // relative creep torque (0..1)
     std::atomic<std::uint32_t> pending_shift_damage_mhp{0};  // accumulated bad-shift wear in milli-HP
-    std::atomic<std::uint8_t> pending_grind_sound{0};        // 0 = none, 1 = light grind, 2 = heavy reverse slam
 
     // Script tick → everyone.
     std::atomic<std::int8_t> in_vehicle{static_cast<std::int8_t>(InVehicle::Unknown)};
@@ -244,7 +243,6 @@ struct SharedState {
     std::atomic<bool> live_stall_engine{false};
     std::atomic<bool> live_engine_damage{true};
     AtomicFloat live_engine_damage_scale;
-    std::atomic<bool> live_shift_grind_sound{true};
     AtomicFloat live_over_rev_limit;
     std::atomic<bool> live_log{false};
 

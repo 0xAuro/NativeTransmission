@@ -32,7 +32,6 @@ void set_config(const Config& c) {
     g_shared.live_stall_engine.store(c.stall_engine, std::memory_order_relaxed);
     g_shared.live_engine_damage.store(c.engine_damage, std::memory_order_relaxed);
     g_shared.live_engine_damage_scale.store(c.engine_damage_scale);
-    g_shared.live_shift_grind_sound.store(c.shift_grind_sound, std::memory_order_relaxed);
     g_shared.live_over_rev_limit.store(c.over_rev_limit);
     g_shared.live_log.store(c.log, std::memory_order_relaxed);
 }

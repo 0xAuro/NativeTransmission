@@ -124,7 +124,6 @@ ConfigResult parse_config(std::string_view text) {
             if (auto f = parse_float(value); f && *f >= 0.1f && *f <= 5.0f) r.config.engine_damage_scale = *f;
             else bad();
         }
-        else if (key == "shift_grind_sound") set_bool(r.config.shift_grind_sound);
         else if (key == "check_updates") set_bool(r.config.check_updates);
         else if (key == "warn_outdated_vise") set_bool(r.config.warn_outdated_vise);
         else if (key == "log") set_bool(r.config.log);
