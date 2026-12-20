@@ -1,4 +1,4 @@
-// Game facts for GTA VI Xbox Series build 1.0.2.1 (game_scarlett_master.exe).
+// Game facts for supported title build 1.0.2.1.
 //
 // All values come from Manual-6's SPEC.md by jackonick (GPL-3.0-or-later),
 // https://github.com/jackonick/Manual-6, commit b81bb19. What each value means,

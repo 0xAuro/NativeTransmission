@@ -5,7 +5,7 @@
 <h1 align="center">NativeTransmission</h1>
 
 <p align="center">
-  Standalone <a href="https://github.com/letilav0/VISE">VISE</a> plugin for GTA VI (1.0.2.1) that adds true manual transmission with dedicated accelerator/brake pedals in forward and reverse gears, ratio-based idle creep, auto-detecting controller and keyboard controls, a 3-phase tachometer/gear HUD, and startup update alerts across any compatible port.
+  Standalone <a href="https://github.com/letilav0/VISE">VISE</a> plugin that adds true manual transmission with dedicated accelerator/brake pedals in forward and reverse gears, ratio-based idle creep, auto-detecting controller and keyboard controls, a 3-phase tachometer/gear HUD, and startup update alerts across any compatible port.
 </p>
 
 ---
@@ -36,7 +36,7 @@ GPL-3.0-or-later. Not affiliated with the game's rights holder. This repo ships 
 ## Compatibility & Requirements
 
 - Windows 10 or 11 x64
-- GTA VI build `1.0.2.1` on any VISE-compatible port/runtime (such as [vodka](https://github.com/skuza-oss/vodka) and other compatible hosts)
+- Supported title build `1.0.2.1` on any VISE-compatible port/runtime (such as [vodka](https://github.com/skuza-oss/vodka) and other compatible hosts)
 - [VISE loader](https://github.com/letilav0/VISE) (`v0.9.1+` recommended) installed with a working `plugins/` folder
 
 ## Quick start

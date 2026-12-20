@@ -408,7 +408,7 @@ void release_pause_page_to_host() {
     if (g_host->return_to_pause_entry) g_host->return_to_pause_entry(g_host->ctx, g_pause_entry);
 }
 
-// ---- NFP-style Vice City drawing helpers -------------------------------------
+// ---- Native two-column Settings drawing helpers ------------------------------
 
 float ease_out_cubic(float t) {
     const float u = 1.0f - std::clamp(t, 0.0f, 1.0f);
@@ -437,7 +437,7 @@ void draw_crisp_text(const vise_draw_api_v1* d, float x, float y, std::string_vi
     d->draw_text(d->ctx, sx, sy, sv(text), size_px / 18.0f, r, g, b, a, align);
 }
 
-void draw_vice_backdrop(const vise_draw_api_v1* d, float alpha) {
+void draw_pause_backdrop(const vise_draw_api_v1* d, float alpha) {
     const float vw = d->viewport_width;
     const float vh = d->viewport_height;
     constexpr float r0 = 0.302f, g0 = 0.141f, b0 = 0.337f;  // #4D2456
@@ -569,7 +569,7 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
 
     const float s = std::clamp(vh / 1080.0f, 0.75f, 2.0f);
 
-    // Native GTA VI full-screen two-column Settings geometry (matching NativeFirstPerson)
+    // Native full-screen two-column Settings geometry (matching NativeFirstPerson)
     const float margin_x = 48.0f * s;
     const float left_x = margin_x;
     const float left_w = std::clamp(vw * 0.485f, 520.0f * s, 920.0f * s);
@@ -684,8 +684,8 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
     }
     if (alpha <= 0.001f) return;
 
-    // 1. Full-screen Vice City native Settings backdrop
-    draw_vice_backdrop(d, alpha);
+    // 1. Full-screen native Settings backdrop
+    draw_pause_backdrop(d, alpha);
 
     // 2. Top-left page header & active pill tab
     draw_crisp_text(d, left_x, 32.0f * s + y_offset * 0.4f, "NATIVE TRANSMISSION", 34.0f * s, kWeightBold, 0.98f,
