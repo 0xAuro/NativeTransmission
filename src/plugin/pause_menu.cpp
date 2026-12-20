@@ -489,16 +489,11 @@ void draw_crisp_text(const vise_draw_api_v1* d, float x, float y, std::string_vi
 void draw_pause_backdrop(const vise_draw_api_v1* d, float alpha) {
     const float vw = d->viewport_width;
     const float vh = d->viewport_height;
-    // Authentic native warm magenta-plum -> deep plum vertical gradient + subtle top-right bloom.
+    // Authentic native warm magenta-plum -> deep plum vertical gradient.
     constexpr float r0 = 0.486f, g0 = 0.255f, b0 = 0.467f;  // #7C4177
     constexpr float r1 = 0.298f, g1 = 0.149f, b1 = 0.341f;  // #4C2657
-    if (try_draw_gradient(d, 0.0f, 0.0f, vw, vh, r0, g0, b0, alpha, r1, g1, b1, alpha, kGradVertical)) {
-        // Subtle warm magenta glow sweeping across the right half.
-        try_draw_gradient(d, vw * 0.35f, 0.0f, vw * 0.65f, vh * 0.72f, 0.62f, 0.31f, 0.56f, 0.0f, 0.62f, 0.31f, 0.56f,
-                          0.22f * alpha, kGradHorizontal);
-        return;
-    }
-    constexpr int kBands = 64;
+    if (try_draw_gradient(d, 0.0f, 0.0f, vw, vh, r0, g0, b0, alpha, r1, g1, b1, alpha, kGradVertical)) return;
+    constexpr int kBands = 128;
     for (int i = 0; i < kBands; ++i) {
         const float y0 = std::round(static_cast<float>(i) * vh / static_cast<float>(kBands));
         const float y1 = std::round(static_cast<float>(i + 1) * vh / static_cast<float>(kBands));
