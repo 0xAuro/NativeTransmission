@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(NativeTransmission
-    VERSION 0.1.0
+    VERSION 0.1.2
     DESCRIPTION "Manual transmission VISE plugin for supported title build 1.0.2.1, forked from Eq-Transmission-control / Manual-6"
     LANGUAGES CXX)
 
@@ -101,7 +101,7 @@ if(WIN32)
         src/plugin/plugin_state.cpp
         src/plugin/update_check.cpp
         src/plugin/vehicle_probe.cpp)
-    target_link_libraries(NativeTransmission PRIVATE mt_core mt_vise_sdk mt_minhook mt_warnings winhttp)
+    target_link_libraries(NativeTransmission PRIVATE mt_core mt_vise_sdk mt_minhook mt_warnings winhttp setupapi hid)
     target_compile_definitions(NativeTransmission PRIVATE
         MT_VERSION="${PROJECT_VERSION}"
         WIN32_LEAN_AND_MEAN NOMINMAX)

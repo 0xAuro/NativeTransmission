@@ -222,6 +222,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
 
     load_config();
     mt::plugin::set_config(g_config);
+    mt::plugin::shared().gauge_mode.store(static_cast<std::int8_t>(g_config.hud_start_mode),
+                                          std::memory_order_relaxed);
     if (!g_config.enabled) {
         MT_INFO("enabled = false in the ini; doing nothing");
         return VISE_OK;

@@ -1,5 +1,6 @@
 #include "plugin/vehicle_probe.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <string_view>
@@ -113,12 +114,17 @@ bool get_vehicle_engine_health(std::uint64_t veh_lo, std::uint64_t veh_hi, float
     return out >= 0.0f && out <= 1.5f;
 }
 
-void set_vehicle_engine_health(std::uint64_t veh_lo, std::uint64_t veh_hi, float hp) {
+void set_vehicle_engine_health(std::uint64_t veh_lo, std::uint64_t veh_hi, float target_hp) {
+    // Title build 1.0.2.1 SET_VEHICLE_ENGINE_HEALTH internally scales (1.0 - arg) by 5x
+    // when writing the ECS engine damage component, while GET_VEHICLE_ENGINE_HEALTH reads
+    // back the resulting [0.0..1.0] health. Compensate so target_hp applies linearly.
+    const float clamped = std::clamp(target_hp, 0.0f, 1.0f);
+    const float compensated = 1.0f - (1.0f - clamped) / 5.0f;
     vise_native_ctx_v1 c{};
     c.arg_count = 3;
     c.args[0] = veh_lo;
     c.args[1] = veh_hi;
-    c.args[2] = std::bit_cast<std::uint32_t>(hp);
+    c.args[2] = std::bit_cast<std::uint32_t>(compensated);
     call(native::kSetVehicleEngineHealth, c);
 }
 
@@ -220,7 +226,7 @@ InVehicle probe(double dt) {
         g_accum_damage_hp += compute_redline_damage_hp(true, s.live_engine_damage_scale.load(), s.rpm.load(),
                                                        s.top_rpm.load(), dt_f, g_redline_sec);
         g_accum_damage_hp += static_cast<float>(shift_u) * 1e-6f;
-        if (g_accum_damage_hp >= 0.005f) {
+        if (g_accum_damage_hp >= 0.001f) {
             float hp = 0.0f;
             if (get_vehicle_engine_health(veh_lo, veh_hi, hp)) {
                 const float next_hp = apply_engine_damage_floor(hp, g_accum_damage_hp);

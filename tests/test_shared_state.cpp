@@ -139,12 +139,15 @@ TEST_CASE("idle creep tapers with speed, scales by torque, and cancels on brake 
     CHECK(route_manual_triggers(32767, 0, false, 0.0f, 0, true) == TriggerOut{0, 0});
 }
 
-TEST_CASE("engine damage respects redline grace period, scale, disable toggle, and safe floor") {
+TEST_CASE("engine damage respects redline grace period, smooth cooldown, reverse slam, and safe floor") {
     float timer = 0.0f;
     // Brief redline inside grace period causes no damage.
     CHECK(compute_redline_damage_hp(true, 1.0f, 6900.0f, 7000.0f, 1.0f, timer) == 0.0f);
     CHECK(timer == doctest::Approx(1.0f));
-    // Dropping below redline resets the grace timer.
+    // Brief dip below redline decays smoothly rather than hard-resetting on a limiter bounce.
+    CHECK(compute_redline_damage_hp(true, 1.0f, 5000.0f, 7000.0f, 0.25f, timer) == 0.0f);
+    CHECK(timer == doctest::Approx(0.5f));
+    // Longer lift-off cools the timer all the way back to 0.
     CHECK(compute_redline_damage_hp(true, 1.0f, 5000.0f, 7000.0f, 0.5f, timer) == 0.0f);
     CHECK(timer == 0.0f);
     // Sustained redline past grace deals light scaled wear (normalized 0.0..1.0 health).
@@ -156,6 +159,15 @@ TEST_CASE("engine damage respects redline grace period, scale, disable toggle, a
     // Disabled toggle causes 0 damage and resets timer.
     CHECK(compute_redline_damage_hp(false, 1.0f, 7000.0f, 7000.0f, 2.0f, timer) == 0.0f);
     CHECK(timer == 0.0f);
+    // Moving forward -> Reverse slam deals speed-scaled damage above ~5 mph, none when stopped/crawling.
+    CHECK(compute_reverse_slam_damage_hp(true, 1.0f, 0.0f) == 0.0f);
+    CHECK(compute_reverse_slam_damage_hp(true, 1.0f, kReverseShiftDamageSpeedMs) == 0.0f);
+    CHECK(compute_reverse_slam_damage_hp(false, 1.0f, 15.0f) == 0.0f);
+    const float slam_slow = compute_reverse_slam_damage_hp(true, 1.0f, 5.0f);
+    const float slam_fast = compute_reverse_slam_damage_hp(true, 1.0f, 20.0f);
+    CHECK(slam_slow > 0.0f);
+    CHECK(slam_fast > slam_slow);
+    CHECK(compute_reverse_slam_damage_hp(true, 2.0f, 5.0f) == doctest::Approx(slam_slow * 2.0f));
     // Floor prevents engine wear from dropping health below kEngineDamageFloor (0.10 = 10%).
     CHECK(apply_engine_damage_floor(0.80f, 0.05f) == doctest::Approx(0.75f));
     CHECK(apply_engine_damage_floor(0.12f, 0.05f) == doctest::Approx(kEngineDamageFloor));

@@ -41,9 +41,10 @@ auto_clutch_when_armed = true
 ; or shift to Park/1st and tap RT to restart).
 stall_engine = false
 
-; Light engine wear in manual mode from sustained redlining (>1.5s at limiter) and bad downshifts.
-; Set engine_damage = false to disable completely. engine_damage_scale is a multiplier (0.1 to 20.0;
-; 1.0 = ~1.5%/s redline wear, 10.0 = ~15%/s for fast testing).
+; Light engine wear in manual mode from sustained redlining (>2.5s at limiter), bad downshifts,
+; and slamming from 1st into Reverse while moving forward (>5 mph).
+; Set engine_damage = false to disable completely. engine_damage_scale is a multiplier (0.1 to 5.0;
+; 1.0 = ~0.4%/s redline wear, 5.0 = ~2.0%/s).
 engine_damage = true
 engine_damage_scale = 1.0
 
@@ -55,8 +56,13 @@ over_rev_limit = 1.15
 ; On-screen gauge beside the minimap while driving.
 hud = true
 
-; Opt-in: add a "Native Transmission" settings page to the Pause Menu (hot-reloads live).
-pause_menu = false
+; Initial gauge phase on startup: verbose (full dial), minimal (gear only), or off (hidden until
+; you hold D-Pad Down + press B / press 0 on keyboard).
+hud_start_mode = verbose
+
+; Add a "Native Transmission" settings page to the Pause Menu (hot-reloads live).
+; If you turn it off in-game, set pause_menu = true here to restore it.
+pause_menu = true
 
 ; The gauge's size in pixels on a 1080p screen (75 to 400); it scales with the screen.
 hud_size = 150

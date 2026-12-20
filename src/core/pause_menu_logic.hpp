@@ -6,27 +6,31 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "core/config.hpp"
 
 namespace mt {
 
 enum class PauseRow : std::size_t {
-    SpeedUnit = 0,
-    IdleCreep = 1,
-    CreepStrength = 2,
-    ShiftThrottleCut = 3,
-    ShiftThrottleCutMs = 4,
-    AutoClutchArmed = 5,
-    StallEngine = 6,
-    EngineDamage = 7,
-    EngineDamageScale = 8,
-    OverRevLimit = 9,
-    HudSize = 10,
-    ResetDefaults = 11,
+    StartManual = 0,
+    SpeedUnit = 1,
+    HudStartMode = 2,
+    IdleCreep = 3,
+    CreepStrength = 4,
+    ShiftThrottleCut = 5,
+    ShiftThrottleCutMs = 6,
+    AutoClutchArmed = 7,
+    StallEngine = 8,
+    EngineDamage = 9,
+    EngineDamageScale = 10,
+    OverRevLimit = 11,
+    HudSize = 12,
+    PauseMenuEntry = 13,
+    ResetDefaults = 14,
 };
 
-inline constexpr std::size_t kPauseRowCount = 12;
+inline constexpr std::size_t kPauseRowCount = 15;
 
 enum class PauseActionKind : std::uint8_t { Up, Down, Left, Right, Accept, Back };
 
@@ -42,6 +46,7 @@ struct PauseRowMeta {
     std::string_view desc2;
     bool is_slider = false;
     bool is_toggle = false;
+    bool is_selector = false;
 };
 
 PauseRowMeta pause_row_meta(PauseRow row);
@@ -52,7 +57,9 @@ struct PauseMenuState {
     bool dirty = false;
     bool close_requested = false;
 
+    bool start_manual = false;
     SpeedUnit speed_unit = SpeedUnit::Mph;
+    GaugeMode hud_start_mode = GaugeMode::Full;
     bool idle_creep = true;
     float creep_strength = 1.0f;
     bool shift_throttle_cut = true;
@@ -63,6 +70,7 @@ struct PauseMenuState {
     float engine_damage_scale = 1.0f;
     float over_rev_limit = game::kOverRevLimit;  // 0 = off, else 1.0..2.0
     float hud_size = 150.0f;
+    bool pause_menu = true;
 
     void load_from(const Config& c);
     void apply_to(Config& c) const;
@@ -72,6 +80,7 @@ struct PauseMenuState {
     void set_slider_fraction(std::size_t row_idx, float frac);
     float slider_fraction(std::size_t row_idx) const;
     bool toggle_value(std::size_t row_idx) const;
+    std::pair<std::size_t, std::size_t> selector_position(std::size_t row_idx) const;
     std::string value_label(std::size_t row_idx, bool is_gamepad) const;
 };
 

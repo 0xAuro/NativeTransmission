@@ -97,6 +97,14 @@ ConfigResult parse_config(std::string_view text) {
         else if (key == "clutch") set_button(r.config.clutch, true);
         else if (key == "hands_off") set_button(r.config.hands_off, true);
         else if (key == "hud") set_bool(r.config.hud);
+        else if (key == "hud_start_mode") {
+            const auto v = lower(value);
+            if (v == "verbose" || v == "full") r.config.hud_start_mode = GaugeMode::Full;
+            else if (v == "minimal" || v == "gear" || v == "gear_only" || v == "gearonly")
+                r.config.hud_start_mode = GaugeMode::GearOnly;
+            else if (v == "off" || v == "hidden" || v == "none") r.config.hud_start_mode = GaugeMode::Off;
+            else bad();
+        }
         else if (key == "pause_menu") set_bool(r.config.pause_menu);
         else if (key == "speed_unit") {
             const auto v = lower(value);
@@ -121,7 +129,7 @@ ConfigResult parse_config(std::string_view text) {
         else if (key == "stall_engine") set_bool(r.config.stall_engine);
         else if (key == "engine_damage") set_bool(r.config.engine_damage);
         else if (key == "engine_damage_scale") {
-            if (auto f = parse_float(value); f && *f >= 0.1f && *f <= 20.0f) r.config.engine_damage_scale = *f;
+            if (auto f = parse_float(value); f && *f >= 0.1f && *f <= 5.0f) r.config.engine_damage_scale = *f;
             else bad();
         }
         else if (key == "check_updates") set_bool(r.config.check_updates);
