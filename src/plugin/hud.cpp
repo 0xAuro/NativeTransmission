@@ -206,9 +206,15 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     const bool hidden = s.screen_hidden.load(kRelaxed);
 
     const GaugeMode mode = s.current_gauge_mode();
-    // Only while driving: the player's gearbox stops updating when the game
-    // pauses (menus), so this also hides the gauge there.
-    if (!gauge_shown(s.driving(now_ms()), hidden, mode != GaugeMode::Off)) {
+    // Small hysteresis prevents the gauge from flickering off during brief frame stalls or Alt-Tab.
+    static std::uint64_t last_shown_ms = 0;
+    const std::uint64_t now_t = now_ms();
+    const bool live_show = gauge_shown(s.driving(now_t), hidden, mode != GaugeMode::Off);
+    if (live_show) last_shown_ms = now_t;
+    const bool show_with_grace =
+        live_show || (mode != GaugeMode::Off && !hidden && s.vehicle() == InVehicle::Yes &&
+                      last_shown_ms != 0 && now_t >= last_shown_ms && (now_t - last_shown_ms) < 400);
+    if (!show_with_grace) {
         g_rpm_shown = g_speed_shown = std::numeric_limits<float>::quiet_NaN();
         return;
     }
@@ -222,7 +228,10 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     g_speed_shown = ease_toward(g_speed_shown, speed, dt, 10.0f);
 
     const bool manual = s.input_ready.load(kRelaxed) && s.manual.load(kRelaxed);
-    const Rgba ring = !manual ? kWhite : s.clutch.load(kRelaxed) ? kYellow : kGreen;
+    const Rgba ring = !manual ? kWhite
+                              : (s.parked.load(kRelaxed) || s.stalled.load(kRelaxed)) ? kRed
+                              : s.clutch.load(kRelaxed) ? kYellow
+                                                        : kGreen;
     const std::string_view units = unit_of_speed == SpeedUnit::Mph ? "MPH" : "KM/H";
 
     const GaugeBox box = gauge_box(vw, vh, g_live.size.load(), g_live.x.load(), g_live.y.load());
@@ -259,11 +268,25 @@ void VISE_CALL ini_watch(void* /*user*/, double dt) {
     const ConfigResult r = parse_config(*text);
     for (const auto& w : r.warnings) MT_WARN("ini: %s", w.c_str());
     g_live.set(r.config);
-    MT_INFO("hud: ini saved: size %.0f, x %.1f%%, y %.1f%%, %s, prompt x %.1f%% y %.1f%% (other settings apply on the "
-            "next start)",
+    SharedState& s = shared();
+    s.live_idle_creep.store(r.config.idle_creep, kRelaxed);
+    s.live_creep_strength.store(r.config.creep_strength);
+    s.live_shift_throttle_cut.store(r.config.shift_throttle_cut, kRelaxed);
+    s.live_auto_clutch_when_armed.store(r.config.auto_clutch_when_armed, kRelaxed);
+    s.live_stall_engine.store(r.config.stall_engine, kRelaxed);
+    s.live_engine_damage.store(r.config.engine_damage, kRelaxed);
+    s.live_engine_damage_scale.store(r.config.engine_damage_scale);
+    s.live_over_rev_limit.store(r.config.over_rev_limit);
+    s.live_log.store(r.config.log, kRelaxed);
+    MT_INFO("hud: ini reloaded: size %.0f, x %.1f%%, y %.1f%%, %s, creep=%d(%.2fx), cut=%d, armed_clutch=%d, "
+            "stall=%d, dmg=%d(%.2fx), over_rev=%.2f, log=%d",
             static_cast<double>(r.config.hud_size), static_cast<double>(r.config.hud_x),
             static_cast<double>(r.config.hud_y), r.config.speed_unit == SpeedUnit::Mph ? "mph" : "km/h",
-            static_cast<double>(r.config.prompt_x), static_cast<double>(r.config.prompt_y));
+            r.config.idle_creep ? 1 : 0, static_cast<double>(r.config.creep_strength),
+            r.config.shift_throttle_cut ? 1 : 0, r.config.auto_clutch_when_armed ? 1 : 0,
+            r.config.stall_engine ? 1 : 0, r.config.engine_damage ? 1 : 0,
+            static_cast<double>(r.config.engine_damage_scale), static_cast<double>(r.config.over_rev_limit),
+            r.config.log ? 1 : 0);
 }
 
 // Copies Segoe UI Bold Italic to scripts\ManualTransmission\gauge.ttf unless a

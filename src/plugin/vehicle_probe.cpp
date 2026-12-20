@@ -22,6 +22,9 @@ bool g_last_hidden = false;
 bool g_brake_hold_active = false;
 std::uint64_t g_brake_veh_lo = 0;
 std::uint64_t g_brake_veh_hi = 0;
+float g_redline_sec = 0.0f;
+float g_accum_damage_hp = 0.0f;
+float g_stall_sec = 0.0f;
 
 bool call(std::uint64_t hash, vise_native_ctx_v1& c) { return call_native(g_host, hash, c); }
 
@@ -91,6 +94,46 @@ void set_vehicle_flag(std::uint64_t hash, std::uint64_t veh_lo, std::uint64_t ve
     call(hash, c);
 }
 
+bool get_vehicle_engine_health(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 2;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    if (!call(native::kGetVehicleEngineHealth, c) || c.return_count < 1) return false;
+    out = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[0]));
+    return out >= -4000.0f && out <= 2000.0f;
+}
+
+void set_vehicle_engine_health(std::uint64_t veh_lo, std::uint64_t veh_hi, float hp) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 3;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    c.args[2] = std::bit_cast<std::uint32_t>(hp);
+    call(native::kSetVehicleEngineHealth, c);
+}
+
+void set_vehicle_engine_on(std::uint64_t veh_lo, std::uint64_t veh_hi, bool on, bool instantly, bool no_auto_start) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 5;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    c.args[2] = on ? 1u : 0u;
+    c.args[3] = instantly ? 1u : 0u;
+    c.args[4] = no_auto_start ? 1u : 0u;
+    call(native::kSetVehicleEngineOn, c);
+}
+
+bool is_ped_armed(std::uint64_t ped_lo, std::uint64_t ped_hi) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 3;
+    c.args[0] = ped_lo;
+    c.args[1] = ped_hi;
+    c.args[2] = 6u;  // firearms + projectiles (drive-by weapons, ignores fists/melee)
+    if (!call(native::kIsPedArmed, c) || c.return_count < 1) return false;
+    return static_cast<std::uint32_t>(c.returns[0]) != 0;
+}
+
 void release_brake_hold() {
     if (!g_brake_hold_active) return;
     if (g_brake_veh_lo != 0 || g_brake_veh_hi != 0) {
@@ -102,15 +145,19 @@ void release_brake_hold() {
     g_brake_veh_hi = 0;
 }
 
-InVehicle probe() {
+InVehicle probe(double dt) {
     vise_native_ctx_v1 c{};
     if (!call(native::kPlayerPedId, c) || c.return_count < 2) {
         release_brake_hold();
+        g_redline_sec = 0.0f;
+        g_accum_damage_hp = 0.0f;
         return InVehicle::Unknown;
     }
     const std::uint64_t lo = c.returns[0], hi = c.returns[1];
     if (lo == 0 && hi == 0) {
         release_brake_hold();
+        g_redline_sec = 0.0f;
+        g_accum_damage_hp = 0.0f;
         return InVehicle::Unknown;
     }
     const float speed = ped_speed(lo, hi);
@@ -119,33 +166,110 @@ InVehicle probe() {
     if (!ask_about_ped(native::kIsPedSittingInAnyVehicle, lo, hi, sitting) ||
         !ask_about_ped(native::kIsPedOnFoot, lo, hi, on_foot)) {
         release_brake_hold();
+        g_redline_sec = 0.0f;
+        g_accum_damage_hp = 0.0f;
         return InVehicle::Unknown;
     }
     const InVehicle in_veh = in_vehicle_from(sitting, on_foot);
 
-    // While stopped in manual mode and holding LT (brake), SDL3 suppresses LT so the game
-    // does not enter reverse mode. Hold the brakes and brake lights on natively instead.
+    // While in Park (P) or stopped in manual mode holding LT (brake), SDL3 suppresses LT so the
+    // game does not enter reverse mode. Hold the brakes natively; light brake lights only when LT
+    // is actually pressed. Use speed hysteresis on stopped brake-hold so it never flickers at 0.5 m/s.
     SharedState& s = shared();
-    const bool want_brake_hold =
+    const bool manual_driving =
         in_veh == InVehicle::Yes && s.input_ready.load(std::memory_order_relaxed) &&
-        s.manual.load(std::memory_order_relaxed) && s.driving(now_ms()) &&
-        s.lt.load() > 0.05f && s.rt.load() < 0.05f && speed <= kStoppedSpeedMs;
-    if (want_brake_hold) {
-        std::uint64_t veh_lo = 0, veh_hi = 0;
-        if (get_ped_vehicle(lo, hi, veh_lo, veh_hi)) {
-            g_brake_veh_lo = veh_lo;
-            g_brake_veh_hi = veh_hi;
-            g_brake_hold_active = true;
-            set_vehicle_flag(native::kSetVehicleBrake, veh_lo, veh_hi, true);
-            set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, true);
-        }
+        s.manual.load(std::memory_order_relaxed) && s.driving(now_ms());
+    s.ped_armed.store(in_veh == InVehicle::Yes && is_ped_armed(lo, hi), std::memory_order_relaxed);
+    const bool parked = manual_driving && s.parked.load(std::memory_order_relaxed);
+    const bool lt_held = s.lt.load() > kBrakeCancelNorm;
+    const bool brake_only = lt_held && s.rt.load() < 0.05f;
+    const float stop_thresh = g_brake_hold_active ? 1.5f : (kStoppedSpeedMs + 0.1f);
+    const bool want_stopped_brake = manual_driving && brake_only && speed <= stop_thresh;
+
+    const bool dmg_enabled = s.live_engine_damage.load(std::memory_order_relaxed);
+    const bool stall_enabled = s.live_stall_engine.load(std::memory_order_relaxed);
+    std::uint64_t veh_lo = 0, veh_hi = 0;
+    const bool has_veh = (parked || want_stopped_brake || (manual_driving && (dmg_enabled || stall_enabled)) ||
+                          s.stalled.load(std::memory_order_relaxed)) &&
+                         get_ped_vehicle(lo, hi, veh_lo, veh_hi);
+
+    if ((parked || want_stopped_brake) && has_veh) {
+        g_brake_veh_lo = veh_lo;
+        g_brake_veh_hi = veh_hi;
+        g_brake_hold_active = true;
+        set_vehicle_flag(native::kSetVehicleBrake, veh_lo, veh_hi, true);
+        set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, lt_held);
     } else {
         release_brake_hold();
+    }
+
+    // Light engine wear from sustained redlining and bad downshifts (manual mode only).
+    const std::uint32_t shift_mhp = s.pending_shift_damage_mhp.exchange(0, std::memory_order_relaxed);
+    if (manual_driving && dmg_enabled && has_veh) {
+        const float dt_f = dt > 0.0 && dt < 0.5 ? static_cast<float>(dt) : 0.0f;
+        g_accum_damage_hp += compute_redline_damage_hp(true, s.live_engine_damage_scale.load(), s.rpm.load(),
+                                                       s.top_rpm.load(), dt_f, g_redline_sec);
+        g_accum_damage_hp += static_cast<float>(shift_mhp) * 0.001f;
+        if (g_accum_damage_hp >= 1.0f) {
+            float hp = 0.0f;
+            if (get_vehicle_engine_health(veh_lo, veh_hi, hp)) {
+                const float next_hp = apply_engine_damage_floor(hp, g_accum_damage_hp);
+                if (next_hp < hp) {
+                    set_vehicle_engine_health(veh_lo, veh_hi, next_hp);
+                    if (s.live_log.load(std::memory_order_relaxed)) {
+                        MT_INFO("engine wear: %.1f -> %.1f (-%.1f HP)", static_cast<double>(hp),
+                                static_cast<double>(next_hp), static_cast<double>(hp - next_hp));
+                    }
+                }
+            }
+            g_accum_damage_hp = 0.0f;
+        }
+    } else {
+        g_redline_sec = 0.0f;
+        g_accum_damage_hp = 0.0f;
+    }
+
+    // Opt-in engine stall & restart in manual mode.
+    if (manual_driving && stall_enabled && has_veh) {
+        const float dt_f = dt > 0.0 && dt < 0.5 ? static_cast<float>(dt) : 0.0f;
+        const bool clutch = s.clutch.load(std::memory_order_relaxed);
+        const std::int32_t gear = s.gear.load(std::memory_order_relaxed);
+        const float rt = s.rt.load();
+        if (s.stalled.load(std::memory_order_relaxed)) {
+            const bool want_restart = rt > 0.15f && (clutch || parked || gear <= 1);
+            if (want_restart) {
+                s.stalled.store(false, std::memory_order_relaxed);
+                g_stall_sec = 0.0f;
+                set_vehicle_engine_on(veh_lo, veh_hi, true, false, false);
+                if (s.live_log.load(std::memory_order_relaxed)) MT_INFO("engine restarted");
+            } else {
+                set_vehicle_engine_on(veh_lo, veh_hi, false, true, true);
+            }
+        } else {
+            const bool lugging = !parked && !clutch && speed <= kStoppedSpeedMs &&
+                                 ((gear >= 2 && rt < 0.15f) || (gear >= 3 && rt > 0.25f));
+            if (lugging) {
+                g_stall_sec += dt_f;
+                if (g_stall_sec >= kStallHoldSec) {
+                    s.stalled.store(true, std::memory_order_relaxed);
+                    g_stall_sec = 0.0f;
+                    set_vehicle_engine_on(veh_lo, veh_hi, false, true, true);
+                    if (s.live_log.load(std::memory_order_relaxed)) MT_INFO("engine stalled in gear %d", gear);
+                }
+            } else {
+                g_stall_sec = 0.0f;
+            }
+        }
+    } else {
+        g_stall_sec = 0.0f;
+        if (s.stalled.exchange(false, std::memory_order_relaxed) && has_veh) {
+            set_vehicle_engine_on(veh_lo, veh_hi, true, false, false);
+        }
     }
     return in_veh;
 }
 
-void VISE_CALL tick(void* /*user*/, double /*dt*/) {
+void VISE_CALL tick(void* /*user*/, double dt) {
     if (!g_natives_live) {
         // The script thread hook may come up after init: wait for it.
         int32_t live = 0;
@@ -157,13 +281,13 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     const bool hidden = screen_hidden();
     shared().screen_hidden.store(hidden, std::memory_order_relaxed);
     if (hidden != g_last_hidden) {
-        if (config().log) MT_INFO("screen hidden (loading or faded out): %s", hidden ? "yes" : "no");
+        if (shared().live_log.load(std::memory_order_relaxed)) MT_INFO("screen hidden (loading or faded out): %s", hidden ? "yes" : "no");
         g_last_hidden = hidden;
     }
-    const InVehicle now = probe();
+    const InVehicle now = probe(dt);
     shared().in_vehicle.store(static_cast<std::int8_t>(now), std::memory_order_relaxed);
     if (now != g_last) {
-        if (config().log)
+        if (shared().live_log.load(std::memory_order_relaxed))
             MT_INFO("in a vehicle: %s", now == InVehicle::Yes ? "yes" : now == InVehicle::No ? "no" : "unknown");
         g_last = now;
     }

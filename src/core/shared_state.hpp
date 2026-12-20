@@ -26,28 +26,74 @@ inline constexpr std::uint64_t kPlayerFreshMs = 300;
 // Below this road speed (m/s, ~1.8 km/h), the car counts as stopped for trigger routing.
 inline constexpr float kStoppedSpeedMs = 0.5f;
 
-// Small LT nudge (~6.25%) sent while idle/stopped in manual reverse so the game keeps
+// Small LT nudge (~6.25%) sent while idle in manual reverse so the game keeps
 // the reverse lights lit; gearbox_hook zeroes engine throttle when physical RT is released
-// (unless idle creep is actively creeping backwards).
+// (unless idle creep is actively creeping backwards). While stopped and holding the brakes
+// in reverse, use a gentler floor (kReverseLightBrakeLt) so brakes hold decisively.
 inline constexpr std::int16_t kReverseLightLt = 2048;
+inline constexpr std::int16_t kReverseLightBrakeLt = 1024;
+inline constexpr std::int16_t kBrakeCancelRawLt = 200;
+inline constexpr float kBrakeCancelNorm = static_cast<float>(kBrakeCancelRawLt) / 32767.0f;
 
 // Idle creep tuning: base target speeds (m/s) and max gentle trigger output (~16% of 32767).
+// 1st creeps cleanly, 2nd lugs gently, Reverse creeps gently, 3rd+ does not creep.
 inline constexpr float kCreepFirstMs = 2.2f;     // ~5.0 mph in 1st gear
+inline constexpr float kCreepSecondMs = 1.6f;    // ~3.6 mph in 2nd gear (weaker wheel torque)
 inline constexpr float kCreepReverseMs = 1.8f;   // ~4.0 mph in Reverse
 inline constexpr std::int16_t kCreepMaxTrigger = 5200;
+inline constexpr std::int16_t kCreepAbsMaxTrigger = 8000;
+inline constexpr std::uint64_t kShiftThrottleCutMs = 120;
+inline constexpr float kStallHoldSec = 0.6f;
 
-// Computes a smooth proportional creep trigger (0..kCreepMaxTrigger) that tapers to 0
-// as road_speed_ms reaches target_ms. Returns 0 whenever disabled, clutch is held,
+// Engine wear tuning (manual mode only, scaled by config.engine_damage_scale).
+inline constexpr float kEngineDamageFloor = 100.0f;   // smoking/dying, never spontaneous fire (< 0)
+inline constexpr float kRedlineDamageShare = 0.93f;   // >= 93% of top_rpm counts as redlining (catches rev-limiter bounce)
+inline constexpr float kRedlineGraceSec = 1.5f;       // continuous redline grace before wear begins
+inline constexpr float kRedlineBaseHpPerSec = 8.0f;   // light wear at scale 1.0 (~110s to reach floor)
+inline constexpr float kMoneyShiftBaseHp = 22.0f;     // one-shot hit for an over-revving downshift
+inline constexpr float kRefusedShiftHp = 6.0f;        // light grind hit for slamming a refused downshift
+
+// Computes engine HP lost during one tick of continuous redlining after grace.
+inline float compute_redline_damage_hp(bool enabled, float scale, float rpm, float top_rpm,
+                                       float dt_sec, float& redline_timer_sec) {
+    if (!enabled || !(scale > 0.0f) || !(top_rpm > 0.0f) || !(dt_sec > 0.0f)) {
+        redline_timer_sec = 0.0f;
+        return 0.0f;
+    }
+    const float share = rpm / top_rpm;
+    if (share < kRedlineDamageShare) {
+        redline_timer_sec = 0.0f;
+        return 0.0f;
+    }
+    redline_timer_sec += dt_sec;
+    if (redline_timer_sec <= kRedlineGraceSec) return 0.0f;
+    const float over_intensity = share > 1.0f ? 1.5f : 1.0f;
+    return kRedlineBaseHpPerSec * scale * over_intensity * dt_sec;
+}
+
+// Applies HP damage without dropping below kEngineDamageFloor (leaves already-lower health untouched).
+inline float apply_engine_damage_floor(float current_hp, float damage_hp) {
+    if (!(damage_hp > 0.0f) || current_hp <= kEngineDamageFloor) return current_hp;
+    const float next = current_hp - damage_hp;
+    return next < kEngineDamageFloor ? kEngineDamageFloor : next;
+}
+
+// Computes a smooth proportional creep trigger (0..kCreepAbsMaxTrigger) that tapers to 0
+// as road_speed_ms reaches target_ms. Returns 0 whenever disabled, parked, clutch is held,
 // brakes are held, or target_ms <= 0.
 inline std::int16_t compute_creep_trigger(bool enabled, bool clutch, std::int16_t raw_lt,
-                                          float road_speed_ms, float target_ms, float torque_scale) {
-    if (!enabled || clutch || raw_lt > 500 || !(target_ms > 0.0f) || road_speed_ms >= target_ms) return 0;
+                                          float road_speed_ms, float target_ms, float torque_scale,
+                                          bool parked = false, float strength = 1.0f) {
+    if (!enabled || parked || clutch || raw_lt > kBrakeCancelRawLt || !(target_ms > 0.0f) ||
+        road_speed_ms >= target_ms)
+        return 0;
     const float deficit = (target_ms - (road_speed_ms > 0.0f ? road_speed_ms : 0.0f)) / target_ms;
     const float scale = torque_scale > 0.0f ? (torque_scale < 1.0f ? torque_scale : 1.0f) : 0.0f;
-    const float raw = static_cast<float>(kCreepMaxTrigger) * deficit * scale;
+    const float mult = strength > 0.2f ? (strength < 2.0f ? strength : 2.0f) : 0.2f;
+    const float raw = static_cast<float>(kCreepMaxTrigger) * deficit * scale * mult;
     const int v = static_cast<int>(raw + 0.5f);
     if (v <= 0) return 0;
-    return v > kCreepMaxTrigger ? kCreepMaxTrigger : static_cast<std::int16_t>(v);
+    return v > kCreepAbsMaxTrigger ? kCreepAbsMaxTrigger : static_cast<std::int16_t>(v);
 }
 
 // Manual trigger routing: in forward gears, holding LT while stopped is suppressed so the
@@ -62,15 +108,23 @@ struct TriggerOut {
 };
 
 inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt, bool in_reverse,
-                                        float road_speed_ms, std::int16_t creep_trigger = 0) {
+                                        float road_speed_ms, std::int16_t creep_trigger = 0,
+                                        bool parked = false) {
     const bool stopped = road_speed_ms <= kStoppedSpeedMs;
+    const bool braking = raw_lt > kBrakeCancelRawLt;
+    if (parked) {
+        // In Park: suppress LT so the game never reverses; pass RT so the engine revs freely
+        // while gearbox_hook decouples the drivetrain and vehicle_probe holds the parking brake.
+        return {0, braking ? std::int16_t{0} : raw_rt};
+    }
     if (in_reverse) {
-        const std::int16_t idle_floor = creep_trigger > kReverseLightLt ? creep_trigger : kReverseLightLt;
+        const std::int16_t light_floor = braking ? kReverseLightBrakeLt : kReverseLightLt;
+        const std::int16_t idle_floor = (!braking && creep_trigger > light_floor) ? creep_trigger : light_floor;
         const std::int16_t rev_lt = raw_rt > idle_floor ? raw_rt : idle_floor;
         if (stopped) return {rev_lt, 0};
         return {raw_lt > 0 ? std::int16_t{0} : rev_lt, raw_lt};
     }
-    const std::int16_t fwd_rt = raw_rt > creep_trigger ? raw_rt : creep_trigger;
+    const std::int16_t fwd_rt = braking ? raw_rt : (raw_rt > creep_trigger ? raw_rt : creep_trigger);
     return {stopped ? std::int16_t{0} : raw_lt, fwd_rt};
 }
 
@@ -132,6 +186,7 @@ struct SharedState {
     // Input thread → physics thread.
     std::atomic<bool> manual{false};
     std::atomic<std::int32_t> pending{0};  // shifts asked for and not yet applied: + up, - down
+    std::atomic<bool> park_req{false};     // hold shift-down requested Park (P)
     std::atomic<bool> clutch{false};       // the clutch button is held (manual, in a car)
     AtomicFloat lt;                        // left trigger 0..1 (raw physical)
     AtomicFloat rt;                        // right trigger 0..1 (raw physical), for finding the player's car
@@ -148,16 +203,31 @@ struct SharedState {
     std::atomic<std::uint64_t> player_seen_ms{0};  // when it was last updated
     std::atomic<std::int32_t> held{-1};            // gear index held in manual, -1 = none yet
     std::atomic<bool> in_reverse{false};           // manual mode is currently holding reverse
-    std::atomic<std::int32_t> gear{0};             // the player's driver gear (-1 R, 0 N, 1..), for the HUD
+    std::atomic<bool> parked{false};               // manual mode is currently in Park (P)
+    std::atomic<std::int32_t> gear{0};             // the player's driver gear (-2 P, -1 R, 0 N, 1..), for the HUD
     AtomicFloat rpm;                               // the player's engine speed, rpm, for the HUD
     AtomicFloat top_rpm;                           // the player's limiter (top speed), rpm, for the HUD
     AtomicFloat creep_target_ms;                   // target idle creep speed (m/s) for current gear
-    AtomicFloat creep_torque_scale;                // relative creep torque (0..1) from native gear ratio
+    AtomicFloat creep_torque_scale;                // relative creep torque (0..1)
+    std::atomic<std::uint32_t> pending_shift_damage_mhp{0};  // accumulated bad-shift wear in milli-HP
 
     // Script tick → everyone.
     std::atomic<std::int8_t> in_vehicle{static_cast<std::int8_t>(InVehicle::Unknown)};
     AtomicFloat road_speed;  // the player's speed in m/s (GET_ENTITY_SPEED), 0 when unknown
     std::atomic<bool> screen_hidden{false};  // a loading screen is up or the screen is faded out
+    std::atomic<bool> ped_armed{false};      // driver holds a firearm/projectile in vehicle (for LB drive-by)
+    std::atomic<bool> stalled{false};        // engine stalled in manual mode (opt-in stall_engine)
+
+    // Live hot-reloaded gameplay & diagnostic settings (written by ini_watch, read lock-free).
+    std::atomic<bool> live_idle_creep{true};
+    AtomicFloat live_creep_strength;
+    std::atomic<bool> live_shift_throttle_cut{true};
+    std::atomic<bool> live_auto_clutch_when_armed{true};
+    std::atomic<bool> live_stall_engine{false};
+    std::atomic<bool> live_engine_damage{true};
+    AtomicFloat live_engine_damage_scale;
+    AtomicFloat live_over_rev_limit;
+    std::atomic<bool> live_log{false};
 
     // Event counters for the log (the script tick logs what changed).
     std::atomic<std::uint32_t> toggles{0};
@@ -188,6 +258,10 @@ struct SharedState {
         manual.store(!manual.load(std::memory_order_relaxed), std::memory_order_relaxed);
         held.store(-1, std::memory_order_relaxed);
         in_reverse.store(false, std::memory_order_relaxed);
+        parked.store(false, std::memory_order_relaxed);
+        park_req.store(false, std::memory_order_relaxed);
+        stalled.store(false, std::memory_order_relaxed);
+        pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
         pending.store(0, std::memory_order_relaxed);
         toggles.fetch_add(1, std::memory_order_relaxed);
     }
@@ -197,6 +271,10 @@ struct SharedState {
         player.store(gearbox, std::memory_order_relaxed);
         held.store(-1, std::memory_order_relaxed);
         in_reverse.store(false, std::memory_order_relaxed);
+        parked.store(false, std::memory_order_relaxed);
+        park_req.store(false, std::memory_order_relaxed);
+        stalled.store(false, std::memory_order_relaxed);
+        pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
         pending.store(0, std::memory_order_relaxed);
         players_found.fetch_add(1, std::memory_order_relaxed);
     }

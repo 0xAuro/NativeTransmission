@@ -258,3 +258,23 @@ TEST_CASE("input = keyboard: the view shows the prompt, and every pad button sta
     CHECK(s.update(kLB | kB | kX, kOpen + 40, kInCarGauge).buttons == (kLB | kB | kX));
     CHECK_FALSE(s.update(kDown, 5000 + kOpen, ShiftContext{true, false, true, true}).gauge_prompt);  // on foot
 }
+
+TEST_CASE("holding shift-down in manual mode engages Park once per hold") {
+    ShiftInput s(kKeys);
+    CHECK_FALSE(s.update(kX, 1000, kManual).park);
+    CHECK_FALSE(s.update(kX, 1000 + shift_timing::kParkHoldMs - 1, kManual).park);
+    CHECK(s.update(kX, 1000 + shift_timing::kParkHoldMs, kManual).park);
+    CHECK_FALSE(s.update(kX, 1000 + shift_timing::kParkHoldMs + 200, kManual).park);
+    CHECK_FALSE(s.update(0, 3000, kManual).park);
+    // Automatic mode does not engage Park.
+    CHECK_FALSE(s.update(kX, 4000, kAuto).park);
+    CHECK_FALSE(s.update(kX, 4000 + shift_timing::kParkHoldMs + 100, kAuto).park);
+}
+
+TEST_CASE("clutch_bypass returns LB to the game when driver is armed") {
+    ShiftInput s(kKeys);
+    const ShiftContext armed{true, true, true, false, true};
+    const auto o = s.update(kLB, 100, armed);
+    CHECK_FALSE(o.clutch);
+    CHECK(o.buttons == kLB);
+}

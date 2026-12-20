@@ -31,7 +31,7 @@ struct Config {
     std::uint32_t shift_down = button::kB;
     std::uint32_t clutch = button::kLB;     // VICTORY_MANUAL_CLUTCH; 0 = off
     std::uint32_t hands_off = button::kDown;  // held: all buttons are the game's; 0 = off (not in Manual-6)
-    float over_rev_limit = game::kOverRevLimit;  // Manual-6 hard-codes 115%
+    float over_rev_limit = game::kOverRevLimit;  // 1.0..2.0, or 0 ("off") to disable downshift guard
     bool hud = true;                        // on-screen gauge
     float hud_size = 150.0f;                // the gauge's dial in pixels on a 1080p screen (scales with height)
     float hud_x = 18.5f;                    // the gauge's left edge, % of the screen's width (beside the minimap)
@@ -40,7 +40,13 @@ struct Config {
     float prompt_x = 98.0f;                 // that view's button column: right edge, % of the width
     float prompt_y = 86.4f;                 // the game's CINEMATIC row's centre, % of the height (ours goes above)
     SpeedUnit speed_unit = SpeedUnit::Mph;  // not in Manual-6
-    bool idle_creep = true;                 // gentle ratio-scaled idle creep when in gear off brakes/clutch
+    bool idle_creep = true;                 // gentle idle creep in 1st, 2nd, and Reverse when off brakes/clutch
+    float creep_strength = 1.0f;            // multiplier (0.2..2.0) for idle creep pull
+    bool shift_throttle_cut = true;         // brief ~120 ms throttle cut on upshifts for crisp rev drop
+    bool auto_clutch_when_armed = true;     // return clutch button (LB) to game when driver holds a weapon
+    bool stall_engine = false;              // opt-in: stall engine if lugged to a stop in 2nd+ gear without clutch
+    bool engine_damage = true;              // light engine wear from sustained redlining and bad downshifts
+    float engine_damage_scale = 1.0f;       // multiplier (0.1..5.0); 1.0 is light/realistic wear
     bool check_updates = true;              // one-shot startup GitHub release check
     bool warn_outdated_vise = true;         // startup VISE version check against vise-compat.json
     bool log = false;                       // VICTORY_MANUAL_LOG=1

@@ -48,7 +48,7 @@ std::string key_name(std::uint8_t vk) {
     return "?";
 }
 
-ShiftOutput KeyboardInput::update(const KeysDown& keys, const ShiftContext& ctx) {
+ShiftOutput KeyboardInput::update(const KeysDown& keys, const ShiftContext& ctx, std::uint64_t now_ms) {
     ShiftOutput out;
     const bool up = keys.up && !last_.up;
     const bool down = keys.down && !last_.down;
@@ -60,6 +60,23 @@ ShiftOutput KeyboardInput::update(const KeysDown& keys, const ShiftContext& ctx)
     if (ctx.driving && ctx.manual) {
         if (up) out.shift += 1;
         if (down) out.shift -= 1;
+        if (keys.down && !keys.up && now_ms > 0) {
+            if (!down_hold_active_) {
+                down_hold_active_ = true;
+                down_since_ = now_ms;
+                down_park_fired_ = false;
+            } else if (!down_park_fired_ && now_ms >= down_since_ &&
+                       now_ms - down_since_ >= shift_timing::kParkHoldMs) {
+                down_park_fired_ = true;
+                out.park = true;
+            }
+        } else {
+            down_hold_active_ = false;
+            down_park_fired_ = false;
+        }
+    } else {
+        down_hold_active_ = false;
+        down_park_fired_ = false;
     }
     out.toggled = ctx.driving && toggle;
     out.clutch = keys.clutch && ctx.manual && ctx.in_car;

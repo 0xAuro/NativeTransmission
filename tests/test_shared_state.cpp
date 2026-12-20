@@ -102,11 +102,11 @@ TEST_CASE("manual trigger routing suppresses brake-as-reverse in forward gears a
     CHECK(route_manual_triggers(0, 0, true, 4.0f) == TriggerOut{kReverseLightLt, 0});
     CHECK(route_manual_triggers(20000, 0, true, 4.0f) == TriggerOut{0, 20000});
 
-    // Reverse gear, stopped: reverse lights stay lit via kReverseLightLt; LT never fights forward.
+    // Reverse gear, stopped: reverse lights stay lit (softer floor when braking); LT never fights forward.
     CHECK(route_manual_triggers(0, 25000, true, 0.0f) == TriggerOut{25000, 0});
     CHECK(route_manual_triggers(0, 0, true, 0.0f) == TriggerOut{kReverseLightLt, 0});
-    CHECK(route_manual_triggers(32767, 0, true, 0.0f) == TriggerOut{kReverseLightLt, 0});
-    CHECK(route_manual_triggers(32767, 0, true, kStoppedSpeedMs) == TriggerOut{kReverseLightLt, 0});
+    CHECK(route_manual_triggers(32767, 0, true, 0.0f) == TriggerOut{kReverseLightBrakeLt, 0});
+    CHECK(route_manual_triggers(32767, 0, true, kStoppedSpeedMs) == TriggerOut{kReverseLightBrakeLt, 0});
 }
 
 TEST_CASE("idle creep tapers with speed, scales by torque, and cancels on brake or clutch") {
@@ -131,4 +131,41 @@ TEST_CASE("idle creep tapers with speed, scales by torque, and cancels on brake 
     // Routed into RT in forward gear and LT in reverse gear.
     CHECK(route_manual_triggers(0, 0, false, 0.0f, full) == TriggerOut{0, full});
     CHECK(route_manual_triggers(0, 0, true, 0.0f, full) == TriggerOut{full, 0});
+
+    // Park (P): disables creep completely, suppresses LT (no reversal), lets RT rev freely.
+    CHECK(compute_creep_trigger(true, false, 0, 0.0f, kCreepFirstMs, 1.0f, true) == 0);
+    CHECK(route_manual_triggers(0, 0, false, 0.0f, full, true) == TriggerOut{0, 0});
+    CHECK(route_manual_triggers(0, 22000, false, 0.0f, 0, true) == TriggerOut{0, 22000});
+    CHECK(route_manual_triggers(32767, 0, false, 0.0f, 0, true) == TriggerOut{0, 0});
+}
+
+TEST_CASE("engine damage respects redline grace period, scale, disable toggle, and safe floor") {
+    float timer = 0.0f;
+    // Brief redline inside grace period causes no damage.
+    CHECK(compute_redline_damage_hp(true, 1.0f, 6900.0f, 7000.0f, 1.0f, timer) == 0.0f);
+    CHECK(timer == doctest::Approx(1.0f));
+    // Dropping below redline resets the grace timer.
+    CHECK(compute_redline_damage_hp(true, 1.0f, 5000.0f, 7000.0f, 0.5f, timer) == 0.0f);
+    CHECK(timer == 0.0f);
+    // Sustained redline past grace deals light scaled wear.
+    CHECK(compute_redline_damage_hp(true, 1.0f, 6900.0f, 7000.0f, kRedlineGraceSec, timer) == 0.0f);
+    const float wear1 = compute_redline_damage_hp(true, 1.0f, 6900.0f, 7000.0f, 1.0f, timer);
+    CHECK(wear1 == doctest::Approx(kRedlineBaseHpPerSec));
+    const float wear2 = compute_redline_damage_hp(true, 2.0f, 6900.0f, 7000.0f, 1.0f, timer);
+    CHECK(wear2 == doctest::Approx(kRedlineBaseHpPerSec * 2.0f));
+    // Disabled toggle causes 0 damage and resets timer.
+    CHECK(compute_redline_damage_hp(false, 1.0f, 7000.0f, 7000.0f, 2.0f, timer) == 0.0f);
+    CHECK(timer == 0.0f);
+    // Floor prevents engine wear from dropping health below kEngineDamageFloor (never catches fire).
+    CHECK(apply_engine_damage_floor(500.0f, 25.0f) == doctest::Approx(475.0f));
+    CHECK(apply_engine_damage_floor(110.0f, 50.0f) == doctest::Approx(kEngineDamageFloor));
+    CHECK(apply_engine_damage_floor(50.0f, 20.0f) == doctest::Approx(50.0f));
+}
+
+TEST_CASE("creep_strength scales creep trigger and clamps safely") {
+    const auto base = compute_creep_trigger(true, false, 0, 0.0f, kCreepFirstMs, 1.0f, false, 1.0f);
+    const auto half = compute_creep_trigger(true, false, 0, 0.0f, kCreepFirstMs, 1.0f, false, 0.5f);
+    const auto strong = compute_creep_trigger(true, false, 0, 0.0f, kCreepFirstMs, 1.0f, false, 2.0f);
+    CHECK(half == base / 2);
+    CHECK(strong == kCreepAbsMaxTrigger);
 }

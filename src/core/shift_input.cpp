@@ -15,6 +15,8 @@ ShiftOutput ShiftInput::update(std::uint32_t buttons, std::uint64_t now, const S
         for (std::size_t i = 0; i < 2; ++i) {
             state_[i] = {(buttons & masks[i]) ? Key::Passed : Key::Up, 0, 0};
         }
+        down_hold_active_ = false;
+        down_park_fired_ = false;
     } else {
         // Newly pressed: deciding.
         for (std::size_t i = 0; i < 2; ++i) {
@@ -53,10 +55,29 @@ ShiftOutput ShiftInput::update(std::uint32_t buttons, std::uint64_t now, const S
                 else s.pulse_until = 0;
             }
         }
+
+        // Holding shift-down alone in manual mode for kParkHoldMs engages Park (P).
+        const bool down_only = keys_.down != 0 && (buttons & keys_.down) != 0 &&
+                               (keys_.up == 0 || (buttons & keys_.up) == 0) &&
+                               state_[1].key != Key::Switch && ctx.manual && !out.toggled;
+        if (down_only) {
+            if (!down_hold_active_) {
+                down_hold_active_ = true;
+                down_hold_since_ = now;
+                down_park_fired_ = false;
+            } else if (!down_park_fired_ && now >= down_hold_since_ && now - down_hold_since_ >= kParkHoldMs) {
+                down_park_fired_ = true;
+                out.park = true;
+            }
+        } else {
+            down_hold_active_ = false;
+            down_park_fired_ = false;
+        }
     }
 
-    // In manual, in a car, the clutch button is the clutch's alone, held or not.
-    const bool ours = keys_.clutch != 0 && ctx.manual && ctx.in_car && !hands_off;
+    // In manual, in a car, the clutch button is the clutch's alone, held or not
+    // (unless bypassed while armed so LB stays available for drive-by aiming/shooting).
+    const bool ours = keys_.clutch != 0 && ctx.manual && ctx.in_car && !hands_off && !ctx.clutch_bypass;
     out.clutch = ours && (buttons & keys_.clutch) != 0;
     if (ours) out.buttons &= ~keys_.clutch;
 

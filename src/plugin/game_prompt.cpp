@@ -68,7 +68,7 @@ struct SeenPrompt {
 };
 std::array<SeenPrompt, kMaxSeenPrompts> g_seen_prompts{};
 std::atomic<std::uint32_t> g_last_logged_mask{0};
-std::atomic<std::uint64_t> g_last_prompt_event_ms{0};
+std::atomic<std::uint64_t> g_fp_prompt_seen_ms{0};
 
 bool ptr_ok(std::uintptr_t at) { return at >= 0x10000 && (at >> 47) == 0; }
 
@@ -84,7 +84,7 @@ bool read_ptr_safe(std::uintptr_t addr, std::uintptr_t& out) {
 
 std::uint64_t register_prompt_detour(void* mgr, std::uint32_t hash, void* ctx) {
     const std::uint64_t ret = g_reg_prompt_orig(mgr, hash, ctx);
-    if (!shared().gauge_prompt.load(kRelaxed) || hash == 0) return ret;
+    if (hash == 0) return ret;
 
     const std::uintptr_t global_addr = g_prompt_mgr_global.load(kRelaxed);
     if (global_addr != 0) {
@@ -96,7 +96,9 @@ std::uint64_t register_prompt_detour(void* mgr, std::uint32_t hash, void* ctx) {
     }
 
     const std::uint64_t now = now_ms();
-    g_last_prompt_event_ms.store(now, kRelaxed);
+    if (hash == game::kNativeFpPromptHash) {
+        g_fp_prompt_seen_ms.store(now, kRelaxed);
+    }
 
     // Pass 1: refresh existing entry if this hash is already tracked.
     for (auto& slot : g_seen_prompts) {
@@ -122,7 +124,7 @@ std::uint64_t register_prompt_detour(void* mgr, std::uint32_t hash, void* ctx) {
 
 int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
     int count = 0;
-    bool saw_fp = false;
+    bool saw_fp = g_fp_prompt_seen_ms.load(kRelaxed) != 0;
     std::uint32_t mask_hash = 0;
     for (auto& slot : g_seen_prompts) {
         const std::uint32_t h = slot.hash.load(kRelaxed);
@@ -139,9 +141,8 @@ int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
         }
     }
     if (saw_fp) return 1;
-    // Fallback if register_prompt hook has not observed a live hold-DOWN cycle yet.
-    const std::uint64_t last_ev = g_last_prompt_event_ms.load(kRelaxed);
-    if (last_ev == 0 && GetModuleHandleW(L"NativeFirstPerson.asi") != nullptr) return 1;
+    // Fallback before the first hold-DOWN cycle if NativeFirstPerson.asi is loaded.
+    if (GetModuleHandleW(L"NativeFirstPerson.asi") != nullptr) return 1;
     return 0;
 }
 
@@ -281,11 +282,12 @@ void VISE_CALL tick(void* /*user*/, double dt) {
 
     PromptPlace place = hud_prompt_place();
     if (!(place.vw > 0.0f && place.vh > 0.0f)) place.vw = 1920.0f, place.vh = 1080.0f;
+
     // Dynamically shift above extra prompts registered on prompt_mgr (e.g. NativeFirstPerson's
     // 0x5596A781), falling back to module presence only if the observer has not fired yet.
     constexpr float kDefaultPromptY = 86.4f;
     if (std::fabs(place.y_pct - kDefaultPromptY) < 0.05f) {
-        const int extra_rows = observed_extra_prompt_rows(now_ms(), config().log);
+        const int extra_rows = observed_extra_prompt_rows(now_ms(), s.live_log.load(kRelaxed));
         if (extra_rows > 0) {
             place.y_pct -= static_cast<float>(extra_rows) * (kPromptPitch / 1080.0f) * 100.0f;
         }
@@ -308,10 +310,15 @@ void game_prompt_install(const vise_host_api_v1* host) {
     if (vise_handle_valid(g_tick) || !shared().gauge_ready.load(kRelaxed) || config().gauge_toggle == 0) return;
     const HMODULE core = GetModuleHandleW(L"vise_core.dll");
     const auto get = core ? reinterpret_cast<GetGameUiFn>(GetProcAddress(core, "vise_core_get_gameui_api")) : nullptr;
+    alignas(void*) std::uint8_t ui_buf[sizeof(vise_gameui_api_v1) + sizeof(void*)]{};
+    constexpr std::size_t kNeeded = offsetof(vise_gameui_api_v1, game_atlas) + sizeof(vise_gameui_api_v1::game_atlas);
+    if (get == nullptr || get(ui_buf, sizeof(ui_buf)) == 0) {
+        MT_INFO("hud: VISE has no game UI table with the game atlas; no gauge button prompt");
+        return;
+    }
     vise_gameui_api_v1 ui{};
-    constexpr std::size_t kNeeded = offsetof(vise_gameui_api_v1, game_atlas) + sizeof(ui.game_atlas);
-    if (get == nullptr || get(&ui, sizeof(ui)) == 0 || ui.size < kNeeded || ui.version != VISE_GAMEUI_API_VERSION ||
-        ui.game_atlas == nullptr) {
+    std::memcpy(&ui, ui_buf, sizeof(ui));
+    if (ui.size < kNeeded || ui.version != VISE_GAMEUI_API_VERSION || ui.game_atlas == nullptr) {
         MT_INFO("hud: VISE has no game UI table with the game atlas; no gauge button prompt");
         return;
     }
@@ -351,7 +358,7 @@ void game_prompt_shutdown(const vise_host_api_v1* host) {
     g_reg_prompt_hook = {};
     g_reg_prompt_orig = nullptr;
     g_prompt_mgr_global.store(0, kRelaxed);
-    g_last_prompt_event_ms.store(0, kRelaxed);
+    g_fp_prompt_seen_ms.store(0, kRelaxed);
     g_last_logged_mask.store(0, kRelaxed);
     for (auto& slot : g_seen_prompts) {
         slot.hash.store(0, kRelaxed);

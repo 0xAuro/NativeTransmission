@@ -78,7 +78,7 @@ GearChoice decide(const GearboxView& b, std::int32_t held, std::int32_t pending,
             continue;
         }
         const std::optional<float> r = revs(c.gear - 1);
-        if (r && *r > over_rev_limit) {
+        if (over_rev_limit > 0.0f && r && *r > over_rev_limit) {
             ++c.refused;
         } else {
             --c.gear;

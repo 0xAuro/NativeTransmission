@@ -15,12 +15,52 @@
 
 [NativeTransmission]
 
-; false: the plugin loads but does nothing.
-enabled = true
+; --- Gameplay & Feel (most settings hot-reload live when saved) ---------------
 
 ; Start every session in manual (otherwise automatic until you switch: key_toggle, or
 ; shift_up + shift_down together).
 start_manual = false
+
+; Road speed unit: mph or kmh (hot-reloads live).
+speed_unit = mph
+
+; Gentle idle creep in 1st, 2nd (weaker), and Reverse when off brakes/clutch (disabled in Park and 3rd+).
+; Tune creep pull with creep_strength (0.2 to 2.0).
+idle_creep = true
+creep_strength = 1.0
+
+; Brief (~120 ms) throttle cut on upshifts for a crisp rev drop and shift sound.
+shift_throttle_cut = true
+
+; Automatically return the clutch button (LB) to the game when armed in a vehicle for drive-by aiming.
+auto_clutch_when_armed = true
+
+; Opt-in: stall the engine when lugging to a stop in 2nd+ gear without clutch (press RT with clutch,
+; or shift to Park/1st and tap RT to restart).
+stall_engine = false
+
+; Light engine wear in manual mode from sustained redlining (>1.5s at limiter) and bad downshifts.
+; Set engine_damage = false to disable completely; tune severity with engine_damage_scale (0.1 to 5.0).
+engine_damage = true
+engine_damage_scale = 1.0
+
+; Refuse a downshift that would rev the engine past this share of the redline (1.0 to 2.0, or "off").
+over_rev_limit = 1.15
+
+; --- HUD & Gauge (hot-reloads live when saved) --------------------------------
+
+; On-screen gauge beside the minimap while driving.
+hud = true
+
+; The gauge's size in pixels on a 1080p screen (75 to 400); it scales with the screen.
+hud_size = 150
+
+; Where the gauge sits, in % of the screen: left edge (hud_x) and bottom edge (hud_y).
+; Default places it just right of the minimap. Bottom right: hud_x = 84, hud_y = 96.5.
+hud_x = 18.5
+hud_y = 96.5
+
+; --- Controls -----------------------------------------------------------------
 
 ; Input mode: auto, gamepad, or keyboard.
 ;   auto:     both gamepad and keyboard controls work seamlessly (recommended).
@@ -28,16 +68,7 @@ start_manual = false
 ;   keyboard: PC keys only (key_up, key_down, key_clutch, key_toggle, key_gauge).
 input = auto
 
-; Keyboard bindings: A-Z, 0-9, F1-F24 or one of - = [ ] \ ' , . / `
-; Press key_gauge in a car to cycle the HUD: Full gauge -> Gear only -> Off.
-; key_clutch, key_toggle and key_gauge can be "off".
-key_up = [
-key_down = ]
-key_clutch = -
-key_toggle = =
-key_gauge = 0
-
-; Gamepad shift buttons: tap to shift; hold to do the game's normal action.
+; Gamepad shift buttons: tap to shift; hold shift_down (~1.2s while stopped) for Park (P).
 ; Press both together to switch manual/auto.
 shift_up = X
 shift_down = B
@@ -49,35 +80,28 @@ clutch = LB
 ; (hold DOWN is the game's map and camera view). Or "off".
 hands_off = DOWN
 
-; Refuse a downshift that would rev the engine past this share of the redline (1.0 to 2.0).
-over_rev_limit = 1.15
-
-; On-screen gauge beside the minimap while driving.
-hud = true
-
-; The gauge's size in pixels on a 1080p screen (75 to 400); it scales with the screen.
-hud_size = 150
-
-; Where the gauge sits, in % of the screen: left edge (hud_x) and bottom edge (hud_y).
-; Default places it just right of the minimap. Bottom right: hud_x = 84, hud_y = 96.5.
-; Saving this file with the game running moves and resizes the gauge live (also speed_unit).
-hud_x = 18.5
-hud_y = 96.5
-
 ; Gamepad gauge cycle button: in a car, hold hands_off (DOWN) and press this to cycle:
 ; Full gauge -> Gear only -> Off. Or "off".
 gauge_toggle = B
 
-; Optional: camera-menu button column position in % of screen. Auto-offsets above
-; NativeFirstPerson when left at default; adjust here for ultrawide or other HUD mods.
+; Keyboard bindings: A-Z, 0-9, F1-F24 or one of - = [ ] \ ' , . / `
+; Hold key_down (~1.2s while stopped) for Park (P). Press key_gauge to cycle the HUD.
+; key_clutch, key_toggle and key_gauge can be "off".
+key_up = [
+key_down = ]
+key_clutch = -
+key_toggle = =
+key_gauge = 0
+
+; --- Advanced / Updates / Diagnostics -----------------------------------------
+
+; Optional: camera-menu button column position in % of screen (hot-reloads live).
+; Auto-offsets above NativeFirstPerson when left at default; adjust for ultrawide or other HUD mods.
 prompt_x = 98
 prompt_y = 86.4
 
-; Road speed unit: mph or kmh.
-speed_unit = mph
-
-; Gentle idle creep when in gear with brakes and clutch released (scales by gear ratio).
-idle_creep = true
+; Master toggle: false loads the plugin without enabling any hooks or features.
+enabled = true
 
 ; One-shot startup check for newer NativeTransmission releases on GitHub.
 check_updates = true

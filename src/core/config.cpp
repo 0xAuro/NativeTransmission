@@ -104,6 +104,18 @@ ConfigResult parse_config(std::string_view text) {
             else bad();
         }
         else if (key == "idle_creep") set_bool(r.config.idle_creep);
+        else if (key == "creep_strength") {
+            if (auto f = parse_float(value); f && *f >= 0.2f && *f <= 2.0f) r.config.creep_strength = *f;
+            else bad();
+        }
+        else if (key == "shift_throttle_cut") set_bool(r.config.shift_throttle_cut);
+        else if (key == "auto_clutch_when_armed") set_bool(r.config.auto_clutch_when_armed);
+        else if (key == "stall_engine") set_bool(r.config.stall_engine);
+        else if (key == "engine_damage") set_bool(r.config.engine_damage);
+        else if (key == "engine_damage_scale") {
+            if (auto f = parse_float(value); f && *f >= 0.1f && *f <= 5.0f) r.config.engine_damage_scale = *f;
+            else bad();
+        }
         else if (key == "check_updates") set_bool(r.config.check_updates);
         else if (key == "warn_outdated_vise") set_bool(r.config.warn_outdated_vise);
         else if (key == "log") set_bool(r.config.log);
@@ -121,7 +133,8 @@ ConfigResult parse_config(std::string_view text) {
         }
         else if (key == "gauge_toggle") set_button(r.config.gauge_toggle, true);
         else if (key == "over_rev_limit") {
-            if (auto f = parse_float(value); f && *f >= 1.0f && *f <= 2.0f) r.config.over_rev_limit = *f;
+            if (lower(value) == "off" || value == "0") r.config.over_rev_limit = 0.0f;
+            else if (auto f = parse_float(value); f && *f >= 1.0f && *f <= 2.0f) r.config.over_rev_limit = *f;
             else bad();
         } else {
             r.warnings.push_back(where + "unknown key '" + key + "'");

@@ -32,17 +32,30 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     SharedState& s = shared();
     if (!s.input_ready.load(std::memory_order_acquire)) return;
     const KeyBindings& k = config().keys;
+    const bool focused = game_has_focus();
+    const bool modifier_held =
+        (GetAsyncKeyState(VK_MENU) & 0x8000) != 0 || (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
     KeysDown down{};
-    if (game_has_focus()) down = {held(k.up), held(k.down), held(k.clutch), held(k.toggle), held(k.gauge)};
+    if (focused && !modifier_held) {
+        down = {held(k.up), held(k.down), held(k.clutch), held(k.toggle), held(k.gauge)};
+    }
 
+    static bool prev_focused = false;
     const std::uint64_t now = now_ms();
     const bool driving = s.driving(now);
     const ShiftContext ctx{driving, is_in_car(s.vehicle(), driving), s.manual.load(std::memory_order_relaxed),
                            s.gauge_ready.load(std::memory_order_relaxed)};
-    const ShiftOutput o = g_keys.update(down, ctx);
-    if (o.toggled) s.toggle();
-    if (o.gauge_toggled) s.cycle_gauge_mode();
-    if (o.shift != 0) s.pending.fetch_add(o.shift, std::memory_order_relaxed);
+    const ShiftOutput o = g_keys.update(down, ctx, now);
+    // Ignore edge triggers on the exact focus-regain tick (e.g. returning from Alt+Tab)
+    // and never fire keyboard bindings while Alt or Ctrl is held.
+    const bool allow_edges = focused && prev_focused && !modifier_held;
+    prev_focused = focused;
+    if (allow_edges) {
+        if (o.toggled) s.toggle();
+        if (o.gauge_toggled) s.cycle_gauge_mode();
+        if (o.park) s.park_req.store(true, std::memory_order_relaxed);
+        if (o.shift != 0) s.pending.fetch_add(o.shift, std::memory_order_relaxed);
+    }
     static bool prev_clutch = false;
     if (o.clutch != prev_clutch || config().input == InputMode::Keyboard) {
         s.clutch.store(o.clutch, std::memory_order_relaxed);
