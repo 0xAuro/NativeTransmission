@@ -285,6 +285,7 @@ void VISE_CALL ini_watch(void* /*user*/, double dt) {
     s.live_stall_engine.store(r.config.stall_engine, kRelaxed);
     s.live_engine_damage.store(r.config.engine_damage, kRelaxed);
     s.live_engine_damage_scale.store(r.config.engine_damage_scale);
+    s.live_shift_grind_sound.store(r.config.shift_grind_sound, kRelaxed);
     s.live_over_rev_limit.store(r.config.over_rev_limit);
     s.live_log.store(r.config.log, kRelaxed);
     MT_INFO("hud: ini reloaded: size %.0f, x %.1f%%, y %.1f%%, %s, creep=%d(%.2fx), cut=%d(%ums), armed_clutch=%d, "

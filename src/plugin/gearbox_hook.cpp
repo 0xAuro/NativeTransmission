@@ -214,6 +214,18 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     if (c.refused > 0) s.refused.fetch_add(static_cast<std::uint32_t>(c.refused), kRelaxed);
     const bool dmg_on = s.live_engine_damage.load(kRelaxed);
     const float dmg_scale = s.live_engine_damage_scale.load();
+    const bool grind_on = s.live_shift_grind_sound.load(kRelaxed);
+    const bool moving_rev_slam =
+        !is_parked && pending < 0 && c.gear != b.engaged && b.reverse >= 0 && b.engaged >= b.first &&
+        c.gear == b.reverse && s.road_speed.load() > kReverseShiftDamageSpeedMs;
+    if (grind_on) {
+        if (moving_rev_slam) {
+            s.pending_grind_sound.store(2u, kRelaxed);
+        } else if (!is_parked && c.refused > 0) {
+            std::uint8_t cur = s.pending_grind_sound.load(kRelaxed);
+            if (cur < 1u) s.pending_grind_sound.store(1u, kRelaxed);
+        }
+    }
     if (!is_parked && dmg_on && dmg_scale > 0.0f && pending < 0) {
         const float scale = dmg_scale;
         float dmg_norm = 0.0f;
@@ -221,7 +233,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             dmg_norm += kRefusedShift * scale * static_cast<float>(c.refused);
         }
         if (c.gear != b.engaged) {
-            if (b.reverse >= 0 && b.engaged >= b.first && c.gear == b.reverse) {
+            if (moving_rev_slam) {
                 dmg_norm += compute_reverse_slam_damage_hp(true, scale, s.road_speed.load());
             } else if (const auto proj = revs_share_after(
                            b, std::span<const float>(ratios.data(), static_cast<std::size_t>(b.count)), e, c.gear);

@@ -14,6 +14,7 @@
 #include "core/game_facts.hpp"
 #include "plugin/game_prompt.hpp"
 #include "plugin/gearbox_hook.hpp"
+#include "plugin/grind_audio.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/hud.hpp"
 #include "plugin/input_keyboard.hpp"
@@ -148,6 +149,7 @@ bool check_target_image() {
     if (!plugin::gearbox_install(g_host)) return true;
     plugin::vehicle_probe_install(g_host);
     plugin::hud_install(g_host, overlay_draw, ini_path());
+    plugin::audio_init(ini_path());
     plugin::pause_menu_install(g_host, overlay_draw, ini_path());
     plugin::update_check_start(g_host, overlay_draw, ini_path());
     plugin::game_prompt_install(g_host);
@@ -242,6 +244,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     mt::plugin::game_prompt_shutdown(host);
     mt::plugin::update_check_shutdown(host);
     mt::plugin::pause_menu_shutdown(host);
+    mt::plugin::audio_shutdown();
     mt::plugin::hud_shutdown(host);
     mt::plugin::vehicle_probe_shutdown(host);
     mt::plugin::gearbox_shutdown(host);

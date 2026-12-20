@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "core/game_facts.hpp"
+#include "plugin/grind_audio.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/plugin_state.hpp"
 #include "plugin/vise_util.hpp"
@@ -210,6 +211,12 @@ InVehicle probe(double dt) {
         set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, lt_held);
     } else {
         release_brake_hold();
+    }
+
+    // Play queued metallic gear-grind audio (heavy on moving 1st->R slam, light on refused downshift).
+    if (const std::uint8_t grind_kind = s.pending_grind_sound.exchange(0, std::memory_order_relaxed);
+        grind_kind != 0 && manual_driving && s.live_shift_grind_sound.load(std::memory_order_relaxed)) {
+        audio_play_grind(grind_kind >= 2u);
     }
 
     // Light engine wear from sustained redlining and bad downshifts (manual mode only).

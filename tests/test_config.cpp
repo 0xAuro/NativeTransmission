@@ -171,3 +171,10 @@ TEST_CASE("shift_throttle_cut_ms defaults to 120 and validates 20..500") {
     CHECK(bad.warnings.size() == 2);
     CHECK(bad.config.shift_throttle_cut_ms == 120u);
 }
+
+TEST_CASE("shift_grind_sound defaults true and parses") {
+    CHECK(parse_config("").config.shift_grind_sound);
+    const auto off = parse_config("shift_grind_sound = false\n");
+    CHECK(off.warnings.empty());
+    CHECK_FALSE(off.config.shift_grind_sound);
+}

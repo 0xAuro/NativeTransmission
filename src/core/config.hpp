@@ -49,6 +49,7 @@ struct Config {
     bool stall_engine = false;              // opt-in: stall engine if lugged to a stop in 2nd+ gear without clutch
     bool engine_damage = true;              // light engine wear from sustained redlining and bad downshifts
     float engine_damage_scale = 1.0f;       // multiplier (0.1..5.0); 1.0 is light/realistic wear
+    bool shift_grind_sound = true;          // metallic gear-grind sound on moving 1st->R slam / refused downshift
     bool check_updates = true;              // one-shot startup GitHub release check
     bool warn_outdated_vise = true;         // startup VISE version check against vise-compat.json
     bool log = false;                       // VICTORY_MANUAL_LOG=1
