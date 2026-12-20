@@ -67,6 +67,10 @@ Copy `build\Release\NativeTransmission.asi` and `NativeTransmission.ini.example`
 - `NativeTransmission.ini` lives beside `NativeTransmission.asi`. Saving `hud_size`, `hud_x`, `hud_y`, `speed_unit`, `prompt_x`, or `prompt_y` hot-reloads while playing.
 - Default `input = auto` enables both controller and keyboard controls simultaneously.
 
+<p align="center">
+  <img src="assets/controls.png" alt="NativeTransmission Controls Table" width="100%">
+</p>
+
 | Action | Xbox | PlayStation | Steam / Switch Pro (position) | Keyboard |
 | --- | --- | --- | --- | --- |
 | Shift Up | `X` | `Square` | `Y` (West) | `[` |
