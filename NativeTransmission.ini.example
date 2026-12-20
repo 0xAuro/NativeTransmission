@@ -60,8 +60,9 @@ hud = true
 ; you hold D-Pad Down + press B / press 0 on keyboard).
 hud_start_mode = verbose
 
-; Opt-in: add a "Native Transmission" settings page to the Pause Menu (hot-reloads live).
-pause_menu = false
+; Add a "Native Transmission" settings page to the Pause Menu (hot-reloads live).
+; If you turn it off in-game, set pause_menu = true here to restore it.
+pause_menu = true
 
 ; The gauge's size in pixels on a 1080p screen (75 to 400); it scales with the screen.
 hud_size = 150

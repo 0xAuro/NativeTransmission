@@ -35,7 +35,7 @@ struct Config {
     float over_rev_limit = game::kOverRevLimit;  // 1.0..2.0, or 0 ("off") to disable downshift guard
     bool hud = true;                        // on-screen gauge
     GaugeMode hud_start_mode = GaugeMode::Full;  // initial gauge phase at startup: verbose (Full), minimal (GearOnly), or off
-    bool pause_menu = false;                // opt-in: register Native Transmission settings page in Pause Menu
+    bool pause_menu = true;                 // register Native Transmission settings page in Pause Menu (default on)
     float hud_size = 150.0f;                // the gauge's dial in pixels on a 1080p screen (scales with height)
     float hud_x = 18.5f;                    // the gauge's left edge, % of the screen's width (beside the minimap)
     float hud_y = 96.5f;                    // the gauge's bottom edge, % of the screen's height

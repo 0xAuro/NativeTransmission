@@ -4,11 +4,11 @@
 
 using namespace mt;
 
-TEST_CASE("pause_menu config flag is opt-in (false by default)") {
-    CHECK_FALSE(parse_config("").config.pause_menu);
-    const auto on = parse_config("pause_menu = true\n");
-    CHECK(on.warnings.empty());
-    CHECK(on.config.pause_menu);
+TEST_CASE("pause_menu config flag is enabled by default and can be turned off") {
+    CHECK(parse_config("").config.pause_menu);
+    const auto off = parse_config("pause_menu = false\n");
+    CHECK(off.warnings.empty());
+    CHECK_FALSE(off.config.pause_menu);
 }
 
 TEST_CASE("PauseMenuState navigates, adjusts sliders/selectors/toggles, and resets defaults") {

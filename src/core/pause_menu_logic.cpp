@@ -154,6 +154,13 @@ PauseRowMeta pause_row_meta(PauseRow row) {
                     "Scales automatically with your display resolution. Applies live.",
                     true,
                     false};
+        case PauseRow::PauseMenuEntry:
+            return {"Pause Menu Entry",
+                    "PAUSE MENU ENTRY",
+                    "Show Native Transmission in the in-game Pause Menu.",
+                    "Warning: Turning Off hides this menu. Set pause_menu = true in INI to restore it.",
+                    false,
+                    true};
         case PauseRow::ResetDefaults:
             return {"Reset to Defaults",
                     "RESET TO DEFAULTS",
@@ -179,6 +186,7 @@ void PauseMenuState::load_from(const Config& c) {
     engine_damage_scale = clampf(c.engine_damage_scale, 0.1f, 5.0f);
     over_rev_limit = c.over_rev_limit <= 0.0f ? 0.0f : clampf(c.over_rev_limit, 1.0f, 2.0f);
     hud_size = clampf(c.hud_size, 75.0f, 400.0f);
+    pause_menu = c.pause_menu;
 }
 
 void PauseMenuState::apply_to(Config& c) const {
@@ -195,6 +203,7 @@ void PauseMenuState::apply_to(Config& c) const {
     c.engine_damage_scale = engine_damage_scale;
     c.over_rev_limit = over_rev_limit;
     c.hud_size = hud_size;
+    c.pause_menu = pause_menu;
 }
 
 void PauseMenuState::open_with(const Config& c) {
@@ -322,6 +331,10 @@ void PauseMenuState::apply(PauseAction action) {
                     }
                     break;
                 }
+                case PauseRow::PauseMenuEntry:
+                    pause_menu = !pause_menu;
+                    dirty = true;
+                    break;
                 case PauseRow::ResetDefaults:
                     break;
             }
@@ -408,6 +421,7 @@ bool PauseMenuState::toggle_value(std::size_t row_idx) const {
         case PauseRow::AutoClutchArmed: return auto_clutch_when_armed;
         case PauseRow::StallEngine: return stall_engine;
         case PauseRow::EngineDamage: return engine_damage;
+        case PauseRow::PauseMenuEntry: return pause_menu;
         default: return false;
     }
 }
@@ -461,6 +475,8 @@ std::string PauseMenuState::value_label(std::size_t row_idx, bool is_gamepad) co
             return over_rev_limit <= 0.0f ? "Off" : (fmt_fixed2(over_rev_limit) + "x");
         case PauseRow::HudSize:
             return std::to_string(static_cast<int>(std::lround(hud_size))) + " px";
+        case PauseRow::PauseMenuEntry:
+            return pause_menu ? "On" : "Off";
         case PauseRow::ResetDefaults:
             return is_gamepad ? "Press A" : "Enter / Click";
     }
@@ -481,7 +497,7 @@ std::string update_ini_from_pause_state(std::string_view ini_text, const PauseMe
         }
         return "verbose";
     };
-    std::array<Entry, 13> entries{{
+    std::array<Entry, 14> entries{{
         {"start_manual", st.start_manual ? "true" : "false"},
         {"speed_unit", st.speed_unit == SpeedUnit::Mph ? "mph" : "kmh"},
         {"hud_start_mode", hud_mode_str(st.hud_start_mode)},
@@ -495,6 +511,7 @@ std::string update_ini_from_pause_state(std::string_view ini_text, const PauseMe
         {"engine_damage_scale", fmt_fixed1(st.engine_damage_scale)},
         {"over_rev_limit", st.over_rev_limit <= 0.0f ? "off" : fmt_fixed2(st.over_rev_limit)},
         {"hud_size", std::to_string(static_cast<int>(std::lround(st.hud_size)))},
+        {"pause_menu", st.pause_menu ? "true" : "false"},
     }};
 
     const bool has_crlf = ini_text.find("\r\n") != std::string_view::npos;

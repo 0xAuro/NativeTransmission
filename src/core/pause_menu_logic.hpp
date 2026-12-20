@@ -26,10 +26,11 @@ enum class PauseRow : std::size_t {
     EngineDamageScale = 10,
     OverRevLimit = 11,
     HudSize = 12,
-    ResetDefaults = 13,
+    PauseMenuEntry = 13,
+    ResetDefaults = 14,
 };
 
-inline constexpr std::size_t kPauseRowCount = 14;
+inline constexpr std::size_t kPauseRowCount = 15;
 
 enum class PauseActionKind : std::uint8_t { Up, Down, Left, Right, Accept, Back };
 
@@ -69,6 +70,7 @@ struct PauseMenuState {
     float engine_damage_scale = 1.0f;
     float over_rev_limit = game::kOverRevLimit;  // 0 = off, else 1.0..2.0
     float hud_size = 150.0f;
+    bool pause_menu = true;
 
     void load_from(const Config& c);
     void apply_to(Config& c) const;

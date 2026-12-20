@@ -470,6 +470,8 @@ void flush_state_to_live_and_ini(PauseMenuState& st) {
     }
 }
 
+void sync_pause_entry();
+
 void release_pause_page_to_host() {
     if (!g_host || !vise_handle_valid(g_pause_entry)) return;
     if (g_host->set_pause_page_active) g_host->set_pause_page_active(g_host->ctx, g_pause_entry, 0);
@@ -1131,6 +1133,9 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
 
     if (finish_fade_out) {
         release_pause_page_to_host();
+        if (!shared().live_pause_menu.load(std::memory_order_relaxed)) {
+            sync_pause_entry();
+        }
         return;
     }
     if (alpha <= 0.001f) return;
