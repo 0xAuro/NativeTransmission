@@ -453,10 +453,6 @@ void close_pause_page_now() {
 
 // ---- Native two-column Settings drawing helpers ------------------------------
 
-constexpr std::uint32_t kPalmCanvasW = 640;
-constexpr std::uint32_t kPalmCanvasH = 480;
-std::uint32_t g_palm_canvas_id = 0;
-bool g_palm_canvas_attempted = false;
 float g_scroll_y = 0.0f;
 
 float ease_out_cubic(float t) {
@@ -490,137 +486,6 @@ void draw_crisp_text(const vise_draw_api_v1* d, float x, float y, std::string_vi
     d->draw_text(d->ctx, sx, sy, sv(text), size_px / 18.0f, r, g, b, a, align);
 }
 
-// Rasterizes an anti-aliased tapered capsule into a single-channel alpha mask [0..1].
-void stamp_capsule(std::vector<float>& mask, int w, int h, float x0, float y0, float x1, float y1, float r0, float r1,
-                   float opacity) {
-    const float max_r = std::max(r0, r1) + 1.5f;
-    const int min_x = std::max(0, static_cast<int>(std::floor(std::min(x0, x1) - max_r)));
-    const int max_x = std::min(w - 1, static_cast<int>(std::ceil(std::max(x0, x1) + max_r)));
-    const int min_y = std::max(0, static_cast<int>(std::floor(std::min(y0, y1) - max_r)));
-    const int max_y = std::min(h - 1, static_cast<int>(std::ceil(std::max(y0, y1) + max_r)));
-    const float dx = x1 - x0;
-    const float dy = y1 - y0;
-    const float len2 = dx * dx + dy * dy;
-    for (int py = min_y; py <= max_y; ++py) {
-        const float fy = static_cast<float>(py) + 0.5f;
-        for (int px = min_x; px <= max_x; ++px) {
-            const float fx = static_cast<float>(px) + 0.5f;
-            float t = len2 > 1e-5f ? ((fx - x0) * dx + (fy - y0) * dy) / len2 : 0.0f;
-            t = std::clamp(t, 0.0f, 1.0f);
-            const float cx = x0 + dx * t;
-            const float cy = y0 + dy * t;
-            const float rad = r0 + (r1 - r0) * t;
-            const float dist = std::hypot(fx - cx, fy - cy);
-            const float cov = std::clamp(rad + 0.65f - dist, 0.0f, 1.0f) * opacity;
-            if (cov > 0.0f) {
-                float& dst = mask[static_cast<std::size_t>(py) * static_cast<std::size_t>(w) + static_cast<std::size_t>(px)];
-                dst = std::max(dst, cov);
-            }
-        }
-    }
-}
-
-void draw_palm_tree_mask(std::vector<float>& mask, int w, int h, float base_x, float base_y, float crown_x,
-                         float crown_y, float ctrl_x, float ctrl_y, float scale, float opacity, int frond_count) {
-    // Gently curved, notched trunk.
-    constexpr int kTrunkSegs = 22;
-    float px = base_x;
-    float py = base_y;
-    for (int i = 1; i <= kTrunkSegs; ++i) {
-        const float t = static_cast<float>(i) / static_cast<float>(kTrunkSegs);
-        const float u = 1.0f - t;
-        const float nx = u * u * base_x + 2.0f * u * t * ctrl_x + t * t * crown_x;
-        const float ny = u * u * base_y + 2.0f * u * t * ctrl_y + t * t * crown_y;
-        const float r0 = (11.5f * (1.0f - (static_cast<float>(i - 1) / kTrunkSegs) * 0.56f)) * scale;
-        const float r1 = (11.5f * (1.0f - t * 0.56f)) * scale;
-        stamp_capsule(mask, w, h, px, py, nx, ny, r0, r1, opacity);
-        px = nx;
-        py = ny;
-    }
-
-    // Radiating arched fronds with feathery drooping leaflets.
-    constexpr float kPi = 3.14159265f;
-    for (int f = 0; f < frond_count; ++f) {
-        const float frac = static_cast<float>(f) / static_cast<float>(frond_count);
-        const float angle = -kPi * 0.96f + frac * (kPi * 1.92f) + ((f % 3) - 1) * 0.055f;
-        const float len = (96.0f + ((f * 37) % 38)) * scale;
-        const float droop = (34.0f + ((f * 23) % 28)) * scale;
-        const float dir_x = std::cos(angle);
-        const float dir_y = std::sin(angle);
-        const float tip_x = crown_x + dir_x * len;
-        const float tip_y = crown_y + dir_y * len * 0.72f + droop;
-        const float mid_x = crown_x + dir_x * (len * 0.52f);
-        const float mid_y = crown_y + dir_y * (len * 0.58f) - 14.0f * scale;
-
-        constexpr int kSpineSegs = 12;
-        float sx = crown_x;
-        float sy = crown_y;
-        for (int s = 1; s <= kSpineSegs; ++s) {
-            const float t = static_cast<float>(s) / static_cast<float>(kSpineSegs);
-            const float u = 1.0f - t;
-            const float nx = u * u * crown_x + 2.0f * u * t * mid_x + t * t * tip_x;
-            const float ny = u * u * crown_y + 2.0f * u * t * mid_y + t * t * tip_y;
-            const float sr0 = (2.6f * (1.0f - 0.75f * (static_cast<float>(s - 1) / kSpineSegs))) * scale;
-            const float sr1 = (2.6f * (1.0f - 0.75f * t)) * scale;
-            stamp_capsule(mask, w, h, sx, sy, nx, ny, sr0, sr1, opacity);
-
-            // Drooping feathery leaflets along each frond spine.
-            if (s >= 2 && s <= kSpineSegs - 1) {
-                const float env = std::sin(t * kPi);
-                const float leaf_len = (26.0f + 16.0f * env) * scale * (0.85f + 0.15f * ((s + f) % 2));
-                const float tang_x = nx - sx;
-                const float tang_y = ny - sy;
-                const float tang_inv = 1.0f / std::max(1e-4f, std::hypot(tang_x, tang_y));
-                const float tx = tang_x * tang_inv;
-                const float ty = tang_y * tang_inv;
-                const float norm_x = -ty;
-                const float norm_y = tx;
-                for (int side : {-1, 1}) {
-                    const float lx = tx * 0.38f + norm_x * (0.68f * static_cast<float>(side));
-                    const float ly = ty * 0.38f + norm_y * (0.68f * static_cast<float>(side)) + 0.58f;
-                    const float linv = 1.0f / std::max(1e-4f, std::hypot(lx, ly));
-                    const float ex = nx + lx * linv * leaf_len;
-                    const float ey = ny + ly * linv * leaf_len;
-                    stamp_capsule(mask, w, h, nx, ny, ex, ey, 2.0f * scale * env + 0.5f, 0.35f, opacity * 0.94f);
-                }
-            }
-            sx = nx;
-            sy = ny;
-        }
-    }
-}
-
-void ensure_palm_canvas(const vise_draw_api_v1* d) {
-    if (g_palm_canvas_attempted) return;
-    g_palm_canvas_attempted = true;
-    if (!has_abi_110(d) || !d->create_canvas || !d->update_canvas || !d->draw_canvas) return;
-    const std::uint32_t id = d->create_canvas(d->ctx, kPalmCanvasW, kPalmCanvasH);
-    if (id == 0) return;
-
-    const int w = static_cast<int>(kPalmCanvasW);
-    const int h = static_cast<int>(kPalmCanvasH);
-    std::vector<float> mask(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0.0f);
-
-    // Three layered tropical palm silhouettes matching the native bottom-right backdrop.
-    draw_palm_tree_mask(mask, w, h, 88.0f, 495.0f, 114.0f, 340.0f, 94.0f, 415.0f, 0.64f, 0.62f, 13);
-    draw_palm_tree_mask(mask, w, h, 355.0f, 500.0f, 305.0f, 178.0f, 350.0f, 345.0f, 1.18f, 0.95f, 17);
-    draw_palm_tree_mask(mask, w, h, 595.0f, 500.0f, 540.0f, 245.0f, 588.0f, 375.0f, 0.96f, 0.85f, 15);
-
-    std::vector<std::uint8_t> rgba(static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u, 0u);
-    for (std::size_t i = 0; i < mask.size(); ++i) {
-        const float a = std::clamp(mask[i], 0.0f, 1.0f);
-        rgba[i * 4u + 0u] = 255u;
-        rgba[i * 4u + 1u] = 255u;
-        rgba[i * 4u + 2u] = 255u;
-        rgba[i * 4u + 3u] = static_cast<std::uint8_t>(std::lround(a * 255.0f));
-    }
-    if (d->update_canvas(d->ctx, id, rgba.data(), rgba.size(), kPalmCanvasW * 4u) == VISE_OK) {
-        g_palm_canvas_id = id;
-    } else if (d->destroy_canvas) {
-        d->destroy_canvas(d->ctx, id);
-    }
-}
-
 void draw_pause_backdrop(const vise_draw_api_v1* d, float alpha) {
     const float vw = d->viewport_width;
     const float vh = d->viewport_height;
@@ -631,25 +496,16 @@ void draw_pause_backdrop(const vise_draw_api_v1* d, float alpha) {
         // Subtle warm magenta glow sweeping across the right half.
         try_draw_gradient(d, vw * 0.35f, 0.0f, vw * 0.65f, vh * 0.72f, 0.62f, 0.31f, 0.56f, 0.0f, 0.62f, 0.31f, 0.56f,
                           0.22f * alpha, kGradHorizontal);
-    } else {
-        constexpr int kBands = 64;
-        for (int i = 0; i < kBands; ++i) {
-            const float y0 = std::round(static_cast<float>(i) * vh / static_cast<float>(kBands));
-            const float y1 = std::round(static_cast<float>(i + 1) * vh / static_cast<float>(kBands));
-            if (y1 <= y0) continue;
-            const float t = (static_cast<float>(i) + 0.5f) / static_cast<float>(kBands);
-            d->draw_rect(d->ctx, 0.0f, y0, vw, y1 - y0, r0 + (r1 - r0) * t, g0 + (g1 - g0) * t, b0 + (b1 - b0) * t,
-                         alpha, 0.0f);
-        }
+        return;
     }
-
-    ensure_palm_canvas(d);
-    if (g_palm_canvas_id != 0 && d->draw_canvas) {
-        const float ph = vh * 0.66f;
-        const float pw = ph * (static_cast<float>(kPalmCanvasW) / static_cast<float>(kPalmCanvasH));
-        const float px = vw - pw * 0.94f;
-        const float py = vh - ph * 0.96f;
-        d->draw_canvas(d->ctx, g_palm_canvas_id, px, py, pw, ph, 0.19f, 0.08f, 0.24f, 0.42f * alpha);
+    constexpr int kBands = 64;
+    for (int i = 0; i < kBands; ++i) {
+        const float y0 = std::round(static_cast<float>(i) * vh / static_cast<float>(kBands));
+        const float y1 = std::round(static_cast<float>(i + 1) * vh / static_cast<float>(kBands));
+        if (y1 <= y0) continue;
+        const float t = (static_cast<float>(i) + 0.5f) / static_cast<float>(kBands);
+        d->draw_rect(d->ctx, 0.0f, y0, vw, y1 - y0, r0 + (r1 - r0) * t, g0 + (g1 - g0) * t, b0 + (b1 - b0) * t, alpha,
+                     0.0f);
     }
 }
 
