@@ -412,6 +412,22 @@ bool PauseMenuState::toggle_value(std::size_t row_idx) const {
     }
 }
 
+std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(std::size_t row_idx) const {
+    switch (static_cast<PauseRow>(row_idx)) {
+        case PauseRow::SpeedUnit:
+            return {speed_unit == SpeedUnit::Mph ? 1u : 2u, 2u};
+        case PauseRow::HudStartMode:
+            switch (hud_start_mode) {
+                case GaugeMode::Full: return {1u, 3u};
+                case GaugeMode::GearOnly: return {2u, 3u};
+                case GaugeMode::Off: return {3u, 3u};
+            }
+            return {1u, 3u};
+        default:
+            return {1u, 1u};
+    }
+}
+
 std::string PauseMenuState::value_label(std::size_t row_idx, bool is_gamepad) const {
     switch (static_cast<PauseRow>(row_idx)) {
         case PauseRow::StartManual:

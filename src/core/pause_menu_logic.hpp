@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "core/config.hpp"
 
@@ -77,6 +78,7 @@ struct PauseMenuState {
     void set_slider_fraction(std::size_t row_idx, float frac);
     float slider_fraction(std::size_t row_idx) const;
     bool toggle_value(std::size_t row_idx) const;
+    std::pair<std::size_t, std::size_t> selector_position(std::size_t row_idx) const;
     std::string value_label(std::size_t row_idx, bool is_gamepad) const;
 };
 

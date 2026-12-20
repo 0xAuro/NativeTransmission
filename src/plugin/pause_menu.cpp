@@ -453,15 +453,25 @@ void close_pause_page_now() {
 
 // ---- Native two-column Settings drawing helpers ------------------------------
 
+constexpr std::uint32_t kPalmCanvasW = 640;
+constexpr std::uint32_t kPalmCanvasH = 480;
+std::uint32_t g_palm_canvas_id = 0;
+bool g_palm_canvas_attempted = false;
+float g_scroll_y = 0.0f;
+
 float ease_out_cubic(float t) {
     const float u = 1.0f - std::clamp(t, 0.0f, 1.0f);
     return 1.0f - u * u * u;
 }
 
+bool has_abi_110(const vise_draw_api_v1* d) {
+    constexpr std::size_t kMinSize = offsetof(vise_draw_api_v1, destroy_canvas) + sizeof(void*);
+    return d->size >= kMinSize;
+}
+
 bool try_draw_gradient(const vise_draw_api_v1* d, float x, float y, float w, float h, float r0, float g0, float b0,
                        float a0, float r1, float g1, float b1, float a1, std::int32_t dir) {
-    constexpr std::size_t kMinSize = offsetof(vise_draw_api_v1, destroy_canvas) + sizeof(void*);
-    if (d->size >= kMinSize && d->draw_rect_gradient != nullptr) {
+    if (has_abi_110(d) && d->draw_rect_gradient != nullptr) {
         d->draw_rect_gradient(d->ctx, x, y, w, h, r0, g0, b0, a0, r1, g1, b1, a1, dir);
         return true;
     }
@@ -480,32 +490,178 @@ void draw_crisp_text(const vise_draw_api_v1* d, float x, float y, std::string_vi
     d->draw_text(d->ctx, sx, sy, sv(text), size_px / 18.0f, r, g, b, a, align);
 }
 
+// Rasterizes an anti-aliased tapered capsule into a single-channel alpha mask [0..1].
+void stamp_capsule(std::vector<float>& mask, int w, int h, float x0, float y0, float x1, float y1, float r0, float r1,
+                   float opacity) {
+    const float max_r = std::max(r0, r1) + 1.5f;
+    const int min_x = std::max(0, static_cast<int>(std::floor(std::min(x0, x1) - max_r)));
+    const int max_x = std::min(w - 1, static_cast<int>(std::ceil(std::max(x0, x1) + max_r)));
+    const int min_y = std::max(0, static_cast<int>(std::floor(std::min(y0, y1) - max_r)));
+    const int max_y = std::min(h - 1, static_cast<int>(std::ceil(std::max(y0, y1) + max_r)));
+    const float dx = x1 - x0;
+    const float dy = y1 - y0;
+    const float len2 = dx * dx + dy * dy;
+    for (int py = min_y; py <= max_y; ++py) {
+        const float fy = static_cast<float>(py) + 0.5f;
+        for (int px = min_x; px <= max_x; ++px) {
+            const float fx = static_cast<float>(px) + 0.5f;
+            float t = len2 > 1e-5f ? ((fx - x0) * dx + (fy - y0) * dy) / len2 : 0.0f;
+            t = std::clamp(t, 0.0f, 1.0f);
+            const float cx = x0 + dx * t;
+            const float cy = y0 + dy * t;
+            const float rad = r0 + (r1 - r0) * t;
+            const float dist = std::hypot(fx - cx, fy - cy);
+            const float cov = std::clamp(rad + 0.65f - dist, 0.0f, 1.0f) * opacity;
+            if (cov > 0.0f) {
+                float& dst = mask[static_cast<std::size_t>(py) * static_cast<std::size_t>(w) + static_cast<std::size_t>(px)];
+                dst = std::max(dst, cov);
+            }
+        }
+    }
+}
+
+void draw_palm_tree_mask(std::vector<float>& mask, int w, int h, float base_x, float base_y, float crown_x,
+                         float crown_y, float ctrl_x, float ctrl_y, float scale, float opacity, int frond_count) {
+    // Gently curved, notched trunk.
+    constexpr int kTrunkSegs = 22;
+    float px = base_x;
+    float py = base_y;
+    for (int i = 1; i <= kTrunkSegs; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kTrunkSegs);
+        const float u = 1.0f - t;
+        const float nx = u * u * base_x + 2.0f * u * t * ctrl_x + t * t * crown_x;
+        const float ny = u * u * base_y + 2.0f * u * t * ctrl_y + t * t * crown_y;
+        const float r0 = (11.5f * (1.0f - (static_cast<float>(i - 1) / kTrunkSegs) * 0.56f)) * scale;
+        const float r1 = (11.5f * (1.0f - t * 0.56f)) * scale;
+        stamp_capsule(mask, w, h, px, py, nx, ny, r0, r1, opacity);
+        px = nx;
+        py = ny;
+    }
+
+    // Radiating arched fronds with feathery drooping leaflets.
+    constexpr float kPi = 3.14159265f;
+    for (int f = 0; f < frond_count; ++f) {
+        const float frac = static_cast<float>(f) / static_cast<float>(frond_count);
+        const float angle = -kPi * 0.96f + frac * (kPi * 1.92f) + ((f % 3) - 1) * 0.055f;
+        const float len = (96.0f + ((f * 37) % 38)) * scale;
+        const float droop = (34.0f + ((f * 23) % 28)) * scale;
+        const float dir_x = std::cos(angle);
+        const float dir_y = std::sin(angle);
+        const float tip_x = crown_x + dir_x * len;
+        const float tip_y = crown_y + dir_y * len * 0.72f + droop;
+        const float mid_x = crown_x + dir_x * (len * 0.52f);
+        const float mid_y = crown_y + dir_y * (len * 0.58f) - 14.0f * scale;
+
+        constexpr int kSpineSegs = 12;
+        float sx = crown_x;
+        float sy = crown_y;
+        for (int s = 1; s <= kSpineSegs; ++s) {
+            const float t = static_cast<float>(s) / static_cast<float>(kSpineSegs);
+            const float u = 1.0f - t;
+            const float nx = u * u * crown_x + 2.0f * u * t * mid_x + t * t * tip_x;
+            const float ny = u * u * crown_y + 2.0f * u * t * mid_y + t * t * tip_y;
+            const float sr0 = (2.6f * (1.0f - 0.75f * (static_cast<float>(s - 1) / kSpineSegs))) * scale;
+            const float sr1 = (2.6f * (1.0f - 0.75f * t)) * scale;
+            stamp_capsule(mask, w, h, sx, sy, nx, ny, sr0, sr1, opacity);
+
+            // Drooping feathery leaflets along each frond spine.
+            if (s >= 2 && s <= kSpineSegs - 1) {
+                const float env = std::sin(t * kPi);
+                const float leaf_len = (26.0f + 16.0f * env) * scale * (0.85f + 0.15f * ((s + f) % 2));
+                const float tang_x = nx - sx;
+                const float tang_y = ny - sy;
+                const float tang_inv = 1.0f / std::max(1e-4f, std::hypot(tang_x, tang_y));
+                const float tx = tang_x * tang_inv;
+                const float ty = tang_y * tang_inv;
+                const float norm_x = -ty;
+                const float norm_y = tx;
+                for (int side : {-1, 1}) {
+                    const float lx = tx * 0.38f + norm_x * (0.68f * static_cast<float>(side));
+                    const float ly = ty * 0.38f + norm_y * (0.68f * static_cast<float>(side)) + 0.58f;
+                    const float linv = 1.0f / std::max(1e-4f, std::hypot(lx, ly));
+                    const float ex = nx + lx * linv * leaf_len;
+                    const float ey = ny + ly * linv * leaf_len;
+                    stamp_capsule(mask, w, h, nx, ny, ex, ey, 2.0f * scale * env + 0.5f, 0.35f, opacity * 0.94f);
+                }
+            }
+            sx = nx;
+            sy = ny;
+        }
+    }
+}
+
+void ensure_palm_canvas(const vise_draw_api_v1* d) {
+    if (g_palm_canvas_attempted) return;
+    g_palm_canvas_attempted = true;
+    if (!has_abi_110(d) || !d->create_canvas || !d->update_canvas || !d->draw_canvas) return;
+    const std::uint32_t id = d->create_canvas(d->ctx, kPalmCanvasW, kPalmCanvasH);
+    if (id == 0) return;
+
+    const int w = static_cast<int>(kPalmCanvasW);
+    const int h = static_cast<int>(kPalmCanvasH);
+    std::vector<float> mask(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0.0f);
+
+    // Three layered tropical palm silhouettes matching the native bottom-right backdrop.
+    draw_palm_tree_mask(mask, w, h, 88.0f, 495.0f, 114.0f, 340.0f, 94.0f, 415.0f, 0.64f, 0.62f, 13);
+    draw_palm_tree_mask(mask, w, h, 355.0f, 500.0f, 305.0f, 178.0f, 350.0f, 345.0f, 1.18f, 0.95f, 17);
+    draw_palm_tree_mask(mask, w, h, 595.0f, 500.0f, 540.0f, 245.0f, 588.0f, 375.0f, 0.96f, 0.85f, 15);
+
+    std::vector<std::uint8_t> rgba(static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u, 0u);
+    for (std::size_t i = 0; i < mask.size(); ++i) {
+        const float a = std::clamp(mask[i], 0.0f, 1.0f);
+        rgba[i * 4u + 0u] = 255u;
+        rgba[i * 4u + 1u] = 255u;
+        rgba[i * 4u + 2u] = 255u;
+        rgba[i * 4u + 3u] = static_cast<std::uint8_t>(std::lround(a * 255.0f));
+    }
+    if (d->update_canvas(d->ctx, id, rgba.data(), rgba.size(), kPalmCanvasW * 4u) == VISE_OK) {
+        g_palm_canvas_id = id;
+    } else if (d->destroy_canvas) {
+        d->destroy_canvas(d->ctx, id);
+    }
+}
+
 void draw_pause_backdrop(const vise_draw_api_v1* d, float alpha) {
     const float vw = d->viewport_width;
     const float vh = d->viewport_height;
-    constexpr float r0 = 0.302f, g0 = 0.141f, b0 = 0.337f;  // #4D2456
-    constexpr float r1 = 0.137f, g1 = 0.075f, b1 = 0.192f;  // #231331
-    if (try_draw_gradient(d, 0.0f, 0.0f, vw, vh, r0, g0, b0, alpha, r1, g1, b1, alpha, kGradVertical)) return;
-    constexpr int kBands = 64;
-    for (int i = 0; i < kBands; ++i) {
-        const float y0 = std::round(static_cast<float>(i) * vh / static_cast<float>(kBands));
-        const float y1 = std::round(static_cast<float>(i + 1) * vh / static_cast<float>(kBands));
-        if (y1 <= y0) continue;
-        const float t = (static_cast<float>(i) + 0.5f) / static_cast<float>(kBands);
-        d->draw_rect(d->ctx, 0.0f, y0, vw, y1 - y0, r0 + (r1 - r0) * t, g0 + (g1 - g0) * t, b0 + (b1 - b0) * t, alpha,
-                     0.0f);
+    // Authentic native warm magenta-plum -> deep plum vertical gradient + subtle top-right bloom.
+    constexpr float r0 = 0.486f, g0 = 0.255f, b0 = 0.467f;  // #7C4177
+    constexpr float r1 = 0.298f, g1 = 0.149f, b1 = 0.341f;  // #4C2657
+    if (try_draw_gradient(d, 0.0f, 0.0f, vw, vh, r0, g0, b0, alpha, r1, g1, b1, alpha, kGradVertical)) {
+        // Subtle warm magenta glow sweeping across the right half.
+        try_draw_gradient(d, vw * 0.35f, 0.0f, vw * 0.65f, vh * 0.72f, 0.62f, 0.31f, 0.56f, 0.0f, 0.62f, 0.31f, 0.56f,
+                          0.22f * alpha, kGradHorizontal);
+    } else {
+        constexpr int kBands = 64;
+        for (int i = 0; i < kBands; ++i) {
+            const float y0 = std::round(static_cast<float>(i) * vh / static_cast<float>(kBands));
+            const float y1 = std::round(static_cast<float>(i + 1) * vh / static_cast<float>(kBands));
+            if (y1 <= y0) continue;
+            const float t = (static_cast<float>(i) + 0.5f) / static_cast<float>(kBands);
+            d->draw_rect(d->ctx, 0.0f, y0, vw, y1 - y0, r0 + (r1 - r0) * t, g0 + (g1 - g0) * t, b0 + (b1 - b0) * t,
+                         alpha, 0.0f);
+        }
+    }
+
+    ensure_palm_canvas(d);
+    if (g_palm_canvas_id != 0 && d->draw_canvas) {
+        const float ph = vh * 0.66f;
+        const float pw = ph * (static_cast<float>(kPalmCanvasW) / static_cast<float>(kPalmCanvasH));
+        const float px = vw - pw * 0.94f;
+        const float py = vh - ph * 0.96f;
+        d->draw_canvas(d->ctx, g_palm_canvas_id, px, py, pw, ph, 0.19f, 0.08f, 0.24f, 0.42f * alpha);
     }
 }
 
 void draw_selected_row_bar(const vise_draw_api_v1* d, float x, float y, float w, float h, float alpha) {
     const float sy = std::round(y);
     const float sh = std::round(h);
-    const float solid_w = std::round(w * 0.38f);
+    const float solid_w = std::round(w * 0.32f);
     const float fade_x = std::round(x) + solid_w;
     const float fade_w = std::max(0.0f, w - solid_w);
-    if (fade_w > 0.0f && try_draw_gradient(d, fade_x, sy, fade_w, sh, 0.98f, 0.97f, 0.99f, 0.96f * alpha, 0.74f, 0.70f,
-                                           0.79f, 0.42f * alpha, kGradHorizontal)) {
-        d->draw_rect(d->ctx, std::round(x), sy, solid_w, sh, 0.98f, 0.97f, 0.99f, 0.96f * alpha, 0.0f);
+    if (fade_w > 0.0f && try_draw_gradient(d, fade_x, sy, fade_w, sh, 0.99f, 0.98f, 1.0f, 0.98f * alpha, 0.80f, 0.74f,
+                                           0.84f, 0.28f * alpha, kGradHorizontal)) {
+        d->draw_rect(d->ctx, std::round(x), sy, solid_w, sh, 0.99f, 0.98f, 1.0f, 0.98f * alpha, 0.0f);
         return;
     }
     constexpr int kSegs = 48;
@@ -514,9 +670,9 @@ void draw_selected_row_bar(const vise_draw_api_v1* d, float x, float y, float w,
         const float nx = std::round(x + static_cast<float>(i + 1) * w / static_cast<float>(kSegs));
         if (nx <= sx) continue;
         const float t = (static_cast<float>(i) + 0.5f) / static_cast<float>(kSegs);
-        const float fade = std::clamp((t - 0.38f) / 0.62f, 0.0f, 1.0f);
-        d->draw_rect(d->ctx, sx, sy, nx - sx, sh, 0.98f - fade * 0.24f, 0.97f - fade * 0.27f, 0.99f - fade * 0.20f,
-                     (0.96f - fade * 0.54f) * alpha, 0.0f);
+        const float fade = std::clamp((t - 0.32f) / 0.68f, 0.0f, 1.0f);
+        d->draw_rect(d->ctx, sx, sy, nx - sx, sh, 0.99f - fade * 0.19f, 0.98f - fade * 0.24f, 1.0f - fade * 0.16f,
+                     (0.98f - fade * 0.70f) * alpha, 0.0f);
     }
 }
 
@@ -538,31 +694,109 @@ void draw_fading_rule(const vise_draw_api_v1* d, float x, float y, float w, floa
     }
 }
 
+void draw_toggle_pill(const vise_draw_api_v1* d, float right_x, float ry, float row_h, bool on, bool selected, float s,
+                      float alpha) {
+    const float pill_w = std::round(48.0f * s);
+    const float pill_h = std::round(24.0f * s);
+    const float pill_x = std::round(right_x - pill_w);
+    const float pill_y = std::round(ry + (row_h - pill_h) * 0.5f);
+    const float pill_r = pill_h * 0.5f;
+
+    if (on) {
+        d->draw_rect(d->ctx, pill_x, pill_y, pill_w, pill_h, 0.937f, 0.459f, 0.663f, 0.96f * alpha, pill_r);
+        if (d->draw_rect_outline) {
+            d->draw_rect_outline(d->ctx, pill_x, pill_y, pill_w, pill_h, selected ? 0.16f : 1.0f,
+                                 selected ? 0.11f : 0.94f, selected ? 0.22f : 0.98f, (selected ? 0.55f : 0.55f) * alpha,
+                                 pill_r, std::max(1.0f, 1.2f * s));
+        }
+    } else {
+        const float bg_r = selected ? 0.48f : 0.31f;
+        const float bg_g = selected ? 0.42f : 0.22f;
+        const float bg_b = selected ? 0.52f : 0.36f;
+        d->draw_rect(d->ctx, pill_x, pill_y, pill_w, pill_h, bg_r, bg_g, bg_b, 0.65f * alpha, pill_r);
+        if (d->draw_rect_outline) {
+            d->draw_rect_outline(d->ctx, pill_x, pill_y, pill_w, pill_h, selected ? 0.18f : 0.92f,
+                                 selected ? 0.14f : 0.88f, selected ? 0.24f : 0.96f, (selected ? 0.65f : 0.52f) * alpha,
+                                 pill_r, std::max(1.0f, 1.2f * s));
+        }
+    }
+
+    const float knob_d = std::round(18.0f * s);
+    const float knob_pad = std::round((pill_h - knob_d) * 0.5f);
+    const float knob_x = on ? (pill_x + pill_w - knob_d - knob_pad) : (pill_x + knob_pad);
+    const float knob_y = pill_y + knob_pad;
+    d->draw_rect(d->ctx, knob_x, knob_y, knob_d, knob_d, 0.99f, 0.98f, 1.0f, alpha, knob_d * 0.5f);
+    if (d->draw_rect_outline) {
+        d->draw_rect_outline(d->ctx, knob_x, knob_y, knob_d, knob_d, 0.16f, 0.12f, 0.20f, 0.35f * alpha, knob_d * 0.5f,
+                             1.0f);
+    }
+}
+
 float draw_footer_prompt(const vise_draw_api_v1* d, float right_x, float y, float h, std::string_view label,
-                         std::string_view keycap, float keycap_w, bool hovered, float s, float alpha) {
-    const float cap_h = std::round(26.0f * s);
-    const float cap_w = std::round(keycap_w);
+                         std::string_view keycap, float keycap_w, bool is_circle_badge, bool hovered, float s,
+                         float alpha) {
+    const float cap_h = std::round(24.0f * s);
+    const float cap_w = is_circle_badge ? cap_h : std::round(keycap_w);
     const float cap_x = std::round(right_x - cap_w);
     const float cap_y = std::round(y + (h - cap_h) * 0.5f);
-    const float label_size = 16.5f * s;
-    const float label_x = cap_x - 10.0f * s;
-    const float label_y = y + (h - label_size) * 0.5f - 1.0f * s;
+    const float radius = is_circle_badge ? cap_h * 0.5f : 4.0f * s;
+    const float label_size = 15.0f * s;
+    const float label_x = cap_x - 8.0f * s;
+    const float label_y = y + (h - label_size) * 0.5f - 0.5f * s;
 
-    draw_crisp_text(d, label_x, label_y, label, label_size, kWeightBold, 0.96f, 0.95f, 0.99f,
-                    (hovered ? 1.0f : 0.88f) * alpha, VISE_TEXT_ALIGN_RIGHT);
-    if (hovered) {
-        d->draw_rect(d->ctx, cap_x, cap_y, cap_w, cap_h, 0.96f, 0.96f, 0.99f, 0.95f * alpha, 4.0f * s);
+    draw_crisp_text(d, label_x, label_y, label, label_size, kWeightBold, 0.98f, 0.97f, 1.0f,
+                    (hovered ? 1.0f : 0.92f) * alpha, VISE_TEXT_ALIGN_RIGHT);
+    if (is_circle_badge || hovered) {
+        d->draw_rect(d->ctx, cap_x, cap_y, cap_w, cap_h, 0.98f, 0.97f, 1.0f, 0.96f * alpha, radius);
     } else if (d->draw_rect_outline) {
-        d->draw_rect_outline(d->ctx, cap_x, cap_y, cap_w, cap_h, 0.95f, 0.94f, 0.98f, 0.78f * alpha, 4.0f * s,
-                             std::max(1.0f, 1.4f * s));
+        d->draw_rect_outline(d->ctx, cap_x, cap_y, cap_w, cap_h, 0.96f, 0.95f, 0.99f, 0.80f * alpha, radius,
+                             std::max(1.0f, 1.3f * s));
     }
-    const float cap_text_size = 13.0f * s;
-    const float kr = hovered ? 0.10f : 0.96f;
-    const float kg = hovered ? 0.08f : 0.96f;
-    const float kb = hovered ? 0.14f : 0.99f;
+    const float cap_text_size = (is_circle_badge ? 13.5f : 12.5f) * s;
+    const bool dark_glyph = is_circle_badge || hovered;
+    const float kr = dark_glyph ? 0.10f : 0.96f;
+    const float kg = dark_glyph ? 0.08f : 0.96f;
+    const float kb = dark_glyph ? 0.14f : 0.99f;
     draw_crisp_text(d, cap_x + cap_w * 0.5f, cap_y + (cap_h - cap_text_size) * 0.5f - 0.5f * s, keycap, cap_text_size,
                     kWeightBold, kr, kg, kb, alpha, VISE_TEXT_ALIGN_CENTER);
-    return label_x - static_cast<float>(label.size()) * label_size * 0.56f;
+    return label_x - static_cast<float>(label.size()) * label_size * 0.55f;
+}
+
+std::string_view section_header_before(std::size_t row_idx) {
+    switch (static_cast<PauseRow>(row_idx)) {
+        case PauseRow::StartManual: return "GENERAL & HUD";
+        case PauseRow::IdleCreep: return "DRIVING FEEL";
+        case PauseRow::StallEngine: return "REALISM & WEAR";
+        case PauseRow::HudSize: return "GAUGE & SYSTEM";
+        default: return {};
+    }
+}
+
+struct RowLayoutEntry {
+    float y_rel = 0.0f;  // Offset from top of scrollable list
+    float header_y_rel = -1.0f;
+    std::string_view header{};
+};
+
+float build_row_layout(std::array<RowLayoutEntry, kPauseRowCount>& out, float s, float row_h) {
+    const float header_h = 38.0f * s;
+    const float section_gap = 22.0f * s;
+    float y = 0.0f;
+    for (std::size_t i = 0; i < kPauseRowCount; ++i) {
+        const std::string_view hdr = section_header_before(i);
+        if (!hdr.empty()) {
+            if (i > 0) y += section_gap;
+            out[i].header = hdr;
+            out[i].header_y_rel = y;
+            y += header_h;
+        } else {
+            out[i].header = {};
+            out[i].header_y_rel = -1.0f;
+        }
+        out[i].y_rel = y;
+        y += row_h;
+    }
+    return y;
 }
 
 // ---- VISE callbacks ----------------------------------------------------------
@@ -575,6 +809,7 @@ int32_t VISE_CALL on_pause_select(void* /*user*/, vise_handle_t entry) {
         g_pad_poller.reset_on_open();
         g_key_poller.reset_on_open();
         g_mouse.reset_on_open();
+        g_scroll_y = 0.0f;
         g_anim.kind = AnimKind::FadingIn;
         g_anim.started = Clock::now();
         g_anim.back_released = false;
@@ -614,37 +849,44 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
 
     const float s = std::clamp(vh / 1080.0f, 0.75f, 2.0f);
 
-    // Native full-screen two-column Settings geometry (matching NativeFirstPerson)
-    const float margin_x = 48.0f * s;
+    // Native full-screen two-column Settings geometry (matched to 1080p native layout).
+    const float margin_x = 34.0f * s;
     const float left_x = margin_x;
-    const float left_w = std::clamp(vw * 0.485f, 520.0f * s, 920.0f * s);
-    const float right_x = left_x + left_w + std::clamp(vw * 0.09f, 64.0f * s, 160.0f * s);
+    const float left_w = std::clamp(vw * 0.485f, 520.0f * s, 932.0f * s);
+    const float scrollbar_x = left_x + left_w + 14.0f * s;
+    const float right_x = left_x + left_w + std::clamp(vw * 0.105f, 84.0f * s, 210.0f * s);
     const float right_w = std::max(220.0f * s, vw - right_x - margin_x);
 
-    const float section_y = 156.0f * s;
-    const float rows_top_base = section_y + 38.0f * s;
-    const float row_h = 46.0f * s;
+    const float list_top = 152.0f * s;
+    const float list_bottom = vh - 150.0f * s;
+    const float list_h = std::max(120.0f * s, list_bottom - list_top);
+    const float row_h = 54.0f * s;
 
-    const float val_col_w = 104.0f * s;
-    const float track_w = std::clamp(left_w * 0.28f, 145.0f * s, 235.0f * s);
+    std::array<RowLayoutEntry, kPauseRowCount> layout{};
+    const float content_h = build_row_layout(layout, s, row_h);
+    const float max_scroll = std::max(0.0f, content_h - list_h);
+
+    const float val_col_w = 88.0f * s;
+    const float track_w = std::clamp(left_w * 0.21f, 155.0f * s, 200.0f * s);
     const float track_x = left_x + left_w - val_col_w - track_w;
 
-    // Chevron selector geometry (<  Value  >) aligned cleanly to the right edge of the row.
-    const float sel_right_x = left_x + left_w - 18.0f * s;
-    const float sel_w = 168.0f * s;
-    const float sel_left_x = sel_right_x - sel_w;
-    const float sel_mid_x = sel_left_x + sel_w * 0.5f;
+    // Native selector geometry: "<  >" grouped on right, "i / N" to their left, value to the left of index.
+    const float row_right_x = left_x + left_w - 22.0f * s;
+    const float chev_right_x = row_right_x;
+    const float chev_left_x = row_right_x - 32.0f * s;
+    const float chev_mid_x = 0.5f * (chev_left_x + chev_right_x);
 
-    const float footer_h = 36.0f * s;
-    const float footer_y = vh - 58.0f * s;
+    const float footer_h = 34.0f * s;
+    const float footer_y = vh - 52.0f * s;
     const float back_right_x = vw - margin_x;
-    const float back_hit_w = 148.0f * s;
+    const float back_hit_w = 136.0f * s;
     const float back_hit_x = back_right_x - back_hit_w;
 
     bool back_hovered = false;
     PauseMenuState st{};
     float alpha = 0.0f;
     float y_offset = 0.0f;
+    float scroll_y = 0.0f;
     bool finish_fade_out = false;
 
     {
@@ -660,6 +902,18 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                 g_input_is_gamepad.store(false, std::memory_order_release);
                 for (const auto& act : key_acts) g_state.apply(act);
             }
+            // Keep selected row smoothly inside the visible scroll window.
+            const float sel_top = layout[g_state.selected].y_rel -
+                                  (!layout[g_state.selected].header.empty() ? 38.0f * s : 0.0f);
+            const float sel_bot = layout[g_state.selected].y_rel + row_h;
+            float target_scroll = g_scroll_y;
+            if (sel_top < target_scroll) target_scroll = sel_top;
+            if (sel_bot > target_scroll + list_h) target_scroll = sel_bot - list_h;
+            target_scroll = std::clamp(target_scroll, 0.0f, max_scroll);
+            g_scroll_y += (target_scroll - g_scroll_y) * 0.35f;
+            if (std::fabs(target_scroll - g_scroll_y) < 0.5f) g_scroll_y = target_scroll;
+            scroll_y = g_scroll_y;
+
             if (auto m = g_mouse.query(vw, vh)) {
                 if (m->moved || m->just_pressed) g_input_is_gamepad.store(false, std::memory_order_release);
                 back_hovered =
@@ -672,9 +926,9 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                     }
                 } else if (m->just_pressed && back_hovered) {
                     g_state.apply(PauseAction{PauseActionKind::Back, false});
-                } else if (m->moved || m->just_pressed) {
+                } else if ((m->moved || m->just_pressed) && m->y >= list_top && m->y <= list_bottom) {
                     for (std::size_t idx = 0; idx < kPauseRowCount; ++idx) {
-                        const float ry = rows_top_base + static_cast<float>(idx) * row_h;
+                        const float ry = list_top + layout[idx].y_rel - scroll_y;
                         if (m->x >= left_x && m->x <= left_x + left_w && m->y >= ry && m->y <= ry + row_h) {
                             g_state.selected = idx;
                             if (m->just_pressed) {
@@ -686,7 +940,7 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                                         g_state.set_slider_fraction(idx, frac);
                                     }
                                 } else if (meta.is_selector) {
-                                    const bool clicked_left = m->x >= sel_left_x - 14.0f * s && m->x < sel_mid_x;
+                                    const bool clicked_left = m->x >= chev_left_x - 24.0f * s && m->x < chev_mid_x;
                                     g_state.apply(PauseAction{
                                         clicked_left ? PauseActionKind::Left : PauseActionKind::Right, false});
                                 } else {
@@ -714,9 +968,10 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                 const float elapsed = std::chrono::duration<float>(Clock::now() - g_anim.started).count();
                 const float t = g_anim.kind == AnimKind::FadingIn ? ease_out_cubic(elapsed / kFadeInSec) : 1.0f;
                 alpha = t;
-                y_offset = (1.0f - t) * 10.0f * s;
+                y_offset = (1.0f - t) * 8.0f * s;
             }
         } else if (g_anim.kind == AnimKind::FadingOut) {
+            scroll_y = g_scroll_y;
             const auto now = Clock::now();
             const float elapsed = std::chrono::duration<float>(now - g_anim.started).count();
             const bool back_held = is_back_input_held();
@@ -743,7 +998,7 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                 st = g_anim.snapshot;
                 const float t = 1.0f - ease_out_cubic(p);
                 alpha = t;
-                y_offset = (1.0f - t) * 8.0f * s;
+                y_offset = (1.0f - t) * 6.0f * s;
             }
         } else {
             g_visible.store(false, std::memory_order_release);
@@ -757,32 +1012,43 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
     }
     if (alpha <= 0.001f) return;
 
-    // 1. Full-screen native Settings backdrop
+    // 1. Full-screen native Settings backdrop + bottom-right palm silhouettes
     draw_pause_backdrop(d, alpha);
 
-    // 2. Top-left page header & active pill tab
-    draw_crisp_text(d, left_x, 32.0f * s + y_offset * 0.4f, "NATIVE TRANSMISSION", 34.0f * s, kWeightBold, 0.98f,
+    // 2. Top-left native header & crisp sharp-edged tab bar
+    draw_crisp_text(d, left_x, 24.0f * s + y_offset * 0.4f, "NATIVE TRANSMISSION", 25.0f * s, kWeightBold, 0.98f,
                     0.97f, 1.0f, alpha, VISE_TEXT_ALIGN_LEFT);
 
-    const float tab_y = std::round(82.0f * s + y_offset * 0.4f);
-    const float tab_w = 104.0f * s;
+    const float tab_y = std::round(66.0f * s + y_offset * 0.4f);
+    const float tab_w = 100.0f * s;
     const float tab_h = 28.0f * s;
-    d->draw_rect(d->ctx, std::round(left_x), tab_y, std::round(tab_w), std::round(tab_h), 0.97f, 0.96f, 0.99f,
-                 0.96f * alpha, 2.0f * s);
-    draw_crisp_text(d, left_x + tab_w * 0.5f, tab_y + (tab_h - 15.0f * s) * 0.5f - 0.5f * s, "SETTINGS", 15.0f * s,
-                    kWeightBold, 0.13f, 0.08f, 0.18f, alpha, VISE_TEXT_ALIGN_CENTER);
-    draw_crisp_text(d, left_x + tab_w + 14.0f * s, tab_y + (tab_h - 15.0f * s) * 0.5f - 0.5f * s, "v" MT_VERSION,
-                    15.0f * s, kWeightRegular, 0.82f, 0.74f, 0.88f, 0.82f * alpha, VISE_TEXT_ALIGN_LEFT);
+    d->draw_rect(d->ctx, std::round(left_x), tab_y, std::round(tab_w), std::round(tab_h), 0.99f, 0.98f, 1.0f,
+                 0.98f * alpha, 0.0f);
+    draw_crisp_text(d, left_x + tab_w * 0.5f, tab_y + (tab_h - 14.5f * s) * 0.5f - 0.5f * s, "SETTINGS", 14.5f * s,
+                    kWeightBold, 0.10f, 0.07f, 0.14f, alpha, VISE_TEXT_ALIGN_CENTER);
+    draw_crisp_text(d, left_x + tab_w + 16.0f * s, tab_y + (tab_h - 14.5f * s) * 0.5f - 0.5f * s, "v" MT_VERSION,
+                    14.5f * s, kWeightRegular, 0.92f, 0.86f, 0.96f, 0.80f * alpha, VISE_TEXT_ALIGN_LEFT);
+    draw_fading_rule(d, left_x, tab_y + tab_h + 1.0f, left_w * 1.1f, 1.0f, 1.0f, 1.0f, 1.0f, 0.18f * alpha);
 
-    // 3. Left column: section header + native rows
-    const float rows_top = rows_top_base + y_offset;
-    draw_crisp_text(d, left_x, section_y + y_offset, "TRANSMISSION & HUD", 23.0f * s, kWeightBold, 0.97f, 0.96f, 1.0f,
-                    alpha, VISE_TEXT_ALIGN_LEFT);
-
+    // 3. Left column: grouped sections + native rows (clipped & smoothly scrolled)
     const bool is_pad = g_input_is_gamepad.load(std::memory_order_acquire);
+    const bool use_clip = has_abi_110(d) && d->push_clip_rect != nullptr && d->pop_clip_rect != nullptr;
+    if (use_clip) {
+        d->push_clip_rect(d->ctx, left_x - 4.0f * s, list_top, left_w + 8.0f * s, list_h);
+    }
 
     for (std::size_t idx = 0; idx < kPauseRowCount; ++idx) {
-        const float ry = std::round(rows_top + static_cast<float>(idx) * row_h);
+        if (!layout[idx].header.empty()) {
+            const float hy = std::round(list_top + layout[idx].header_y_rel - scroll_y + y_offset);
+            if (use_clip || (hy + 34.0f * s >= list_top && hy <= list_bottom)) {
+                draw_crisp_text(d, left_x, hy + 6.0f * s, layout[idx].header, 20.5f * s, kWeightBold, 0.98f, 0.97f,
+                                1.0f, 0.96f * alpha, VISE_TEXT_ALIGN_LEFT);
+            }
+        }
+
+        const float ry = std::round(list_top + layout[idx].y_rel - scroll_y + y_offset);
+        if (!use_clip && (ry + row_h < list_top || ry > list_bottom)) continue;
+
         const bool selected = st.selected == idx;
         const PauseRowMeta meta = pause_row_meta(static_cast<PauseRow>(idx));
 
@@ -790,122 +1056,127 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
 
         // Subtle horizontal divider under each row
         d->draw_rect(d->ctx, std::round(left_x), std::round(ry + row_h - 1.0f), std::round(left_w), 1.0f, 1.0f, 1.0f,
-                     1.0f, 0.14f * alpha, 0.0f);
+                     1.0f, 0.13f * alpha, 0.0f);
 
-        const float lr = selected ? 0.11f : 0.95f;
-        const float lg = selected ? 0.08f : 0.93f;
-        const float lb = selected ? 0.15f : 0.98f;
+        const float lr = selected ? 0.10f : 0.95f;
+        const float lg = selected ? 0.07f : 0.93f;
+        const float lb = selected ? 0.14f : 0.98f;
         const float la = selected ? alpha : 0.90f * alpha;
-        const float label_size = 19.0f * s;
+        const float label_size = 18.0f * s;
         draw_crisp_text(d, left_x + 18.0f * s, ry + (row_h - label_size) * 0.5f - 1.0f * s, meta.label, label_size,
-                        selected ? kWeightBold : kWeightRegular, lr, lg, lb, la, VISE_TEXT_ALIGN_LEFT);
+                        kWeightRegular, lr, lg, lb, la, VISE_TEXT_ALIGN_LEFT);
 
         const std::string val_text = st.value_label(idx, is_pad);
         if (meta.is_slider) {
             const float frac = st.slider_fraction(idx);
-            const float track_h = std::round(10.0f * s);
+            const float track_h = std::round(8.0f * s);
             const float track_y = std::round(ry + (row_h - track_h) * 0.5f);
             const float tx = std::round(track_x);
             const float tw = std::round(track_w);
 
-            if (selected) {
-                d->draw_rect(d->ctx, tx, track_y, tw, track_h, 0.72f, 0.68f, 0.78f, 0.55f * alpha, 0.0f);
-                if (frac > 0.0f) {
-                    d->draw_rect(d->ctx, tx, track_y, std::round(tw * frac), track_h, 0.94f, 0.43f, 0.63f,
-                                 0.95f * alpha, 0.0f);
-                }
-                if (d->draw_rect_outline) {
-                    d->draw_rect_outline(d->ctx, tx, track_y, tw, track_h, 0.18f, 0.14f, 0.24f, 0.65f * alpha, 0.0f,
-                                         1.0f);
-                }
-            } else {
-                d->draw_rect(d->ctx, tx, track_y, tw, track_h, 0.16f, 0.10f, 0.22f, 0.55f * alpha, 0.0f);
-                if (frac > 0.0f) {
-                    d->draw_rect(d->ctx, tx, track_y, std::round(tw * frac), track_h, 0.94f, 0.43f, 0.63f,
-                                 0.96f * alpha, 0.0f);
-                }
+            d->draw_rect(d->ctx, tx, track_y, tw, track_h, selected ? 0.52f : 0.42f, selected ? 0.46f : 0.34f,
+                         selected ? 0.56f : 0.48f, 0.72f * alpha, 0.0f);
+            if (frac > 0.0f) {
+                d->draw_rect(d->ctx, tx, track_y, std::round(tw * frac), track_h, 0.933f, 0.467f, 0.659f,
+                             0.96f * alpha, 0.0f);
+            }
+            if (d->draw_rect_outline) {
+                d->draw_rect_outline(d->ctx, tx, track_y, tw, track_h, 0.14f, 0.09f, 0.18f, 0.78f * alpha, 0.0f, 1.0f);
             }
 
-            const float thumb_w = std::max(2.0f, std::round(4.0f * s));
-            const float thumb_h = std::round(18.0f * s);
+            const float thumb_w = std::max(2.0f, std::round(3.0f * s));
+            const float thumb_h = std::round(16.0f * s);
             const float thumb_x = std::round(tx + tw * frac - thumb_w * 0.5f);
             const float thumb_y = std::round(ry + (row_h - thumb_h) * 0.5f);
             d->draw_rect(d->ctx, thumb_x, thumb_y, thumb_w, thumb_h, 0.99f, 0.98f, 1.0f, alpha, 0.0f);
-            if (selected && d->draw_rect_outline) {
-                d->draw_rect_outline(d->ctx, thumb_x, thumb_y, thumb_w, thumb_h, 0.16f, 0.12f, 0.22f, 0.75f * alpha,
+            if (d->draw_rect_outline) {
+                d->draw_rect_outline(d->ctx, thumb_x, thumb_y, thumb_w, thumb_h, 0.14f, 0.09f, 0.18f, 0.80f * alpha,
                                      0.0f, 1.0f);
             }
 
-            const float val_size = 18.0f * s;
-            draw_crisp_text(d, left_x + left_w - 18.0f * s, ry + (row_h - val_size) * 0.5f - 1.0f * s, val_text,
-                            val_size, selected ? kWeightBold : kWeightRegular, lr, lg, lb, la, VISE_TEXT_ALIGN_RIGHT);
+            const float val_size = 17.5f * s;
+            draw_crisp_text(d, left_x + left_w - val_col_w * 0.5f, ry + (row_h - val_size) * 0.5f - 1.0f * s, val_text,
+                            val_size, kWeightRegular, lr, lg, lb, la, VISE_TEXT_ALIGN_CENTER);
         } else if (meta.is_selector) {
-            const bool active = st.toggle_value(idx);
-            const float vr = selected ? 0.11f : (active ? 0.96f : 0.80f);
-            const float vg = selected ? 0.08f : (active ? 0.62f : 0.76f);
-            const float vb = selected ? 0.15f : (active ? 0.78f : 0.86f);
-            const float cr = selected ? 0.25f : 0.86f;
-            const float cg = selected ? 0.16f : 0.78f;
-            const float cb = selected ? 0.34f : 0.92f;
-            const float ca = (selected ? 0.92f : 0.65f) * alpha;
-            const float val_size = 18.5f * s;
-            const float chev_size = 19.5f * s;
+            const auto [cur_i, total_n] = st.selector_position(idx);
+            const std::string idx_str = std::to_string(cur_i) + " / " + std::to_string(total_n);
+            const float val_size = 17.5f * s;
+            const float chev_size = 18.5f * s;
             const float val_y = ry + (row_h - val_size) * 0.5f - 1.0f * s;
-            const float chev_y = ry + (row_h - chev_size) * 0.5f - 1.5f * s;
-            draw_crisp_text(d, sel_left_x, chev_y, "<", chev_size, kWeightBold, cr, cg, cb, ca, VISE_TEXT_ALIGN_LEFT);
-            draw_crisp_text(d, sel_mid_x, val_y, val_text, val_size, selected ? kWeightBold : kWeightRegular, vr, vg,
-                            vb, alpha, VISE_TEXT_ALIGN_CENTER);
-            draw_crisp_text(d, sel_right_x, chev_y, ">", chev_size, kWeightBold, cr, cg, cb, ca, VISE_TEXT_ALIGN_RIGHT);
+            const float chev_y = ry + (row_h - chev_size) * 0.5f - 1.0f * s;
+
+            draw_crisp_text(d, chev_left_x, chev_y, "<", chev_size, kWeightRegular, lr, lg, lb,
+                            (selected ? 0.90f : 0.72f) * alpha, VISE_TEXT_ALIGN_CENTER);
+            draw_crisp_text(d, chev_right_x, chev_y, ">", chev_size, kWeightRegular, lr, lg, lb,
+                            (selected ? 0.90f : 0.72f) * alpha, VISE_TEXT_ALIGN_CENTER);
+            const float idx_x = chev_left_x - 24.0f * s;
+            draw_crisp_text(d, idx_x, val_y, idx_str, 16.5f * s, kWeightRegular, lr, lg, lb,
+                            (selected ? 0.78f : 0.62f) * alpha, VISE_TEXT_ALIGN_RIGHT);
+            draw_crisp_text(d, idx_x - 48.0f * s, val_y, val_text, val_size, kWeightRegular, lr, lg, lb, la,
+                            VISE_TEXT_ALIGN_RIGHT);
         } else if (meta.is_toggle) {
             const bool on = st.toggle_value(idx);
-            const float vr = selected ? 0.11f : (on ? 0.96f : 0.80f);
-            const float vg = selected ? 0.08f : (on ? 0.62f : 0.76f);
-            const float vb = selected ? 0.15f : (on ? 0.78f : 0.86f);
-            const float val_size = 18.5f * s;
-            draw_crisp_text(d, left_x + left_w - 18.0f * s, ry + (row_h - val_size) * 0.5f - 1.0f * s, val_text,
-                            val_size, selected ? kWeightBold : kWeightRegular, vr, vg, vb, alpha,
-                            VISE_TEXT_ALIGN_RIGHT);
+            draw_toggle_pill(d, row_right_x, ry, row_h, on, selected, s, alpha);
+            const float val_size = 17.5f * s;
+            draw_crisp_text(d, row_right_x - 62.0f * s, ry + (row_h - val_size) * 0.5f - 1.0f * s, val_text, val_size,
+                            kWeightRegular, lr, lg, lb, la, VISE_TEXT_ALIGN_RIGHT);
         } else {
-            const float val_size = 17.0f * s;
-            draw_crisp_text(d, left_x + left_w - 18.0f * s, ry + (row_h - val_size) * 0.5f - 1.0f * s, val_text,
-                            val_size, kWeightRegular, lr, lg, lb, (selected ? 0.85f : 0.68f) * alpha,
-                            VISE_TEXT_ALIGN_RIGHT);
+            const float val_size = 16.5f * s;
+            draw_crisp_text(d, row_right_x, ry + (row_h - val_size) * 0.5f - 1.0f * s, val_text, val_size,
+                            kWeightRegular, lr, lg, lb, (selected ? 0.85f : 0.68f) * alpha, VISE_TEXT_ALIGN_RIGHT);
         }
     }
 
-    // Bottom-left item index counter (e.g. "1 / 12")
-    const float counter_y = vh - 118.0f * s;
+    if (use_clip) {
+        d->pop_clip_rect(d->ctx);
+    }
+
+    // Native thin rounded vertical scrollbar on the right edge of the left column.
+    if (max_scroll > 1.0f) {
+        const float sb_w = std::max(3.0f, std::round(5.0f * s));
+        const float thumb_ratio = std::clamp(list_h / content_h, 0.15f, 1.0f);
+        const float sb_thumb_h = std::round(list_h * thumb_ratio);
+        const float sb_thumb_y = std::round(list_top + (scroll_y / max_scroll) * (list_h - sb_thumb_h));
+        d->draw_rect(d->ctx, std::round(scrollbar_x), sb_thumb_y, sb_w, sb_thumb_h, 1.0f, 1.0f, 1.0f, 0.28f * alpha,
+                     sb_w * 0.5f);
+    }
+
+    // Bottom-left item index counter (e.g. "1  /  14")
+    const float counter_y = list_bottom + 24.0f * s;
     const std::string cur_str = std::to_string(st.selected + 1);
-    const std::string total_str = "/ " + std::to_string(kPauseRowCount);
-    draw_crisp_text(d, left_x, counter_y, cur_str, 22.0f * s, kWeightBold, 0.98f, 0.97f, 1.0f, alpha,
+    const std::string total_str = "/  " + std::to_string(kPauseRowCount);
+    draw_crisp_text(d, left_x, counter_y, cur_str, 17.5f * s, kWeightRegular, 0.98f, 0.97f, 1.0f, alpha,
                     VISE_TEXT_ALIGN_LEFT);
-    draw_crisp_text(d, left_x + (st.selected + 1 >= 10 ? 30.0f : 20.0f) * s, counter_y, total_str, 22.0f * s,
-                    kWeightRegular, 0.82f, 0.76f, 0.88f, 0.75f * alpha, VISE_TEXT_ALIGN_LEFT);
+    draw_crisp_text(d, left_x + (st.selected + 1 >= 10 ? 32.0f : 22.0f) * s, counter_y, total_str, 17.5f * s,
+                    kWeightRegular, 0.90f, 0.86f, 0.94f, 0.58f * alpha, VISE_TEXT_ALIGN_LEFT);
 
     // 4. Right column: dynamic native description pane
     const PauseRowMeta cur_meta = pause_row_meta(static_cast<PauseRow>(st.selected));
-    draw_crisp_text(d, right_x, section_y + y_offset, cur_meta.title, 24.0f * s, kWeightBold, 0.98f, 0.97f, 1.0f,
-                    alpha, VISE_TEXT_ALIGN_LEFT);
-    draw_fading_rule(d, right_x, section_y + 38.0f * s + y_offset, std::min(right_w, 460.0f * s), 2.0f * s, 0.94f,
-                     0.43f, 0.63f, 0.85f * alpha);
-    draw_crisp_text(d, right_x, section_y + 62.0f * s + y_offset, cur_meta.desc1, 19.0f * s, kWeightRegular, 0.93f,
-                    0.90f, 0.96f, 0.94f * alpha, VISE_TEXT_ALIGN_LEFT);
-    draw_crisp_text(d, right_x, section_y + 102.0f * s + y_offset, cur_meta.desc2, 17.5f * s, kWeightRegular, 0.82f,
-                    0.77f, 0.88f, 0.88f * alpha, VISE_TEXT_ALIGN_LEFT);
+    const float desc_top = 176.0f * s + y_offset;
+    draw_crisp_text(d, right_x, desc_top, cur_meta.title, 21.5f * s, kWeightBold, 0.98f, 0.97f, 1.0f, alpha,
+                    VISE_TEXT_ALIGN_LEFT);
+    draw_fading_rule(d, right_x, desc_top + 34.0f * s, std::min(right_w, 520.0f * s), 1.5f * s, 0.94f, 0.46f, 0.66f,
+                     0.85f * alpha);
+    draw_crisp_text(d, right_x, desc_top + 56.0f * s, cur_meta.desc1, 17.5f * s, kWeightRegular, 0.96f, 0.94f, 0.98f,
+                    0.94f * alpha, VISE_TEXT_ALIGN_LEFT);
+    draw_crisp_text(d, right_x, desc_top + 96.0f * s, cur_meta.desc2, 16.5f * s, kWeightRegular, 0.90f, 0.86f, 0.94f,
+                    0.85f * alpha, VISE_TEXT_ALIGN_LEFT);
 
-    // 5. Bottom-right adaptive native prompt bar
+    // 5. Bottom-right adaptive native prompt bar (circular badges on gamepad, keycaps on keyboard)
     const std::string_view back_key = is_pad ? "B" : "Esc";
-    const float back_w = (is_pad ? 34.0f : 46.0f) * s;
+    const float back_w = (is_pad ? 24.0f : 44.0f) * s;
     const std::string_view fast_key = is_pad ? "LB / RB" : "Shift";
-    const float fast_w = (is_pad ? 72.0f : 54.0f) * s;
-    const std::string_view adj_key = is_pad ? "D-Pad" : "Arrows";
-    const float adj_w = (is_pad ? 64.0f : 68.0f) * s;
+    const float fast_w = (is_pad ? 68.0f : 52.0f) * s;
+    const std::string_view adj_key = is_pad ? "A" : "Arrows";
+    const float adj_w = (is_pad ? 24.0f : 64.0f) * s;
+    const std::string_view adj_label = is_pad ? "SELECT" : "ADJUST";
 
-    const float back_left =
-        draw_footer_prompt(d, back_right_x, footer_y, footer_h, "BACK", back_key, back_w, back_hovered, s, alpha);
-    const float fast_left =
-        draw_footer_prompt(d, back_left - 24.0f * s, footer_y, footer_h, "FAST STEP", fast_key, fast_w, false, s, alpha);
-    (void)draw_footer_prompt(d, fast_left - 24.0f * s, footer_y, footer_h, "ADJUST", adj_key, adj_w, false, s, alpha);
+    const float back_left = draw_footer_prompt(d, back_right_x, footer_y, footer_h, "BACK", back_key, back_w, is_pad,
+                                               back_hovered, s, alpha);
+    const float adj_left = draw_footer_prompt(d, back_left - 22.0f * s, footer_y, footer_h, adj_label, adj_key, adj_w,
+                                              is_pad, false, s, alpha);
+    (void)draw_footer_prompt(d, adj_left - 22.0f * s, footer_y, footer_h, "FAST STEP", fast_key, fast_w, false, false,
+                             s, alpha);
 }
 
 void sync_pause_entry() {
