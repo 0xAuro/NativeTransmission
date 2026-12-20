@@ -59,6 +59,11 @@ hud_y = 96.5
 ; Full gauge -> Gear only -> Off. Or "off".
 gauge_toggle = B
 
+; Optional: camera-menu button column position in % of screen. Auto-offsets above
+; NativeFirstPerson when left at default; adjust here for ultrawide or other HUD mods.
+prompt_x = 98
+prompt_y = 86.4
+
 ; Road speed unit: mph or kmh.
 speed_unit = mph
 
