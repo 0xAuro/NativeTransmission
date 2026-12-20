@@ -3,6 +3,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -11,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include <vise.hpp>
 #include <vise/game_ui.hpp>
 
 #include "core/game_facts.hpp"
@@ -47,6 +50,100 @@ std::int32_t g_last_frame = -1;
 int g_skipped = 0;  // prompt frames VISE ticked past (logged once at 30)
 
 constexpr std::string_view kWord = "CAR GAUGE";
+
+// ---- Read-only observer on prompt_mgr::register_prompt (dynamic row offset) --
+// Tracks unique prompt hashes registered on the live prompt manager while the
+// player holds hands_off (DOWN) in a car, so CAR GAUGE stacks above whatever is
+// actually registered (e.g. NativeFirstPerson's 0x5596A781) with zero hook conflict.
+using RegisterPromptFn = std::uint64_t(void* mgr, std::uint32_t hash, void* ctx);
+RegisterPromptFn* g_reg_prompt_orig = nullptr;
+vise_handle_t g_reg_prompt_hook{};
+std::atomic<std::uintptr_t> g_prompt_mgr_global{0};
+
+constexpr std::size_t kMaxSeenPrompts = 16;
+constexpr std::uint64_t kPromptWindowMs = 250;
+struct SeenPrompt {
+    std::atomic<std::uint32_t> hash{0};
+    std::atomic<std::uint64_t> seen_ms{0};
+};
+std::array<SeenPrompt, kMaxSeenPrompts> g_seen_prompts{};
+std::atomic<std::uint32_t> g_last_logged_mask{0};
+std::atomic<std::uint64_t> g_last_prompt_event_ms{0};
+
+bool ptr_ok(std::uintptr_t at) { return at >= 0x10000 && (at >> 47) == 0; }
+
+bool read_ptr_safe(std::uintptr_t addr, std::uintptr_t& out) {
+    __try {
+        out = *reinterpret_cast<const std::uintptr_t*>(addr);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out = 0;
+        return false;
+    }
+}
+
+std::uint64_t register_prompt_detour(void* mgr, std::uint32_t hash, void* ctx) {
+    const std::uint64_t ret = g_reg_prompt_orig(mgr, hash, ctx);
+    if (!shared().gauge_prompt.load(kRelaxed) || hash == 0) return ret;
+
+    const std::uintptr_t global_addr = g_prompt_mgr_global.load(kRelaxed);
+    if (global_addr != 0) {
+        std::uintptr_t expected_mgr = 0;
+        if (read_ptr_safe(global_addr, expected_mgr) && ptr_ok(expected_mgr) &&
+            reinterpret_cast<std::uintptr_t>(mgr) != expected_mgr) {
+            return ret;
+        }
+    }
+
+    const std::uint64_t now = now_ms();
+    g_last_prompt_event_ms.store(now, kRelaxed);
+
+    // Pass 1: refresh existing entry if this hash is already tracked.
+    for (auto& slot : g_seen_prompts) {
+        if (slot.hash.load(kRelaxed) == hash) {
+            slot.seen_ms.store(now, kRelaxed);
+            return ret;
+        }
+    }
+    // Pass 2: claim the first empty or expired slot.
+    for (auto& slot : g_seen_prompts) {
+        std::uint32_t existing = slot.hash.load(kRelaxed);
+        const std::uint64_t prev_ts = slot.seen_ms.load(kRelaxed);
+        const std::uint64_t age = now >= prev_ts ? (now - prev_ts) : 0;
+        if (existing == 0 || age > kPromptWindowMs) {
+            if (slot.hash.compare_exchange_strong(existing, hash, kRelaxed)) {
+                slot.seen_ms.store(now, kRelaxed);
+                return ret;
+            }
+        }
+    }
+    return ret;
+}
+
+int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
+    int count = 0;
+    bool saw_fp = false;
+    std::uint32_t mask_hash = 0;
+    for (auto& slot : g_seen_prompts) {
+        const std::uint32_t h = slot.hash.load(kRelaxed);
+        const std::uint64_t ts = slot.seen_ms.load(kRelaxed);
+        if (h == 0 || now < ts || (now - ts) > kPromptWindowMs) continue;
+        ++count;
+        mask_hash ^= h;
+        if (h == game::kNativeFpPromptHash) saw_fp = true;
+    }
+    if (log_changes && count > 0) {
+        const std::uint32_t prev = g_last_logged_mask.exchange(mask_hash, kRelaxed);
+        if (prev != mask_hash) {
+            MT_INFO("hud: observed %d active camera-menu prompt(s) (native_fp=%d)", count, saw_fp ? 1 : 0);
+        }
+    }
+    if (saw_fp) return 1;
+    // Fallback if register_prompt hook has not observed a live hold-DOWN cycle yet.
+    const std::uint64_t last_ev = g_last_prompt_event_ms.load(kRelaxed);
+    if (last_ev == 0 && GetModuleHandleW(L"NativeFirstPerson.asi") != nullptr) return 1;
+    return 0;
+}
 
 bool find_icon(const vise_gameui_atlas& a, std::string_view name, AtlasRect& out) {
     for (std::uint32_t i = 0; i < a.icon_count; ++i) {
@@ -184,12 +281,14 @@ void VISE_CALL tick(void* /*user*/, double dt) {
 
     PromptPlace place = hud_prompt_place();
     if (!(place.vw > 0.0f && place.vh > 0.0f)) place.vw = 1920.0f, place.vh = 1080.0f;
-    // NativeFirstPerson adds a 4th row (FIRST PERSON) to the hold-DOWN camera column,
-    // shifting CINEMATIC up by one prompt pitch. Auto-offset when using the default prompt_y.
+    // Dynamically shift above extra prompts registered on prompt_mgr (e.g. NativeFirstPerson's
+    // 0x5596A781), falling back to module presence only if the observer has not fired yet.
     constexpr float kDefaultPromptY = 86.4f;
-    if (std::fabs(place.y_pct - kDefaultPromptY) < 0.05f &&
-        GetModuleHandleW(L"NativeFirstPerson.asi") != nullptr) {
-        place.y_pct -= (kPromptPitch / 1080.0f) * 100.0f;
+    if (std::fabs(place.y_pct - kDefaultPromptY) < 0.05f) {
+        const int extra_rows = observed_extra_prompt_rows(now_ms(), config().log);
+        if (extra_rows > 0) {
+            place.y_pct -= static_cast<float>(extra_rows) * (kPromptPitch / 1080.0f) * 100.0f;
+        }
     }
     const PromptRow row = prompt_row(place.vw, place.vh, place.x_pct, place.y_pct);
     const auto sprites = prompt_sprites(g_font, g_button, g_button_a, g_atlas_w, g_atlas_h, row, kWord, g_alpha);
@@ -226,10 +325,38 @@ void game_prompt_install(const vise_host_api_v1* host) {
     if (host->register_tick(host->ctx, &tick, nullptr, &g_tick) != VISE_OK) {
         g_tick = {};
         MT_WARN("hud: register_tick failed; no gauge button prompt");
+        return;
+    }
+
+    // Install read-only observer on prompt_mgr::register_prompt (non-fatal if unavailable).
+    vise_target_image_info_v1 img{};
+    img.size = sizeof(img);
+    if (host->target_image != nullptr && host->target_image(host->ctx, &img) == VISE_OK && img.base_address != 0) {
+        g_prompt_mgr_global.store(static_cast<std::uintptr_t>(img.base_address + game::kPromptMgrGlobalRva), kRelaxed);
+        const vise::Host api(host);
+        if (api.register_hook<RegisterPromptFn>(game::kRegisterPromptRva, &register_prompt_detour,
+                                                &g_reg_prompt_orig, &g_reg_prompt_hook) == VISE_OK) {
+            MT_INFO("hud: dynamic camera-menu prompt observer installed (prompt_mgr + register_prompt)");
+        } else {
+            g_reg_prompt_hook = {};
+            MT_INFO("hud: register_prompt observer unavailable; using module-presence fallback");
+        }
     }
 }
 
 void game_prompt_shutdown(const vise_host_api_v1* host) {
+    if (vise_handle_valid(g_reg_prompt_hook) && host != nullptr && host->unregister_hook != nullptr) {
+        host->unregister_hook(host->ctx, g_reg_prompt_hook);
+    }
+    g_reg_prompt_hook = {};
+    g_reg_prompt_orig = nullptr;
+    g_prompt_mgr_global.store(0, kRelaxed);
+    g_last_prompt_event_ms.store(0, kRelaxed);
+    g_last_logged_mask.store(0, kRelaxed);
+    for (auto& slot : g_seen_prompts) {
+        slot.hash.store(0, kRelaxed);
+        slot.seen_ms.store(0, kRelaxed);
+    }
     if (vise_handle_valid(g_tick)) host->unregister_tick(host->ctx, g_tick);
     g_tick = {};
     g_state = Atlas::Asking;

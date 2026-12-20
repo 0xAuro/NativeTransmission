@@ -108,3 +108,27 @@ TEST_CASE("manual trigger routing suppresses brake-as-reverse in forward gears a
     CHECK(route_manual_triggers(32767, 0, true, 0.0f) == TriggerOut{kReverseLightLt, 0});
     CHECK(route_manual_triggers(32767, 0, true, kStoppedSpeedMs) == TriggerOut{kReverseLightLt, 0});
 }
+
+TEST_CASE("idle creep tapers with speed, scales by torque, and cancels on brake or clutch") {
+    // At rest in 1st gear: full creep trigger.
+    const auto full = compute_creep_trigger(true, false, 0, 0.0f, kCreepFirstMs, 1.0f);
+    CHECK(full == kCreepMaxTrigger);
+
+    // Higher gear (lower torque_scale): gentler creep trigger.
+    const auto high = compute_creep_trigger(true, false, 0, 0.0f, kCreepFirstMs * 1.5f, 0.5f);
+    CHECK(high < full);
+    CHECK(high > 0);
+
+    // Tapers to 0 at target speed.
+    CHECK(compute_creep_trigger(true, false, 0, kCreepFirstMs * 0.5f, kCreepFirstMs, 1.0f) == kCreepMaxTrigger / 2);
+    CHECK(compute_creep_trigger(true, false, 0, kCreepFirstMs, kCreepFirstMs, 1.0f) == 0);
+
+    // Cancels immediately on disabled, clutch held, or brake pressed.
+    CHECK(compute_creep_trigger(false, false, 0, 0.0f, kCreepFirstMs, 1.0f) == 0);
+    CHECK(compute_creep_trigger(true, true, 0, 0.0f, kCreepFirstMs, 1.0f) == 0);
+    CHECK(compute_creep_trigger(true, false, 2000, 0.0f, kCreepFirstMs, 1.0f) == 0);
+
+    // Routed into RT in forward gear and LT in reverse gear.
+    CHECK(route_manual_triggers(0, 0, false, 0.0f, full) == TriggerOut{0, full});
+    CHECK(route_manual_triggers(0, 0, true, 0.0f, full) == TriggerOut{full, 0});
+}

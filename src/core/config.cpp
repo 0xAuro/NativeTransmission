@@ -103,6 +103,7 @@ ConfigResult parse_config(std::string_view text) {
             else if (v == "mph") r.config.speed_unit = SpeedUnit::Mph;
             else bad();
         }
+        else if (key == "idle_creep") set_bool(r.config.idle_creep);
         else if (key == "check_updates") set_bool(r.config.check_updates);
         else if (key == "warn_outdated_vise") set_bool(r.config.warn_outdated_vise);
         else if (key == "log") set_bool(r.config.log);

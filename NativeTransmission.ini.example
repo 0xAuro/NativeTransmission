@@ -1,6 +1,15 @@
 ; NativeTransmission settings. Keep this file next to NativeTransmission.asi
 ;
-; Buttons: A B X Y LB RB LS RS UP DOWN LEFT RIGHT VIEW MENU
+; Button names use Xbox layout (works with Xbox, PlayStation, Steam Deck / Switch Pro):
+;   Xbox          | PlayStation     | Steam Deck / Switch Pro
+;   --------------+-----------------+------------------------
+;   A / B / X / Y | Cross/Circle/   | B / A / Y / X (by pos: South/East/West/North)
+;                 | Square/Triangle |
+;   LB / RB       | L1 / R1         | L1 / R1 (L / R)
+;   LT / RT       | L2 / R2         | L2 / R2 (ZL / ZR)
+;   LS / RS       | L3 / R3         | L3 / R3
+;   UP/DOWN/L/R   | D-Pad           | D-Pad
+;   VIEW / MENU   | Share / Options | View / Menu (- / +)
 ; Never use LS + RS (L3 + R3) together: that is the game's special ability and it
 ; crashes some runners.
 
@@ -66,6 +75,9 @@ prompt_y = 86.4
 
 ; Road speed unit: mph or kmh.
 speed_unit = mph
+
+; Gentle idle creep when in gear with brakes and clutch released (scales by gear ratio).
+idle_creep = true
 
 ; One-shot startup check for newer NativeTransmission releases on GitHub.
 check_updates = true

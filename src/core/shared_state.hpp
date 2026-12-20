@@ -27,14 +27,34 @@ inline constexpr std::uint64_t kPlayerFreshMs = 300;
 inline constexpr float kStoppedSpeedMs = 0.5f;
 
 // Small LT nudge (~6.25%) sent while idle/stopped in manual reverse so the game keeps
-// the reverse lights lit; gearbox_hook zeroes engine throttle when physical RT is released.
+// the reverse lights lit; gearbox_hook zeroes engine throttle when physical RT is released
+// (unless idle creep is actively creeping backwards).
 inline constexpr std::int16_t kReverseLightLt = 2048;
 
+// Idle creep tuning: base target speeds (m/s) and max gentle trigger output (~16% of 32767).
+inline constexpr float kCreepFirstMs = 2.2f;     // ~5.0 mph in 1st gear
+inline constexpr float kCreepReverseMs = 1.8f;   // ~4.0 mph in Reverse
+inline constexpr std::int16_t kCreepMaxTrigger = 5200;
+
+// Computes a smooth proportional creep trigger (0..kCreepMaxTrigger) that tapers to 0
+// as road_speed_ms reaches target_ms. Returns 0 whenever disabled, clutch is held,
+// brakes are held, or target_ms <= 0.
+inline std::int16_t compute_creep_trigger(bool enabled, bool clutch, std::int16_t raw_lt,
+                                          float road_speed_ms, float target_ms, float torque_scale) {
+    if (!enabled || clutch || raw_lt > 500 || !(target_ms > 0.0f) || road_speed_ms >= target_ms) return 0;
+    const float deficit = (target_ms - (road_speed_ms > 0.0f ? road_speed_ms : 0.0f)) / target_ms;
+    const float scale = torque_scale > 0.0f ? (torque_scale < 1.0f ? torque_scale : 1.0f) : 0.0f;
+    const float raw = static_cast<float>(kCreepMaxTrigger) * deficit * scale;
+    const int v = static_cast<int>(raw + 0.5f);
+    if (v <= 0) return 0;
+    return v > kCreepMaxTrigger ? kCreepMaxTrigger : static_cast<std::int16_t>(v);
+}
+
 // Manual trigger routing: in forward gears, holding LT while stopped is suppressed so the
-// game does not switch into reverse mode (reverse lights / engine revving). In reverse gear,
-// RT drives reverse (mapped to LT, floored at kReverseLightLt when idle/stopped so reverse
-// lights stay on) and LT brakes while moving (mapped to RT) or stays 0 when stopped so it
-// never fights forward.
+// game does not switch into reverse mode (reverse lights / engine revving), and idle creep
+// gently drives RT when off brakes/clutch. In reverse gear, RT drives reverse (mapped to LT,
+// floored at kReverseLightLt / creep when idle so reverse lights stay on) and LT brakes
+// while moving (mapped to RT) or stays 0 when stopped so it never fights forward.
 struct TriggerOut {
     std::int16_t lt = 0;
     std::int16_t rt = 0;
@@ -42,14 +62,16 @@ struct TriggerOut {
 };
 
 inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt, bool in_reverse,
-                                        float road_speed_ms) {
+                                        float road_speed_ms, std::int16_t creep_trigger = 0) {
     const bool stopped = road_speed_ms <= kStoppedSpeedMs;
     if (in_reverse) {
-        const std::int16_t rev_lt = raw_rt > kReverseLightLt ? raw_rt : kReverseLightLt;
+        const std::int16_t idle_floor = creep_trigger > kReverseLightLt ? creep_trigger : kReverseLightLt;
+        const std::int16_t rev_lt = raw_rt > idle_floor ? raw_rt : idle_floor;
         if (stopped) return {rev_lt, 0};
         return {raw_lt > 0 ? std::int16_t{0} : rev_lt, raw_lt};
     }
-    return {stopped ? std::int16_t{0} : raw_lt, raw_rt};
+    const std::int16_t fwd_rt = raw_rt > creep_trigger ? raw_rt : creep_trigger;
+    return {stopped ? std::int16_t{0} : raw_lt, fwd_rt};
 }
 
 // Whether the player drives a car with a gearbox right now: the game does
@@ -129,6 +151,8 @@ struct SharedState {
     std::atomic<std::int32_t> gear{0};             // the player's driver gear (-1 R, 0 N, 1..), for the HUD
     AtomicFloat rpm;                               // the player's engine speed, rpm, for the HUD
     AtomicFloat top_rpm;                           // the player's limiter (top speed), rpm, for the HUD
+    AtomicFloat creep_target_ms;                   // target idle creep speed (m/s) for current gear
+    AtomicFloat creep_torque_scale;                // relative creep torque (0..1) from native gear ratio
 
     // Script tick → everyone.
     std::atomic<std::int8_t> in_vehicle{static_cast<std::int8_t>(InVehicle::Unknown)};

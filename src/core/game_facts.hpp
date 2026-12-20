@@ -61,6 +61,11 @@ inline constexpr std::uint64_t kDrawScriptSpriteWithUv = 0x9F47B86CD5A28148ull;
 inline constexpr std::uint64_t kGetFrameCount = 0x030EFF3E882056A7ull;  // MISC::GET_FRAME_COUNT () -> int
 }  // namespace native
 
+// ---- Camera-menu prompt manager (from NativeFirstPerson / larp 55d0a172) -----
+inline constexpr std::uint64_t kPromptMgrGlobalRva = 0xA9B3E18;  // ptr to prompt manager
+inline constexpr std::uint64_t kRegisterPromptRva = 0x417E80;    // (mgr, hash, ctx) -> ptr
+inline constexpr std::uint32_t kNativeFpPromptHash = 0x5596A781u;
+
 // ---- Tuning from Manual-6 ----------------------------------------------------
 inline constexpr float kOverRevLimit = 1.15f;  // refuse a downshift above 115% of top speed (xmm3, the redline)
 

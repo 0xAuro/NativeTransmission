@@ -131,10 +131,14 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     const bool manual_active = s.input_ready.load(kRelaxed) && s.manual.load(kRelaxed) &&
                                s.vehicle() != InVehicle::No;
     const bool raw_brake_only = s.lt.load() > 0.05f && s.rt.load() < 0.05f;
+    const bool creep_active = manual_active && config().idle_creep && !s.clutch.load(kRelaxed) &&
+                              s.lt.load() < 0.05f && s.rt.load() < 0.05f &&
+                              s.creep_target_ms.load() > 0.0f &&
+                              s.road_speed.load() < s.creep_target_ms.load();
     // Keep the player's car locked and fresh while LT is driving reverse (in auto) or
-    // while manual trigger routing is active, so PlayerDetect never drops it or blips the gauge.
+    // while manual trigger routing / idle creep is active, so PlayerDetect never drops it.
     const bool hold_player = is_current_player && s.vehicle() != InVehicle::No &&
-                             (raw_brake_only || (manual_active && s.in_reverse.load(kRelaxed)));
+                             (raw_brake_only || creep_active || (manual_active && s.in_reverse.load(kRelaxed)));
     bool player = false;
     if (hold_player) {
         keep_player_alive(key, now);
@@ -179,10 +183,33 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     const bool in_rev = b.reverse >= 0 && b.reverse < b.first && c.gear == b.reverse;
     s.in_reverse.store(in_rev, kRelaxed);
 
-    // Suppress engine revving while only the brake pedal (LT) is held, or while idle/stopped
-    // in reverse (where kReverseLightLt keeps the reverse lights lit).
+    // Derive native idle creep speed and torque scale directly from the car's gear ratios.
+    float target_ms = 0.0f;
+    float torque_scale = 0.0f;
+    if (in_rev) {
+        target_ms = kCreepReverseMs;
+        torque_scale = 0.75f;
+    } else if (c.gear >= b.first && c.gear < b.count) {
+        const float r_first = ratios[static_cast<std::size_t>(b.first)];
+        const float r_cur = ratios[static_cast<std::size_t>(c.gear)];
+        if (r_first > 0.0f && r_cur > 0.0f) {
+            const float speed_mult = std::clamp(r_first / r_cur, 1.0f, 2.2f);
+            target_ms = kCreepFirstMs * speed_mult;
+            torque_scale = std::clamp(r_cur / r_first, 0.35f, 1.0f);
+        } else {
+            target_ms = kCreepFirstMs;
+            torque_scale = 1.0f;
+        }
+    }
+    s.creep_target_ms.store(target_ms);
+    s.creep_torque_scale.store(torque_scale);
+
+    // Suppress engine revving while only the brake pedal (LT) is held, or while stopped/idle
+    // in reverse when not creeping (so kReverseLightLt keeps reverse lights lit without revving).
+    const bool rev_creep_now = in_rev && config().idle_creep && !s.clutch.load(kRelaxed) &&
+                               s.lt.load() < 0.05f && s.road_speed.load() < kCreepReverseMs;
     const float effective_throttle =
-        (raw_brake_only || (in_rev && s.rt.load() < 0.05f)) ? 0.0f : throttle;
+        (raw_brake_only || (in_rev && s.rt.load() < 0.05f && !rev_creep_now)) ? 0.0f : throttle;
 
     const GearLimits limits = limits_for(b, c.gear);
     set_field<std::int32_t>(gearbox, gb::kHighest, limits.highest);
