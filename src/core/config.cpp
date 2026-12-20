@@ -109,6 +109,13 @@ ConfigResult parse_config(std::string_view text) {
             else bad();
         }
         else if (key == "shift_throttle_cut") set_bool(r.config.shift_throttle_cut);
+        else if (key == "shift_throttle_cut_ms") {
+            std::uint32_t ms = 0;
+            const auto* end = value.data() + value.size();
+            const auto [ptr, ec] = std::from_chars(value.data(), end, ms);
+            if (ec == std::errc{} && ptr == end && ms >= 20u && ms <= 500u) r.config.shift_throttle_cut_ms = ms;
+            else bad();
+        }
         else if (key == "auto_clutch_when_armed") set_bool(r.config.auto_clutch_when_armed);
         else if (key == "stall_engine") set_bool(r.config.stall_engine);
         else if (key == "engine_damage") set_bool(r.config.engine_damage);

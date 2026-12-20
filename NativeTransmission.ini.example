@@ -29,8 +29,10 @@ speed_unit = mph
 idle_creep = true
 creep_strength = 1.0
 
-; Brief (~120 ms) throttle cut on upshifts for a crisp rev drop and shift sound.
+; Brief throttle cut on upshifts for a crisp rev drop and shift sound.
+; Duration in milliseconds (20 to 500; hot-reloads live).
 shift_throttle_cut = true
+shift_throttle_cut_ms = 120
 
 ; Automatically return the clutch button (LB) to the game when armed in a vehicle for drive-by aiming.
 auto_clutch_when_armed = true

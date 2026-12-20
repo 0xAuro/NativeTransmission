@@ -208,7 +208,8 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             : decide(b, held_in, pending, s.live_over_rev_limit.load(),
                      std::span<const float>(ratios.data(), static_cast<std::size_t>(b.count)), e);
     if (!is_parked && pending > 0 && c.gear > b.engaged && s.live_shift_throttle_cut.load(kRelaxed)) {
-        g_throttle_cut_until_ms.store(now + kShiftThrottleCutMs, kRelaxed);
+        g_throttle_cut_until_ms.store(now + static_cast<std::uint64_t>(s.live_shift_throttle_cut_ms.load(kRelaxed)),
+                                      kRelaxed);
     }
     if (c.refused > 0) s.refused.fetch_add(static_cast<std::uint32_t>(c.refused), kRelaxed);
     const bool dmg_on = s.live_engine_damage.load(kRelaxed);

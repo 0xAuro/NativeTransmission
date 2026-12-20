@@ -223,6 +223,7 @@ struct SharedState {
     std::atomic<bool> live_idle_creep{true};
     AtomicFloat live_creep_strength;
     std::atomic<bool> live_shift_throttle_cut{true};
+    std::atomic<std::uint32_t> live_shift_throttle_cut_ms{static_cast<std::uint32_t>(kShiftThrottleCutMs)};
     std::atomic<bool> live_auto_clutch_when_armed{true};
     std::atomic<bool> live_stall_engine{false};
     std::atomic<bool> live_engine_damage{true};

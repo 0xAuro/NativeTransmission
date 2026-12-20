@@ -161,3 +161,13 @@ TEST_CASE("gauge_toggle on the hands_off button turns it off") {
     CHECK(r.warnings.size() == 1);
     CHECK(r.config.gauge_toggle == 0u);
 }
+
+TEST_CASE("shift_throttle_cut_ms defaults to 120 and validates 20..500") {
+    CHECK(parse_config("").config.shift_throttle_cut_ms == 120u);
+    const auto ok = parse_config("shift_throttle_cut_ms = 85\n");
+    CHECK(ok.warnings.empty());
+    CHECK(ok.config.shift_throttle_cut_ms == 85u);
+    const auto bad = parse_config("shift_throttle_cut_ms = 5\nshift_throttle_cut_ms = 900\n");
+    CHECK(bad.warnings.size() == 2);
+    CHECK(bad.config.shift_throttle_cut_ms == 120u);
+}

@@ -278,18 +278,20 @@ void VISE_CALL ini_watch(void* /*user*/, double dt) {
     s.live_idle_creep.store(r.config.idle_creep, kRelaxed);
     s.live_creep_strength.store(r.config.creep_strength);
     s.live_shift_throttle_cut.store(r.config.shift_throttle_cut, kRelaxed);
+    s.live_shift_throttle_cut_ms.store(r.config.shift_throttle_cut_ms, kRelaxed);
     s.live_auto_clutch_when_armed.store(r.config.auto_clutch_when_armed, kRelaxed);
     s.live_stall_engine.store(r.config.stall_engine, kRelaxed);
     s.live_engine_damage.store(r.config.engine_damage, kRelaxed);
     s.live_engine_damage_scale.store(r.config.engine_damage_scale);
     s.live_over_rev_limit.store(r.config.over_rev_limit);
     s.live_log.store(r.config.log, kRelaxed);
-    MT_INFO("hud: ini reloaded: size %.0f, x %.1f%%, y %.1f%%, %s, creep=%d(%.2fx), cut=%d, armed_clutch=%d, "
+    MT_INFO("hud: ini reloaded: size %.0f, x %.1f%%, y %.1f%%, %s, creep=%d(%.2fx), cut=%d(%ums), armed_clutch=%d, "
             "stall=%d, dmg=%d(%.2fx), over_rev=%.2f, log=%d",
             static_cast<double>(r.config.hud_size), static_cast<double>(r.config.hud_x),
             static_cast<double>(r.config.hud_y), r.config.speed_unit == SpeedUnit::Mph ? "mph" : "km/h",
             r.config.idle_creep ? 1 : 0, static_cast<double>(r.config.creep_strength),
-            r.config.shift_throttle_cut ? 1 : 0, r.config.auto_clutch_when_armed ? 1 : 0,
+            r.config.shift_throttle_cut ? 1 : 0, static_cast<unsigned>(r.config.shift_throttle_cut_ms),
+            r.config.auto_clutch_when_armed ? 1 : 0,
             r.config.stall_engine ? 1 : 0, r.config.engine_damage ? 1 : 0,
             static_cast<double>(r.config.engine_damage_scale), static_cast<double>(r.config.over_rev_limit),
             r.config.log ? 1 : 0);

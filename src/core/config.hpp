@@ -42,7 +42,8 @@ struct Config {
     SpeedUnit speed_unit = SpeedUnit::Mph;  // not in Manual-6
     bool idle_creep = true;                 // gentle idle creep in 1st, 2nd, and Reverse when off brakes/clutch
     float creep_strength = 1.0f;            // multiplier (0.2..2.0) for idle creep pull
-    bool shift_throttle_cut = true;         // brief ~120 ms throttle cut on upshifts for crisp rev drop
+    bool shift_throttle_cut = true;         // brief throttle cut on upshifts for crisp rev drop
+    std::uint32_t shift_throttle_cut_ms = 120;  // upshift throttle cut duration in ms (20..500)
     bool auto_clutch_when_armed = true;     // return clutch button (LB) to game when driver holds a weapon
     bool stall_engine = false;              // opt-in: stall engine if lugged to a stop in 2nd+ gear without clutch
     bool engine_damage = true;              // light engine wear from sustained redlining and bad downshifts

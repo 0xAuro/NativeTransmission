@@ -26,6 +26,7 @@ void set_config(const Config& c) {
     g_shared.live_idle_creep.store(c.idle_creep, std::memory_order_relaxed);
     g_shared.live_creep_strength.store(c.creep_strength);
     g_shared.live_shift_throttle_cut.store(c.shift_throttle_cut, std::memory_order_relaxed);
+    g_shared.live_shift_throttle_cut_ms.store(c.shift_throttle_cut_ms, std::memory_order_relaxed);
     g_shared.live_auto_clutch_when_armed.store(c.auto_clutch_when_armed, std::memory_order_relaxed);
     g_shared.live_stall_engine.store(c.stall_engine, std::memory_order_relaxed);
     g_shared.live_engine_damage.store(c.engine_damage, std::memory_order_relaxed);
