@@ -112,15 +112,15 @@ PauseRowMeta pause_row_meta(PauseRow row) {
         case PauseRow::EngineDamage:
             return {"Engine Wear",
                     "ENGINE WEAR",
-                    "Applies light engine wear from sustained redlining (>1.5s) and bad downshifts.",
+                    "Light wear from sustained redlining (>2.5s), money-shifts, and slamming Reverse while moving.",
                     "Never explodes the car (10% health floor). Toggle Off to disable.",
                     false,
                     true};
         case PauseRow::EngineDamageScale:
             return {"Engine Wear Scale",
                     "ENGINE WEAR SCALE",
-                    "Multiplier for manual-mode redline and bad-downshift engine wear.",
-                    "Range 0.1x to 20.0x (1.0x = ~1.5%/s at limiter, 10.0x = ~15%/s).",
+                    "Multiplier for manual-mode redline, bad-downshift, and moving Reverse-slam wear.",
+                    "Range 0.1x to 5.0x (default 1.0x = ~0.4%/s at limiter, 5.0x = ~2.0%/s).",
                     true,
                     false};
         case PauseRow::OverRevLimit:
@@ -157,7 +157,7 @@ void PauseMenuState::load_from(const Config& c) {
     auto_clutch_when_armed = c.auto_clutch_when_armed;
     stall_engine = c.stall_engine;
     engine_damage = c.engine_damage;
-    engine_damage_scale = clampf(c.engine_damage_scale, 0.1f, 20.0f);
+    engine_damage_scale = clampf(c.engine_damage_scale, 0.1f, 5.0f);
     over_rev_limit = c.over_rev_limit <= 0.0f ? 0.0f : clampf(c.over_rev_limit, 1.0f, 2.0f);
     hud_size = clampf(c.hud_size, 75.0f, 400.0f);
 }
@@ -262,8 +262,8 @@ void PauseMenuState::apply(PauseAction action) {
                     dirty = true;
                     break;
                 case PauseRow::EngineDamageScale: {
-                    const float step = action.fast ? 1.0f : 0.1f;
-                    const float next = clampf(round_step(engine_damage_scale + dir * step, 0.1f), 0.1f, 20.0f);
+                    const float step = action.fast ? 0.5f : 0.1f;
+                    const float next = clampf(round_step(engine_damage_scale + dir * step, 0.1f), 0.1f, 5.0f);
                     if (std::fabs(next - engine_damage_scale) > 1e-4f) {
                         engine_damage_scale = next;
                         dirty = true;
@@ -304,7 +304,7 @@ float PauseMenuState::slider_fraction(std::size_t row_idx) const {
         case PauseRow::ShiftThrottleCutMs:
             return clampf(static_cast<float>(shift_throttle_cut_ms - 20u) / 480.0f, 0.0f, 1.0f);
         case PauseRow::EngineDamageScale:
-            return clampf((engine_damage_scale - 0.1f) / (20.0f - 0.1f), 0.0f, 1.0f);
+            return clampf((engine_damage_scale - 0.1f) / (5.0f - 0.1f), 0.0f, 1.0f);
         case PauseRow::OverRevLimit:
             return clampf(static_cast<float>(over_rev_to_slot(over_rev_limit)) / static_cast<float>(kOverRevSteps),
                           0.0f, 1.0f);
@@ -336,7 +336,7 @@ void PauseMenuState::set_slider_fraction(std::size_t row_idx, float frac) {
             break;
         }
         case PauseRow::EngineDamageScale: {
-            const float next = clampf(round_step(0.1f + f * 19.9f, 0.1f), 0.1f, 20.0f);
+            const float next = clampf(round_step(0.1f + f * 4.9f, 0.1f), 0.1f, 5.0f);
             if (std::fabs(next - engine_damage_scale) > 1e-4f) {
                 engine_damage_scale = next;
                 dirty = true;

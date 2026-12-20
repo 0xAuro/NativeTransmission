@@ -220,7 +220,7 @@ InVehicle probe(double dt) {
         g_accum_damage_hp += compute_redline_damage_hp(true, s.live_engine_damage_scale.load(), s.rpm.load(),
                                                        s.top_rpm.load(), dt_f, g_redline_sec);
         g_accum_damage_hp += static_cast<float>(shift_u) * 1e-6f;
-        if (g_accum_damage_hp >= 0.005f) {
+        if (g_accum_damage_hp >= 0.001f) {
             float hp = 0.0f;
             if (get_vehicle_engine_health(veh_lo, veh_hi, hp)) {
                 const float next_hp = apply_engine_damage_floor(hp, g_accum_damage_hp);

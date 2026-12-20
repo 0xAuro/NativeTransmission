@@ -41,9 +41,10 @@ auto_clutch_when_armed = true
 ; or shift to Park/1st and tap RT to restart).
 stall_engine = false
 
-; Light engine wear in manual mode from sustained redlining (>1.5s at limiter) and bad downshifts.
-; Set engine_damage = false to disable completely. engine_damage_scale is a multiplier (0.1 to 20.0;
-; 1.0 = ~1.5%/s redline wear, 10.0 = ~15%/s for fast testing).
+; Light engine wear in manual mode from sustained redlining (>2.5s at limiter), bad downshifts,
+; and slamming from 1st into Reverse while moving forward (>5 mph).
+; Set engine_damage = false to disable completely. engine_damage_scale is a multiplier (0.1 to 5.0;
+; 1.0 = ~0.4%/s redline wear, 5.0 = ~2.0%/s).
 engine_damage = true
 engine_damage_scale = 1.0
 

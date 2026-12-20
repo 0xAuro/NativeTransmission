@@ -221,9 +221,11 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             dmg_norm += kRefusedShift * scale * static_cast<float>(c.refused);
         }
         if (c.gear != b.engaged) {
-            if (const auto proj = revs_share_after(
-                    b, std::span<const float>(ratios.data(), static_cast<std::size_t>(b.count)), e, c.gear);
-                proj && *proj > 1.0f) {
+            if (b.reverse >= 0 && b.engaged >= b.first && c.gear == b.reverse) {
+                dmg_norm += compute_reverse_slam_damage_hp(true, scale, s.road_speed.load());
+            } else if (const auto proj = revs_share_after(
+                           b, std::span<const float>(ratios.data(), static_cast<std::size_t>(b.count)), e, c.gear);
+                       proj && *proj > 1.0f) {
                 const float sev = std::clamp((*proj - 1.0f) / 0.15f, 0.25f, 1.5f);
                 dmg_norm += kMoneyShiftBase * sev * scale;
             }
