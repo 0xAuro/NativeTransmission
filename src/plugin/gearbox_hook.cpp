@@ -250,7 +250,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             torque_scale = 1.0f;
         } else if (c.gear == b.first + 1 && c.gear < b.count) {
             target_ms = kCreepSecondMs;
-            torque_scale = 0.45f;
+            torque_scale = 0.72f;
         }
     }
     if (is_parked || s.stalled.load(kRelaxed) || s.lt.load() > kBrakeCancelNorm || s.clutch.load(kRelaxed)) {

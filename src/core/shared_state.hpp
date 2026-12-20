@@ -38,7 +38,7 @@ inline constexpr float kBrakeCancelNorm = static_cast<float>(kBrakeCancelRawLt) 
 // Idle creep tuning: base target speeds (m/s) and max gentle trigger output (~16% of 32767).
 // 1st creeps cleanly, 2nd lugs gently, Reverse creeps gently, 3rd+ does not creep.
 inline constexpr float kCreepFirstMs = 2.2f;     // ~5.0 mph in 1st gear
-inline constexpr float kCreepSecondMs = 1.6f;    // ~3.6 mph in 2nd gear (weaker wheel torque)
+inline constexpr float kCreepSecondMs = 1.8f;    // ~4.0 mph in 2nd gear (smooth, above trigger deadzone)
 inline constexpr float kCreepReverseMs = 1.8f;   // ~4.0 mph in Reverse
 inline constexpr std::int16_t kCreepMaxTrigger = 5200;
 inline constexpr std::int16_t kCreepAbsMaxTrigger = 8000;
