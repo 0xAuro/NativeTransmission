@@ -12,10 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `hud_start_mode` (`verbose` / `minimal` / `off`) in `NativeTransmission.ini` and the Pause Menu (`Startup Gauge`) so the gauge can start hidden and be toggled on anytime with `D-Pad Down + B` (or `0` on keyboard).
 - **Start in Manual** toggle in the Pause Menu and moving `1st -> Reverse` slam engine wear.
+- Embedded [Kenney Input Prompts](https://kenney.nl/assets/input-prompts) (CC0 1.0, adapted via `@thyaguster` MIT) rendered via VISE ABI 1.10 canvases (`create_canvas`/`update_canvas`/`draw_canvas`), auto-adapting to Xbox, PlayStation, Nintendo Switch, and Keyboard/Mouse across footer prompts (including horizontal D-Pad and paired bumpers), action rows, and inline description hints.
+- Shared overlapped PlayStation HID reader (`sony_hid.hpp`) so DualSense, DualSense Edge, and DualShock 4 controllers work over USB and Bluetooth even on hosts that hide Sony pads from SDL3.
+- **Pause Menu Entry** toggle under `GAUGE & SYSTEM` with a warning that turning it off requires setting `pause_menu = true` in `NativeTransmission.ini` to restore it.
 
 ### Changed
-- Redesigned the opt-in Pause Menu settings page to match the native Settings UI proportions, grouped section headers (`GENERAL & HUD`, `DRIVING FEEL`, `REALISM & WEAR`, `GAUGE & SYSTEM`), smooth scrolling with a vertical scrollbar, pill toggle switches, thin native sliders, `Value i / N < >` selectors, and circular gamepad button badges.
+- Enabled the in-game Pause Menu entry by default (`pause_menu = true`).
+- Redesigned the Pause Menu settings page to match the native Settings UI proportions, grouped section headers (`GENERAL & HUD`, `DRIVING FEEL`, `REALISM & WEAR`, `GAUGE & SYSTEM`), smooth scrolling with a vertical scrollbar, pill toggle switches, thin native sliders, and `Value i / N < >` selectors.
 - Rebalanced engine wear (`0.1x`–`5.0x` scale, `2.5s` redline grace with smooth cooldown decay).
+- Removed `.portwatch` and stored listing images in `assets/`.
 
 ### Fixed
 - Fixed the `5x` exponential `SET_VEHICLE_ENGINE_HEALTH` damage multiplier so engine wear applies linearly.
