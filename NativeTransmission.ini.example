@@ -1,0 +1,76 @@
+; NativeTransmission settings. Keep this file next to NativeTransmission.asi
+;
+; Buttons: A B X Y LB RB LS RS UP DOWN LEFT RIGHT VIEW MENU
+; Never use LS + RS (L3 + R3) together: that is the game's special ability and it
+; crashes some runners.
+
+[NativeTransmission]
+
+; false: the plugin loads but does nothing.
+enabled = true
+
+; Start every session in manual (otherwise automatic until you switch: key_toggle, or
+; shift_up + shift_down together).
+start_manual = false
+
+; Input mode: auto, gamepad, or keyboard.
+;   auto:     both gamepad and keyboard controls work seamlessly (recommended).
+;   gamepad:  controller buttons only (shift_up, shift_down, clutch, hands_off, gauge_toggle).
+;   keyboard: PC keys only (key_up, key_down, key_clutch, key_toggle, key_gauge).
+input = auto
+
+; Keyboard bindings: A-Z, 0-9, F1-F24 or one of - = [ ] \ ' , . / `
+; Press key_gauge in a car to cycle the HUD: Full gauge -> Gear only -> Off.
+; key_clutch, key_toggle and key_gauge can be "off".
+key_up = [
+key_down = ]
+key_clutch = -
+key_toggle = =
+key_gauge = 0
+
+; Gamepad shift buttons: tap to shift; hold to do the game's normal action.
+; Press both together to switch manual/auto.
+shift_up = X
+shift_down = B
+
+; Gamepad clutch button in manual mode, or "off".
+clutch = LB
+
+; Gamepad hands-off button: while held, every button above does the game's normal action
+; (hold DOWN is the game's map and camera view). Or "off".
+hands_off = DOWN
+
+; Refuse a downshift that would rev the engine past this share of the redline (1.0 to 2.0).
+over_rev_limit = 1.15
+
+; On-screen gauge beside the minimap while driving.
+hud = true
+
+; The gauge's size in pixels on a 1080p screen (75 to 400); it scales with the screen.
+hud_size = 150
+
+; Where the gauge sits, in % of the screen: left edge (hud_x) and bottom edge (hud_y).
+; Default places it just right of the minimap. Bottom right: hud_x = 84, hud_y = 96.5.
+; Saving this file with the game running moves and resizes the gauge live (also speed_unit).
+hud_x = 18.5
+hud_y = 96.5
+
+; Gamepad gauge cycle button: in a car, hold hands_off (DOWN) and press this to cycle:
+; Full gauge -> Gear only -> Off. Or "off".
+gauge_toggle = B
+
+; Camera-menu button column position in % of screen (auto-offsets above NativeFirstPerson).
+prompt_x = 98
+prompt_y = 86.4
+
+; Road speed unit: kmh or mph.
+speed_unit = kmh
+
+; One-shot startup check for newer NativeTransmission releases on GitHub.
+check_updates = true
+
+; Startup warning when the installed VISE version is below the recommended/minimum pin.
+warn_outdated_vise = true
+
+; Write gearbox details to vise.log twice a second (for bug reports).
+log = false

@@ -1,0 +1,19 @@
+# Credits
+
+- **Eq-Transmission-control** by **MonolithBI**: https://github.com/MonolithBI/Eq-Transmission-control (GPL-3.0-or-later).
+  Standalone VISE C++ plugin architecture, SDL3/keyboard input hooks, native prompt rendering, and ImGui gauge HUD.
+- **Manual-6** by **jackonick**: https://github.com/jackonick/Manual-6 (GPL-3.0-or-later).
+  Original idea, gearbox logic, controls, and game research (function RVA, gearbox struct offsets, drive states, natives,
+  and controller layout) from Manual-6 and its SPEC.md (reference commit `b81bb192aa336523c74605e4d77ef92b6b6534c8`).
+  Manual-6 in turn credits VIctory for its hook code, and the dial gauge follows Manual-6's `extras/larp-gauge`.
+- **NativeTransmission** by **0xAuro**: https://github.com/0xAuro/NativeTransmission (GPL-3.0-or-later).
+  Auto-detecting controller/keyboard input (`input = auto`), true manual reverse shifting (`1st <-> R`) with dedicated
+  accelerator/brake pedal routing, native stopped brake hold & brake lights, persistent reverse lights, 3-phase gauge
+  toggle (Full / Gear-only / Off), NativeFirstPerson camera-prompt coexistence, and startup mod/VISE update alerts.
+- **VISE** (VI Script Extender) by **letilav0**: https://github.com/letilav0/VISE (MIT). Plugin host, hooks,
+  native calls, overlay, and game UI atlas.
+- **MinHook** by **Tsuda Kageyu**: https://github.com/TsudaKageyu/minhook (BSD-2-Clause). Inline hooks on
+  `SDL3.dll` (pinned to `v1.3.4`).
+- **doctest** (MIT), unit tests only, not shipped.
+
+This project builds on Eq-Transmission-control and Manual-6. If you share it, keep this file and the GPL-3.0 license with it.

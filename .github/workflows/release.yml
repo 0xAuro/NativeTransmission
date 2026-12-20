@@ -1,0 +1,175 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build and publish (e.g. v0.1.0); created on this commit if missing"
+        required: true
+        default: "v0.1.0"
+      force:
+        description: "Rebuild even if the GitHub release already exists (replaces assets)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
+          fetch-depth: 0
+
+      - name: Resolve tag and version
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9] ]]; then
+            echo "Tag must look like v0.1.0 (got: $TAG)" >&2
+            exit 1
+          fi
+          VER="${TAG#v}"
+          CMAKE_VER="$(grep -E '^\s*VERSION\s+[0-9]' CMakeLists.txt | head -n1 | awk '{print $2}')"
+          if [[ "$CMAKE_VER" != "$VER" ]]; then
+            echo "CMakeLists.txt VERSION ($CMAKE_VER) must match tag ($VER)" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release_exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release_exists=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Skip if release exists
+        id: gate
+        shell: bash
+        run: |
+          if [[ "${{ steps.ver.outputs.release_exists }}" == "true" && "${{ inputs.force }}" != "true" ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Release ${{ steps.ver.outputs.tag }} already exists — use workflow_dispatch with force=true to replace assets."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure and build NativeTransmission (Release)
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          cmake -B build -A x64 -DMT_BUILD_TESTS=ON
+          cmake --build build --config Release --parallel
+          ctest --test-dir build -C Release --output-on-failure
+
+      - name: Stage release artifacts
+        id: stage
+        if: steps.gate.outputs.skip != 'true'
+        shell: pwsh
+        env:
+          VER: ${{ steps.ver.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item build\Release\NativeTransmission.asi dist\NativeTransmission.asi
+          Copy-Item NativeTransmission.ini.example dist\NativeTransmission.ini
+          Copy-Item LICENSE dist\LICENSE
+          Copy-Item CREDITS.md dist\CREDITS.md
+          $zip = "dist/NativeTransmission-v${env:VER}.zip"
+          if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+          Compress-Archive -LiteralPath dist\NativeTransmission.asi, dist\NativeTransmission.ini, dist\LICENSE, dist\CREDITS.md -DestinationPath $zip
+
+      - name: Create GitHub Release
+        if: steps.gate.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VER: ${{ steps.ver.outputs.version }}
+          PYTHONUTF8: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          ASI="dist/NativeTransmission.asi"
+          ZIP="dist/NativeTransmission-v${VER}.zip"
+          test -f "$ASI"
+          test -f "$ZIP"
+
+          SHA="$(powershell -NoProfile -Command \
+            "(Get-FileHash -LiteralPath '$ASI' -Algorithm SHA256).Hash.ToLower()")"
+          SHA="${SHA//$'\r'/}"
+          test -n "$SHA"
+
+          PREV="$(gh api "repos/${GITHUB_REPOSITORY}/tags" --paginate --jq '.[].name' \
+            | grep -E '^v[0-9]' | grep -vx "${TAG}" | sort -Vr | head -n1 || true)"
+
+          CHANGELOG_SECTION=""
+          if [[ -f CHANGELOG.md ]]; then
+            CHANGELOG_SECTION="$(python .github/scripts/changelog_section.py CHANGELOG.md "$VER" || true)"
+          fi
+
+          {
+            echo "This release is a **convenient packaged build** of what is in the repo, not the only way to use NativeTransmission."
+            echo
+            echo "> Prefer not to trust a binary? [Clone the source](https://github.com/${GITHUB_REPOSITORY}), run \`cmake -B build -A x64\` and \`cmake --build build --config Release\`, and copy \`build\\Release\\NativeTransmission.asi\` and \`NativeTransmission.ini.example\` (renamed to \`NativeTransmission.ini\`) into \`plugins/\`."
+            echo
+            echo "## Install"
+            echo
+            echo "* Download \`NativeTransmission-v${VER}.zip\` from the assets below and extract \`NativeTransmission.asi\` and \`NativeTransmission.ini\` into the host **\`plugins/\`** folder (alongside other VISE modules)."
+            echo
+            if [[ -n "${CHANGELOG_SECTION}" ]]; then
+              echo "## Changelog"
+              echo
+              echo "${CHANGELOG_SECTION}"
+              echo
+            elif [[ -z "${PREV}" ]]; then
+              echo "## Initial release"
+              echo
+              echo "First public release of NativeTransmission."
+              echo
+            else
+              gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+                -f tag_name="$TAG" \
+                -f target_commitish="${GITHUB_SHA}" \
+                -f previous_tag_name="$PREV" \
+                --jq .body
+              echo
+            fi
+            echo "## Integrity"
+            echo
+            echo "SHA-256 of \`NativeTransmission.asi\` (verify the file you downloaded matches this hash):"
+            echo
+            echo "\`\`\`"
+            echo "${SHA}"
+            echo "\`\`\`"
+            echo
+            echo "---"
+            echo
+            echo "_Full history: [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/CHANGELOG.md)_"
+          } > /tmp/release-notes.md
+
+          if [[ "${{ steps.ver.outputs.release_exists }}" == "true" ]]; then
+            gh release upload "$TAG" "$ZIP" --clobber
+            gh release edit "$TAG" --notes-file /tmp/release-notes.md
+            exit 0
+          fi
+
+          gh release create "$TAG" "$ZIP" \
+            --title "NativeTransmission ${VER}" \
+            --notes-file /tmp/release-notes.md

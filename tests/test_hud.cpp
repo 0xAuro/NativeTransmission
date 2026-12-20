@@ -1,0 +1,91 @@
+#include <doctest/doctest.h>
+
+#include <limits>
+
+#include "core/hud.hpp"
+
+using namespace mt;
+
+TEST_CASE("gear labels: R, N, forward gears, ? for nonsense") {
+    CHECK(gear_label(-1) == "R");
+    CHECK(gear_label(0) == "N");
+    CHECK(gear_label(1) == "1");
+    CHECK(gear_label(6) == "6");
+    CHECK(gear_label(20) == "20");
+    CHECK(gear_label(21) == "?");
+    CHECK(gear_label(-2) == "?");
+}
+
+TEST_CASE("the dial's top is the limiter + 500 up to the next thousand, as larp-gauge") {
+    CHECK(dial_scale(6000.0f).top_k == 7);
+    CHECK(dial_scale(7200.0f).top_k == 8);
+    CHECK(dial_scale(6500.0f).top_k == 7);
+    CHECK(dial_scale(1000.0f).top_k == 3);    // at least 3
+    CHECK(dial_scale(20000.0f).top_k == 12);  // at most 12
+    CHECK(dial_scale(6000.0f).red_from == doctest::Approx(6000.0f * 0.88f / 7000.0f));
+    CHECK(dial_scale(20000.0f).red_from == doctest::Approx(1.0f));
+}
+
+TEST_CASE("the dial survives nonsense limiters") {
+    const DialScale d{};
+    CHECK(dial_scale(0.0f).top_k == d.top_k);
+    CHECK(dial_scale(-5.0f).top_k == d.top_k);
+    CHECK(dial_scale(std::numeric_limits<float>::quiet_NaN()).top_k == d.top_k);
+}
+
+TEST_CASE("dial angles: 255 degrees clockwise from -135, a little past either end") {
+    CHECK(dial_angle_deg(0.0f) == doctest::Approx(-135.0f));
+    CHECK(dial_angle_deg(1.0f) == doctest::Approx(120.0f));
+    CHECK(dial_angle_deg(0.5f) == doctest::Approx(-7.5f));
+    CHECK(dial_angle_deg(-1.0f) == doctest::Approx(-135.0f - 255.0f * 0.02f));
+    CHECK(dial_angle_deg(5.0f) == doctest::Approx(-135.0f + 255.0f * 1.04f));
+    CHECK(dial_angle_deg(std::numeric_limits<float>::quiet_NaN()) == doctest::Approx(-135.0f));
+}
+
+TEST_CASE("the gauge box: size scales with height, placed by left and bottom edge") {
+    const GaugeBox b = gauge_box(1920.0f, 1080.0f, 150.0f, 18.5f, 96.5f);
+    CHECK(b.unit == doctest::Approx(150.0f));
+    CHECK(b.left == doctest::Approx(0.185f * 1920.0f));
+    CHECK(b.top == doctest::Approx(0.965f * 1080.0f - 1.08f * 150.0f));
+    const GaugeBox k = gauge_box(3840.0f, 2160.0f, 150.0f, 18.5f, 96.5f);
+    CHECK(k.unit == doctest::Approx(300.0f));
+    CHECK(k.left == doctest::Approx(2.0f * b.left));
+}
+
+TEST_CASE("the gauge box stays on the screen") {
+    const GaugeBox r = gauge_box(1920.0f, 1080.0f, 150.0f, 100.0f, 100.0f);
+    CHECK(r.left == doctest::Approx(1920.0f - 1.22f * 150.0f));
+    CHECK(r.top == doctest::Approx(1080.0f - 1.08f * 150.0f));
+    const GaugeBox t = gauge_box(1920.0f, 1080.0f, 150.0f, 0.0f, 0.0f);
+    CHECK(t.left == 0.0f);
+    CHECK(t.top == 0.0f);
+    CHECK(gauge_box(0.0f, 1080.0f, 150.0f, 10.0f, 90.0f).unit == 0.0f);
+}
+
+TEST_CASE("easing moves toward the reading, jumps after a long gap or from nonsense") {
+    const float half = ease_toward(0.0f, 100.0f, 0.016f, 18.0f);
+    CHECK(half > 0.0f);
+    CHECK(half < 100.0f);
+    CHECK(ease_toward(0.0f, 100.0f, 0.5f, 18.0f) == doctest::Approx(100.0f).epsilon(0.001));
+    CHECK(ease_toward(0.0f, 100.0f, 2.0f, 18.0f) == 100.0f);
+    CHECK(ease_toward(std::numeric_limits<float>::quiet_NaN(), 100.0f, 0.016f, 18.0f) == 100.0f);
+    CHECK(ease_toward(40.0f, std::numeric_limits<float>::infinity(), 0.016f, 18.0f) == 40.0f);
+    CHECK(ease_toward(40.0f, 100.0f, 0.0f, 18.0f) == 40.0f);
+}
+
+TEST_CASE("the gauge prompt sits one row above the game's top row, scaled with the height") {
+    const PromptRow r = prompt_row(1920.0f, 1080.0f, 98.0f, 50.0f);
+    CHECK(r.px == doctest::Approx(1.0f));
+    CHECK(r.right == doctest::Approx(1881.6f));
+    CHECK(r.centre == doctest::Approx(540.0f - kPromptPitch));
+    const PromptRow k = prompt_row(3840.0f, 2160.0f, 98.0f, 50.0f);
+    CHECK(k.px == doctest::Approx(2.0f));
+    CHECK(k.centre == doctest::Approx(1080.0f - 2.0f * kPromptPitch));
+}
+
+TEST_CASE("the gauge prompt stays on the screen") {
+    const PromptRow r = prompt_row(1920.0f, 1080.0f, 0.0f, 0.0f);
+    CHECK(r.right == doctest::Approx(kPromptCircle));
+    CHECK(r.centre == doctest::Approx(kPromptCircle * 0.5f));
+    CHECK(prompt_row(0.0f, 1080.0f, 50.0f, 50.0f).px == 0.0f);
+}

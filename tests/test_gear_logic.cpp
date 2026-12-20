@@ -1,0 +1,156 @@
+#include <doctest/doctest.h>
+
+#include <array>
+#include <optional>
+
+#include "core/game_facts.hpp"
+#include "core/gear_logic.hpp"
+
+using namespace mt;
+
+namespace {
+
+constexpr float kLimit = game::kOverRevLimit;
+
+// Reverse at 0, first at 1, six forward gears (0..=6).
+GearboxView gearbox() {
+    GearboxView b;
+    b.engaged = 2;
+    b.wanted = 2;
+    b.count = 7;
+    b.highest = 6;
+    b.lowest = 0;
+    b.reverse = 0;
+    b.first = 1;
+    return b;
+}
+
+// Typical road car: 750 / 6000 rpm, ratios R, 1..6.
+constexpr std::array<float, 7> kRatios = {-3.5f, 3.2f, 1.9f, 1.3f, 1.0f, 0.8f, 0.65f};
+EngineReading engine(float speed) { return {0.5f, 78.54f, 628.3f, speed}; }
+
+}  // namespace
+
+// ---- Manual-6: shifts_stay_in_the_forward_range_and_refuse_over_rev ---------
+
+TEST_CASE("shifts stay in the forward range and refuse over-rev") {
+    const auto b = gearbox();
+    auto free = [](std::int32_t) -> std::optional<float> { return 0.5f; };
+    CHECK(decide(b, -1, 1, kLimit, free) == GearChoice{3, 0});
+    CHECK(decide(b, 6, 2, kLimit, free) == GearChoice{6, 0});
+    CHECK(decide(b, 1, -3, kLimit, free) == GearChoice{0, 0});
+    CHECK(decide(b, 0, 1, kLimit, free) == GearChoice{1, 0});
+    // Down from 4 to 3 would land at 1.2 of 3rd's top revs: refused.
+    auto hot = [](std::int32_t g) -> std::optional<float> { return g == 3 ? 1.2f : 0.6f; };
+    CHECK(decide(b, 4, -1, kLimit, hot) == GearChoice{4, 1});
+    // Unknown revs: allowed.
+    auto unknown = [](std::int32_t) -> std::optional<float> { return std::nullopt; };
+    CHECK(decide(b, 4, -1, kLimit, unknown) == GearChoice{3, 0});
+    // In reverse (engaged 0), held unknown: keeps reverse.
+    auto r = b;
+    r.engaged = 0;
+    CHECK(decide(r, -1, 0, kLimit, free) == GearChoice{0, 0});
+}
+
+TEST_CASE("a refused downshift does not stop the next one in the same batch from being checked") {
+    const auto b = gearbox();
+    auto hot = [](std::int32_t g) -> std::optional<float> { return g == 3 ? 1.2f : 0.6f; };
+    CHECK(decide(b, 4, -2, kLimit, hot) == GearChoice{4, 2});
+}
+
+// ---- Manual-6: limits_keep_reverse_in_first_and_respect_the_games_own -------
+
+TEST_CASE("limits lock out reverse in first and hold reverse when selected") {
+    const auto b = gearbox();
+    CHECK(limits_for(b, 3) == GearLimits{3, 3});
+    CHECK(limits_for(b, 1) == GearLimits{1, 1});
+    CHECK(limits_for(b, 0) == GearLimits{0, 0});
+    auto capped = b;
+    capped.highest = 2;  // a mission caps the car at second
+    CHECK(limits_for(capped, 5) == GearLimits{2, 2});
+    auto no_reverse = b;
+    no_reverse.reverse = -1;
+    CHECK(limits_for(no_reverse, 1) == GearLimits{1, 1});
+}
+
+TEST_CASE("limits never invert when the game's own range is odd") {
+    auto b = gearbox();
+    b.lowest = 4;
+    b.highest = 2;  // not sane, but must not crash or invert
+    const auto l = limits_for(b, 3);
+    CHECK(l.lowest <= l.highest);
+}
+
+// ---- Revs prediction (the over-rev rule) ------------------------------------
+
+TEST_CASE("revs after a downshift scale with the ratio") {
+    auto b = gearbox();
+    b.engaged = 3;  // 3rd (1.3) at 3000 rpm → 2nd (1.9): ≈ 4385 rpm, 0.73 of top
+    const auto share = revs_share_after(b, kRatios, engine(314.16f), 2);
+    REQUIRE(share.has_value());
+    CHECK(*share == doctest::Approx(314.16f * 1.9f / 1.3f / 628.3f));
+}
+
+TEST_CASE("decide from the ratio table refuses a money shift") {
+    auto b = gearbox();
+    b.engaged = 2;  // 2nd (1.9) at 5000 rpm → 1st (3.2): ≈ 8421 rpm, 1.40 of top
+    CHECK(decide(b, 2, -1, kLimit, kRatios, engine(523.6f)) == GearChoice{2, 1});
+    // At 3000 rpm the same shift lands at ≈ 0.84 of top: allowed.
+    CHECK(decide(b, 2, -1, kLimit, kRatios, engine(314.16f)) == GearChoice{1, 0});
+}
+
+TEST_CASE("the limit itself is allowed, just above it is not") {
+    auto b = gearbox();
+    b.engaged = 4;  // ratio 1.0
+    const std::array<float, 7> flat = {-3.5f, 3.2f, 1.9f, 1.0f, 1.0f, 0.8f, 0.65f};
+    // top = 1 rad/s keeps the arithmetic exact: the share is the speed itself.
+    CHECK(decide(b, 4, -1, kLimit, flat, {0.5f, 0.5f, 1.0f, kLimit}).refused == 0);
+    CHECK(decide(b, 4, -1, kLimit, flat, {0.5f, 0.5f, 1.0f, kLimit * 1.01f}).refused == 1);
+}
+
+TEST_CASE("untrusted numbers predict nothing") {
+    auto b = gearbox();
+    b.engaged = 3;
+    CHECK_FALSE(revs_share_after(b, kRatios, {0.5f, 0.0f, 628.3f, 300.0f}, 2));  // no idle
+    CHECK_FALSE(revs_share_after(b, kRatios, {0.5f, 78.54f, 50.0f, 300.0f}, 2));  // top below idle
+    CHECK_FALSE(revs_share_after(b, kRatios, engine(-1.0f), 2));                  // negative speed
+    CHECK_FALSE(revs_share_after(b, kRatios, engine(628.3f * 1.6f), 2));          // past 1.5 x top
+    b.engaged = 0;                                                                 // in reverse
+    CHECK_FALSE(revs_share_after(b, kRatios, engine(300.0f), 1));
+    b.engaged = 3;
+    CHECK_FALSE(revs_share_after(b, kRatios, engine(300.0f), 0));  // to reverse
+    CHECK_FALSE(revs_share_after(b, kRatios, engine(300.0f), 7));  // out of range
+}
+
+// ---- Sanity and the driver's gear --------------------------------------------
+
+TEST_CASE("a road car's gearbox is sane; nonsense is not") {
+    CHECK(is_sane(gearbox()));
+    auto b = gearbox();
+    b.count = 1;
+    CHECK_FALSE(is_sane(b));
+    b = gearbox();
+    b.count = 40;
+    CHECK_FALSE(is_sane(b));
+    b = gearbox();
+    b.engaged = 7;
+    CHECK_FALSE(is_sane(b));
+    b = gearbox();
+    b.lowest = 5;
+    b.highest = 3;
+    CHECK_FALSE(is_sane(b));
+}
+
+TEST_CASE("the driver's gear: R, N, then 1..") {
+    auto b = gearbox();
+    b.engaged = 0;
+    CHECK(driver_gear(b) == -1);
+    b.engaged = 1;
+    CHECK(driver_gear(b) == 1);
+    b.engaged = 6;
+    CHECK(driver_gear(b) == 6);
+    b.reverse = -1;
+    b.first = 1;
+    b.engaged = 0;
+    CHECK(driver_gear(b) == 0);  // below first, not reverse: neutral
+}

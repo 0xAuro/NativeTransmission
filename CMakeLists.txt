@@ -1,0 +1,146 @@
+cmake_minimum_required(VERSION 3.24)
+
+project(NativeTransmission
+    VERSION 0.1.0
+    DESCRIPTION "Manual transmission VISE plugin for GTA VI 1.0.2.1, forked from Eq-Transmission-control / Manual-6"
+    LANGUAGES CXX)
+
+option(MT_BUILD_TESTS "Build the core unit tests" ON)
+set(MT_VISE_SDK_DIR "" CACHE PATH "Use a local VISE sdk/include folder instead of downloading the SDK")
+set(MT_VISE_TAG "v0.9.1" CACHE STRING "VISE release whose SDK headers we build against")
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+# Static CRT: the .asi must not depend on whichever runtime DLLs sit beside the runner.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+include(FetchContent)
+
+# ---- VISE SDK (headers only) -------------------------------------------------
+# SOURCE_SUBDIR points at a folder without a CMakeLists.txt, so FetchContent only
+# downloads VISE; we never build VISE itself.
+if(MT_VISE_SDK_DIR)
+    set(_vise_include "${MT_VISE_SDK_DIR}")
+    set(_vise_core_include "${MT_VISE_SDK_DIR}/../../core/include")
+else()
+    FetchContent_Declare(vise
+        GIT_REPOSITORY https://github.com/letilav0/VISE.git
+        GIT_TAG        ${MT_VISE_TAG}
+        GIT_SHALLOW    TRUE
+        SOURCE_SUBDIR  sdk/include)
+    FetchContent_MakeAvailable(vise)
+    set(_vise_include "${vise_SOURCE_DIR}/sdk/include")
+    set(_vise_core_include "${vise_SOURCE_DIR}/core/include")
+endif()
+if(NOT EXISTS "${_vise_include}/vise.h")
+    message(FATAL_ERROR "vise.h not found in ${_vise_include}")
+endif()
+if(NOT EXISTS "${_vise_core_include}/vise/game_ui.hpp")
+    message(FATAL_ERROR "vise/game_ui.hpp not found in ${_vise_core_include}")
+endif()
+# vise.h, plus VISE's core/include for its game UI table (vise/game_ui.hpp: the
+# gauge prompt's game atlas), which the SDK folder doesn't ship.
+add_library(mt_vise_sdk INTERFACE)
+target_include_directories(mt_vise_sdk SYSTEM INTERFACE "${_vise_include}" "${_vise_core_include}")
+
+# ---- MinHook (inline hooks outside the game image: SDL3.dll, D3 path B) ------
+# SOURCE_SUBDIR points at a folder without a CMakeLists.txt, so FetchContent only
+# downloads it; we compile its five sources ourselves (its CMakeLists predates CMake 4).
+if(WIN32)
+    enable_language(C)
+    FetchContent_Declare(minhook
+        GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
+        GIT_TAG        v1.3.4
+        GIT_SHALLOW    TRUE
+        SOURCE_SUBDIR  include)
+    FetchContent_MakeAvailable(minhook)
+    add_library(mt_minhook STATIC
+        ${minhook_SOURCE_DIR}/src/buffer.c
+        ${minhook_SOURCE_DIR}/src/hook.c
+        ${minhook_SOURCE_DIR}/src/trampoline.c
+        ${minhook_SOURCE_DIR}/src/hde/hde32.c
+        ${minhook_SOURCE_DIR}/src/hde/hde64.c)
+    target_include_directories(mt_minhook SYSTEM PUBLIC ${minhook_SOURCE_DIR}/include)
+endif()
+
+# ---- Warnings ----------------------------------------------------------------
+add_library(mt_warnings INTERFACE)
+if(MSVC)
+    target_compile_options(mt_warnings INTERFACE /W4 /permissive- /utf-8 /Zc:__cplusplus)
+else()
+    target_compile_options(mt_warnings INTERFACE -Wall -Wextra -Wpedantic)
+endif()
+
+# ---- core: pure logic, no Windows / VISE / game memory -----------------------
+add_library(mt_core STATIC
+    src/core/config.cpp
+    src/core/game_text.cpp
+    src/core/gear_logic.cpp
+    src/core/hud.cpp
+    src/core/keyboard.cpp
+    src/core/pad.cpp
+    src/core/player_detect.cpp
+    src/core/shift_input.cpp
+    src/core/update_compat.cpp)
+target_include_directories(mt_core PUBLIC src)
+target_link_libraries(mt_core PRIVATE mt_warnings)
+
+# ---- plugin: the .asi VISE loads ---------------------------------------------
+if(WIN32)
+    add_library(NativeTransmission MODULE
+        src/plugin/plugin_main.cpp
+        src/plugin/host_log.cpp
+        src/plugin/game_prompt.cpp
+        src/plugin/gearbox_hook.cpp
+        src/plugin/hud.cpp
+        src/plugin/input_keyboard.cpp
+        src/plugin/input_sdl3.cpp
+        src/plugin/plugin_state.cpp
+        src/plugin/update_check.cpp
+        src/plugin/vehicle_probe.cpp)
+    target_link_libraries(NativeTransmission PRIVATE mt_core mt_vise_sdk mt_minhook mt_warnings winhttp)
+    target_compile_definitions(NativeTransmission PRIVATE
+        MT_VERSION="${PROJECT_VERSION}"
+        WIN32_LEAN_AND_MEAN NOMINMAX)
+    set_target_properties(NativeTransmission PROPERTIES
+        PREFIX ""
+        SUFFIX ".asi")
+    if(MSVC)
+        # Keep a .pdb for every config so crashes in the runner can be read.
+        target_compile_options(NativeTransmission PRIVATE $<$<NOT:$<CONFIG:Debug>>:/Zi>)
+        target_link_options(NativeTransmission PRIVATE $<$<NOT:$<CONFIG:Debug>>:/DEBUG /INCREMENTAL:NO /OPT:REF /OPT:ICF>)
+    endif()
+endif()
+
+# ---- tests -------------------------------------------------------------------
+if(MT_BUILD_TESTS)
+    enable_testing()
+    # Header only; its own CMakeLists predates CMake 4, so we don't add_subdirectory it.
+    FetchContent_Declare(doctest
+        GIT_REPOSITORY https://github.com/doctest/doctest.git
+        GIT_TAG        v2.4.12
+        GIT_SHALLOW    TRUE
+        SOURCE_SUBDIR  doctest)
+    FetchContent_MakeAvailable(doctest)
+    add_library(mt_doctest INTERFACE)
+    add_library(doctest::doctest ALIAS mt_doctest)
+    target_include_directories(mt_doctest SYSTEM INTERFACE "${doctest_SOURCE_DIR}")
+    # Real <ostream> instead of doctest's forward declarations (needed for string_view on MSVC 17.14).
+    target_compile_definitions(mt_doctest INTERFACE DOCTEST_CONFIG_USE_STD_HEADERS)
+
+    add_executable(mt_tests
+        tests/test_main.cpp
+        tests/test_config.cpp
+        tests/test_game_text.cpp
+        tests/test_gear_logic.cpp
+        tests/test_hud.cpp
+        tests/test_keyboard.cpp
+        tests/test_pad.cpp
+        tests/test_player_detect.cpp
+        tests/test_shared_state.cpp
+        tests/test_shift_input.cpp
+        tests/test_update_compat.cpp)
+    target_link_libraries(mt_tests PRIVATE mt_core doctest::doctest mt_warnings)
+    add_test(NAME core COMMAND mt_tests)
+endif()

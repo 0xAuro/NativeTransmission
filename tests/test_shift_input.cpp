@@ -1,0 +1,260 @@
+#include <doctest/doctest.h>
+
+#include "core/pad.hpp"
+#include "core/shift_input.hpp"
+
+using namespace mt;
+using namespace mt::button;
+
+namespace {
+
+constexpr ShiftKeys kKeys{kB, kX, kLB};
+constexpr ShiftContext kManual{true, true, true};
+constexpr ShiftContext kAuto{true, true, false};
+constexpr ShiftContext kOnFoot{false, false, true};
+
+struct Out {
+    std::uint32_t buttons;
+    std::int32_t shift;
+    bool toggled;
+    bool operator==(const Out&) const = default;
+};
+
+Out step(ShiftInput& s, std::uint32_t buttons, std::uint64_t ms, const ShiftContext& ctx) {
+    const auto o = s.update(buttons, ms, ctx);
+    return {o.buttons, o.shift, o.toggled};
+}
+
+}  // namespace
+
+// ---- Manual-6: taps_shift_and_holds_pass_through ----------------------------
+
+TEST_CASE("taps shift and holds pass through") {
+    ShiftInput s(kKeys);
+    // A tap of B while driving in manual: hidden from the game, one shift up.
+    CHECK(step(s, kB | kA, 0, kManual) == Out{kA, 0, false});
+    CHECK(step(s, kA, 100, kManual) == Out{kA, 1, false});
+    // A slower tap (past the switch window, inside the tap time): still a shift, down.
+    CHECK(step(s, kX, 200, kManual) == Out{0, 0, false});
+    CHECK(step(s, kX, 380, kManual) == Out{0, 0, false});
+    CHECK(step(s, 0, 420, kManual) == Out{0, -1, false});
+    // Held past the tap time: the game gets X, no shift.
+    CHECK(step(s, kX, 500, kManual) == Out{0, 0, false});
+    CHECK(step(s, kX, 700, kManual) == Out{0, 0, false});
+    CHECK(step(s, kX, 800, kManual) == Out{kX, 0, false});
+    CHECK(step(s, 0, 900, kManual) == Out{0, 0, false});
+    // On foot: untouched, at once.
+    CHECK(step(s, kB, 1000, kOnFoot) == Out{kB, 0, false});
+    CHECK(step(s, 0, 1050, kOnFoot) == Out{0, 0, false});
+}
+
+// ---- Manual-6: automatic_gives_the_buttons_back -----------------------------
+
+TEST_CASE("automatic gives the buttons back") {
+    ShiftInput s(kKeys);
+    // Held: the game gets it after the switch window.
+    CHECK(step(s, kB, 0, kAuto) == Out{0, 0, false});
+    CHECK(step(s, kB, 200, kAuto) == Out{kB, 0, false});
+    CHECK(step(s, 0, 300, kAuto) == Out{0, 0, false});
+    // A quick tap: given to the game right after, briefly.
+    CHECK(step(s, kX, 400, kAuto) == Out{0, 0, false});
+    CHECK(step(s, 0, 450, kAuto) == Out{kX, 0, false});
+    CHECK(step(s, 0, 480, kAuto) == Out{kX, 0, false});
+    CHECK(step(s, 0, 520, kAuto) == Out{0, 0, false});
+}
+
+// ---- Manual-6: both_shift_buttons_together_switch_once_and_are_hidden -------
+
+TEST_CASE("both shift buttons together switch once and are hidden") {
+    ShiftInput s(kKeys);
+    const auto both = kB | kX;
+    CHECK(step(s, kB, 0, kAuto) == Out{0, 0, false});
+    CHECK(step(s, both, 60, kAuto) == Out{0, 0, true});
+    CHECK(step(s, both, 400, kAuto) == Out{0, 0, false});
+    CHECK(step(s, kX, 450, kManual) == Out{0, 0, false});
+    CHECK(step(s, 0, 500, kManual) == Out{0, 0, false});
+    // Too far apart: not the switch (B passes in automatic, X is decided on its own).
+    CHECK(step(s, kB, 600, kAuto) == Out{0, 0, false});
+    CHECK(step(s, kB, 800, kAuto) == Out{kB, 0, false});
+    CHECK(step(s, both, 900, kAuto) == Out{kB, 0, false});
+    // L3 + R3 are the game's (its special ability): never touched.
+    ShiftInput fresh(kKeys);
+    const auto sticks = kLS | kRS;
+    CHECK(step(fresh, sticks, 0, kAuto) == Out{sticks, 0, false});
+}
+
+// ---- The clutch ---------------------------------------------------------------
+
+TEST_CASE("the clutch is the clutch's alone in manual in a car") {
+    ShiftInput s(kKeys);
+    auto o = s.update(kLB, 0, kManual);
+    CHECK(o.clutch);
+    CHECK(o.buttons == 0);
+    o = s.update(0, 10, kManual);  // let go: still ours, nothing to hide
+    CHECK_FALSE(o.clutch);
+}
+
+TEST_CASE("the clutch button is the game's in automatic and on foot") {
+    ShiftInput s(kKeys);
+    auto o = s.update(kLB, 0, kAuto);
+    CHECK_FALSE(o.clutch);
+    CHECK(o.buttons == kLB);
+    o = s.update(kLB, 10, kOnFoot);
+    CHECK_FALSE(o.clutch);
+    CHECK(o.buttons == kLB);
+}
+
+TEST_CASE("in a car by the game's word but the car not found yet: the clutch still takes the button") {
+    ShiftInput s(kKeys);
+    const auto o = s.update(kLB, 0, {false, true, true});
+    CHECK(o.clutch);
+    CHECK(o.buttons == 0);
+}
+
+TEST_CASE("clutch off: the button always passes") {
+    ShiftInput s({kB, kX, 0});
+    const auto o = s.update(kLB, 0, kManual);
+    CHECK_FALSE(o.clutch);
+    CHECK(o.buttons == kLB);
+}
+
+TEST_CASE("other shift buttons work the same") {
+    ShiftInput s({kRB, kLB, 0});
+    CHECK(step(s, kRB, 0, kManual) == Out{0, 0, false});
+    CHECK(step(s, 0, 100, kManual) == Out{0, 1, false});
+    CHECK(step(s, kB, 200, kManual) == Out{kB, 0, false});  // B is just B now
+}
+
+// ---- Hands-off: the game's hold-DPAD-DOWN view (not in Manual-6) ----------------
+
+TEST_CASE("while hands-off is held, every button is the game's at once") {
+    ShiftInput s({kB, kX, kLB, kDown});
+    CHECK(step(s, kDown, 0, kManual) == Out{kDown, 0, false});
+    // X changes the camera distance in that view: the game gets it, no shift.
+    CHECK(step(s, kDown | kX, 10, kManual) == Out{kDown | kX, 0, false});
+    CHECK(step(s, kDown, 50, kManual) == Out{kDown, 0, false});
+    // Both shift buttons together: no switch.
+    CHECK(step(s, kDown | kB | kX, 100, kManual) == Out{kDown | kB | kX, 0, false});
+    CHECK(step(s, kDown, 150, kManual) == Out{kDown, 0, false});
+    // The clutch button too.
+    const auto o = s.update(kDown | kLB, 200, kManual);
+    CHECK_FALSE(o.clutch);
+    CHECK(o.buttons == (kDown | kLB));
+}
+
+TEST_CASE("a button still held when hands-off is let go stays the game's") {
+    ShiftInput s({kB, kX, kLB, kDown});
+    CHECK(step(s, kDown | kX, 0, kManual) == Out{kDown | kX, 0, false});
+    CHECK(step(s, kX, 20, kManual) == Out{kX, 0, false});
+    CHECK(step(s, 0, 60, kManual) == Out{0, 0, false});  // no shift on release
+    // The next tap shifts as usual.
+    CHECK(step(s, kX, 100, kManual) == Out{0, 0, false});
+    CHECK(step(s, 0, 150, kManual) == Out{0, -1, false});
+}
+
+TEST_CASE("hands-off off: DOWN is just DOWN") {
+    ShiftInput s(kKeys);
+    CHECK(step(s, kDown | kX, 0, kManual) == Out{kDown, 0, false});
+    CHECK(step(s, kDown, 50, kManual) == Out{kDown, -1, false});
+}
+
+// ---- The gauge button in the hands-off view (not in Manual-6) -------------------
+
+namespace {
+constexpr ShiftKeys kGaugeKeys{kX, kB, kLB, kDown, kB};
+constexpr ShiftContext kInCarGauge{true, true, true, true};
+constexpr std::uint64_t kOpen = shift_timing::kViewOpenMs;  // the game's view is open from here
+}  // namespace
+
+TEST_CASE("the gauge prompt shows once the game's view has opened (its blur), not at once") {
+    ShiftInput s(kGaugeKeys);
+    CHECK_FALSE(s.update(kDown, 1000, kInCarGauge).gauge_prompt);
+    CHECK_FALSE(s.update(kDown, 1000 + kOpen - 1, kInCarGauge).gauge_prompt);
+    CHECK(s.update(kDown, 1000 + kOpen, kInCarGauge).gauge_prompt);
+    CHECK_FALSE(s.update(0, 1000 + kOpen + 10, kInCarGauge).gauge_prompt);
+    // Pressed again: the wait starts over.
+    CHECK_FALSE(s.update(kDown, 2000, kInCarGauge).gauge_prompt);
+    CHECK(s.update(kDown, 2000 + kOpen, kInCarGauge).gauge_prompt);
+}
+
+TEST_CASE("B before the view has opened is the game's") {
+    ShiftInput s(kGaugeKeys);
+    s.update(kDown, 0, kInCarGauge);
+    auto o = s.update(kDown | kB, 100, kInCarGauge);
+    CHECK_FALSE(o.gauge_toggled);
+    CHECK(o.buttons == (kDown | kB));
+    o = s.update(kDown | kB, kOpen + 50, kInCarGauge);  // still the same press: still the game's
+    CHECK_FALSE(o.gauge_toggled);
+    CHECK(o.buttons == (kDown | kB));
+}
+
+TEST_CASE("B with hands-off held in a car shows/hides the gauge, and the game never gets that press") {
+    ShiftInput s(kGaugeKeys);
+    s.update(kDown, 0, kInCarGauge);
+    auto o = s.update(kDown, kOpen, kInCarGauge);
+    CHECK(o.gauge_prompt);
+    CHECK_FALSE(o.gauge_toggled);
+    o = s.update(kDown | kB, kOpen + 20, kInCarGauge);
+    CHECK(o.gauge_toggled);
+    CHECK(o.buttons == kDown);
+    o = s.update(kDown | kB, kOpen + 300, kInCarGauge);  // held: once only, still hidden
+    CHECK_FALSE(o.gauge_toggled);
+    CHECK(o.buttons == kDown);
+    o = s.update(kDown, kOpen + 320, kInCarGauge);
+    CHECK_FALSE(o.gauge_toggled);
+    o = s.update(kDown | kB, kOpen + 340, kInCarGauge);  // again: back on
+    CHECK(o.gauge_toggled);
+}
+
+TEST_CASE("the gauge press stays hidden when hands-off is let go first, and never shifts") {
+    ShiftInput s(kGaugeKeys);
+    s.update(kDown, 0, kInCarGauge);
+    CHECK(s.update(kDown | kB, kOpen, kInCarGauge).gauge_toggled);
+    auto o = s.update(kB, kOpen + 20, kInCarGauge);
+    CHECK(o.buttons == 0u);
+    CHECK_FALSE(o.gauge_prompt);
+    o = s.update(0, kOpen + 60, kInCarGauge);
+    CHECK(o.shift == 0);
+    CHECK_FALSE(o.gauge_toggled);
+}
+
+TEST_CASE("B already held when hands-off is pressed is the game's") {
+    ShiftInput s(kGaugeKeys);
+    s.update(kB, 0, kInCarGauge);
+    s.update(kB, 300, kInCarGauge);  // a hold: the game's
+    s.update(kDown | kB, 320, kInCarGauge);
+    const auto o = s.update(kDown | kB, 320 + kOpen, kInCarGauge);
+    CHECK_FALSE(o.gauge_toggled);
+    CHECK(o.buttons == (kDown | kB));
+}
+
+TEST_CASE("no gauge button job on foot, without a gauge, or without hands-off") {
+    ShiftInput s(kGaugeKeys);
+    s.update(kDown, 0, ShiftContext{false, false, true, true});
+    auto o = s.update(kDown | kB, kOpen, ShiftContext{false, false, true, true});
+    CHECK_FALSE(o.gauge_prompt);
+    CHECK_FALSE(o.gauge_toggled);
+    CHECK(o.buttons == (kDown | kB));
+    s.update(0, 1000, kInCarGauge);
+    s.update(kDown, 1100, ShiftContext{true, true, true, false});
+    o = s.update(kDown | kB, 1100 + kOpen, ShiftContext{true, true, true, false});
+    CHECK_FALSE(o.gauge_prompt);
+    CHECK_FALSE(o.gauge_toggled);
+    CHECK(o.buttons == (kDown | kB));
+    s.update(0, 2000, kInCarGauge);
+    o = s.update(kB, 2100, kInCarGauge);  // B alone is the shift button
+    CHECK_FALSE(o.gauge_toggled);
+    CHECK(o.buttons == 0u);
+}
+
+TEST_CASE("input = keyboard: the view shows the prompt, and every pad button stays the game's") {
+    ShiftInput s(ShiftKeys{0, 0, 0, kDown, 0, true});
+    CHECK(s.update(kDown | kX, 0, kInCarGauge).buttons == (kDown | kX));
+    auto o = s.update(kDown, kOpen, kInCarGauge);
+    CHECK(o.gauge_prompt);
+    o = s.update(kDown | kB, kOpen + 20, kInCarGauge);
+    CHECK_FALSE(o.gauge_toggled);
+    CHECK(o.buttons == (kDown | kB));
+    CHECK(s.update(kLB | kB | kX, kOpen + 40, kInCarGauge).buttons == (kLB | kB | kX));
+    CHECK_FALSE(s.update(kDown, 5000 + kOpen, ShiftContext{true, false, true, true}).gauge_prompt);  // on foot
+}

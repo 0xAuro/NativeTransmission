@@ -1,0 +1,66 @@
+// ManualTransmission.ini → Config. The ini replaces Manual-6's VICTORY_MANUAL_*
+// environment variables (D6: docs/decisions/0006-settings-ini.md).
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "core/game_facts.hpp"
+#include "core/keyboard.hpp"
+#include "core/pad.hpp"
+
+namespace mt {
+
+// The unit road speed is shown in (the gauge and the log). The game gives m/s.
+enum class SpeedUnit : std::uint8_t { Kmh, Mph };
+
+inline float speed_in(SpeedUnit u, float metres_per_second) {
+    return metres_per_second * (u == SpeedUnit::Mph ? 2.2369363f : 3.6f);
+}
+inline std::string_view speed_unit_name(SpeedUnit u) { return u == SpeedUnit::Mph ? "mph" : "km/h"; }
+
+struct Config {
+    bool enabled = true;                    // VICTORY_MANUAL=0 → enabled = false
+    bool start_manual = false;              // VICTORY_MANUAL=1
+    InputMode input = InputMode::Auto;      // auto (gamepad + keyboard), gamepad, or keyboard
+    KeyBindings keys;                       // input = keyboard: [ up, ] down, - clutch, = manual/auto
+    // input = gamepad: shift_up, shift_down, clutch (hands_off and gauge_toggle work in both modes)
+    std::uint32_t shift_up = button::kX;    // VICTORY_MANUAL_KEYS=up,down (Manual-6: B up, X down)
+    std::uint32_t shift_down = button::kB;
+    std::uint32_t clutch = button::kLB;     // VICTORY_MANUAL_CLUTCH; 0 = off
+    std::uint32_t hands_off = button::kDown;  // held: all buttons are the game's; 0 = off (not in Manual-6)
+    float over_rev_limit = game::kOverRevLimit;  // Manual-6 hard-codes 115%
+    bool hud = true;                        // on-screen gauge
+    float hud_size = 150.0f;                // the gauge's dial in pixels on a 1080p screen (scales with height)
+    float hud_x = 18.5f;                    // the gauge's left edge, % of the screen's width (beside the minimap)
+    float hud_y = 96.5f;                    // the gauge's bottom edge, % of the screen's height
+    std::uint32_t gauge_toggle = button::kB;  // in the hold-hands-off view, in a car: shows/hides the gauge; 0 = off
+    float prompt_x = 98.0f;                 // that view's button column: right edge, % of the width
+    float prompt_y = 86.4f;                 // the game's CINEMATIC row's centre, % of the height (ours goes above)
+    SpeedUnit speed_unit = SpeedUnit::Kmh;  // not in Manual-6
+    bool check_updates = true;              // one-shot startup GitHub release check
+    bool warn_outdated_vise = true;         // startup VISE version check against vise-compat.json
+    bool log = false;                       // VICTORY_MANUAL_LOG=1
+};
+
+struct ConfigResult {
+    Config config;
+    std::vector<std::string> warnings;  // one line per ignored key or bad value
+};
+
+// Parses ini text: `key = value`, `;`/`#` comments, [sections] ignored,
+// keys case-insensitive. Unknown keys and bad values keep the default and
+// add a warning; parsing never fails.
+ConfigResult parse_config(std::string_view text);
+
+inline constexpr std::wstring_view kIniFileName = L"NativeTransmission.ini";
+
+// Where the ini is, given the full path of the loaded .asi: ManualTransmission.ini
+// in the same folder. With VISE's hot reload the .asi runs from a numbered shadow
+// copy in plugins\.vise-hot\ (e.g. .vise-hot\ManualTransmission.1.22620.asi), so
+// a module in a folder named .vise-hot looks in its parent: the real plugins folder.
+std::wstring ini_path_for_module(std::wstring_view module_path);
+
+}  // namespace mt

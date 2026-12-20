@@ -1,0 +1,7 @@
+build/
+dist/
+.ref/
+.vs/
+out/
+*.user
+CMakeUserPresets.json

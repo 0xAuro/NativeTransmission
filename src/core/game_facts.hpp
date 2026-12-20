@@ -1,0 +1,67 @@
+// Game facts for GTA VI Xbox Series build 1.0.2.1 (game_scarlett_master.exe).
+//
+// All values come from Manual-6's SPEC.md by jackonick (GPL-3.0-or-later),
+// https://github.com/jackonick/Manual-6, commit b81bb19. What each value means,
+// where it came from and how sure we are: docs/facts/.
+// RVAs are relative to the image base; VISE's target_image() gives the base.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <string_view>
+
+namespace mt::game {
+
+inline constexpr std::string_view kSupportedBuild = "1.0.2.1";
+
+// ---- Gearbox update ----------------------------------------------------------
+// rcx = gearbox, xmm1 = throttle 0..1, xmm2 = idle rad/s, xmm3 = top rad/s,
+// 5th arg ([rsp+0x28] at entry) = engine speed rad/s, then 9 more stack args
+// (14 in all); returns nothing its caller reads. Signature: plugin/gearbox_hook.cpp.
+inline constexpr std::uint64_t kGearboxUpdateRva = 0x5199c60;
+// push r15; push r14; push r13; push r12
+inline constexpr std::array<std::uint8_t, 8> kGearboxUpdatePrologue = {
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54};
+
+// ---- Gearbox fields (offsets from the gearbox pointer) -----------------------
+namespace gearbox {
+inline constexpr std::uint32_t kHandling = 0x08;      // ptr
+inline constexpr std::uint32_t kRatios = 0x28;        // ptr to f32 per gear index
+inline constexpr std::uint32_t kDriveState = 0x50;    // i32: 0 full, 1/2 full unless kNoTorque, 3 none, 4 x clutch
+inline constexpr std::uint32_t kClutchNow = 0x58;     // f32
+inline constexpr std::uint32_t kClutchTarget = 0x60;  // f32
+inline constexpr std::uint32_t kNoTorque = 0x6c;      // u8
+inline constexpr std::uint32_t kShiftTimer = 0x70;    // f32
+inline constexpr std::uint32_t kEngaged = 0xc4;       // i32
+inline constexpr std::uint32_t kWanted = 0xcc;        // i32
+inline constexpr std::uint32_t kCount = 0xd4;         // i32
+inline constexpr std::uint32_t kHighest = 0xd8;       // i32
+inline constexpr std::uint32_t kLowest = 0xdc;        // i32
+inline constexpr std::uint32_t kLimiterTop = 0xe0;    // i32
+inline constexpr std::uint32_t kReverse = 0xe4;       // i32, -1 = none
+inline constexpr std::uint32_t kFirst = 0xe8;         // i32
+
+inline constexpr std::int32_t kDriveStateNone = 3;    // no torque to the wheels (the clutch)
+}  // namespace gearbox
+
+// ---- Natives (called by hash through VISE) -----------------------------------
+namespace native {
+inline constexpr std::uint64_t kPlayerPedId = 0x6471F11FF69D8A77ull;  // () -> ped (2 cells)
+inline constexpr std::uint64_t kIsPedSittingInAnyVehicle = 0x124601077D955A79ull;
+inline constexpr std::uint64_t kIsPedOnFoot = 0x4C80A64DFE011982ull;
+inline constexpr std::uint64_t kGetVehiclePedIsIn = 0xE5D157829F6B52FEull;     // (ped, last) -> veh (2 cells)
+inline constexpr std::uint64_t kSetVehicleBrake = 0xA1F1DEE0AEDBD5CFull;       // (veh, toggle) -> void
+inline constexpr std::uint64_t kSetVehicleBrakeLights = 0x50DA6AD7E0691AF6ull; // (veh, toggle) -> void
+inline constexpr std::uint64_t kGetEntitySpeed = 0x5ACC207E04945AEFull;
+inline constexpr std::uint64_t kIsScreenFadedOut = 0x20D007B80AB8D37Full;         // () -> bool
+inline constexpr std::uint64_t kGetIsLoadingScreenActive = 0x6F9A64F38E2B40A7ull;  // () -> bool
+// GRAPHICS::_DRAW_SCRIPT_SPRITE_WITH_UV: dict key u64, texture hash u32, centre x, centre y, w, h (screen
+// shares), heading (rad), r, g, b, a (0..255 ints), u1, v1, u2, v2 -> nothing (VISE's UI kit).
+inline constexpr std::uint64_t kDrawScriptSpriteWithUv = 0x9F47B86CD5A28148ull;
+inline constexpr std::uint64_t kGetFrameCount = 0x030EFF3E882056A7ull;  // MISC::GET_FRAME_COUNT () -> int
+}  // namespace native
+
+// ---- Tuning from Manual-6 ----------------------------------------------------
+inline constexpr float kOverRevLimit = 1.15f;  // refuse a downshift above 115% of top speed (xmm3, the redline)
+
+}  // namespace mt::game

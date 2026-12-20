@@ -1,0 +1,62 @@
+// Pure logic for startup release update checks, remote vise-compat.json parsing,
+// and toast fade timing (no Windows or VISE dependencies so mt_tests covers it).
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace mt {
+
+inline constexpr std::string_view kFallbackMinViseVersion = "0.9.1";
+inline constexpr std::string_view kFallbackRecViseVersion = "0.9.1";
+
+inline constexpr float kToastTotalS = 30.0f;
+inline constexpr float kToastFadeInS = 0.35f;
+inline constexpr float kToastFadeOutS = 0.60f;
+
+struct Semver {
+    std::uint32_t major = 0;
+    std::uint32_t minor = 0;
+    std::uint32_t patch = 0;
+    auto operator<=>(const Semver&) const = default;
+};
+
+enum class NoticeKind : std::uint8_t { ModUpdate, ViseRequired, ViseRecommended };
+
+struct UpdateNotice {
+    NoticeKind kind = NoticeKind::ModUpdate;
+    std::string current;  // installed mod or VISE version
+    std::string target;   // latest mod or min/recommended VISE version
+    bool operator==(const UpdateNotice&) const = default;
+};
+
+// Parses vX.Y.Z or X.Y.Z (ignoring optional -prerelease / +build suffixes).
+std::optional<Semver> parse_semver(std::string_view version);
+
+// True when `latest` > `current` (both valid semver).
+bool is_newer_version(std::string_view latest, std::string_view current);
+
+// Extracts normalized X.Y.Z from a GitHub /releases/tag/<tag> redirect URL.
+std::optional<std::string> version_from_redirect_location(std::string_view location);
+
+// Extracts a top-level (brace depth 1) string field from a JSON object.
+std::optional<std::string> extract_json_string(std::string_view json, std::string_view key);
+
+// Parses min_vise_version and recommended_vise_version from vise-compat.json with fallbacks.
+std::pair<std::string, std::string> parse_vise_compat_json(
+    std::string_view json,
+    std::string_view fallback_min = kFallbackMinViseVersion,
+    std::string_view fallback_rec = kFallbackRecViseVersion);
+
+// Evaluates installed VISE version against min and recommended pins.
+std::optional<UpdateNotice> evaluate_vise_compat(std::string_view installed,
+                                                 std::string_view min_ver,
+                                                 std::string_view rec_ver);
+
+// Toast alpha curve (fade in, hold, fade out over kToastTotalS).
+float toast_alpha(float elapsed_s);
+
+}  // namespace mt

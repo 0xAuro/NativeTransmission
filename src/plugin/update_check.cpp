@@ -1,0 +1,519 @@
+#include "plugin/update_check.hpp"
+
+#include <windows.h>
+#include <winhttp.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <filesystem>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "core/update_compat.hpp"
+#include "plugin/host_log.hpp"
+#include "plugin/plugin_state.hpp"
+#include "plugin/vise_util.hpp"
+
+namespace mt::plugin {
+namespace {
+
+constexpr wchar_t kRepoHost[] = L"github.com";
+constexpr wchar_t kLatestReleasePath[] = L"/0xAuro/NativeTransmission/releases/latest";
+constexpr wchar_t kRawHost[] = L"raw.githubusercontent.com";
+constexpr wchar_t kViseCompatPath[] = L"/0xAuro/NativeTransmission/main/vise-compat.json";
+constexpr int kTimeoutMs = 3000;
+constexpr std::size_t kMaxCompatBytes = 4096;
+
+struct WinHttpHandle {
+    HINTERNET h = nullptr;
+    ~WinHttpHandle() {
+        if (h != nullptr) WinHttpCloseHandle(h);
+    }
+    WinHttpHandle(const WinHttpHandle&) = delete;
+    WinHttpHandle& operator=(const WinHttpHandle&) = delete;
+    explicit WinHttpHandle(HINTERNET handle) : h(handle) {}
+};
+
+std::wstring wide_from_ascii(std::string_view s) {
+    std::wstring out;
+    out.reserve(s.size());
+    for (char c : s) out.push_back(static_cast<wchar_t>(static_cast<unsigned char>(c)));
+    return out;
+}
+
+HINTERNET open_winhttp_session() {
+    const std::wstring agent = L"NativeTransmission/" + wide_from_ascii(MT_VERSION);
+    HINTERNET session = WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (session == nullptr) {
+        session = WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    }
+    if (session != nullptr) WinHttpSetTimeouts(session, kTimeoutMs, kTimeoutMs, kTimeoutMs, kTimeoutMs);
+    return session;
+}
+
+std::optional<std::string> fetch_latest_redirect_location() {
+    WinHttpHandle session(open_winhttp_session());
+    if (!session.h) return std::nullopt;
+    WinHttpHandle conn(WinHttpConnect(session.h, kRepoHost, INTERNET_DEFAULT_HTTPS_PORT, 0));
+    if (!conn.h) return std::nullopt;
+    WinHttpHandle req(WinHttpOpenRequest(conn.h, L"HEAD", kLatestReleasePath, nullptr, WINHTTP_NO_REFERER,
+                                         WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
+    if (!req.h) return std::nullopt;
+
+    DWORD disable_redirects = WINHTTP_DISABLE_REDIRECTS;
+    if (!WinHttpSetOption(req.h, WINHTTP_OPTION_DISABLE_FEATURE, &disable_redirects, sizeof(disable_redirects)))
+        return std::nullopt;
+    if (!WinHttpSendRequest(req.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0))
+        return std::nullopt;
+    if (!WinHttpReceiveResponse(req.h, nullptr)) return std::nullopt;
+
+    wchar_t buf[512]{};
+    DWORD bytes = sizeof(buf);
+    if (!WinHttpQueryHeaders(req.h, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, buf, &bytes,
+                             WINHTTP_NO_HEADER_INDEX))
+        return std::nullopt;
+    const std::size_t chars = std::min<std::size_t>(bytes / sizeof(wchar_t), std::size(buf));
+    std::string out;
+    out.reserve(chars);
+    for (std::size_t i = 0; i < chars; ++i) {
+        if (buf[i] == L'\0') break;
+        out.push_back(buf[i] < 128 ? static_cast<char>(buf[i]) : '?');
+    }
+    return out;
+}
+
+std::optional<std::pair<std::string, std::string>> fetch_remote_vise_compat() {
+    WinHttpHandle session(open_winhttp_session());
+    if (!session.h) return std::nullopt;
+    WinHttpHandle conn(WinHttpConnect(session.h, kRawHost, INTERNET_DEFAULT_HTTPS_PORT, 0));
+    if (!conn.h) return std::nullopt;
+    WinHttpHandle req(WinHttpOpenRequest(conn.h, L"GET", kViseCompatPath, nullptr, WINHTTP_NO_REFERER,
+                                         WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
+    if (!req.h) return std::nullopt;
+
+    if (!WinHttpSendRequest(req.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0))
+        return std::nullopt;
+    if (!WinHttpReceiveResponse(req.h, nullptr)) return std::nullopt;
+
+    DWORD status_code = 0;
+    DWORD status_len = sizeof(status_code);
+    if (!WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                             WINHTTP_HEADER_NAME_BY_INDEX, &status_code, &status_len, WINHTTP_NO_HEADER_INDEX) ||
+        status_code != 200)
+        return std::nullopt;
+
+    std::string body;
+    char chunk[1024];
+    while (body.size() < kMaxCompatBytes) {
+        const DWORD to_read = static_cast<DWORD>(std::min(sizeof(chunk), kMaxCompatBytes - body.size()));
+        DWORD read = 0;
+        if (!WinHttpReadData(req.h, chunk, to_read, &read) || read == 0) break;
+        body.append(chunk, read);
+    }
+    return parse_vise_compat_json(body);
+}
+
+// ---- Cross-mod VISE warning dedup & requester tracking (shared with NFP & NQ) ----
+
+struct ViseRequester {
+    const wchar_t* short_id;
+    const char* label;
+};
+constexpr ViseRequester kRequesters[] = {
+    {L"NFP", "NativeFirstPerson"},
+    {L"NQ", "NativeQuit"},
+    {L"NT", "NativeTransmission"},
+};
+
+std::atomic<HANDLE> g_req_handle{nullptr};
+std::atomic<HANDLE> g_claim_handle{nullptr};
+
+void register_vise_requester() {
+    if (g_req_handle.load(std::memory_order_relaxed) != nullptr) return;
+    const std::wstring name = L"Local\\0xAuro_VISE_Req_NT_" + std::to_wstring(GetCurrentProcessId());
+    HANDLE h = CreateEventW(nullptr, TRUE, FALSE, name.c_str());
+    if (h != nullptr) {
+        HANDLE expected = nullptr;
+        if (!g_req_handle.compare_exchange_strong(expected, h, std::memory_order_relaxed)) CloseHandle(h);
+    }
+}
+
+bool claim_vise_warning_once() {
+    const std::wstring name = L"Local\\0xAuro_VISE_Outdated_Warned_" + std::to_wstring(GetCurrentProcessId());
+    HANDLE h = CreateEventW(nullptr, TRUE, FALSE, name.c_str());
+    if (h == nullptr) return true;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(h);
+        return false;
+    }
+    HANDLE expected = nullptr;
+    if (!g_claim_handle.compare_exchange_strong(expected, h, std::memory_order_relaxed)) CloseHandle(h);
+    return true;
+}
+
+std::string vise_requesters_line() {
+    const std::wstring pid = std::to_wstring(GetCurrentProcessId());
+    std::string out = "Requested by: ";
+    bool any = false;
+    for (const auto& r : kRequesters) {
+        const std::wstring name = std::wstring(L"Local\\0xAuro_VISE_Req_") + r.short_id + L"_" + pid;
+        HANDLE h = OpenEventW(SYNCHRONIZE, FALSE, name.c_str());
+        if (h != nullptr) {
+            CloseHandle(h);
+            if (any) out += ", ";
+            out += r.label;
+            any = true;
+        }
+    }
+    if (!any) out += "NativeTransmission";
+    return out;
+}
+
+// ---- Shared pending notices & toast slot mutexes ----------------------------
+
+std::mutex g_notice_mu;
+std::optional<UpdateNotice> g_pending_mod;
+std::optional<UpdateNotice> g_pending_vise;
+std::atomic<bool> g_has_mod{false};
+std::atomic<bool> g_has_vise{false};
+std::atomic<bool> g_shutdown{false};
+
+struct ToastSlot {
+    std::chrono::steady_clock::time_point started{};
+    std::uint32_t slot = 0;
+    HANDLE mutex = nullptr;
+
+    ~ToastSlot() {
+        if (mutex != nullptr) CloseHandle(mutex);
+    }
+    ToastSlot(const ToastSlot&) = delete;
+    ToastSlot& operator=(const ToastSlot&) = delete;
+    ToastSlot() = default;
+    ToastSlot(ToastSlot&& o) noexcept : started(o.started), slot(o.slot), mutex(o.mutex) { o.mutex = nullptr; }
+    ToastSlot& operator=(ToastSlot&& o) noexcept {
+        if (this != &o) {
+            if (mutex != nullptr) CloseHandle(mutex);
+            started = o.started;
+            slot = o.slot;
+            mutex = o.mutex;
+            o.mutex = nullptr;
+        }
+        return *this;
+    }
+
+    static ToastSlot acquire_in(std::uint32_t start_slot, std::uint32_t end_slot) {
+        const std::wstring pid = std::to_wstring(GetCurrentProcessId());
+        for (std::uint32_t s = start_slot; s < end_slot; ++s) {
+            const std::wstring name = L"Local\\AuroViseToastSlot_" + pid + L"_" + std::to_wstring(s);
+            HANDLE h = CreateMutexW(nullptr, FALSE, name.c_str());
+            if (h == nullptr) continue;
+            if (GetLastError() != ERROR_ALREADY_EXISTS) {
+                ToastSlot ts;
+                ts.started = std::chrono::steady_clock::now();
+                ts.slot = s;
+                ts.mutex = h;
+                return ts;
+            }
+            CloseHandle(h);
+        }
+        ToastSlot ts;
+        ts.started = std::chrono::steady_clock::now();
+        ts.slot = start_slot;
+        return ts;
+    }
+};
+
+std::mutex g_toast_mu;
+std::optional<ToastSlot> g_mod_toast;
+std::optional<ToastSlot> g_vise_toast;
+vise_handle_t g_toast_hud{};
+
+std::vector<std::filesystem::path> vise_manifest_candidates(const std::wstring& ini_path) {
+    namespace fs = std::filesystem;
+    std::vector<fs::path> out;
+    if (!ini_path.empty()) {
+        const fs::path plugin_dir = fs::path(ini_path).parent_path();
+        if (plugin_dir.has_parent_path()) out.push_back(plugin_dir.parent_path() / L"vise-bundle.json");
+        out.push_back(plugin_dir / L"vise-bundle.json");
+    }
+    wchar_t exe[MAX_PATH * 2]{};
+    const DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
+    if (n > 0) out.push_back(fs::path(std::wstring_view(exe, n)).parent_path() / L"vise-bundle.json");
+    return out;
+}
+
+// ---- Crisp toast rendering matching NativeFirstPerson & NativeQuit ----------
+
+void measure_px(const vise_draw_api_v1* d, std::string_view text, float px, int32_t font, float fallback_scale,
+                float& out_w, float& out_h) {
+    out_w = 0.0f;
+    out_h = 0.0f;
+    if (d->size >= offsetof(vise_draw_api_v1, measure_text_px) + sizeof(d->measure_text_px) &&
+        d->measure_text_px != nullptr) {
+        d->measure_text_px(d->ctx, sv(text), px, font, &out_w, &out_h);
+        out_w = std::max(out_w, 0.0f);
+        out_h = std::max(out_h, px);
+        return;
+    }
+    if (d->measure_text != nullptr) {
+        d->measure_text(d->ctx, sv(text), fallback_scale, &out_w, &out_h);
+        out_w = std::max(out_w, 0.0f) * 1.18f;
+        out_h = std::max(out_h, 14.0f * fallback_scale);
+    }
+}
+
+void draw_crisp(const vise_draw_api_v1* d, float x, float y, std::string_view text, float px, int32_t font,
+                float r, float g, float b, float a, int32_t align) {
+    if (d->size >= offsetof(vise_draw_api_v1, draw_text_px) + sizeof(d->draw_text_px) &&
+        d->draw_text_px != nullptr) {
+        d->draw_text_px(d->ctx, x, y, sv(text), px, font, r, g, b, a, align);
+        return;
+    }
+    if (d->draw_text != nullptr) {
+        d->draw_text(d->ctx, x, y, sv(text), px / 18.0f, r, g, b, a, align);
+    }
+}
+
+void draw_toast_card(const vise_draw_api_v1* d, const UpdateNotice& notice, float elapsed_s, std::uint32_t slot) {
+    const float alpha = toast_alpha(elapsed_s);
+    if (alpha <= 0.001f) return;
+
+    const float s = std::clamp(d->viewport_height / 1080.0f, 0.75f, 2.0f);
+    std::string_view title;
+    std::string line1;
+    std::string_view line2;
+    std::optional<std::string> line3;
+    float ar = 0.55f, ag = 0.36f, ab = 0.96f;
+
+    switch (notice.kind) {
+        case NoticeKind::ModUpdate:
+            title = "NativeTransmission Update";
+            line1 = "v" + notice.target + " available (installed: v" + notice.current + ")";
+            line2 = "Download the latest release on GitHub";
+            break;
+        case NoticeKind::ViseRequired:
+            title = "VISE Update Required";
+            line1 = "Installed VISE v" + notice.current + " is below minimum v" + notice.target;
+            line2 = "Update VISE to avoid bugs (warn_outdated_vise = false hides)";
+            line3 = vise_requesters_line();
+            ar = 0.96f; ag = 0.42f; ab = 0.24f;
+            break;
+        case NoticeKind::ViseRecommended:
+            title = "VISE Update Recommended";
+            line1 = "Installed VISE v" + notice.current + " (recommended: v" + notice.target + ")";
+            line2 = "Update VISE for new features & fixes (warn_outdated_vise = false hides)";
+            line3 = vise_requesters_line();
+            ar = 0.96f; ag = 0.68f; ab = 0.22f;
+            break;
+    }
+
+    const int rem_s = std::max(1, static_cast<int>(std::ceil(kToastTotalS - elapsed_s)));
+    char timer_buf[48];
+    std::snprintf(timer_buf, sizeof(timer_buf), "(hiding alert in %ds)", rem_s);
+    const std::string_view timer_text(timer_buf);
+
+    const float title_px = 19.5f * s;
+    const float timer_px = 14.5f * s;
+    const float body_px = 17.0f * s;
+    const float sub_px = 15.0f * s;
+
+    float tw = 0, th = 0, tmw = 0, tmh = 0, l1w = 0, l1h = 0, l2w = 0, l2h = 0, l3w = 0, l3h = 0;
+    measure_px(d, title, title_px, VISE_TEXT_WEIGHT_BOLD, 1.08f * s, tw, th);
+    measure_px(d, "(hiding alert in 30s)", timer_px, VISE_TEXT_WEIGHT_REGULAR, 0.84f * s, tmw, tmh);
+    measure_px(d, line1, body_px, VISE_TEXT_WEIGHT_REGULAR, 0.94f * s, l1w, l1h);
+    measure_px(d, line2, sub_px, VISE_TEXT_WEIGHT_REGULAR, 0.84f * s, l2w, l2h);
+    if (line3) measure_px(d, *line3, 13.5f * s, VISE_TEXT_WEIGHT_REGULAR, 0.78f * s, l3w, l3h);
+
+    const float accent_w = 4.0f * s;
+    const float pad_x = 18.0f * s;
+    const float pad_y = 12.0f * s;
+    const float gap = 5.0f * s;
+    const float header_w = tw + 24.0f * s + tmw;
+    const float text_w = std::max({header_w, l1w, l2w, l3w});
+    const float card_w = std::min(accent_w + pad_x * 2.0f + text_w, d->viewport_width * 0.62f);
+    const float extra_h = line3 ? (gap * 0.7f + l3h) : 0.0f;
+    const float card_h = pad_y * 2.0f + th + gap + l1h + gap * 0.7f + l2h + extra_h;
+
+    const float vise_extra = slot > 0 ? 24.0f * s : 0.0f;
+    const float x = 28.0f * s;
+    const float y = std::max(d->viewport_height * 0.34f + vise_extra + static_cast<float>(slot) * (card_h + 12.0f * s),
+                             24.0f * s);
+    const float rounding = 8.0f * s;
+
+    d->draw_rect(d->ctx, x, y, card_w, card_h, 0.07f, 0.08f, 0.11f, 0.88f * alpha, rounding);
+    if (d->draw_rect_outline != nullptr) {
+        d->draw_rect_outline(d->ctx, x, y, card_w, card_h, 1.0f, 1.0f, 1.0f, 0.14f * alpha, rounding, 1.0f * s);
+    }
+    d->draw_rect(d->ctx, x, y, accent_w, card_h, ar, ag, ab, 0.95f * alpha, 2.0f * s);
+
+    const float tx = x + accent_w + pad_x;
+    float ty = y + pad_y;
+    draw_crisp(d, tx, ty, title, title_px, VISE_TEXT_WEIGHT_BOLD, 0.98f, 0.98f, 1.0f, alpha, VISE_TEXT_ALIGN_LEFT);
+    draw_crisp(d, x + card_w - pad_x, ty + 2.0f * s, timer_text, timer_px, VISE_TEXT_WEIGHT_REGULAR,
+               0.66f, 0.73f, 0.84f, 0.90f * alpha, VISE_TEXT_ALIGN_RIGHT);
+    ty += th + gap;
+    draw_crisp(d, tx, ty, line1, body_px, VISE_TEXT_WEIGHT_REGULAR, 0.86f, 0.89f, 0.94f, alpha, VISE_TEXT_ALIGN_LEFT);
+    ty += l1h + gap * 0.7f;
+    draw_crisp(d, tx, ty, line2, sub_px, VISE_TEXT_WEIGHT_REGULAR, 0.66f, 0.73f, 0.84f, 0.92f * alpha, VISE_TEXT_ALIGN_LEFT);
+    if (line3) {
+        ty += l2h + gap * 0.7f;
+        draw_crisp(d, tx, ty, *line3, 13.5f * s, VISE_TEXT_WEIGHT_REGULAR, 0.88f, 0.76f, 0.52f, 0.88f * alpha,
+                   VISE_TEXT_ALIGN_LEFT);
+    }
+}
+
+void tick_and_draw(const vise_draw_api_v1* d, std::atomic<bool>& has_flag, std::optional<UpdateNotice>& pending_slot,
+                   std::optional<ToastSlot>& toast_slot, std::uint32_t start_slot, std::uint32_t end_slot) {
+    if (!has_flag.load(std::memory_order_acquire)) return;
+    std::optional<UpdateNotice> notice;
+    {
+        std::lock_guard lock(g_notice_mu);
+        notice = pending_slot;
+    }
+    if (!notice) return;
+
+    float elapsed_s = 0.0f;
+    std::uint32_t slot = start_slot;
+    {
+        std::lock_guard lock(g_toast_mu);
+        if (!toast_slot) toast_slot = ToastSlot::acquire_in(start_slot, end_slot);
+        elapsed_s = std::chrono::duration<float>(std::chrono::steady_clock::now() - toast_slot->started).count();
+        slot = toast_slot->slot;
+    }
+    if (elapsed_s >= kToastTotalS) {
+        {
+            std::lock_guard lock(g_notice_mu);
+            pending_slot.reset();
+            has_flag.store(false, std::memory_order_release);
+        }
+        {
+            std::lock_guard lock(g_toast_mu);
+            toast_slot.reset();
+        }
+        return;
+    }
+    draw_toast_card(d, *notice, elapsed_s, slot);
+}
+
+void VISE_CALL draw_toasts(void* /*user*/, const vise_draw_api_v1* d) {
+    if (d == nullptr || d->draw_rect == nullptr || d->viewport_width <= 0.0f || d->viewport_height <= 0.0f) return;
+    tick_and_draw(d, g_has_vise, g_pending_vise, g_vise_toast, 0, 1);
+    tick_and_draw(d, g_has_mod, g_pending_mod, g_mod_toast, 1, 5);
+}
+
+}  // namespace
+
+void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const std::wstring& ini_path) {
+    g_shutdown.store(false, std::memory_order_release);
+    if (overlay_draw && host->register_hud != nullptr && !vise_handle_valid(g_toast_hud)) {
+        if (host->register_hud(host->ctx, &draw_toasts, nullptr, &g_toast_hud) != VISE_OK) g_toast_hud = {};
+    }
+
+    const Config& c = config();
+    if (c.check_updates) {
+        std::thread([] {
+            const auto loc = fetch_latest_redirect_location();
+            if (g_shutdown.load(std::memory_order_acquire)) return;
+            if (!loc) {
+                MT_INFO("update check skipped (offline or unavailable)");
+                return;
+            }
+            const auto latest = version_from_redirect_location(*loc);
+            if (!latest) {
+                MT_INFO("update check returned no release tag");
+                return;
+            }
+            if (is_newer_version(*latest, MT_VERSION)) {
+                MT_INFO("update available: v%s (installed: v%s)", latest->c_str(), MT_VERSION);
+                std::lock_guard lock(g_notice_mu);
+                g_pending_mod = UpdateNotice{NoticeKind::ModUpdate, MT_VERSION, *latest};
+                g_has_mod.store(true, std::memory_order_release);
+            } else {
+                MT_INFO("up to date (v%s, latest v%s)", MT_VERSION, latest->c_str());
+            }
+        }).detach();
+    } else {
+        MT_INFO("update check disabled (check_updates = false)");
+    }
+
+    if (c.warn_outdated_vise) {
+        std::optional<std::string> installed;
+        for (const auto& p : vise_manifest_candidates(ini_path)) {
+            if (const auto text = read_text_file(p.wstring())) {
+                if (auto v = extract_json_string(*text, "version")) {
+                    installed = std::move(*v);
+                    break;
+                }
+            }
+        }
+        if (!installed) {
+            MT_INFO("vise-bundle.json not found; skipping VISE version check");
+            return;
+        }
+        std::thread([installed = std::move(*installed)] {
+            std::string min_v(kFallbackMinViseVersion);
+            std::string rec_v(kFallbackRecViseVersion);
+            const char* source = "fallback";
+            if (auto remote = fetch_remote_vise_compat()) {
+                min_v = std::move(remote->first);
+                rec_v = std::move(remote->second);
+                source = "remote";
+            }
+            if (g_shutdown.load(std::memory_order_acquire)) return;
+            if (auto notice = evaluate_vise_compat(installed, min_v, rec_v)) {
+                register_vise_requester();
+                if (claim_vise_warning_once()) {
+                    MT_WARN("installed VISE v%s is below %s v%s (%s: min v%s, rec v%s)",
+                            installed.c_str(),
+                            notice->kind == NoticeKind::ViseRequired ? "minimum" : "recommended",
+                            notice->target.c_str(), source, min_v.c_str(), rec_v.c_str());
+                    std::lock_guard lock(g_notice_mu);
+                    g_pending_vise = std::move(*notice);
+                    g_has_vise.store(true, std::memory_order_release);
+                } else {
+                    MT_INFO("VISE update alert already claimed by another 0xAuro plugin");
+                }
+            } else {
+                MT_INFO("installed VISE v%s meets %s pins (min v%s, rec v%s)",
+                        installed.c_str(), source, min_v.c_str(), rec_v.c_str());
+            }
+        }).detach();
+    } else {
+        MT_INFO("VISE version warning disabled (warn_outdated_vise = false)");
+    }
+}
+
+void update_check_shutdown(const vise_host_api_v1* host) {
+    g_shutdown.store(true, std::memory_order_release);
+    if (vise_handle_valid(g_toast_hud) && host != nullptr && host->unregister_hud != nullptr) {
+        host->unregister_hud(host->ctx, g_toast_hud);
+    }
+    g_toast_hud = {};
+    {
+        std::lock_guard lock(g_toast_mu);
+        g_mod_toast.reset();
+        g_vise_toast.reset();
+    }
+    {
+        std::lock_guard lock(g_notice_mu);
+        g_pending_mod.reset();
+        g_pending_vise.reset();
+        g_has_mod.store(false, std::memory_order_release);
+        g_has_vise.store(false, std::memory_order_release);
+    }
+    if (HANDLE h = g_req_handle.exchange(nullptr, std::memory_order_relaxed)) CloseHandle(h);
+    if (HANDLE h = g_claim_handle.exchange(nullptr, std::memory_order_relaxed)) CloseHandle(h);
+}
+
+}  // namespace mt::plugin
