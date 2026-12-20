@@ -29,7 +29,7 @@ Out step(ShiftInput& s, std::uint32_t buttons, std::uint64_t ms, const ShiftCont
 
 // ---- Manual-6: taps_shift_and_holds_pass_through ----------------------------
 
-TEST_CASE("taps shift and holds pass through") {
+TEST_CASE("taps shift and holds stay hidden in manual mode") {
     ShiftInput s(kKeys);
     // A tap of B while driving in manual: hidden from the game, one shift up.
     CHECK(step(s, kB | kA, 0, kManual) == Out{kA, 0, false});
@@ -38,10 +38,10 @@ TEST_CASE("taps shift and holds pass through") {
     CHECK(step(s, kX, 200, kManual) == Out{0, 0, false});
     CHECK(step(s, kX, 380, kManual) == Out{0, 0, false});
     CHECK(step(s, 0, 420, kManual) == Out{0, -1, false});
-    // Held past the tap time: the game gets X, no shift.
+    // Held past the tap time in manual: stays hidden from the game (no door hit / light cycle), no shift.
     CHECK(step(s, kX, 500, kManual) == Out{0, 0, false});
     CHECK(step(s, kX, 700, kManual) == Out{0, 0, false});
-    CHECK(step(s, kX, 800, kManual) == Out{kX, 0, false});
+    CHECK(step(s, kX, 800, kManual) == Out{0, 0, false});
     CHECK(step(s, 0, 900, kManual) == Out{0, 0, false});
     // On foot: untouched, at once.
     CHECK(step(s, kB, 1000, kOnFoot) == Out{kB, 0, false});
@@ -271,10 +271,18 @@ TEST_CASE("holding shift-down in manual mode engages Park once per hold") {
     CHECK_FALSE(s.update(kX, 4000 + shift_timing::kParkHoldMs + 100, kAuto).park);
 }
 
-TEST_CASE("clutch_bypass returns LB to the game when driver is armed") {
+TEST_CASE("clutch_bypass returns LB and shift buttons to the game when driver is armed") {
     ShiftInput s(kKeys);
     const ShiftContext armed{true, true, true, false, true};
     const auto o = s.update(kLB, 100, armed);
     CHECK_FALSE(o.clutch);
     CHECK(o.buttons == kLB);
+    // Quick tap of B while armed replays to the game (no shift).
+    CHECK(step(s, kB, 200, armed) == Out{0, 0, false});
+    CHECK(step(s, 0, 250, armed) == Out{kB, 0, false});
+    CHECK(step(s, 0, 320, armed) == Out{0, 0, false});
+    // Holding X while armed passes X to the game after the switch window.
+    CHECK(step(s, kX, 400, armed) == Out{0, 0, false});
+    CHECK(step(s, kX, 600, armed) == Out{kX, 0, false});
+    CHECK(step(s, 0, 700, armed) == Out{0, 0, false});
 }
