@@ -176,7 +176,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             s.park_req.store(false, kRelaxed);
         }
         g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
-        clutch_after(gearbox, key, s.clutch.load(kRelaxed));
+        if (s.manual.load(kRelaxed)) clutch_after(gearbox, key, s.clutch.load(kRelaxed));
         return;
     }
 
@@ -215,21 +215,22 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     const float dmg_scale = s.live_engine_damage_scale.load();
     if (!is_parked && dmg_on && dmg_scale > 0.0f && pending < 0) {
         const float scale = dmg_scale;
-        float dmg_hp = 0.0f;
+        float dmg_norm = 0.0f;
         if (c.refused > 0) {
-            dmg_hp += kRefusedShiftHp * scale * static_cast<float>(c.refused);
+            dmg_norm += kRefusedShift * scale * static_cast<float>(c.refused);
         }
         if (c.gear != b.engaged) {
             if (const auto proj = revs_share_after(
                     b, std::span<const float>(ratios.data(), static_cast<std::size_t>(b.count)), e, c.gear);
                 proj && *proj > 1.0f) {
                 const float sev = std::clamp((*proj - 1.0f) / 0.15f, 0.25f, 1.5f);
-                dmg_hp += kMoneyShiftBaseHp * sev * scale;
+                dmg_norm += kMoneyShiftBase * sev * scale;
             }
         }
-        if (dmg_hp > 0.0f) {
-            const auto mhp = static_cast<std::uint32_t>(dmg_hp * 1000.0f + 0.5f);
-            s.pending_shift_damage_mhp.fetch_add(mhp, kRelaxed);
+        if (dmg_norm > 0.0f) {
+            // Stored in 1e-6 normalized units (micro-health) for lock-free accumulation.
+            const auto u = static_cast<std::uint32_t>(dmg_norm * 1000000.0f + 0.5f);
+            s.pending_shift_damage_mhp.fetch_add(u, kRelaxed);
         }
     }
     s.held.store(c.gear, kRelaxed);

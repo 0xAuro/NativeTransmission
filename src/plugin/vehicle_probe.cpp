@@ -94,6 +94,15 @@ void set_vehicle_flag(std::uint64_t hash, std::uint64_t veh_lo, std::uint64_t ve
     call(hash, c);
 }
 
+void set_vehicle_brake_amount(std::uint64_t veh_lo, std::uint64_t veh_hi, float amount) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 3;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    c.args[2] = std::bit_cast<std::uint32_t>(amount);
+    call(native::kSetVehicleBrake, c);
+}
+
 bool get_vehicle_engine_health(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out) {
     vise_native_ctx_v1 c{};
     c.arg_count = 2;
@@ -101,7 +110,7 @@ bool get_vehicle_engine_health(std::uint64_t veh_lo, std::uint64_t veh_hi, float
     c.args[1] = veh_hi;
     if (!call(native::kGetVehicleEngineHealth, c) || c.return_count < 1) return false;
     out = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[0]));
-    return out >= -4000.0f && out <= 2000.0f;
+    return out >= 0.0f && out <= 1.5f;
 }
 
 void set_vehicle_engine_health(std::uint64_t veh_lo, std::uint64_t veh_hi, float hp) {
@@ -137,7 +146,7 @@ bool is_ped_armed(std::uint64_t ped_lo, std::uint64_t ped_hi) {
 void release_brake_hold() {
     if (!g_brake_hold_active) return;
     if (g_brake_veh_lo != 0 || g_brake_veh_hi != 0) {
-        set_vehicle_flag(native::kSetVehicleBrake, g_brake_veh_lo, g_brake_veh_hi, false);
+        set_vehicle_brake_amount(g_brake_veh_lo, g_brake_veh_hi, 0.0f);
         set_vehicle_flag(native::kSetVehicleBrakeLights, g_brake_veh_lo, g_brake_veh_hi, false);
     }
     g_brake_hold_active = false;
@@ -197,28 +206,31 @@ InVehicle probe(double dt) {
         g_brake_veh_lo = veh_lo;
         g_brake_veh_hi = veh_hi;
         g_brake_hold_active = true;
-        set_vehicle_flag(native::kSetVehicleBrake, veh_lo, veh_hi, true);
+        set_vehicle_brake_amount(veh_lo, veh_hi, 1.0f);
         set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, lt_held);
     } else {
         release_brake_hold();
     }
 
     // Light engine wear from sustained redlining and bad downshifts (manual mode only).
-    const std::uint32_t shift_mhp = s.pending_shift_damage_mhp.exchange(0, std::memory_order_relaxed);
+    // GTA VI 1.0.2.1 GET/SET_VEHICLE_ENGINE_HEALTH uses normalized [0.0..1.0].
+    const std::uint32_t shift_u = s.pending_shift_damage_mhp.exchange(0, std::memory_order_relaxed);
     if (manual_driving && dmg_enabled && has_veh) {
         const float dt_f = dt > 0.0 && dt < 0.5 ? static_cast<float>(dt) : 0.0f;
         g_accum_damage_hp += compute_redline_damage_hp(true, s.live_engine_damage_scale.load(), s.rpm.load(),
                                                        s.top_rpm.load(), dt_f, g_redline_sec);
-        g_accum_damage_hp += static_cast<float>(shift_mhp) * 0.001f;
-        if (g_accum_damage_hp >= 1.0f) {
+        g_accum_damage_hp += static_cast<float>(shift_u) * 1e-6f;
+        if (g_accum_damage_hp >= 0.005f) {
             float hp = 0.0f;
             if (get_vehicle_engine_health(veh_lo, veh_hi, hp)) {
                 const float next_hp = apply_engine_damage_floor(hp, g_accum_damage_hp);
                 if (next_hp < hp) {
                     set_vehicle_engine_health(veh_lo, veh_hi, next_hp);
-                    if (s.live_log.load(std::memory_order_relaxed)) {
-                        MT_INFO("engine wear: %.1f -> %.1f (-%.1f HP)", static_cast<double>(hp),
-                                static_cast<double>(next_hp), static_cast<double>(hp - next_hp));
+                    static bool logged_once = false;
+                    if (!logged_once || s.live_log.load(std::memory_order_relaxed)) {
+                        logged_once = true;
+                        MT_INFO("engine wear: %.1f%% -> %.1f%% (-%.1f%%)", static_cast<double>(hp * 100.0f),
+                                static_cast<double>(next_hp * 100.0f), static_cast<double>((hp - next_hp) * 100.0f));
                     }
                 }
             }

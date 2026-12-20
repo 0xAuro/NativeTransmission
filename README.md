@@ -85,7 +85,7 @@ Copy `build\Release\NativeTransmission.asi` and `NativeTransmission.ini.example`
 - **`shift_throttle_cut = true`** (default): brief ~120 ms throttle cut on upshifts for crisp rev drops.
 - **`auto_clutch_when_armed = true`** (default): returns `LB` to the game while armed in a vehicle so drive-by aiming/shooting works in manual mode.
 - **`stall_engine = false`** (default): opt-in engine stalling when lugging at a stop in 2nd+ gear without clutch (restart by pressing `RT` with clutch or in `P`/1st).
-- **`engine_damage = true`** (default), **`engine_damage_scale = 1.0`** (`0.1`–`5.0`): light engine wear in manual mode from sustained redlining (`> 1.5s`) and bad downshifts (clamped above fire threshold; set `engine_damage = false` to disable, or `over_rev_limit = off` to allow true money-shifts).
+- **`engine_damage = true`** (default), **`engine_damage_scale = 1.0`** (`0.1`–`20.0` multiplier): light engine wear in manual mode from sustained redlining (`> 1.5s`) and bad downshifts (clamped at 10% engine health so it smokes/struggles without exploding; set `engine_damage = false` to disable, or `over_rev_limit = off` to allow true money-shifts).
 - **`hud = true`**, `hud_size = 150`, `hud_x = 18.5`, `hud_y = 96.5`.
 - **`prompt_x = 98`**, **`prompt_y = 86.4`** (optional; auto-offsets above `NativeFirstPerson` when left at default).
 - **`check_updates = true`** (default): one-shot startup check against `https://github.com/0xAuro/NativeTransmission/releases/latest`.

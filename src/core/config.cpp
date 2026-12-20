@@ -113,7 +113,7 @@ ConfigResult parse_config(std::string_view text) {
         else if (key == "stall_engine") set_bool(r.config.stall_engine);
         else if (key == "engine_damage") set_bool(r.config.engine_damage);
         else if (key == "engine_damage_scale") {
-            if (auto f = parse_float(value); f && *f >= 0.1f && *f <= 5.0f) r.config.engine_damage_scale = *f;
+            if (auto f = parse_float(value); f && *f >= 0.1f && *f <= 20.0f) r.config.engine_damage_scale = *f;
             else bad();
         }
         else if (key == "check_updates") set_bool(r.config.check_updates);

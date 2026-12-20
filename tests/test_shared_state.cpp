@@ -147,19 +147,19 @@ TEST_CASE("engine damage respects redline grace period, scale, disable toggle, a
     // Dropping below redline resets the grace timer.
     CHECK(compute_redline_damage_hp(true, 1.0f, 5000.0f, 7000.0f, 0.5f, timer) == 0.0f);
     CHECK(timer == 0.0f);
-    // Sustained redline past grace deals light scaled wear.
+    // Sustained redline past grace deals light scaled wear (normalized 0.0..1.0 health).
     CHECK(compute_redline_damage_hp(true, 1.0f, 6900.0f, 7000.0f, kRedlineGraceSec, timer) == 0.0f);
     const float wear1 = compute_redline_damage_hp(true, 1.0f, 6900.0f, 7000.0f, 1.0f, timer);
-    CHECK(wear1 == doctest::Approx(kRedlineBaseHpPerSec));
+    CHECK(wear1 == doctest::Approx(kRedlineBasePerSec));
     const float wear2 = compute_redline_damage_hp(true, 2.0f, 6900.0f, 7000.0f, 1.0f, timer);
-    CHECK(wear2 == doctest::Approx(kRedlineBaseHpPerSec * 2.0f));
+    CHECK(wear2 == doctest::Approx(kRedlineBasePerSec * 2.0f));
     // Disabled toggle causes 0 damage and resets timer.
     CHECK(compute_redline_damage_hp(false, 1.0f, 7000.0f, 7000.0f, 2.0f, timer) == 0.0f);
     CHECK(timer == 0.0f);
-    // Floor prevents engine wear from dropping health below kEngineDamageFloor (never catches fire).
-    CHECK(apply_engine_damage_floor(500.0f, 25.0f) == doctest::Approx(475.0f));
-    CHECK(apply_engine_damage_floor(110.0f, 50.0f) == doctest::Approx(kEngineDamageFloor));
-    CHECK(apply_engine_damage_floor(50.0f, 20.0f) == doctest::Approx(50.0f));
+    // Floor prevents engine wear from dropping health below kEngineDamageFloor (0.10 = 10%).
+    CHECK(apply_engine_damage_floor(0.80f, 0.05f) == doctest::Approx(0.75f));
+    CHECK(apply_engine_damage_floor(0.12f, 0.05f) == doctest::Approx(kEngineDamageFloor));
+    CHECK(apply_engine_damage_floor(0.05f, 0.02f) == doctest::Approx(0.05f));
 }
 
 TEST_CASE("creep_strength scales creep trigger and clamps safely") {

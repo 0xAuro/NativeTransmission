@@ -46,14 +46,15 @@ inline constexpr std::uint64_t kShiftThrottleCutMs = 120;
 inline constexpr float kStallHoldSec = 0.6f;
 
 // Engine wear tuning (manual mode only, scaled by config.engine_damage_scale).
-inline constexpr float kEngineDamageFloor = 100.0f;   // smoking/dying, never spontaneous fire (< 0)
-inline constexpr float kRedlineDamageShare = 0.93f;   // >= 93% of top_rpm counts as redlining (catches rev-limiter bounce)
-inline constexpr float kRedlineGraceSec = 1.5f;       // continuous redline grace before wear begins
-inline constexpr float kRedlineBaseHpPerSec = 8.0f;   // light wear at scale 1.0 (~110s to reach floor)
-inline constexpr float kMoneyShiftBaseHp = 22.0f;     // one-shot hit for an over-revving downshift
-inline constexpr float kRefusedShiftHp = 6.0f;        // light grind hit for slamming a refused downshift
+// GTA VI 1.0.2.1 GET/SET_VEHICLE_ENGINE_HEALTH uses normalized [0.0..1.0] (1.0 = pristine).
+inline constexpr float kEngineDamageFloor = 0.10f;     // 10% floor: smoking/struggling, never explodes at 0.0
+inline constexpr float kRedlineDamageShare = 0.93f;    // >= 93% of top_rpm counts as redlining
+inline constexpr float kRedlineGraceSec = 1.5f;        // continuous redline grace before wear begins
+inline constexpr float kRedlineBasePerSec = 0.015f;    // 1.5%/sec at scale 1.0 (~60s continuous limiter to floor)
+inline constexpr float kMoneyShiftBase = 0.03f;        // 3.0% one-shot hit for an over-revving downshift
+inline constexpr float kRefusedShift = 0.008f;         // 0.8% light grind hit for slamming a refused downshift
 
-// Computes engine HP lost during one tick of continuous redlining after grace.
+// Computes normalized engine health lost [0..1] during one tick of continuous redlining after grace.
 inline float compute_redline_damage_hp(bool enabled, float scale, float rpm, float top_rpm,
                                        float dt_sec, float& redline_timer_sec) {
     if (!enabled || !(scale > 0.0f) || !(top_rpm > 0.0f) || !(dt_sec > 0.0f)) {
@@ -68,10 +69,10 @@ inline float compute_redline_damage_hp(bool enabled, float scale, float rpm, flo
     redline_timer_sec += dt_sec;
     if (redline_timer_sec <= kRedlineGraceSec) return 0.0f;
     const float over_intensity = share > 1.0f ? 1.5f : 1.0f;
-    return kRedlineBaseHpPerSec * scale * over_intensity * dt_sec;
+    return kRedlineBasePerSec * scale * over_intensity * dt_sec;
 }
 
-// Applies HP damage without dropping below kEngineDamageFloor (leaves already-lower health untouched).
+// Applies normalized engine health damage without dropping below kEngineDamageFloor.
 inline float apply_engine_damage_floor(float current_hp, float damage_hp) {
     if (!(damage_hp > 0.0f) || current_hp <= kEngineDamageFloor) return current_hp;
     const float next = current_hp - damage_hp;
@@ -257,6 +258,7 @@ struct SharedState {
     void toggle() {
         manual.store(!manual.load(std::memory_order_relaxed), std::memory_order_relaxed);
         held.store(-1, std::memory_order_relaxed);
+        clutch.store(false, std::memory_order_relaxed);
         in_reverse.store(false, std::memory_order_relaxed);
         parked.store(false, std::memory_order_relaxed);
         park_req.store(false, std::memory_order_relaxed);

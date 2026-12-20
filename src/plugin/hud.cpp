@@ -206,13 +206,19 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     const bool hidden = s.screen_hidden.load(kRelaxed);
 
     const GaugeMode mode = s.current_gauge_mode();
-    // Small hysteresis prevents the gauge from flickering off during brief frame stalls or Alt-Tab.
+    // Require confirmed InVehicle::Yes so the gauge never appears at startup, on title screens,
+    // or on foot; small grace window prevents flicker during brief frame stalls while driving.
     static std::uint64_t last_shown_ms = 0;
     const std::uint64_t now_t = now_ms();
-    const bool live_show = gauge_shown(s.driving(now_t), hidden, mode != GaugeMode::Off);
-    if (live_show) last_shown_ms = now_t;
+    const bool in_car_confirmed = s.vehicle() == InVehicle::Yes;
+    const bool live_show = in_car_confirmed && gauge_shown(s.driving(now_t), hidden, mode != GaugeMode::Off);
+    if (!in_car_confirmed || hidden || mode == GaugeMode::Off) {
+        last_shown_ms = 0;
+    } else if (live_show) {
+        last_shown_ms = now_t;
+    }
     const bool show_with_grace =
-        live_show || (mode != GaugeMode::Off && !hidden && s.vehicle() == InVehicle::Yes &&
+        live_show || (in_car_confirmed && mode != GaugeMode::Off && !hidden &&
                       last_shown_ms != 0 && now_t >= last_shown_ms && (now_t - last_shown_ms) < 400);
     if (!show_with_grace) {
         g_rpm_shown = g_speed_shown = std::numeric_limits<float>::quiet_NaN();
