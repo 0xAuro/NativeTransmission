@@ -46,7 +46,7 @@ inline constexpr std::uint64_t kShiftThrottleCutMs = 120;
 inline constexpr float kStallHoldSec = 0.6f;
 
 // Engine wear tuning (manual mode only, scaled by config.engine_damage_scale).
-// GTA VI 1.0.2.1 GET/SET_VEHICLE_ENGINE_HEALTH uses normalized [0.0..1.0] (1.0 = pristine).
+// Title build 1.0.2.1 GET/SET_VEHICLE_ENGINE_HEALTH uses normalized [0.0..1.0] (1.0 = pristine).
 inline constexpr float kEngineDamageFloor = 0.10f;     // 10% floor: smoking/struggling, never explodes at 0.0
 inline constexpr float kRedlineDamageShare = 0.93f;    // >= 93% of top_rpm counts as redlining
 inline constexpr float kRedlineGraceSec = 1.5f;        // continuous redline grace before wear begins

@@ -213,7 +213,7 @@ InVehicle probe(double dt) {
     }
 
     // Light engine wear from sustained redlining and bad downshifts (manual mode only).
-    // GTA VI 1.0.2.1 GET/SET_VEHICLE_ENGINE_HEALTH uses normalized [0.0..1.0].
+    // Title build 1.0.2.1 GET/SET_VEHICLE_ENGINE_HEALTH uses normalized [0.0..1.0].
     const std::uint32_t shift_u = s.pending_shift_damage_mhp.exchange(0, std::memory_order_relaxed);
     if (manual_driving && dmg_enabled && has_veh) {
         const float dt_f = dt > 0.0 && dt < 0.5 ? static_cast<float>(dt) : 0.0f;

@@ -1,5 +1,5 @@
 // Opt-in native Pause Menu settings page for NativeTransmission, styled after
-// NativeFirstPerson's Vice City two-column Settings UI.
+// NativeFirstPerson's two-column native Settings UI.
 #pragma once
 
 #include <string>
