@@ -71,7 +71,7 @@ Copy `build\Release\NativeTransmission.asi` and `NativeTransmission.ini.example`
   <img src="assets/controls.png" alt="NativeTransmission Controls Table" width="100%">
 </p>
 
-| Action | Xbox | PlayStation | Steam / Switch Pro (position) | Keyboard |
+| Action | Xbox | PlayStation | Switch Pro (position) | Keyboard |
 | --- | --- | --- | --- | --- |
 | Shift Up | `X` | `Square` | `Y` (West) | `[` |
 | Shift Down | `B` | `Circle` | `A` (East) | `]` |
@@ -83,7 +83,7 @@ Copy `build\Release\NativeTransmission.asi` and `NativeTransmission.ini.example`
 | Accelerate (fwd & reverse) | `RT` | `R2` | `R2` / `ZR` | -- |
 | Brake (all gears) | `LT` | `L2` | `L2` / `ZL` | -- |
 
-*Buttons are mapped by physical position (SDL3 standard layout). Steam Deck uses Xbox labels (`A/B/X/Y`, `L1/R1`, `L2/R2`).*
+*Buttons are mapped by physical position (SDL3 standard layout). Steam Deck uses Xbox labels (`A/B/X/Y`, `L1/R1`, `L2/R2`). All controls can be rebound in `NativeTransmission.ini`.*
 
 ### Key options (`NativeTransmission.ini`)
 
