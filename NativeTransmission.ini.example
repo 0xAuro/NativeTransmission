@@ -55,6 +55,9 @@ over_rev_limit = 1.15
 ; On-screen gauge beside the minimap while driving.
 hud = true
 
+; Opt-in: add a "Native Transmission" settings page to GTA VI's Pause Menu (hot-reloads live).
+pause_menu = false
+
 ; The gauge's size in pixels on a 1080p screen (75 to 400); it scales with the screen.
 hud_size = 150
 

@@ -220,6 +220,7 @@ struct SharedState {
     std::atomic<bool> stalled{false};        // engine stalled in manual mode (opt-in stall_engine)
 
     // Live hot-reloaded gameplay & diagnostic settings (written by ini_watch, read lock-free).
+    std::atomic<bool> live_pause_menu{false};
     std::atomic<bool> live_idle_creep{true};
     AtomicFloat live_creep_strength;
     std::atomic<bool> live_shift_throttle_cut{true};

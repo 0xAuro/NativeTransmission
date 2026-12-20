@@ -1,0 +1,82 @@
+// Pure pause-menu settings page logic (no Win32 / VISE / I/O): rows, stepping,
+// slider fractions, display strings, and comment-preserving INI updates.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+#include "core/config.hpp"
+
+namespace mt {
+
+enum class PauseRow : std::size_t {
+    SpeedUnit = 0,
+    IdleCreep = 1,
+    CreepStrength = 2,
+    ShiftThrottleCut = 3,
+    ShiftThrottleCutMs = 4,
+    AutoClutchArmed = 5,
+    StallEngine = 6,
+    EngineDamage = 7,
+    EngineDamageScale = 8,
+    OverRevLimit = 9,
+    HudSize = 10,
+    ResetDefaults = 11,
+};
+
+inline constexpr std::size_t kPauseRowCount = 12;
+
+enum class PauseActionKind : std::uint8_t { Up, Down, Left, Right, Accept, Back };
+
+struct PauseAction {
+    PauseActionKind kind = PauseActionKind::Up;
+    bool fast = false;  // Shift / LB / RB larger step
+};
+
+struct PauseRowMeta {
+    std::string_view label;
+    std::string_view title;
+    std::string_view desc1;
+    std::string_view desc2;
+    bool is_slider = false;
+    bool is_toggle = false;
+};
+
+PauseRowMeta pause_row_meta(PauseRow row);
+
+struct PauseMenuState {
+    bool open = false;
+    std::size_t selected = 0;
+    bool dirty = false;
+    bool close_requested = false;
+
+    SpeedUnit speed_unit = SpeedUnit::Mph;
+    bool idle_creep = true;
+    float creep_strength = 1.0f;
+    bool shift_throttle_cut = true;
+    std::uint32_t shift_throttle_cut_ms = 120;
+    bool auto_clutch_when_armed = true;
+    bool stall_engine = false;
+    bool engine_damage = true;
+    float engine_damage_scale = 1.0f;
+    float over_rev_limit = game::kOverRevLimit;  // 0 = off, else 1.0..2.0
+    float hud_size = 150.0f;
+
+    void load_from(const Config& c);
+    void apply_to(Config& c) const;
+    void open_with(const Config& c);
+    void close();
+    void apply(PauseAction action);
+    void set_slider_fraction(std::size_t row_idx, float frac);
+    float slider_fraction(std::size_t row_idx) const;
+    bool toggle_value(std::size_t row_idx) const;
+    std::string value_label(std::size_t row_idx, bool is_gamepad) const;
+};
+
+// Updates existing key = value lines in-place (preserving comments, blank lines,
+// and formatting) and appends any missing keys under [NativeTransmission].
+std::string update_ini_from_pause_state(std::string_view ini_text, const PauseMenuState& st);
+
+}  // namespace mt

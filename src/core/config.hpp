@@ -33,6 +33,7 @@ struct Config {
     std::uint32_t hands_off = button::kDown;  // held: all buttons are the game's; 0 = off (not in Manual-6)
     float over_rev_limit = game::kOverRevLimit;  // 1.0..2.0, or 0 ("off") to disable downshift guard
     bool hud = true;                        // on-screen gauge
+    bool pause_menu = false;                // opt-in: register Native Transmission settings page in Pause Menu
     float hud_size = 150.0f;                // the gauge's dial in pixels on a 1080p screen (scales with height)
     float hud_x = 18.5f;                    // the gauge's left edge, % of the screen's width (beside the minimap)
     float hud_y = 96.5f;                    // the gauge's bottom edge, % of the screen's height

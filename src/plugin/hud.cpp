@@ -274,7 +274,9 @@ void VISE_CALL ini_watch(void* /*user*/, double dt) {
     const ConfigResult r = parse_config(*text);
     for (const auto& w : r.warnings) MT_WARN("ini: %s", w.c_str());
     g_live.set(r.config);
+    set_config(r.config);
     SharedState& s = shared();
+    s.live_pause_menu.store(r.config.pause_menu, kRelaxed);
     s.live_idle_creep.store(r.config.idle_creep, kRelaxed);
     s.live_creep_strength.store(r.config.creep_strength);
     s.live_shift_throttle_cut.store(r.config.shift_throttle_cut, kRelaxed);
@@ -367,6 +369,13 @@ void hud_install(const vise_host_api_v1* host, bool overlay_draw, const std::wst
     MT_INFO("hud: gauge registered (size %.0f px at 1080p, at x %.1f%% y %.1f%%; saving the ini moves it)",
             static_cast<double>(config().hud_size), static_cast<double>(config().hud_x),
             static_cast<double>(config().hud_y));
+}
+
+void hud_apply_live_config(const Config& c) { g_live.set(c); }
+
+void hud_mark_ini_synced() {
+    FILETIME written{};
+    if (ini_written(written)) g_ini_written = written;
 }
 
 PromptPlace hud_prompt_place() {

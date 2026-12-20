@@ -97,6 +97,7 @@ ConfigResult parse_config(std::string_view text) {
         else if (key == "clutch") set_button(r.config.clutch, true);
         else if (key == "hands_off") set_button(r.config.hands_off, true);
         else if (key == "hud") set_bool(r.config.hud);
+        else if (key == "pause_menu") set_bool(r.config.pause_menu);
         else if (key == "speed_unit") {
             const auto v = lower(value);
             if (v == "kmh" || v == "km/h") r.config.speed_unit = SpeedUnit::Kmh;
