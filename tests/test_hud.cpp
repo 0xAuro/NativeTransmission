@@ -6,14 +6,15 @@
 
 using namespace mt;
 
-TEST_CASE("gear labels: R, N, forward gears, ? for nonsense") {
+TEST_CASE("gear labels: P, R, N, forward gears, ? for nonsense") {
+    CHECK(gear_label(kDriverGearPark) == "P");
     CHECK(gear_label(-1) == "R");
     CHECK(gear_label(0) == "N");
     CHECK(gear_label(1) == "1");
     CHECK(gear_label(6) == "6");
     CHECK(gear_label(20) == "20");
     CHECK(gear_label(21) == "?");
-    CHECK(gear_label(-2) == "?");
+    CHECK(gear_label(-3) == "?");
 }
 
 TEST_CASE("the dial's top is the limiter + 500 up to the next thousand, as larp-gauge") {

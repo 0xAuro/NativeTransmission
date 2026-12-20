@@ -11,6 +11,8 @@
 
 #include <vise.h>
 
+#include "core/config.hpp"
+
 namespace mt::plugin {
 
 // `ini_path`: ManualTransmission.ini; VISE's scripts folder is beside its
@@ -18,6 +20,8 @@ namespace mt::plugin {
 // speed_unit at once (watched from a script tick).
 void hud_install(const vise_host_api_v1* host, bool overlay_draw, const std::wstring& ini_path);
 void hud_shutdown(const vise_host_api_v1* host);
+void hud_apply_live_config(const Config& c);
+void hud_mark_ini_synced();
 
 // For the gauge button's prompt (game_prompt.*): the screen as the overlay
 // last saw it and the live prompt_x / prompt_y. Any thread.

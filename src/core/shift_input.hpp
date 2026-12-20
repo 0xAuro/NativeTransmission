@@ -26,6 +26,7 @@ inline constexpr std::uint64_t kTogetherMs = 150;  // both shift buttons this cl
 inline constexpr std::uint64_t kPulseMs = 60;      // how long a held-back tap is given to the game in automatic
 inline constexpr std::uint64_t kViewOpenMs = 300;  // hands-off held this long: the game's blur is full and its
                                                    // buttons show (timed in game), so ours does too
+inline constexpr std::uint64_t kParkHoldMs = 1200; // shift-down held this long in manual: engage Park (P)
 }  // namespace shift_timing
 
 struct ShiftKeys {
@@ -43,11 +44,13 @@ struct ShiftContext {
     bool in_car = false;   // the player sits in a vehicle (the game's word if known, else `driving`)
     bool manual = false;   // manual mode on, before this reading's switch is applied
     bool gauge = false;    // there is a gauge to show/hide
+    bool clutch_bypass = false;  // return clutch button to game (e.g. driver is armed for drive-by)
 };
 
 struct ShiftOutput {
     std::uint32_t buttons = 0;  // what the game gets
     std::int32_t shift = 0;     // shifts asked for: + up, - down
+    bool park = false;          // shift-down held long enough in manual: engage Park (P)
     bool toggled = false;       // the switch was pressed: flip manual
     bool clutch = false;        // the clutch is held
     bool gauge_prompt = false;  // hands-off is held in a car with a gauge: show the gauge button's prompt
@@ -81,6 +84,9 @@ private:
     bool hands_off_was_down_ = false;
     bool gauge_was_down_ = false;  // the gauge button, last reading
     bool gauge_ours_ = false;      // its press showed/hid the gauge: hidden from the game until let go
+    std::uint64_t down_hold_since_ = 0;
+    bool down_hold_active_ = false;
+    bool down_park_fired_ = false;
 };
 
 }  // namespace mt

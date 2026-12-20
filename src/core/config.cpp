@@ -97,10 +97,31 @@ ConfigResult parse_config(std::string_view text) {
         else if (key == "clutch") set_button(r.config.clutch, true);
         else if (key == "hands_off") set_button(r.config.hands_off, true);
         else if (key == "hud") set_bool(r.config.hud);
+        else if (key == "pause_menu") set_bool(r.config.pause_menu);
         else if (key == "speed_unit") {
             const auto v = lower(value);
             if (v == "kmh" || v == "km/h") r.config.speed_unit = SpeedUnit::Kmh;
             else if (v == "mph") r.config.speed_unit = SpeedUnit::Mph;
+            else bad();
+        }
+        else if (key == "idle_creep") set_bool(r.config.idle_creep);
+        else if (key == "creep_strength") {
+            if (auto f = parse_float(value); f && *f >= 0.2f && *f <= 2.0f) r.config.creep_strength = *f;
+            else bad();
+        }
+        else if (key == "shift_throttle_cut") set_bool(r.config.shift_throttle_cut);
+        else if (key == "shift_throttle_cut_ms") {
+            std::uint32_t ms = 0;
+            const auto* end = value.data() + value.size();
+            const auto [ptr, ec] = std::from_chars(value.data(), end, ms);
+            if (ec == std::errc{} && ptr == end && ms >= 20u && ms <= 500u) r.config.shift_throttle_cut_ms = ms;
+            else bad();
+        }
+        else if (key == "auto_clutch_when_armed") set_bool(r.config.auto_clutch_when_armed);
+        else if (key == "stall_engine") set_bool(r.config.stall_engine);
+        else if (key == "engine_damage") set_bool(r.config.engine_damage);
+        else if (key == "engine_damage_scale") {
+            if (auto f = parse_float(value); f && *f >= 0.1f && *f <= 20.0f) r.config.engine_damage_scale = *f;
             else bad();
         }
         else if (key == "check_updates") set_bool(r.config.check_updates);
@@ -120,7 +141,8 @@ ConfigResult parse_config(std::string_view text) {
         }
         else if (key == "gauge_toggle") set_button(r.config.gauge_toggle, true);
         else if (key == "over_rev_limit") {
-            if (auto f = parse_float(value); f && *f >= 1.0f && *f <= 2.0f) r.config.over_rev_limit = *f;
+            if (lower(value) == "off" || value == "0") r.config.over_rev_limit = 0.0f;
+            else if (auto f = parse_float(value); f && *f >= 1.0f && *f <= 2.0f) r.config.over_rev_limit = *f;
             else bad();
         } else {
             r.warnings.push_back(where + "unknown key '" + key + "'");

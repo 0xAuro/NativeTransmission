@@ -56,6 +56,7 @@ float ease_toward(float shown, float target, float dt_seconds, float rate) {
 std::string_view gear_label(std::int32_t driver_gear) {
     static constexpr std::array<std::string_view, 20> kForward = {
         "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20"};
+    if (driver_gear == kDriverGearPark) return "P";
     if (driver_gear == -1) return "R";
     if (driver_gear == 0) return "N";
     if (driver_gear >= 1 && driver_gear <= static_cast<std::int32_t>(kForward.size()))

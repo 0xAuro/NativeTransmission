@@ -52,6 +52,10 @@ inline constexpr std::uint64_t kIsPedOnFoot = 0x4C80A64DFE011982ull;
 inline constexpr std::uint64_t kGetVehiclePedIsIn = 0xE5D157829F6B52FEull;     // (ped, last) -> veh (2 cells)
 inline constexpr std::uint64_t kSetVehicleBrake = 0xA1F1DEE0AEDBD5CFull;       // (veh, toggle) -> void
 inline constexpr std::uint64_t kSetVehicleBrakeLights = 0x50DA6AD7E0691AF6ull; // (veh, toggle) -> void
+inline constexpr std::uint64_t kGetVehicleEngineHealth = 0xBC4DDF7E6F240053ull; // (veh) -> float
+inline constexpr std::uint64_t kSetVehicleEngineHealth = 0x74B9AB107423A466ull; // (veh, float) -> void
+inline constexpr std::uint64_t kSetVehicleEngineOn = 0x3465D18749B305EBull;     // (veh, on, instantly, noAutoStart) -> void
+inline constexpr std::uint64_t kIsPedArmed = 0xF5C1568E3496F097ull;             // (ped, typeFlags) -> bool
 inline constexpr std::uint64_t kGetEntitySpeed = 0x5ACC207E04945AEFull;
 inline constexpr std::uint64_t kIsScreenFadedOut = 0x20D007B80AB8D37Full;         // () -> bool
 inline constexpr std::uint64_t kGetIsLoadingScreenActive = 0x6F9A64F38E2B40A7ull;  // () -> bool
@@ -60,6 +64,11 @@ inline constexpr std::uint64_t kGetIsLoadingScreenActive = 0x6F9A64F38E2B40A7ull
 inline constexpr std::uint64_t kDrawScriptSpriteWithUv = 0x9F47B86CD5A28148ull;
 inline constexpr std::uint64_t kGetFrameCount = 0x030EFF3E882056A7ull;  // MISC::GET_FRAME_COUNT () -> int
 }  // namespace native
+
+// ---- Camera-menu prompt manager (from NativeFirstPerson / larp 55d0a172) -----
+inline constexpr std::uint64_t kPromptMgrGlobalRva = 0xA9B3E18;  // ptr to prompt manager
+inline constexpr std::uint64_t kRegisterPromptRva = 0x417E80;    // (mgr, hash, ctx) -> ptr
+inline constexpr std::uint32_t kNativeFpPromptHash = 0x5596A781u;
 
 // ---- Tuning from Manual-6 ----------------------------------------------------
 inline constexpr float kOverRevLimit = 1.15f;  // refuse a downshift above 115% of top speed (xmm3, the redline)

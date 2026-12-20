@@ -1,0 +1,900 @@
+#include "plugin/pause_menu.hpp"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <fstream>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "core/pause_menu_logic.hpp"
+#include "plugin/host_log.hpp"
+#include "plugin/hud.hpp"
+#include "plugin/plugin_state.hpp"
+#include "plugin/vise_util.hpp"
+
+namespace mt::plugin {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+using TimePoint = Clock::time_point;
+
+constexpr float kFadeInSec = 0.16f;
+constexpr float kFadeOutSec = 0.13f;
+
+// VISE text weights (ABI 1.8) & gradient directions (ABI 1.10).
+constexpr std::int32_t kWeightRegular = 0;
+constexpr std::int32_t kWeightBold = 1;
+constexpr std::int32_t kGradHorizontal = 0;
+constexpr std::int32_t kGradVertical = 1;
+
+const vise_host_api_v1* g_host = nullptr;
+std::wstring g_ini_path;
+bool g_overlay_draw = false;
+bool g_has_pause_cap = false;
+
+vise_handle_t g_pause_entry{};
+vise_handle_t g_hud{};
+vise_handle_t g_key{};
+vise_handle_t g_tick{};
+
+std::mutex g_mu;
+PauseMenuState g_state;
+std::atomic<bool> g_open{false};
+std::atomic<bool> g_visible{false};
+std::atomic<bool> g_input_is_gamepad{false};
+std::atomic<bool> g_input_device_init{false};
+
+enum class AnimKind : std::uint8_t { Hidden, FadingIn, FadingOut };
+struct AnimState {
+    AnimKind kind = AnimKind::Hidden;
+    TimePoint started{};
+    PauseMenuState snapshot{};
+} g_anim;
+
+// ---- Gamepad / Keyboard / Mouse pollers (render thread, while paused) --------
+
+constexpr std::uint16_t kPadUp = 0x0001;
+constexpr std::uint16_t kPadDown = 0x0002;
+constexpr std::uint16_t kPadLeft = 0x0004;
+constexpr std::uint16_t kPadRight = 0x0008;
+constexpr std::uint16_t kPadLB = 0x0100;
+constexpr std::uint16_t kPadRB = 0x0200;
+constexpr std::uint16_t kPadA = 0x1000;
+constexpr std::uint16_t kPadB = 0x2000;
+constexpr std::int16_t kStickDeadzone = 16000;
+
+struct XInputGamepad {
+    std::uint16_t buttons;
+    std::uint8_t left_trigger;
+    std::uint8_t right_trigger;
+    std::int16_t thumb_lx;
+    std::int16_t thumb_ly;
+    std::int16_t thumb_rx;
+    std::int16_t thumb_ry;
+};
+struct XInputState {
+    std::uint32_t packet_number;
+    XInputGamepad gamepad;
+};
+using XInputGetStateFn = std::uint32_t(WINAPI*)(std::uint32_t, XInputState*);
+
+struct Sdl3PadApi {
+    std::uint32_t* (*get_gamepads)(int*);
+    void* (*get_gamepad_from_id)(std::uint32_t);
+    void* (*open_gamepad)(std::uint32_t);
+    void (*close_gamepad)(void*);
+    bool (*get_button)(void*, int);
+    std::int16_t (*get_axis)(void*, int);
+    void (*sdl_free)(void*);
+    bool ready = false;
+};
+
+Sdl3PadApi resolve_sdl3_pad() {
+    static Sdl3PadApi api = [] {
+        Sdl3PadApi a{};
+        HMODULE h = GetModuleHandleW(L"SDL3.dll");
+        if (!h) return a;
+        a.get_gamepads = reinterpret_cast<decltype(a.get_gamepads)>(GetProcAddress(h, "SDL_GetGamepads"));
+        a.get_gamepad_from_id =
+            reinterpret_cast<decltype(a.get_gamepad_from_id)>(GetProcAddress(h, "SDL_GetGamepadFromID"));
+        a.open_gamepad = reinterpret_cast<decltype(a.open_gamepad)>(GetProcAddress(h, "SDL_OpenGamepad"));
+        a.close_gamepad = reinterpret_cast<decltype(a.close_gamepad)>(GetProcAddress(h, "SDL_CloseGamepad"));
+        a.get_button = reinterpret_cast<decltype(a.get_button)>(GetProcAddress(h, "SDL_GetGamepadButton"));
+        a.get_axis = reinterpret_cast<decltype(a.get_axis)>(GetProcAddress(h, "SDL_GetGamepadAxis"));
+        a.sdl_free = reinterpret_cast<decltype(a.sdl_free)>(GetProcAddress(h, "SDL_free"));
+        a.ready = a.get_gamepads && a.get_gamepad_from_id && a.open_gamepad && a.close_gamepad && a.get_button &&
+                  a.get_axis && a.sdl_free;
+        return a;
+    }();
+    return api;
+}
+
+XInputGetStateFn resolve_xinput() {
+    static XInputGetStateFn fn = []() -> XInputGetStateFn {
+        for (const wchar_t* dll : {L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll"}) {
+            HMODULE h = GetModuleHandleW(dll);
+            if (!h) h = LoadLibraryW(dll);
+            if (!h) continue;
+            if (auto* p = reinterpret_cast<XInputGetStateFn>(GetProcAddress(h, "XInputGetState"))) return p;
+        }
+        return nullptr;
+    }();
+    return fn;
+}
+
+std::uint16_t poll_sdl3_mask(bool& any_connected) {
+    const Sdl3PadApi api = resolve_sdl3_pad();
+    if (!api.ready) return 0;
+    int count = 0;
+    std::uint32_t* ids = api.get_gamepads(&count);
+    if (!ids || count <= 0) {
+        if (ids) api.sdl_free(ids);
+        return 0;
+    }
+    any_connected = true;
+    std::uint16_t mask = 0;
+    for (int i = 0; i < count; ++i) {
+        void* existing = api.get_gamepad_from_id(ids[i]);
+        void* pad = existing ? existing : api.open_gamepad(ids[i]);
+        if (!pad) continue;
+        if (api.get_button(pad, 0)) mask |= kPadA;
+        if (api.get_button(pad, 1)) mask |= kPadB;
+        if (api.get_button(pad, 9)) mask |= kPadLB;
+        if (api.get_button(pad, 10)) mask |= kPadRB;
+        if (api.get_button(pad, 11)) mask |= kPadUp;
+        if (api.get_button(pad, 12)) mask |= kPadDown;
+        if (api.get_button(pad, 13)) mask |= kPadLeft;
+        if (api.get_button(pad, 14)) mask |= kPadRight;
+        const std::int16_t lx = api.get_axis(pad, 0);
+        const std::int16_t ly = api.get_axis(pad, 1);
+        if (ly < -kStickDeadzone) mask |= kPadUp;
+        else if (ly > kStickDeadzone) mask |= kPadDown;
+        if (lx < -kStickDeadzone) mask |= kPadLeft;
+        else if (lx > kStickDeadzone) mask |= kPadRight;
+        if (!existing) api.close_gamepad(pad);
+    }
+    api.sdl_free(ids);
+    return mask;
+}
+
+std::uint16_t poll_xinput_mask(bool& any_connected) {
+    auto fn = resolve_xinput();
+    if (!fn) return 0;
+    std::uint16_t mask = 0;
+    for (std::uint32_t u = 0; u < 4; ++u) {
+        XInputState st{};
+        if (fn(u, &st) != 0) continue;
+        any_connected = true;
+        mask |= st.gamepad.buttons & (kPadUp | kPadDown | kPadLeft | kPadRight | kPadLB | kPadRB | kPadA | kPadB);
+        if (st.gamepad.thumb_ly > kStickDeadzone) mask |= kPadUp;
+        else if (st.gamepad.thumb_ly < -kStickDeadzone) mask |= kPadDown;
+        if (st.gamepad.thumb_lx < -kStickDeadzone) mask |= kPadLeft;
+        else if (st.gamepad.thumb_lx > kStickDeadzone) mask |= kPadRight;
+    }
+    return mask;
+}
+
+bool any_gamepad_connected() {
+    bool connected = false;
+    (void)poll_sdl3_mask(connected);
+    if (connected) return true;
+    (void)poll_xinput_mask(connected);
+    return connected;
+}
+
+std::optional<PauseAction> action_from_dir(std::uint16_t dir) {
+    if (dir & kPadUp) return PauseAction{PauseActionKind::Up, false};
+    if (dir & kPadDown) return PauseAction{PauseActionKind::Down, false};
+    if (dir & kPadLeft) return PauseAction{PauseActionKind::Left, false};
+    if (dir & kPadRight) return PauseAction{PauseActionKind::Right, false};
+    return std::nullopt;
+}
+
+struct PadPoller {
+    std::uint16_t prev_mask = 0;
+    std::uint16_t repeat_dir = 0;
+    bool has_repeat = false;
+    TimePoint next_repeat{};
+
+    void reset_on_open() {
+        prev_mask = kPadA | kPadB;
+        repeat_dir = 0;
+        has_repeat = false;
+    }
+
+    std::optional<PauseAction> poll() {
+        bool connected = false;
+        const std::uint16_t mask = poll_sdl3_mask(connected) | poll_xinput_mask(connected);
+        const std::uint16_t pressed = static_cast<std::uint16_t>(mask & ~prev_mask);
+        prev_mask = mask;
+
+        if (pressed & kPadB) {
+            repeat_dir = 0;
+            has_repeat = false;
+            return PauseAction{PauseActionKind::Back, false};
+        }
+        if (pressed & kPadA) return PauseAction{PauseActionKind::Accept, false};
+        if (pressed & kPadLB) return PauseAction{PauseActionKind::Left, true};
+        if (pressed & kPadRB) return PauseAction{PauseActionKind::Right, true};
+
+        const auto now = Clock::now();
+        const std::uint16_t dir_bits = mask & (kPadUp | kPadDown | kPadLeft | kPadRight);
+        const std::uint16_t dir_pressed = pressed & (kPadUp | kPadDown | kPadLeft | kPadRight);
+        if (dir_pressed != 0) {
+            repeat_dir = dir_pressed;
+            has_repeat = true;
+            next_repeat = now + std::chrono::milliseconds(320);
+            return action_from_dir(dir_pressed);
+        }
+        if (has_repeat && repeat_dir != 0 && (dir_bits & repeat_dir) != 0) {
+            if (now >= next_repeat) {
+                next_repeat = now + std::chrono::milliseconds(65);
+                return action_from_dir(repeat_dir);
+            }
+        } else {
+            repeat_dir = 0;
+            has_repeat = false;
+        }
+        return std::nullopt;
+    }
+} g_pad_poller;
+
+std::optional<PauseAction> action_from_vk(std::uint32_t vk, std::uint32_t mods) {
+    const bool fast = (mods & VISE_KEY_MOD_SHIFT) != 0;
+    switch (vk) {
+        case VK_UP:
+        case 'W': return PauseAction{PauseActionKind::Up, false};
+        case VK_DOWN:
+        case 'S': return PauseAction{PauseActionKind::Down, false};
+        case VK_LEFT:
+        case 'A': return PauseAction{PauseActionKind::Left, fast};
+        case VK_RIGHT:
+        case 'D': return PauseAction{PauseActionKind::Right, fast};
+        case VK_RETURN:
+        case VK_SPACE: return PauseAction{PauseActionKind::Accept, false};
+        case VK_ESCAPE:
+        case VK_BACK: return PauseAction{PauseActionKind::Back, false};
+        default: return std::nullopt;
+    }
+}
+
+constexpr std::array<std::uint32_t, 12> kPolledVks = {
+    VK_UP, 'W', VK_DOWN, 'S', VK_LEFT, 'A', VK_RIGHT, 'D', VK_RETURN, VK_SPACE, VK_ESCAPE, VK_BACK};
+
+struct KeyPoller {
+    std::uint16_t prev_mask = 0;
+    bool ignoring = false;
+    TimePoint ignore_until{};
+    std::array<TimePoint, 12> last_polled{};
+    std::array<bool, 12> has_polled{};
+
+    static std::pair<std::uint16_t, std::uint32_t> sample() {
+        HWND fg = GetForegroundWindow();
+        if (fg != nullptr) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(fg, &pid);
+            if (pid != GetCurrentProcessId()) return {0, 0};
+        }
+        std::uint16_t mask = 0;
+        for (std::size_t i = 0; i < kPolledVks.size(); ++i) {
+            if ((GetAsyncKeyState(static_cast<int>(kPolledVks[i])) & 0x8000) != 0)
+                mask |= static_cast<std::uint16_t>(1u << i);
+        }
+        const std::uint32_t mods = (GetAsyncKeyState(VK_SHIFT) & 0x8000) ? VISE_KEY_MOD_SHIFT : 0u;
+        return {mask, mods};
+    }
+
+    void reset_on_open() {
+        prev_mask = sample().first;
+        ignoring = true;
+        ignore_until = Clock::now() + std::chrono::milliseconds(160);
+        has_polled.fill(false);
+    }
+
+    bool accept_from_vise(std::uint32_t vk) {
+        for (std::size_t i = 0; i < kPolledVks.size(); ++i) {
+            if (kPolledVks[i] == vk) {
+                prev_mask |= static_cast<std::uint16_t>(1u << i);
+                if (has_polled[i] && Clock::now() - last_polled[i] < std::chrono::milliseconds(80)) return false;
+                return true;
+            }
+        }
+        return true;
+    }
+
+    void poll(std::vector<PauseAction>& out) {
+        const auto [mask, mods] = sample();
+        const auto now = Clock::now();
+        if (ignoring && now < ignore_until) {
+            prev_mask = mask;
+            return;
+        }
+        ignoring = false;
+        const std::uint16_t pressed = static_cast<std::uint16_t>(mask & ~prev_mask);
+        prev_mask = mask;
+        for (std::size_t i = 0; i < kPolledVks.size(); ++i) {
+            if (pressed & (1u << i)) {
+                if (auto act = action_from_vk(kPolledVks[i], mods)) {
+                    last_polled[i] = now;
+                    has_polled[i] = true;
+                    out.push_back(*act);
+                }
+            }
+        }
+    }
+} g_key_poller;
+
+struct MouseTracker {
+    float last_x = -1.0f;
+    float last_y = -1.0f;
+    bool prev_down = false;
+    int dragging_row = -1;
+
+    void reset_on_open() {
+        prev_down = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+        dragging_row = -1;
+        last_x = -1.0f;
+        last_y = -1.0f;
+    }
+
+    struct Sample {
+        float x = 0, y = 0;
+        bool just_pressed = false;
+        bool down = false;
+        bool moved = false;
+    };
+
+    std::optional<Sample> query(float vw, float vh) {
+        HWND fg = GetForegroundWindow();
+        if (!fg) return std::nullopt;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(fg, &pid);
+        if (pid != GetCurrentProcessId()) return std::nullopt;
+        POINT pt{};
+        if (!GetCursorPos(&pt) || !ScreenToClient(fg, &pt)) return std::nullopt;
+        RECT rc{};
+        if (!GetClientRect(fg, &rc)) return std::nullopt;
+        const float cw = static_cast<float>(rc.right - rc.left);
+        const float ch = static_cast<float>(rc.bottom - rc.top);
+        if (!(cw > 0.0f && ch > 0.0f)) return std::nullopt;
+        const float mx = static_cast<float>(pt.x) * (vw / cw);
+        const float my = static_cast<float>(pt.y) * (vh / ch);
+        const bool down = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+        const bool just_pressed = down && !prev_down;
+        const bool moved = (last_x >= 0.0f) && (std::fabs(mx - last_x) > 1.5f || std::fabs(my - last_y) > 1.5f);
+        last_x = mx;
+        last_y = my;
+        prev_down = down;
+        if (!down) dragging_row = -1;
+        return Sample{mx, my, just_pressed, down, moved};
+    }
+} g_mouse;
+
+// ---- Config persistence & live application -----------------------------------
+
+void flush_state_to_live_and_ini(PauseMenuState& st) {
+    if (!st.dirty) return;
+    st.dirty = false;
+
+    Config updated = config();
+    st.apply_to(updated);
+    set_config(updated);
+    hud_apply_live_config(updated);
+
+    if (g_ini_path.empty()) return;
+    const auto existing = read_text_file(g_ini_path);
+    const std::string next = update_ini_from_pause_state(existing ? std::string_view(*existing) : std::string_view{}, st);
+    std::ofstream out(g_ini_path, std::ios::binary | std::ios::trunc);
+    if (out) {
+        out.write(next.data(), static_cast<std::streamsize>(next.size()));
+        out.close();
+        hud_mark_ini_synced();
+    }
+}
+
+void release_pause_page_to_host() {
+    if (!g_host || !vise_handle_valid(g_pause_entry)) return;
+    if (g_host->set_pause_page_active) g_host->set_pause_page_active(g_host->ctx, g_pause_entry, 0);
+    if (g_host->return_to_pause_entry) g_host->return_to_pause_entry(g_host->ctx, g_pause_entry);
+}
+
+// ---- NFP-style Vice City drawing helpers -------------------------------------
+
+float ease_out_cubic(float t) {
+    const float u = 1.0f - std::clamp(t, 0.0f, 1.0f);
+    return 1.0f - u * u * u;
+}
+
+bool try_draw_gradient(const vise_draw_api_v1* d, float x, float y, float w, float h, float r0, float g0, float b0,
+                       float a0, float r1, float g1, float b1, float a1, std::int32_t dir) {
+    constexpr std::size_t kMinSize = offsetof(vise_draw_api_v1, destroy_canvas) + sizeof(void*);
+    if (d->size >= kMinSize && d->draw_rect_gradient != nullptr) {
+        d->draw_rect_gradient(d->ctx, x, y, w, h, r0, g0, b0, a0, r1, g1, b1, a1, dir);
+        return true;
+    }
+    return false;
+}
+
+void draw_crisp_text(const vise_draw_api_v1* d, float x, float y, std::string_view text, float size_px,
+                     std::int32_t weight, float r, float g, float b, float a, std::int32_t align) {
+    const float sx = std::round(x);
+    const float sy = std::round(y);
+    constexpr std::size_t kMinSize = offsetof(vise_draw_api_v1, measure_text_px) + sizeof(void*);
+    if (d->size >= kMinSize && d->draw_text_px != nullptr) {
+        d->draw_text_px(d->ctx, sx, sy, sv(text), std::round(size_px), weight, r, g, b, a, align);
+        return;
+    }
+    d->draw_text(d->ctx, sx, sy, sv(text), size_px / 18.0f, r, g, b, a, align);
+}
+
+void draw_vice_backdrop(const vise_draw_api_v1* d, float alpha) {
+    const float vw = d->viewport_width;
+    const float vh = d->viewport_height;
+    constexpr float r0 = 0.302f, g0 = 0.141f, b0 = 0.337f;  // #4D2456
+    constexpr float r1 = 0.137f, g1 = 0.075f, b1 = 0.192f;  // #231331
+    if (try_draw_gradient(d, 0.0f, 0.0f, vw, vh, r0, g0, b0, alpha, r1, g1, b1, alpha, kGradVertical)) return;
+    constexpr int kBands = 64;
+    for (int i = 0; i < kBands; ++i) {
+        const float y0 = std::round(static_cast<float>(i) * vh / static_cast<float>(kBands));
+        const float y1 = std::round(static_cast<float>(i + 1) * vh / static_cast<float>(kBands));
+        if (y1 <= y0) continue;
+        const float t = (static_cast<float>(i) + 0.5f) / static_cast<float>(kBands);
+        d->draw_rect(d->ctx, 0.0f, y0, vw, y1 - y0, r0 + (r1 - r0) * t, g0 + (g1 - g0) * t, b0 + (b1 - b0) * t, alpha,
+                     0.0f);
+    }
+}
+
+void draw_selected_row_bar(const vise_draw_api_v1* d, float x, float y, float w, float h, float alpha) {
+    const float sy = std::round(y);
+    const float sh = std::round(h);
+    const float solid_w = std::round(w * 0.38f);
+    const float fade_x = std::round(x) + solid_w;
+    const float fade_w = std::max(0.0f, w - solid_w);
+    if (fade_w > 0.0f && try_draw_gradient(d, fade_x, sy, fade_w, sh, 0.98f, 0.97f, 0.99f, 0.96f * alpha, 0.74f, 0.70f,
+                                           0.79f, 0.42f * alpha, kGradHorizontal)) {
+        d->draw_rect(d->ctx, std::round(x), sy, solid_w, sh, 0.98f, 0.97f, 0.99f, 0.96f * alpha, 0.0f);
+        return;
+    }
+    constexpr int kSegs = 48;
+    for (int i = 0; i < kSegs; ++i) {
+        const float sx = std::round(x + static_cast<float>(i) * w / static_cast<float>(kSegs));
+        const float nx = std::round(x + static_cast<float>(i + 1) * w / static_cast<float>(kSegs));
+        if (nx <= sx) continue;
+        const float t = (static_cast<float>(i) + 0.5f) / static_cast<float>(kSegs);
+        const float fade = std::clamp((t - 0.38f) / 0.62f, 0.0f, 1.0f);
+        d->draw_rect(d->ctx, sx, sy, nx - sx, sh, 0.98f - fade * 0.24f, 0.97f - fade * 0.27f, 0.99f - fade * 0.20f,
+                     (0.96f - fade * 0.54f) * alpha, 0.0f);
+    }
+}
+
+void draw_fading_rule(const vise_draw_api_v1* d, float x, float y, float w, float h, float r, float g, float b,
+                      float max_alpha) {
+    const float sy = std::round(y);
+    const float sh = std::round(std::max(1.0f, h));
+    if (try_draw_gradient(d, std::round(x), sy, std::round(w), sh, r, g, b, max_alpha, r, g, b, 0.0f, kGradHorizontal))
+        return;
+    constexpr int kSegs = 24;
+    const float seg_w = w / static_cast<float>(kSegs);
+    for (int i = 0; i < kSegs; ++i) {
+        const float t = (static_cast<float>(i) + 0.5f) / static_cast<float>(kSegs);
+        const float a = max_alpha * (1.0f - t) * (1.0f - t * 0.35f);
+        if (a <= 0.002f) continue;
+        const float sx = std::round(x + static_cast<float>(i) * seg_w);
+        const float nx = std::round(x + static_cast<float>(i + 1) * seg_w);
+        d->draw_rect(d->ctx, sx, sy, std::max(1.0f, nx - sx), sh, r, g, b, a, 0.0f);
+    }
+}
+
+float draw_footer_prompt(const vise_draw_api_v1* d, float right_x, float y, float h, std::string_view label,
+                         std::string_view keycap, float keycap_w, bool hovered, float s, float alpha) {
+    const float cap_h = std::round(26.0f * s);
+    const float cap_w = std::round(keycap_w);
+    const float cap_x = std::round(right_x - cap_w);
+    const float cap_y = std::round(y + (h - cap_h) * 0.5f);
+    const float label_size = 16.5f * s;
+    const float label_x = cap_x - 10.0f * s;
+    const float label_y = y + (h - label_size) * 0.5f - 1.0f * s;
+
+    draw_crisp_text(d, label_x, label_y, label, label_size, kWeightBold, 0.96f, 0.95f, 0.99f,
+                    (hovered ? 1.0f : 0.88f) * alpha, VISE_TEXT_ALIGN_RIGHT);
+    if (hovered) {
+        d->draw_rect(d->ctx, cap_x, cap_y, cap_w, cap_h, 0.96f, 0.96f, 0.99f, 0.95f * alpha, 4.0f * s);
+    } else if (d->draw_rect_outline) {
+        d->draw_rect_outline(d->ctx, cap_x, cap_y, cap_w, cap_h, 0.95f, 0.94f, 0.98f, 0.78f * alpha, 4.0f * s,
+                             std::max(1.0f, 1.4f * s));
+    }
+    const float cap_text_size = 13.0f * s;
+    const float kr = hovered ? 0.10f : 0.96f;
+    const float kg = hovered ? 0.08f : 0.96f;
+    const float kb = hovered ? 0.14f : 0.99f;
+    draw_crisp_text(d, cap_x + cap_w * 0.5f, cap_y + (cap_h - cap_text_size) * 0.5f - 0.5f * s, keycap, cap_text_size,
+                    kWeightBold, kr, kg, kb, alpha, VISE_TEXT_ALIGN_CENTER);
+    return label_x - static_cast<float>(label.size()) * label_size * 0.56f;
+}
+
+// ---- VISE callbacks ----------------------------------------------------------
+
+int32_t VISE_CALL on_pause_select(void* /*user*/, vise_handle_t entry) {
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        g_state.open_with(config());
+        g_pad_poller.reset_on_open();
+        g_key_poller.reset_on_open();
+        g_mouse.reset_on_open();
+        g_anim.kind = AnimKind::FadingIn;
+        g_anim.started = Clock::now();
+    }
+    if (!g_input_device_init.exchange(true, std::memory_order_acq_rel)) {
+        g_input_is_gamepad.store(any_gamepad_connected(), std::memory_order_release);
+    }
+    g_visible.store(true, std::memory_order_release);
+    g_open.store(true, std::memory_order_release);
+    if (g_host && g_host->set_pause_page_active) {
+        g_host->set_pause_page_active(g_host->ctx, entry, 1);
+    }
+    return 1;
+}
+
+int32_t VISE_CALL on_pause_command(void* /*user*/, vise_handle_t /*entry*/, const vise_pause_command_v1* /*cmd*/) {
+    return g_visible.load(std::memory_order_acquire) ? 1 : 0;
+}
+
+void VISE_CALL on_key(void* /*user*/, uint32_t vk_code, int32_t down, uint32_t modifiers) {
+    if (down == 0 || !g_open.load(std::memory_order_acquire)) return;
+    g_input_is_gamepad.store(false, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(g_mu);
+    if (!g_key_poller.accept_from_vise(vk_code)) return;
+    if (auto act = action_from_vk(vk_code, modifiers)) {
+        g_state.apply(*act);
+        flush_state_to_live_and_ini(g_state);
+    }
+}
+
+void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
+    if (!g_visible.load(std::memory_order_acquire)) return;
+    if (!d || d->size < sizeof(vise_draw_api_v1) - 7 * sizeof(void*) || !d->draw_rect || !d->draw_text) return;
+    const float vw = d->viewport_width;
+    const float vh = d->viewport_height;
+    if (!(vw > 0.0f && vh > 0.0f && std::isfinite(vw) && std::isfinite(vh))) return;
+
+    const float s = std::clamp(vh / 1080.0f, 0.75f, 2.0f);
+
+    // Native GTA VI full-screen two-column Settings geometry (matching NativeFirstPerson)
+    const float margin_x = 48.0f * s;
+    const float left_x = margin_x;
+    const float left_w = std::clamp(vw * 0.485f, 520.0f * s, 920.0f * s);
+    const float right_x = left_x + left_w + std::clamp(vw * 0.09f, 64.0f * s, 160.0f * s);
+    const float right_w = std::max(220.0f * s, vw - right_x - margin_x);
+
+    const float section_y = 172.0f * s;
+    const float rows_top_base = section_y + 40.0f * s;
+    const float row_h = 49.0f * s;
+
+    const float val_col_w = 104.0f * s;
+    const float track_w = std::clamp(left_w * 0.28f, 145.0f * s, 235.0f * s);
+    const float track_x = left_x + left_w - val_col_w - track_w;
+
+    const float footer_h = 36.0f * s;
+    const float footer_y = vh - 58.0f * s;
+    const float back_right_x = vw - margin_x;
+    const float back_hit_w = 148.0f * s;
+    const float back_hit_x = back_right_x - back_hit_w;
+
+    bool back_hovered = false;
+    PauseMenuState st{};
+    float alpha = 0.0f;
+    float y_offset = 0.0f;
+    bool finish_fade_out = false;
+
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        if (g_open.load(std::memory_order_acquire)) {
+            if (auto pad_act = g_pad_poller.poll()) {
+                g_input_is_gamepad.store(true, std::memory_order_release);
+                g_state.apply(*pad_act);
+            }
+            std::vector<PauseAction> key_acts;
+            g_key_poller.poll(key_acts);
+            if (!key_acts.empty()) {
+                g_input_is_gamepad.store(false, std::memory_order_release);
+                for (const auto& act : key_acts) g_state.apply(act);
+            }
+            if (auto m = g_mouse.query(vw, vh)) {
+                if (m->moved || m->just_pressed) g_input_is_gamepad.store(false, std::memory_order_release);
+                back_hovered =
+                    m->x >= back_hit_x && m->x <= back_right_x && m->y >= footer_y && m->y <= footer_y + footer_h;
+                if (g_mouse.dragging_row >= 0) {
+                    if (m->down) {
+                        const float frac = std::clamp((m->x - track_x) / track_w, 0.0f, 1.0f);
+                        g_state.selected = static_cast<std::size_t>(g_mouse.dragging_row);
+                        g_state.set_slider_fraction(g_state.selected, frac);
+                    }
+                } else if (m->just_pressed && back_hovered) {
+                    g_state.apply(PauseAction{PauseActionKind::Back, false});
+                } else if (m->moved || m->just_pressed) {
+                    for (std::size_t idx = 0; idx < kPauseRowCount; ++idx) {
+                        const float ry = rows_top_base + static_cast<float>(idx) * row_h;
+                        if (m->x >= left_x && m->x <= left_x + left_w && m->y >= ry && m->y <= ry + row_h) {
+                            g_state.selected = idx;
+                            if (m->just_pressed) {
+                                const PauseRowMeta meta = pause_row_meta(static_cast<PauseRow>(idx));
+                                if (meta.is_slider) {
+                                    if (m->x >= track_x - 16.0f * s && m->x <= track_x + track_w + 16.0f * s) {
+                                        g_mouse.dragging_row = static_cast<int>(idx);
+                                        const float frac = std::clamp((m->x - track_x) / track_w, 0.0f, 1.0f);
+                                        g_state.set_slider_fraction(idx, frac);
+                                    }
+                                } else {
+                                    g_state.apply(PauseAction{PauseActionKind::Accept, false});
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            flush_state_to_live_and_ini(g_state);
+            st = g_state;
+            if (g_state.close_requested) {
+                g_state.close();
+                g_open.store(false, std::memory_order_release);
+                g_anim.kind = AnimKind::FadingOut;
+                g_anim.started = Clock::now();
+                g_anim.snapshot = st;
+                alpha = 1.0f;
+                y_offset = 0.0f;
+            } else {
+                const float elapsed = std::chrono::duration<float>(Clock::now() - g_anim.started).count();
+                const float t = g_anim.kind == AnimKind::FadingIn ? ease_out_cubic(elapsed / kFadeInSec) : 1.0f;
+                alpha = t;
+                y_offset = (1.0f - t) * 10.0f * s;
+            }
+        } else if (g_anim.kind == AnimKind::FadingOut) {
+            const float elapsed = std::chrono::duration<float>(Clock::now() - g_anim.started).count();
+            const float p = elapsed / kFadeOutSec;
+            if (p >= 1.0f) {
+                g_anim.kind = AnimKind::Hidden;
+                g_visible.store(false, std::memory_order_release);
+                finish_fade_out = true;
+            } else {
+                st = g_anim.snapshot;
+                const float t = 1.0f - ease_out_cubic(p);
+                alpha = t;
+                y_offset = (1.0f - t) * 8.0f * s;
+            }
+        } else {
+            g_visible.store(false, std::memory_order_release);
+            return;
+        }
+    }
+
+    if (finish_fade_out) {
+        release_pause_page_to_host();
+        return;
+    }
+    if (alpha <= 0.001f) return;
+
+    // 1. Full-screen Vice City native Settings backdrop
+    draw_vice_backdrop(d, alpha);
+
+    // 2. Top-left page header & active pill tab
+    draw_crisp_text(d, left_x, 32.0f * s + y_offset * 0.4f, "NATIVE TRANSMISSION", 34.0f * s, kWeightBold, 0.98f,
+                    0.97f, 1.0f, alpha, VISE_TEXT_ALIGN_LEFT);
+
+    const float tab_y = std::round(82.0f * s + y_offset * 0.4f);
+    const float tab_w = 104.0f * s;
+    const float tab_h = 28.0f * s;
+    d->draw_rect(d->ctx, std::round(left_x), tab_y, std::round(tab_w), std::round(tab_h), 0.97f, 0.96f, 0.99f,
+                 0.96f * alpha, 2.0f * s);
+    draw_crisp_text(d, left_x + tab_w * 0.5f, tab_y + (tab_h - 15.0f * s) * 0.5f - 0.5f * s, "SETTINGS", 15.0f * s,
+                    kWeightBold, 0.13f, 0.08f, 0.18f, alpha, VISE_TEXT_ALIGN_CENTER);
+    draw_crisp_text(d, left_x + tab_w + 14.0f * s, tab_y + (tab_h - 15.0f * s) * 0.5f - 0.5f * s, "v" MT_VERSION,
+                    15.0f * s, kWeightRegular, 0.82f, 0.74f, 0.88f, 0.82f * alpha, VISE_TEXT_ALIGN_LEFT);
+
+    // 3. Left column: section header + native rows
+    const float rows_top = rows_top_base + y_offset;
+    draw_crisp_text(d, left_x, section_y + y_offset, "TRANSMISSION & HUD", 23.0f * s, kWeightBold, 0.97f, 0.96f, 1.0f,
+                    alpha, VISE_TEXT_ALIGN_LEFT);
+
+    const bool is_pad = g_input_is_gamepad.load(std::memory_order_acquire);
+
+    for (std::size_t idx = 0; idx < kPauseRowCount; ++idx) {
+        const float ry = std::round(rows_top + static_cast<float>(idx) * row_h);
+        const bool selected = st.selected == idx;
+        const PauseRowMeta meta = pause_row_meta(static_cast<PauseRow>(idx));
+
+        if (selected) draw_selected_row_bar(d, left_x, ry, left_w, row_h, alpha);
+
+        // Subtle horizontal divider under each row
+        d->draw_rect(d->ctx, std::round(left_x), std::round(ry + row_h - 1.0f), std::round(left_w), 1.0f, 1.0f, 1.0f,
+                     1.0f, 0.14f * alpha, 0.0f);
+
+        const float lr = selected ? 0.11f : 0.95f;
+        const float lg = selected ? 0.08f : 0.93f;
+        const float lb = selected ? 0.15f : 0.98f;
+        const float la = selected ? alpha : 0.90f * alpha;
+        const float label_size = 19.0f * s;
+        draw_crisp_text(d, left_x + 18.0f * s, ry + (row_h - label_size) * 0.5f - 1.0f * s, meta.label, label_size,
+                        selected ? kWeightBold : kWeightRegular, lr, lg, lb, la, VISE_TEXT_ALIGN_LEFT);
+
+        const std::string val_text = st.value_label(idx, is_pad);
+        if (meta.is_slider) {
+            const float frac = st.slider_fraction(idx);
+            const float track_h = std::round(10.0f * s);
+            const float track_y = std::round(ry + (row_h - track_h) * 0.5f);
+            const float tx = std::round(track_x);
+            const float tw = std::round(track_w);
+
+            if (selected) {
+                d->draw_rect(d->ctx, tx, track_y, tw, track_h, 0.72f, 0.68f, 0.78f, 0.55f * alpha, 0.0f);
+                if (frac > 0.0f) {
+                    d->draw_rect(d->ctx, tx, track_y, std::round(tw * frac), track_h, 0.94f, 0.43f, 0.63f,
+                                 0.95f * alpha, 0.0f);
+                }
+                if (d->draw_rect_outline) {
+                    d->draw_rect_outline(d->ctx, tx, track_y, tw, track_h, 0.18f, 0.14f, 0.24f, 0.65f * alpha, 0.0f,
+                                         1.0f);
+                }
+            } else {
+                d->draw_rect(d->ctx, tx, track_y, tw, track_h, 0.16f, 0.10f, 0.22f, 0.55f * alpha, 0.0f);
+                if (frac > 0.0f) {
+                    d->draw_rect(d->ctx, tx, track_y, std::round(tw * frac), track_h, 0.94f, 0.43f, 0.63f,
+                                 0.96f * alpha, 0.0f);
+                }
+            }
+
+            const float thumb_w = std::max(2.0f, std::round(4.0f * s));
+            const float thumb_h = std::round(18.0f * s);
+            const float thumb_x = std::round(tx + tw * frac - thumb_w * 0.5f);
+            const float thumb_y = std::round(ry + (row_h - thumb_h) * 0.5f);
+            d->draw_rect(d->ctx, thumb_x, thumb_y, thumb_w, thumb_h, 0.99f, 0.98f, 1.0f, alpha, 0.0f);
+            if (selected && d->draw_rect_outline) {
+                d->draw_rect_outline(d->ctx, thumb_x, thumb_y, thumb_w, thumb_h, 0.16f, 0.12f, 0.22f, 0.75f * alpha,
+                                     0.0f, 1.0f);
+            }
+
+            const float val_size = 18.0f * s;
+            draw_crisp_text(d, left_x + left_w - 18.0f * s, ry + (row_h - val_size) * 0.5f - 1.0f * s, val_text,
+                            val_size, selected ? kWeightBold : kWeightRegular, lr, lg, lb, la, VISE_TEXT_ALIGN_RIGHT);
+        } else if (meta.is_toggle) {
+            const bool on = st.toggle_value(idx);
+            const float vr = selected ? 0.11f : (on ? 0.96f : 0.80f);
+            const float vg = selected ? 0.08f : (on ? 0.62f : 0.76f);
+            const float vb = selected ? 0.15f : (on ? 0.78f : 0.86f);
+            const float val_size = 18.5f * s;
+            draw_crisp_text(d, left_x + left_w - 18.0f * s, ry + (row_h - val_size) * 0.5f - 1.0f * s, val_text,
+                            val_size, selected ? kWeightBold : kWeightRegular, vr, vg, vb, alpha,
+                            VISE_TEXT_ALIGN_RIGHT);
+        } else {
+            const float val_size = 17.0f * s;
+            draw_crisp_text(d, left_x + left_w - 18.0f * s, ry + (row_h - val_size) * 0.5f - 1.0f * s, val_text,
+                            val_size, kWeightRegular, lr, lg, lb, (selected ? 0.85f : 0.68f) * alpha,
+                            VISE_TEXT_ALIGN_RIGHT);
+        }
+    }
+
+    // Bottom-left item index counter (e.g. "1 / 12")
+    const float counter_y = vh - 118.0f * s;
+    const std::string cur_str = std::to_string(st.selected + 1);
+    const std::string total_str = "/ " + std::to_string(kPauseRowCount);
+    draw_crisp_text(d, left_x, counter_y, cur_str, 22.0f * s, kWeightBold, 0.98f, 0.97f, 1.0f, alpha,
+                    VISE_TEXT_ALIGN_LEFT);
+    draw_crisp_text(d, left_x + (st.selected + 1 >= 10 ? 30.0f : 20.0f) * s, counter_y, total_str, 22.0f * s,
+                    kWeightRegular, 0.82f, 0.76f, 0.88f, 0.75f * alpha, VISE_TEXT_ALIGN_LEFT);
+
+    // 4. Right column: dynamic native description pane
+    const PauseRowMeta cur_meta = pause_row_meta(static_cast<PauseRow>(st.selected));
+    draw_crisp_text(d, right_x, section_y + y_offset, cur_meta.title, 24.0f * s, kWeightBold, 0.98f, 0.97f, 1.0f,
+                    alpha, VISE_TEXT_ALIGN_LEFT);
+    draw_fading_rule(d, right_x, section_y + 38.0f * s + y_offset, std::min(right_w, 460.0f * s), 2.0f * s, 0.94f,
+                     0.43f, 0.63f, 0.85f * alpha);
+    draw_crisp_text(d, right_x, section_y + 62.0f * s + y_offset, cur_meta.desc1, 19.0f * s, kWeightRegular, 0.93f,
+                    0.90f, 0.96f, 0.94f * alpha, VISE_TEXT_ALIGN_LEFT);
+    draw_crisp_text(d, right_x, section_y + 102.0f * s + y_offset, cur_meta.desc2, 17.5f * s, kWeightRegular, 0.82f,
+                    0.77f, 0.88f, 0.88f * alpha, VISE_TEXT_ALIGN_LEFT);
+
+    // 5. Bottom-right adaptive native prompt bar
+    const std::string_view back_key = is_pad ? "B" : "Esc";
+    const float back_w = (is_pad ? 34.0f : 46.0f) * s;
+    const std::string_view fast_key = is_pad ? "LB / RB" : "Shift";
+    const float fast_w = (is_pad ? 72.0f : 54.0f) * s;
+    const std::string_view adj_key = is_pad ? "D-Pad" : "Arrows";
+    const float adj_w = (is_pad ? 64.0f : 68.0f) * s;
+
+    const float back_left =
+        draw_footer_prompt(d, back_right_x, footer_y, footer_h, "BACK", back_key, back_w, back_hovered, s, alpha);
+    const float fast_left =
+        draw_footer_prompt(d, back_left - 24.0f * s, footer_y, footer_h, "FAST STEP", fast_key, fast_w, false, s, alpha);
+    (void)draw_footer_prompt(d, fast_left - 24.0f * s, footer_y, footer_h, "ADJUST", adj_key, adj_w, false, s, alpha);
+}
+
+void sync_pause_entry() {
+    if (!g_host || !g_overlay_draw || !g_has_pause_cap) return;
+    const bool want = shared().live_pause_menu.load(std::memory_order_relaxed);
+    if (!want) {
+        if (vise_handle_valid(g_pause_entry)) {
+            g_open.store(false, std::memory_order_release);
+            g_visible.store(false, std::memory_order_release);
+            if (g_host->unregister_pause_entry) g_host->unregister_pause_entry(g_host->ctx, g_pause_entry);
+            g_pause_entry = {};
+            MT_INFO("pause menu: unregistered Native Transmission entry");
+        }
+        return;
+    }
+    if (vise_handle_valid(g_pause_entry) || !g_host->register_pause_entry) return;
+
+    vise_pause_entry_desc_v1 desc{};
+    desc.size = sizeof(desc);
+    desc.flags = 0;
+    desc.label = sv("Native Transmission");
+    desc.on_select = &on_pause_select;
+    desc.on_command = &on_pause_command;
+    desc.user = nullptr;
+    desc.icon_kind = VISE_PAUSE_ICON_DEFAULT;  // Stock Settings gear icon
+    desc.icon_index = 0;
+    desc.icon_key = 0;
+
+    vise_handle_t h{};
+    const vise_status_t st = g_host->register_pause_entry(g_host->ctx, &desc, &h);
+    if (st == VISE_OK && vise_handle_valid(h)) {
+        g_pause_entry = h;
+        MT_INFO("pause menu: registered Native Transmission settings entry");
+    }
+}
+
+void VISE_CALL sync_tick(void* /*user*/, double /*dt*/) { sync_pause_entry(); }
+
+}  // namespace
+
+void pause_menu_install(const vise_host_api_v1* host, bool overlay_draw, const std::wstring& ini_path) {
+    if (!host || !overlay_draw || host->register_hud == nullptr || host->register_pause_entry == nullptr) return;
+    int32_t has_pause = 0;
+    if (host->query_capability(host->ctx, sv("pause_menu"), &has_pause) != VISE_OK || !has_pause) return;
+
+    g_host = host;
+    g_ini_path = ini_path;
+    g_overlay_draw = overlay_draw;
+    g_has_pause_cap = true;
+    g_open.store(false, std::memory_order_release);
+    g_visible.store(false, std::memory_order_release);
+
+    if (host->register_hud(host->ctx, &draw_pause_page, nullptr, &g_hud) != VISE_OK) {
+        g_hud = {};
+        return;
+    }
+    if (host->register_key != nullptr) {
+        if (host->register_key(host->ctx, &on_key, nullptr, &g_key) != VISE_OK) g_key = {};
+    }
+    if (host->register_tick(host->ctx, &sync_tick, nullptr, &g_tick) != VISE_OK) g_tick = {};
+    sync_pause_entry();
+}
+
+void pause_menu_shutdown(const vise_host_api_v1* host) {
+    g_open.store(false, std::memory_order_release);
+    g_visible.store(false, std::memory_order_release);
+    if (host) {
+        if (vise_handle_valid(g_tick)) host->unregister_tick(host->ctx, g_tick);
+        if (vise_handle_valid(g_key) && host->unregister_key) host->unregister_key(host->ctx, g_key);
+        if (vise_handle_valid(g_pause_entry) && host->unregister_pause_entry)
+            host->unregister_pause_entry(host->ctx, g_pause_entry);
+        if (vise_handle_valid(g_hud) && host->unregister_hud) host->unregister_hud(host->ctx, g_hud);
+    }
+    g_tick = {};
+    g_key = {};
+    g_pause_entry = {};
+    g_hud = {};
+    g_host = nullptr;
+    g_has_pause_cap = false;
+}
+
+}  // namespace mt::plugin

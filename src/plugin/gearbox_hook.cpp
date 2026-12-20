@@ -46,6 +46,7 @@ std::atomic_flag g_detect_busy = ATOMIC_FLAG_INIT;
 // back at that gearbox's next entry so the gearbox's own logic never sees ours.
 std::atomic<std::uintptr_t> g_saved_gearbox{0};
 std::atomic<std::int32_t> g_saved_drive{0};
+std::atomic<std::uint64_t> g_throttle_cut_until_ms{0};
 
 // The player's gearbox as last updated, for the log (relaxed: a line may mix two steps).
 struct Reading {
@@ -90,11 +91,11 @@ void keep_player_alive(std::uintptr_t key, std::uint64_t now) {
     g_detect_busy.clear(std::memory_order_release);
 }
 
-// After the update: the clutch held takes the torque off the wheels for the
+// After the update: clutch, Park, or stopped-brake-hold takes torque off the wheels for the
 // rest of this step (the drivetrain after the update reads the drive state).
-void clutch_after(void* gearbox, std::uintptr_t key) {
+void clutch_after(void* gearbox, std::uintptr_t key, bool disengage) {
     SharedState& s = shared();
-    if (!s.clutch.load(kRelaxed) || s.player.load(kRelaxed) != key) return;
+    if (!disengage || s.player.load(kRelaxed) != key) return;
     const auto own = field<std::int32_t>(gearbox, gb::kDriveState);
     if (!clutch_may_replace(own)) return;
     g_saved_drive.store(own, kRelaxed);
@@ -130,11 +131,17 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     const bool is_current_player = s.player.load(kRelaxed) == key;
     const bool manual_active = s.input_ready.load(kRelaxed) && s.manual.load(kRelaxed) &&
                                s.vehicle() != InVehicle::No;
-    const bool raw_brake_only = s.lt.load() > 0.05f && s.rt.load() < 0.05f;
+    const bool raw_brake_only = s.lt.load() > kBrakeCancelNorm && s.rt.load() < 0.05f;
+    const bool creep_active = manual_active && s.live_idle_creep.load(kRelaxed) && !s.clutch.load(kRelaxed) &&
+                              !s.parked.load(kRelaxed) &&
+                              s.lt.load() <= kBrakeCancelNorm && s.rt.load() < 0.05f &&
+                              s.creep_target_ms.load() > 0.0f &&
+                              s.road_speed.load() < s.creep_target_ms.load();
     // Keep the player's car locked and fresh while LT is driving reverse (in auto) or
-    // while manual trigger routing is active, so PlayerDetect never drops it or blips the gauge.
+    // while manual trigger routing / Park / idle creep is active, so PlayerDetect never drops it.
     const bool hold_player = is_current_player && s.vehicle() != InVehicle::No &&
-                             (raw_brake_only || (manual_active && s.in_reverse.load(kRelaxed)));
+                             (raw_brake_only || creep_active ||
+                              (manual_active && (s.in_reverse.load(kRelaxed) || s.parked.load(kRelaxed))));
     bool player = false;
     if (hold_player) {
         keep_player_alive(key, now);
@@ -163,26 +170,105 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                      s.manual.load(kRelaxed) && s.vehicle() != InVehicle::No && is_sane(b) && b.count <= kMaxGears;
     const auto* table = act ? field<const float*>(gearbox, gb::kRatios) : nullptr;
     if (table == nullptr || !pointer_ok(reinterpret_cast<std::uintptr_t>(table) & ~std::uintptr_t{7})) {
-        if (player && !s.manual.load(kRelaxed)) s.in_reverse.store(false, kRelaxed);
+        if (player && !s.manual.load(kRelaxed)) {
+            s.in_reverse.store(false, kRelaxed);
+            s.parked.store(false, kRelaxed);
+            s.park_req.store(false, kRelaxed);
+        }
         g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
-        clutch_after(gearbox, key);
+        if (s.manual.load(kRelaxed)) clutch_after(gearbox, key, s.clutch.load(kRelaxed));
         return;
     }
 
     std::array<float, kMaxGears> ratios{};
     std::copy_n(table, b.count, ratios.begin());
-    const std::int32_t pending = s.pending.exchange(0, kRelaxed);
-    const GearChoice c = decide(b, s.held.load(kRelaxed), pending, config().over_rev_limit,
-                                std::span<const float>(ratios.data(), static_cast<std::size_t>(b.count)), e);
+    const bool req_park = s.park_req.exchange(false, kRelaxed);
+    std::int32_t pending = s.pending.exchange(0, kRelaxed);
+    bool is_parked = s.parked.load(kRelaxed);
+    std::int32_t held_in = s.held.load(kRelaxed);
+    if (req_park && s.road_speed.load() <= kStoppedSpeedMs) {
+        is_parked = true;
+        pending = 0;
+    } else if (is_parked && pending != 0) {
+        is_parked = false;
+        if (pending > 0) {
+            held_in = b.first;
+        } else if (b.reverse >= 0 && b.reverse < b.first) {
+            held_in = b.reverse;
+        } else {
+            held_in = b.first;
+        }
+        pending = 0;
+    }
+    s.parked.store(is_parked, kRelaxed);
+
+    const GearChoice c =
+        is_parked
+            ? GearChoice{b.first, 0}
+            : decide(b, held_in, pending, s.live_over_rev_limit.load(),
+                     std::span<const float>(ratios.data(), static_cast<std::size_t>(b.count)), e);
+    if (!is_parked && pending > 0 && c.gear > b.engaged && s.live_shift_throttle_cut.load(kRelaxed)) {
+        g_throttle_cut_until_ms.store(now + static_cast<std::uint64_t>(s.live_shift_throttle_cut_ms.load(kRelaxed)),
+                                      kRelaxed);
+    }
     if (c.refused > 0) s.refused.fetch_add(static_cast<std::uint32_t>(c.refused), kRelaxed);
+    const bool dmg_on = s.live_engine_damage.load(kRelaxed);
+    const float dmg_scale = s.live_engine_damage_scale.load();
+    if (!is_parked && dmg_on && dmg_scale > 0.0f && pending < 0) {
+        const float scale = dmg_scale;
+        float dmg_norm = 0.0f;
+        if (c.refused > 0) {
+            dmg_norm += kRefusedShift * scale * static_cast<float>(c.refused);
+        }
+        if (c.gear != b.engaged) {
+            if (const auto proj = revs_share_after(
+                    b, std::span<const float>(ratios.data(), static_cast<std::size_t>(b.count)), e, c.gear);
+                proj && *proj > 1.0f) {
+                const float sev = std::clamp((*proj - 1.0f) / 0.15f, 0.25f, 1.5f);
+                dmg_norm += kMoneyShiftBase * sev * scale;
+            }
+        }
+        if (dmg_norm > 0.0f) {
+            // Stored in 1e-6 normalized units (micro-health) for lock-free accumulation.
+            const auto u = static_cast<std::uint32_t>(dmg_norm * 1000000.0f + 0.5f);
+            s.pending_shift_damage_mhp.fetch_add(u, kRelaxed);
+        }
+    }
     s.held.store(c.gear, kRelaxed);
-    const bool in_rev = b.reverse >= 0 && b.reverse < b.first && c.gear == b.reverse;
+    const bool in_rev = !is_parked && b.reverse >= 0 && b.reverse < b.first && c.gear == b.reverse;
     s.in_reverse.store(in_rev, kRelaxed);
 
-    // Suppress engine revving while only the brake pedal (LT) is held, or while idle/stopped
-    // in reverse (where kReverseLightLt keeps the reverse lights lit).
+    // Realistic idle creep: 1st creeps cleanly, 2nd lugs gently with lower torque,
+    // Reverse creeps gently, and 3rd+ gears are too tall to creep off idle.
+    float target_ms = 0.0f;
+    float torque_scale = 0.0f;
+    if (!is_parked) {
+        if (in_rev) {
+            target_ms = kCreepReverseMs;
+            torque_scale = 0.75f;
+        } else if (c.gear == b.first) {
+            target_ms = kCreepFirstMs;
+            torque_scale = 1.0f;
+        } else if (c.gear == b.first + 1 && c.gear < b.count) {
+            target_ms = kCreepSecondMs;
+            torque_scale = 0.72f;
+        }
+    }
+    if (is_parked || s.stalled.load(kRelaxed) || s.lt.load() > kBrakeCancelNorm || s.clutch.load(kRelaxed)) {
+        target_ms = 0.0f;
+        torque_scale = 0.0f;
+    }
+    s.creep_target_ms.store(target_ms);
+    s.creep_torque_scale.store(torque_scale);
+
+    // Suppress engine revving while only the brake pedal (LT) is held, during brief upshift
+    // throttle cut, or while stopped/idle in reverse when not creeping.
+    const bool shift_cut = now < g_throttle_cut_until_ms.load(kRelaxed);
+    const bool rev_creep_now = in_rev && s.live_idle_creep.load(kRelaxed) && !s.stalled.load(kRelaxed) &&
+                               !s.clutch.load(kRelaxed) && s.lt.load() <= kBrakeCancelNorm &&
+                               s.road_speed.load() < kCreepReverseMs;
     const float effective_throttle =
-        (raw_brake_only || (in_rev && s.rt.load() < 0.05f)) ? 0.0f : throttle;
+        (raw_brake_only || shift_cut || (in_rev && s.rt.load() < 0.05f && !rev_creep_now)) ? 0.0f : throttle;
 
     const GearLimits limits = limits_for(b, c.gear);
     set_field<std::int32_t>(gearbox, gb::kHighest, limits.highest);
@@ -192,14 +278,19 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         set_field<std::int32_t>(gearbox, gb::kWanted, b.reverse);
     }
     g_original(gearbox, effective_throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
-    if (in_rev) {
+    if (is_parked) {
+        s.gear.store(kDriverGearPark, kRelaxed);
+    } else if (in_rev) {
         set_field<std::int32_t>(gearbox, gb::kEngaged, b.reverse);
         set_field<std::int32_t>(gearbox, gb::kWanted, b.reverse);
         s.gear.store(-1, kRelaxed);
     }
     set_field<std::int32_t>(gearbox, gb::kHighest, b.highest);
     set_field<std::int32_t>(gearbox, gb::kLowest, b.lowest);
-    clutch_after(gearbox, key);
+    // Decouple drivetrain when clutch is held, when in Park (so RT revs freely), or when
+    // stopped and holding the brake in any gear (so higher gears never fight the brakes).
+    const bool stopped_brake_decouple = raw_brake_only && s.road_speed.load() <= kStoppedSpeedMs;
+    clutch_after(gearbox, key, s.clutch.load(kRelaxed) || is_parked || stopped_brake_decouple);
 }
 
 // ---- Script tick: the log -------------------------------------------------------
@@ -215,7 +306,7 @@ double g_since_line = 0;
 
 void VISE_CALL log_tick(void* /*user*/, double dt) {
     SharedState& s = shared();
-    const bool log = config().log;
+    const bool log = s.live_log.load(kRelaxed);
 
     for (std::size_t i = 0; i < g_threads.size(); ++i) {
         const std::uint32_t id = g_threads[i].load(kRelaxed);

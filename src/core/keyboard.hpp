@@ -50,12 +50,16 @@ class KeyboardInput {
 public:
     // One reading of the keys. A press shifts (manual, driving), switches
     // manual/auto (driving) or shows/hides the gauge (in a car, a gauge there);
-    // the clutch is in while its key is held (manual, in a car). A key held
-    // when it couldn't act does nothing until pressed again.
-    ShiftOutput update(const KeysDown& keys, const ShiftContext& ctx);
+    // the clutch is in while its key is held (manual, in a car). Holding down
+    // for kParkHoldMs in manual engages Park (P). A key held when it couldn't
+    // act does nothing until pressed again.
+    ShiftOutput update(const KeysDown& keys, const ShiftContext& ctx, std::uint64_t now_ms = 0);
 
 private:
     KeysDown last_{};
+    std::uint64_t down_since_ = 0;
+    bool down_hold_active_ = false;
+    bool down_park_fired_ = false;
 };
 
 }  // namespace mt

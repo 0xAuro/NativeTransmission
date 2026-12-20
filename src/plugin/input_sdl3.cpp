@@ -69,12 +69,20 @@ bool button_detour(void* gamepad, int sdl_button) {
     if (!g_busy.test_and_set(std::memory_order_acquire)) {
         SharedState& s = shared();
         const bool driving = s.driving(now);
+        const bool clutch_bypass = s.live_auto_clutch_when_armed.load(std::memory_order_relaxed) &&
+                                   s.ped_armed.load(std::memory_order_relaxed);
         const ShiftContext ctx{driving, is_in_car(s.vehicle(), driving), s.manual.load(std::memory_order_relaxed),
-                               s.gauge_ready.load(std::memory_order_relaxed)};
+                               s.gauge_ready.load(std::memory_order_relaxed), clutch_bypass};
         const ShiftOutput o = g_shift.update(raw, now, ctx);
         if (o.toggled) s.toggle();
-        if (o.gauge_toggled) s.cycle_gauge_mode();
+        if (o.gauge_toggled) {
+            HWND fg = GetForegroundWindow();
+            DWORD fg_pid = 0;
+            if (fg != nullptr) GetWindowThreadProcessId(fg, &fg_pid);
+            if (fg_pid == GetCurrentProcessId()) s.cycle_gauge_mode();
+        }
         s.gauge_prompt.store(o.gauge_prompt, std::memory_order_relaxed);
+        if (o.park) s.park_req.store(true, std::memory_order_relaxed);
         if (o.shift != 0) s.pending.fetch_add(o.shift, std::memory_order_relaxed);
         if (g_pad_shifts) s.clutch.store(o.clutch, std::memory_order_relaxed);
         out = o.buttons;
@@ -109,11 +117,18 @@ std::int16_t axis_detour(void* gamepad, int axis) {
     if (!remap) return v;
 
     const bool in_rev = s.in_reverse.load(std::memory_order_relaxed);
+    const bool parked = s.parked.load(std::memory_order_relaxed);
+    const bool stalled = s.stalled.load(std::memory_order_relaxed);
     const std::int16_t raw_lt =
         axis == kSdlAxisLeftTrigger ? v : g_axis_original(gamepad, kSdlAxisLeftTrigger);
     const std::int16_t raw_rt =
         axis == kSdlAxisRightTrigger ? v : g_axis_original(gamepad, kSdlAxisRightTrigger);
-    const TriggerOut out = route_manual_triggers(raw_lt, raw_rt, in_rev, s.road_speed.load());
+    const float speed = s.road_speed.load();
+    const std::int16_t creep = compute_creep_trigger(
+        s.live_idle_creep.load(std::memory_order_relaxed) && !stalled, s.clutch.load(std::memory_order_relaxed),
+        raw_lt, speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked,
+        s.live_creep_strength.load());
+    const TriggerOut out = route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked);
     return axis == kSdlAxisLeftTrigger ? out.lt : out.rt;
 }
 
