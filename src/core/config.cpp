@@ -97,6 +97,14 @@ ConfigResult parse_config(std::string_view text) {
         else if (key == "clutch") set_button(r.config.clutch, true);
         else if (key == "hands_off") set_button(r.config.hands_off, true);
         else if (key == "hud") set_bool(r.config.hud);
+        else if (key == "hud_start_mode") {
+            const auto v = lower(value);
+            if (v == "verbose" || v == "full") r.config.hud_start_mode = GaugeMode::Full;
+            else if (v == "minimal" || v == "gear" || v == "gear_only" || v == "gearonly")
+                r.config.hud_start_mode = GaugeMode::GearOnly;
+            else if (v == "off" || v == "hidden" || v == "none") r.config.hud_start_mode = GaugeMode::Off;
+            else bad();
+        }
         else if (key == "pause_menu") set_bool(r.config.pause_menu);
         else if (key == "speed_unit") {
             const auto v = lower(value);

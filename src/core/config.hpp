@@ -10,6 +10,7 @@
 #include "core/game_facts.hpp"
 #include "core/keyboard.hpp"
 #include "core/pad.hpp"
+#include "core/shared_state.hpp"
 
 namespace mt {
 
@@ -33,6 +34,7 @@ struct Config {
     std::uint32_t hands_off = button::kDown;  // held: all buttons are the game's; 0 = off (not in Manual-6)
     float over_rev_limit = game::kOverRevLimit;  // 1.0..2.0, or 0 ("off") to disable downshift guard
     bool hud = true;                        // on-screen gauge
+    GaugeMode hud_start_mode = GaugeMode::Full;  // initial gauge phase at startup: verbose (Full), minimal (GearOnly), or off
     bool pause_menu = false;                // opt-in: register Native Transmission settings page in Pause Menu
     float hud_size = 150.0f;                // the gauge's dial in pixels on a 1080p screen (scales with height)
     float hud_x = 18.5f;                    // the gauge's left edge, % of the screen's width (beside the minimap)

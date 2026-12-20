@@ -60,11 +60,28 @@ float slot_to_over_rev(int slot) {
 
 PauseRowMeta pause_row_meta(PauseRow row) {
     switch (row) {
+        case PauseRow::StartManual:
+            return {"Start in Manual",
+                    "START IN MANUAL",
+                    "Start each session in manual mode instead of automatic.",
+                    "You can still switch anytime with X + B or = on keyboard.",
+                    false,
+                    true,
+                    false};
         case PauseRow::SpeedUnit:
             return {"Speed Unit",
                     "SPEED UNIT",
                     "Display road speed on the gauge in MPH or KM/H.",
-                    "Applies live and saves to NativeTransmission.ini.",
+                    "Use Left / Right to choose. Applies live and saves to INI.",
+                    false,
+                    false,
+                    true};
+        case PauseRow::HudStartMode:
+            return {"Startup Gauge",
+                    "STARTUP GAUGE",
+                    "Default gauge phase on launch: Verbose (full dial), Minimal (gear only), or Off.",
+                    "When Off, hold D-Pad Down + press B (or 0 on keyboard) to show it anytime.",
+                    false,
                     false,
                     true};
         case PauseRow::IdleCreep:
@@ -149,7 +166,9 @@ PauseRowMeta pause_row_meta(PauseRow row) {
 }
 
 void PauseMenuState::load_from(const Config& c) {
+    start_manual = c.start_manual;
     speed_unit = c.speed_unit;
+    hud_start_mode = c.hud_start_mode;
     idle_creep = c.idle_creep;
     creep_strength = clampf(c.creep_strength, 0.2f, 2.0f);
     shift_throttle_cut = c.shift_throttle_cut;
@@ -163,7 +182,9 @@ void PauseMenuState::load_from(const Config& c) {
 }
 
 void PauseMenuState::apply_to(Config& c) const {
+    c.start_manual = start_manual;
     c.speed_unit = speed_unit;
+    c.hud_start_mode = hud_start_mode;
     c.idle_creep = idle_creep;
     c.creep_strength = creep_strength;
     c.shift_throttle_cut = shift_throttle_cut;
@@ -209,7 +230,8 @@ void PauseMenuState::apply(PauseAction action) {
                 dirty = true;
                 return;
             }
-            if (pause_row_meta(row).is_toggle) {
+            const auto meta = pause_row_meta(row);
+            if (meta.is_toggle || meta.is_selector) {
                 apply(PauseAction{PauseActionKind::Right, false});
             }
             return;
@@ -219,10 +241,21 @@ void PauseMenuState::apply(PauseAction action) {
             const int dir = action.kind == PauseActionKind::Right ? 1 : -1;
             const auto row = static_cast<PauseRow>(selected);
             switch (row) {
+                case PauseRow::StartManual:
+                    start_manual = !start_manual;
+                    dirty = true;
+                    break;
                 case PauseRow::SpeedUnit:
                     speed_unit = (speed_unit == SpeedUnit::Mph) ? SpeedUnit::Kmh : SpeedUnit::Mph;
                     dirty = true;
                     break;
+                case PauseRow::HudStartMode: {
+                    const int cur = static_cast<int>(hud_start_mode);
+                    const int next = (cur + dir + 3) % 3;
+                    hud_start_mode = static_cast<GaugeMode>(next);
+                    dirty = true;
+                    break;
+                }
                 case PauseRow::IdleCreep:
                     idle_creep = !idle_creep;
                     dirty = true;
@@ -367,7 +400,9 @@ void PauseMenuState::set_slider_fraction(std::size_t row_idx, float frac) {
 
 bool PauseMenuState::toggle_value(std::size_t row_idx) const {
     switch (static_cast<PauseRow>(row_idx)) {
+        case PauseRow::StartManual: return start_manual;
         case PauseRow::SpeedUnit: return speed_unit == SpeedUnit::Mph;
+        case PauseRow::HudStartMode: return hud_start_mode != GaugeMode::Off;
         case PauseRow::IdleCreep: return idle_creep;
         case PauseRow::ShiftThrottleCut: return shift_throttle_cut;
         case PauseRow::AutoClutchArmed: return auto_clutch_when_armed;
@@ -379,8 +414,17 @@ bool PauseMenuState::toggle_value(std::size_t row_idx) const {
 
 std::string PauseMenuState::value_label(std::size_t row_idx, bool is_gamepad) const {
     switch (static_cast<PauseRow>(row_idx)) {
+        case PauseRow::StartManual:
+            return start_manual ? "On" : "Off";
         case PauseRow::SpeedUnit:
             return speed_unit == SpeedUnit::Mph ? "MPH" : "KM/H";
+        case PauseRow::HudStartMode:
+            switch (hud_start_mode) {
+                case GaugeMode::Full: return "Verbose";
+                case GaugeMode::GearOnly: return "Minimal";
+                case GaugeMode::Off: return "Off";
+            }
+            return "Verbose";
         case PauseRow::IdleCreep:
             return idle_creep ? "On" : "Off";
         case PauseRow::CreepStrength:
@@ -413,8 +457,18 @@ std::string update_ini_from_pause_state(std::string_view ini_text, const PauseMe
         std::string val;
         bool seen = false;
     };
-    std::array<Entry, 11> entries{{
+    auto hud_mode_str = [](GaugeMode m) -> std::string {
+        switch (m) {
+            case GaugeMode::Full: return "verbose";
+            case GaugeMode::GearOnly: return "minimal";
+            case GaugeMode::Off: return "off";
+        }
+        return "verbose";
+    };
+    std::array<Entry, 13> entries{{
+        {"start_manual", st.start_manual ? "true" : "false"},
         {"speed_unit", st.speed_unit == SpeedUnit::Mph ? "mph" : "kmh"},
+        {"hud_start_mode", hud_mode_str(st.hud_start_mode)},
         {"idle_creep", st.idle_creep ? "true" : "false"},
         {"creep_strength", fmt_fixed2(st.creep_strength)},
         {"shift_throttle_cut", st.shift_throttle_cut ? "true" : "false"},

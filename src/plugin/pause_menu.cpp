@@ -387,9 +387,13 @@ void flush_state_to_live_and_ini(PauseMenuState& st) {
     st.dirty = false;
 
     Config updated = config();
+    const GaugeMode prev_hud_start = updated.hud_start_mode;
     st.apply_to(updated);
     set_config(updated);
     hud_apply_live_config(updated);
+    if (updated.hud_start_mode != prev_hud_start) {
+        shared().gauge_mode.store(static_cast<std::int8_t>(updated.hud_start_mode), std::memory_order_relaxed);
+    }
 
     if (g_ini_path.empty()) return;
     const auto existing = read_text_file(g_ini_path);
@@ -576,13 +580,19 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
     const float right_x = left_x + left_w + std::clamp(vw * 0.09f, 64.0f * s, 160.0f * s);
     const float right_w = std::max(220.0f * s, vw - right_x - margin_x);
 
-    const float section_y = 172.0f * s;
-    const float rows_top_base = section_y + 40.0f * s;
-    const float row_h = 49.0f * s;
+    const float section_y = 156.0f * s;
+    const float rows_top_base = section_y + 38.0f * s;
+    const float row_h = 46.0f * s;
 
     const float val_col_w = 104.0f * s;
     const float track_w = std::clamp(left_w * 0.28f, 145.0f * s, 235.0f * s);
     const float track_x = left_x + left_w - val_col_w - track_w;
+
+    // Chevron selector geometry (<  Value  >) aligned cleanly to the right edge of the row.
+    const float sel_right_x = left_x + left_w - 18.0f * s;
+    const float sel_w = 168.0f * s;
+    const float sel_left_x = sel_right_x - sel_w;
+    const float sel_mid_x = sel_left_x + sel_w * 0.5f;
 
     const float footer_h = 36.0f * s;
     const float footer_y = vh - 58.0f * s;
@@ -634,6 +644,10 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                                         const float frac = std::clamp((m->x - track_x) / track_w, 0.0f, 1.0f);
                                         g_state.set_slider_fraction(idx, frac);
                                     }
+                                } else if (meta.is_selector) {
+                                    const bool clicked_left = m->x >= sel_left_x - 14.0f * s && m->x < sel_mid_x;
+                                    g_state.apply(PauseAction{
+                                        clicked_left ? PauseActionKind::Left : PauseActionKind::Right, false});
                                 } else {
                                     g_state.apply(PauseAction{PauseActionKind::Accept, false});
                                 }
@@ -766,6 +780,23 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
             const float val_size = 18.0f * s;
             draw_crisp_text(d, left_x + left_w - 18.0f * s, ry + (row_h - val_size) * 0.5f - 1.0f * s, val_text,
                             val_size, selected ? kWeightBold : kWeightRegular, lr, lg, lb, la, VISE_TEXT_ALIGN_RIGHT);
+        } else if (meta.is_selector) {
+            const bool active = st.toggle_value(idx);
+            const float vr = selected ? 0.11f : (active ? 0.96f : 0.80f);
+            const float vg = selected ? 0.08f : (active ? 0.62f : 0.76f);
+            const float vb = selected ? 0.15f : (active ? 0.78f : 0.86f);
+            const float cr = selected ? 0.25f : 0.86f;
+            const float cg = selected ? 0.16f : 0.78f;
+            const float cb = selected ? 0.34f : 0.92f;
+            const float ca = (selected ? 0.92f : 0.65f) * alpha;
+            const float val_size = 18.5f * s;
+            const float chev_size = 19.5f * s;
+            const float val_y = ry + (row_h - val_size) * 0.5f - 1.0f * s;
+            const float chev_y = ry + (row_h - chev_size) * 0.5f - 1.5f * s;
+            draw_crisp_text(d, sel_left_x, chev_y, "<", chev_size, kWeightBold, cr, cg, cb, ca, VISE_TEXT_ALIGN_LEFT);
+            draw_crisp_text(d, sel_mid_x, val_y, val_text, val_size, selected ? kWeightBold : kWeightRegular, vr, vg,
+                            vb, alpha, VISE_TEXT_ALIGN_CENTER);
+            draw_crisp_text(d, sel_right_x, chev_y, ">", chev_size, kWeightBold, cr, cg, cb, ca, VISE_TEXT_ALIGN_RIGHT);
         } else if (meta.is_toggle) {
             const bool on = st.toggle_value(idx);
             const float vr = selected ? 0.11f : (on ? 0.96f : 0.80f);

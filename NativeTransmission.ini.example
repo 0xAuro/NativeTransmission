@@ -56,6 +56,10 @@ over_rev_limit = 1.15
 ; On-screen gauge beside the minimap while driving.
 hud = true
 
+; Initial gauge phase on startup: verbose (full dial), minimal (gear only), or off (hidden until
+; you hold D-Pad Down + press B / press 0 on keyboard).
+hud_start_mode = verbose
+
 ; Opt-in: add a "Native Transmission" settings page to the Pause Menu (hot-reloads live).
 pause_menu = false
 

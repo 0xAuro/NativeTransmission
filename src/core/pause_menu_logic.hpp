@@ -12,21 +12,23 @@
 namespace mt {
 
 enum class PauseRow : std::size_t {
-    SpeedUnit = 0,
-    IdleCreep = 1,
-    CreepStrength = 2,
-    ShiftThrottleCut = 3,
-    ShiftThrottleCutMs = 4,
-    AutoClutchArmed = 5,
-    StallEngine = 6,
-    EngineDamage = 7,
-    EngineDamageScale = 8,
-    OverRevLimit = 9,
-    HudSize = 10,
-    ResetDefaults = 11,
+    StartManual = 0,
+    SpeedUnit = 1,
+    HudStartMode = 2,
+    IdleCreep = 3,
+    CreepStrength = 4,
+    ShiftThrottleCut = 5,
+    ShiftThrottleCutMs = 6,
+    AutoClutchArmed = 7,
+    StallEngine = 8,
+    EngineDamage = 9,
+    EngineDamageScale = 10,
+    OverRevLimit = 11,
+    HudSize = 12,
+    ResetDefaults = 13,
 };
 
-inline constexpr std::size_t kPauseRowCount = 12;
+inline constexpr std::size_t kPauseRowCount = 14;
 
 enum class PauseActionKind : std::uint8_t { Up, Down, Left, Right, Accept, Back };
 
@@ -42,6 +44,7 @@ struct PauseRowMeta {
     std::string_view desc2;
     bool is_slider = false;
     bool is_toggle = false;
+    bool is_selector = false;
 };
 
 PauseRowMeta pause_row_meta(PauseRow row);
@@ -52,7 +55,9 @@ struct PauseMenuState {
     bool dirty = false;
     bool close_requested = false;
 
+    bool start_manual = false;
     SpeedUnit speed_unit = SpeedUnit::Mph;
+    GaugeMode hud_start_mode = GaugeMode::Full;
     bool idle_creep = true;
     float creep_strength = 1.0f;
     bool shift_throttle_cut = true;
