@@ -30,21 +30,24 @@ ShiftOutput ShiftInput::update(std::uint32_t buttons, std::uint64_t now, const S
                 out.toggled = true;
             }
         }
+        // In manual mode (unless bypassed while armed), shift buttons belong exclusively
+        // to the gearbox so X/B never leak to the game (door hit, headlight modes, etc.).
+        const bool suppress_shift = ctx.manual && !ctx.clutch_bypass;
         for (std::size_t i = 0; i < 2; ++i) {
             const std::int32_t dir = i == 0 ? 1 : -1;
             const bool down = (buttons & masks[i]) != 0;
             auto& s = state_[i];
             if (down) {
                 if (s.key == Key::Deciding && now - s.since >= kTogetherMs) {
-                    s.key = ctx.manual ? Key::Shift : Key::Passed;
-                } else if (s.key == Key::Shift && now - s.since >= kTapMs) {
+                    s.key = suppress_shift ? Key::Shift : Key::Passed;
+                } else if (s.key == Key::Shift && !suppress_shift) {
                     s.key = Key::Passed;
                 }
             } else {
                 if (s.key == Key::Deciding) {
-                    if (ctx.manual) out.shift += dir;
+                    if (suppress_shift) out.shift += dir;
                     else s.pulse_until = now + kPulseMs;
-                } else if (s.key == Key::Shift && now - s.since < kTapMs) {
+                } else if (s.key == Key::Shift && suppress_shift && now - s.since < kTapMs) {
                     out.shift += dir;
                 }
                 s.key = Key::Up;

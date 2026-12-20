@@ -91,7 +91,9 @@ bool button_detour(void* gamepad, int sdl_button) {
     } else {
         out = g_out.load(std::memory_order_relaxed);
     }
-    return down && (out & bit) != 0;
+    // Return (out & bit) directly rather than `down && (out & bit)` so automatic-mode
+    // tap replays (ShiftInput::pulse_until, active briefly after release) reach the game.
+    return (out & bit) != 0;
 }
 
 std::int16_t axis_detour(void* gamepad, int axis) {
