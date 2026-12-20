@@ -43,11 +43,16 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
+          threads: 0
+          config: |
+            paths-ignore:
+              - tests
+              - tools
 
       - name: Build NativeTransmission (C/C++)
         if: matrix.language == 'c-cpp'
         run: |
-          cmake -B build -A x64 -DMT_BUILD_TESTS=ON
+          cmake -B build -A x64 -DMT_BUILD_TESTS=OFF
           cmake --build build --config Release --parallel
 
       - name: Perform CodeQL Analysis
