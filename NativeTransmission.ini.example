@@ -59,12 +59,8 @@ hud_y = 96.5
 ; Full gauge -> Gear only -> Off. Or "off".
 gauge_toggle = B
 
-; Camera-menu button column position in % of screen (auto-offsets above NativeFirstPerson).
-prompt_x = 98
-prompt_y = 86.4
-
-; Road speed unit: kmh or mph.
-speed_unit = kmh
+; Road speed unit: mph or kmh.
+speed_unit = mph
 
 ; One-shot startup check for newer NativeTransmission releases on GitHub.
 check_updates = true

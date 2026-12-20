@@ -16,13 +16,13 @@ TEST_CASE("empty text gives the Manual-6 defaults") {
     CHECK(r.config.over_rev_limit == doctest::Approx(1.15f));
 }
 
-TEST_CASE("speed_unit: km/h by default, mph on request") {
-    CHECK(parse_config("").config.speed_unit == SpeedUnit::Kmh);
+TEST_CASE("speed_unit: mph by default, km/h on request") {
+    CHECK(parse_config("").config.speed_unit == SpeedUnit::Mph);
     CHECK(parse_config("speed_unit = MPH\n").config.speed_unit == SpeedUnit::Mph);
     CHECK(parse_config("speed_unit = km/h\n").config.speed_unit == SpeedUnit::Kmh);
     const auto r = parse_config("speed_unit = knots\n");
     CHECK(r.warnings.size() == 1);
-    CHECK(r.config.speed_unit == SpeedUnit::Kmh);
+    CHECK(r.config.speed_unit == SpeedUnit::Mph);
 }
 
 TEST_CASE("hud_size: 150 by default, 75 to 400 allowed") {

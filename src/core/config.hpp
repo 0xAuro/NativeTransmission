@@ -39,7 +39,7 @@ struct Config {
     std::uint32_t gauge_toggle = button::kB;  // in the hold-hands-off view, in a car: shows/hides the gauge; 0 = off
     float prompt_x = 98.0f;                 // that view's button column: right edge, % of the width
     float prompt_y = 86.4f;                 // the game's CINEMATIC row's centre, % of the height (ours goes above)
-    SpeedUnit speed_unit = SpeedUnit::Kmh;  // not in Manual-6
+    SpeedUnit speed_unit = SpeedUnit::Mph;  // not in Manual-6
     bool check_updates = true;              // one-shot startup GitHub release check
     bool warn_outdated_vise = true;         // startup VISE version check against vise-compat.json
     bool log = false;                       // VICTORY_MANUAL_LOG=1
