@@ -29,7 +29,10 @@ using Clock = std::chrono::steady_clock;
 using TimePoint = Clock::time_point;
 
 constexpr float kFadeInSec = 0.16f;
-constexpr float kFadeOutSec = 0.13f;
+constexpr float kFadeOutSec = 0.16f;
+constexpr float kBackReleaseSettleSec = 0.08f;
+constexpr float kBackReleaseMaxWaitSec = 0.65f;
+constexpr std::uint64_t kPauseTickStaleMs = 120;
 
 // VISE text weights (ABI 1.8) & gradient directions (ABI 1.10).
 constexpr std::int32_t kWeightRegular = 0;
@@ -53,11 +56,26 @@ std::atomic<bool> g_open{false};
 std::atomic<bool> g_visible{false};
 std::atomic<bool> g_input_is_gamepad{false};
 std::atomic<bool> g_input_device_init{false};
+std::atomic<std::uint64_t> g_last_tick_ms{0};
+
+std::uint64_t monotonic_ms() {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+}
+
+bool is_gameplay_paused() {
+    const std::uint64_t last = g_last_tick_ms.load(std::memory_order_relaxed);
+    if (last == 0) return true;
+    const std::uint64_t now = monotonic_ms();
+    return now >= last && (now - last) >= kPauseTickStaleMs;
+}
 
 enum class AnimKind : std::uint8_t { Hidden, FadingIn, FadingOut };
 struct AnimState {
     AnimKind kind = AnimKind::Hidden;
     TimePoint started{};
+    bool back_released = false;
+    TimePoint back_released_at{};
     PauseMenuState snapshot{};
 } g_anim;
 
@@ -190,6 +208,15 @@ bool any_gamepad_connected() {
     if (connected) return true;
     (void)poll_xinput_mask(connected);
     return connected;
+}
+
+bool is_back_input_held() {
+    bool connected = false;
+    const std::uint16_t pad_mask = poll_sdl3_mask(connected) | poll_xinput_mask(connected);
+    if ((pad_mask & kPadB) != 0) return true;
+    if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) return true;
+    if ((GetAsyncKeyState(VK_BACK) & 0x8000) != 0) return true;
+    return false;
 }
 
 std::optional<PauseAction> action_from_dir(std::uint16_t dir) {
@@ -412,6 +439,18 @@ void release_pause_page_to_host() {
     if (g_host->return_to_pause_entry) g_host->return_to_pause_entry(g_host->ctx, g_pause_entry);
 }
 
+void close_pause_page_now() {
+    g_open.store(false, std::memory_order_release);
+    g_visible.store(false, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        g_state.close();
+        g_anim.kind = AnimKind::Hidden;
+        g_anim.back_released = false;
+    }
+    release_pause_page_to_host();
+}
+
 // ---- Native two-column Settings drawing helpers ------------------------------
 
 float ease_out_cubic(float t) {
@@ -529,6 +568,7 @@ float draw_footer_prompt(const vise_draw_api_v1* d, float right_x, float y, floa
 // ---- VISE callbacks ----------------------------------------------------------
 
 int32_t VISE_CALL on_pause_select(void* /*user*/, vise_handle_t entry) {
+    if (!is_gameplay_paused()) return 0;
     {
         std::lock_guard<std::mutex> lock(g_mu);
         g_state.open_with(config());
@@ -537,6 +577,7 @@ int32_t VISE_CALL on_pause_select(void* /*user*/, vise_handle_t entry) {
         g_mouse.reset_on_open();
         g_anim.kind = AnimKind::FadingIn;
         g_anim.started = Clock::now();
+        g_anim.back_released = false;
     }
     if (!g_input_device_init.exchange(true, std::memory_order_acq_rel)) {
         g_input_is_gamepad.store(any_gamepad_connected(), std::memory_order_release);
@@ -664,6 +705,8 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                 g_open.store(false, std::memory_order_release);
                 g_anim.kind = AnimKind::FadingOut;
                 g_anim.started = Clock::now();
+                g_anim.back_released = !is_back_input_held();
+                g_anim.back_released_at = g_anim.started;
                 g_anim.snapshot = st;
                 alpha = 1.0f;
                 y_offset = 0.0f;
@@ -674,12 +717,28 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                 y_offset = (1.0f - t) * 10.0f * s;
             }
         } else if (g_anim.kind == AnimKind::FadingOut) {
-            const float elapsed = std::chrono::duration<float>(Clock::now() - g_anim.started).count();
+            const auto now = Clock::now();
+            const float elapsed = std::chrono::duration<float>(now - g_anim.started).count();
+            const bool back_held = is_back_input_held();
+            if (back_held) {
+                g_anim.back_released = false;
+            } else if (!g_anim.back_released) {
+                g_anim.back_released = true;
+                g_anim.back_released_at = now;
+            }
+            const float since_release =
+                g_anim.back_released ? std::chrono::duration<float>(now - g_anim.back_released_at).count() : 0.0f;
+            const bool input_settled = (g_anim.back_released && since_release >= kBackReleaseSettleSec) ||
+                                       elapsed >= kBackReleaseMaxWaitSec;
             const float p = elapsed / kFadeOutSec;
-            if (p >= 1.0f) {
+            if (p >= 1.0f && input_settled) {
                 g_anim.kind = AnimKind::Hidden;
                 g_visible.store(false, std::memory_order_release);
                 finish_fade_out = true;
+            } else if (p >= 1.0f) {
+                // Fade-out visually complete; hold pause-page ownership until Back/Esc is released and settled
+                // so the release/repeat edge cannot leak through and exit the entire Pause Menu.
+                alpha = 0.0f;
             } else {
                 st = g_anim.snapshot;
                 const float t = 1.0f - ease_out_cubic(p);
@@ -883,7 +942,13 @@ void sync_pause_entry() {
     }
 }
 
-void VISE_CALL sync_tick(void* /*user*/, double /*dt*/) { sync_pause_entry(); }
+void VISE_CALL sync_tick(void* /*user*/, double /*dt*/) {
+    g_last_tick_ms.store(monotonic_ms(), std::memory_order_relaxed);
+    if (g_visible.load(std::memory_order_acquire)) {
+        close_pause_page_now();
+    }
+    sync_pause_entry();
+}
 
 }  // namespace
 
