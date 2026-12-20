@@ -5,6 +5,13 @@ All notable changes to NativeTransmission will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3](https://github.com/0xAuro/NativeTransmission/compare/v0.1.2...v0.1.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* suppress X/B holds in manual mode and fix auto tap replay ([#10](https://github.com/0xAuro/NativeTransmission/issues/10)) ([87a8eba](https://github.com/0xAuro/NativeTransmission/commit/87a8ebab1c975538c8b5c391caa320a07166e4b3))
+
 ## [0.1.2] - 2026-12-20
 
 ### Added
