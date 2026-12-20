@@ -607,6 +607,12 @@ void draw_badge_glyph(const vise_draw_api_v1* d, float cx, float cy, float cap_h
                                  alpha, rad, std::max(1.5f, 2.0f * s));
             return;
         }
+        if (keycap == "SQ" && d->draw_rect_outline) {
+            const float half = std::round(cap_h * 0.24f);
+            d->draw_rect_outline(d->ctx, std::round(cx - half), std::round(cy - half), half * 2.0f, half * 2.0f, kr, kg,
+                                 kb, alpha, 1.0f, std::max(1.5f, 2.0f * s));
+            return;
+        }
         if (keycap == "X" && d->draw_line) {
             const float arm = std::round(cap_h * 0.24f);
             const float lw = std::max(1.5f, 2.0f * s);
@@ -618,6 +624,106 @@ void draw_badge_glyph(const vise_draw_api_v1* d, float cx, float cy, float cap_h
     const float cap_text_size = (is_circle_badge ? 13.5f : 12.5f) * s;
     draw_crisp_text(d, cx, cy - cap_text_size * 0.5f - 0.5f * s, keycap, cap_text_size, kWeightBold, kr, kg, kb, alpha,
                     VISE_TEXT_ALIGN_CENTER);
+}
+
+float measure_crisp_text_w(const vise_draw_api_v1* d, std::string_view text, float size_px, std::int32_t weight) {
+    if (text.empty()) return 0.0f;
+    constexpr std::size_t kMinSize = offsetof(vise_draw_api_v1, measure_text_px) + sizeof(void*);
+    if (d->size >= kMinSize && d->measure_text_px != nullptr) {
+        float w = 0.0f, h = 0.0f;
+        d->measure_text_px(d->ctx, sv(text), std::round(size_px), weight, &w, &h);
+        if (w > 0.0f) return w;
+    }
+    return static_cast<float>(text.size()) * size_px * 0.52f;
+}
+
+float draw_inline_badge(const vise_draw_api_v1* d, float x, float line_y, float text_size, std::string_view keycap,
+                        bool is_circle_badge, bool ps_symbols, float s, float alpha) {
+    const float cap_h = std::round(21.0f * s);
+    const float pad_x = is_circle_badge ? 0.0f : std::round(7.0f * s);
+    const float text_w = measure_crisp_text_w(d, keycap, 12.5f * s, kWeightBold);
+    const float cap_w = is_circle_badge ? cap_h : std::max(cap_h, std::round(text_w + pad_x * 2.0f));
+    const float cap_y = std::round(line_y + (text_size - cap_h) * 0.5f + 0.5f * s);
+    const float radius = is_circle_badge ? cap_h * 0.5f : 4.0f * s;
+
+    if (is_circle_badge) {
+        d->draw_rect(d->ctx, std::round(x), cap_y, cap_w, cap_h, 0.98f, 0.97f, 1.0f, 0.96f * alpha, radius);
+    } else if (d->draw_rect_outline) {
+        d->draw_rect_outline(d->ctx, std::round(x), cap_y, cap_w, cap_h, 0.96f, 0.95f, 0.99f, 0.80f * alpha, radius,
+                             std::max(1.0f, 1.2f * s));
+    }
+    const float kr = is_circle_badge ? 0.10f : 0.96f;
+    const float kg = is_circle_badge ? 0.08f : 0.96f;
+    const float kb = is_circle_badge ? 0.14f : 0.99f;
+    draw_badge_glyph(d, x + cap_w * 0.5f, cap_y + cap_h * 0.5f, cap_h, keycap, is_circle_badge, ps_symbols, kr, kg, kb,
+                     s, alpha);
+    return cap_w;
+}
+
+struct InlineToken {
+    std::string_view keycap;
+    bool circle;
+    bool ps;
+};
+
+InlineToken resolve_inline_token(std::string_view tok, bool is_pad, std::uint8_t gk) {
+    const bool is_ps = is_pad && gk == 1;
+    const bool is_nin = is_pad && gk == 2;
+    if (tok == "accept") {
+        if (!is_pad) return {"Enter", false, false};
+        return {is_ps ? "X" : (is_nin ? "B" : "A"), true, is_ps};
+    }
+    if (tok == "back") {
+        if (!is_pad) return {"Esc", false, false};
+        return {is_ps ? "O" : (is_nin ? "A" : "B"), true, is_ps};
+    }
+    if (tok == "mode_a") {
+        if (!is_pad) return {"=", false, false};
+        return {is_ps ? "SQ" : (is_nin ? "Y" : "X"), true, is_ps};
+    }
+    if (tok == "clutch") {
+        if (!is_pad) return {"Shift", false, false};
+        return {is_ps ? "L1" : (is_nin ? "L" : "LB"), false, false};
+    }
+    if (tok == "throttle") {
+        if (!is_pad) return {"W", false, false};
+        return {is_ps ? "R2" : (is_nin ? "ZR" : "RT"), false, false};
+    }
+    if (tok == "gauge_key") {
+        if (!is_pad) return {"0", false, false};
+        return {is_ps ? "O" : (is_nin ? "A" : "B"), true, is_ps};
+    }
+    return {tok, false, false};
+}
+
+// Draws a single description line, rendering any `{token}` markers as crisp inline button badges.
+void draw_rich_desc_line(const vise_draw_api_v1* d, float start_x, float y, std::string_view text, float size_px,
+                         float r, float g, float b, float a, bool is_pad, std::uint8_t gk, float s) {
+    float cx = start_x;
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        const std::size_t open = text.find('{', pos);
+        if (open == std::string_view::npos) {
+            draw_crisp_text(d, cx, y, text.substr(pos), size_px, kWeightRegular, r, g, b, a, VISE_TEXT_ALIGN_LEFT);
+            break;
+        }
+        if (open > pos) {
+            const std::string_view chunk = text.substr(pos, open - pos);
+            draw_crisp_text(d, cx, y, chunk, size_px, kWeightRegular, r, g, b, a, VISE_TEXT_ALIGN_LEFT);
+            cx += measure_crisp_text_w(d, chunk, size_px, kWeightRegular);
+        }
+        const std::size_t close = text.find('}', open + 1);
+        if (close == std::string_view::npos) {
+            draw_crisp_text(d, cx, y, text.substr(open), size_px, kWeightRegular, r, g, b, a, VISE_TEXT_ALIGN_LEFT);
+            break;
+        }
+        const std::string_view tok = text.substr(open + 1, close - open - 1);
+        const InlineToken badge = resolve_inline_token(tok, is_pad, gk);
+        cx += 2.0f * s;
+        cx += draw_inline_badge(d, cx, y, size_px, badge.keycap, badge.circle, badge.ps, s, a);
+        cx += 2.0f * s;
+        pos = close + 1;
+    }
 }
 
 float draw_footer_prompt(const vise_draw_api_v1* d, float right_x, float y, float h, std::string_view label,
@@ -1063,20 +1169,47 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
     draw_crisp_text(d, left_x + (st.selected + 1 >= 10 ? 32.0f : 22.0f) * s, counter_y, total_str, 17.5f * s,
                     kWeightRegular, 0.90f, 0.86f, 0.94f, 0.58f * alpha, VISE_TEXT_ALIGN_LEFT);
 
-    // 4. Right column: dynamic native description pane
+    // 4. Right column: dynamic native description pane with inline drawn button badges
+    const std::uint8_t gk = g_gamepad_kind.load(std::memory_order_relaxed);
     const PauseRowMeta cur_meta = pause_row_meta(static_cast<PauseRow>(st.selected));
     const float desc_top = 176.0f * s + y_offset;
     draw_crisp_text(d, right_x, desc_top, cur_meta.title, 21.5f * s, kWeightBold, 0.98f, 0.97f, 1.0f, alpha,
                     VISE_TEXT_ALIGN_LEFT);
     draw_fading_rule(d, right_x, desc_top + 34.0f * s, std::min(right_w, 520.0f * s), 1.5f * s, 0.94f, 0.46f, 0.66f,
                      0.85f * alpha);
-    draw_crisp_text(d, right_x, desc_top + 56.0f * s, cur_meta.desc1, 17.5f * s, kWeightRegular, 0.96f, 0.94f, 0.98f,
-                    0.94f * alpha, VISE_TEXT_ALIGN_LEFT);
-    draw_crisp_text(d, right_x, desc_top + 96.0f * s, cur_meta.desc2, 16.5f * s, kWeightRegular, 0.90f, 0.86f, 0.94f,
-                    0.85f * alpha, VISE_TEXT_ALIGN_LEFT);
+
+    // Substitute input-dependent phrasing so keyboard users don't see gamepad combos and vice versa.
+    std::string_view desc1 = cur_meta.desc1;
+    std::string_view desc2 = cur_meta.desc2;
+    switch (static_cast<PauseRow>(st.selected)) {
+        case PauseRow::StartManual:
+            desc2 = is_pad ? "Switch anytime with {mode_a} + {back}."
+                           : "Switch anytime with {mode_a} on keyboard.";
+            break;
+        case PauseRow::HudStartMode:
+            desc2 = is_pad ? "When Off, hold D-Pad Down + {gauge_key} to show it."
+                           : "When Off, press {gauge_key} on keyboard to show it.";
+            break;
+        case PauseRow::AutoClutchArmed:
+            desc1 = "Returns the clutch button ({clutch}) to the game when armed.";
+            break;
+        case PauseRow::StallEngine:
+            desc2 = "Press {throttle} with clutch (or in P/1st) to restart.";
+            break;
+        case PauseRow::ResetDefaults:
+            desc2 = is_pad ? "Press {accept} to reset immediately."
+                           : "Press {accept} or click to reset immediately.";
+            break;
+        default:
+            break;
+    }
+
+    draw_rich_desc_line(d, right_x, desc_top + 56.0f * s, desc1, 17.5f * s, 0.96f, 0.94f, 0.98f, 0.94f * alpha, is_pad,
+                        gk, s);
+    draw_rich_desc_line(d, right_x, desc_top + 98.0f * s, desc2, 16.5f * s, 0.90f, 0.86f, 0.94f, 0.88f * alpha, is_pad,
+                        gk, s);
 
     // 5. Bottom-right adaptive native prompt bar (auto-detects Xbox / PlayStation / Nintendo / Keyboard)
-    const std::uint8_t gk = g_gamepad_kind.load(std::memory_order_relaxed);
     const std::string_view back_key =
         !is_pad ? "Esc" : (gk == 1 ? "O" : (gk == 2 ? "A" : "B"));
     const float back_w = (is_pad ? 24.0f : 44.0f) * s;
