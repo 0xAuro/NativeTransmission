@@ -108,6 +108,7 @@ NativeTransmission builds directly on the work of:
 - **[Eq-Transmission-control](https://github.com/MonolithBI/Eq-Transmission-control)** by **MonolithBI** (GPL-3.0-or-later) — standalone VISE C++ plugin architecture, SDL3/keyboard hooks, native camera-menu prompt, and ImGui tachometer HUD.
 - **[Manual-6](https://github.com/jackonick/Manual-6)** by **jackonick** (GPL-3.0-or-later) — original manual gearbox logic, game RVA/offset research, and `larp-gauge` dial design.
 - **NativeTransmission** enhancements & maintenance — [@0xAuro](https://github.com/0xAuro).
+- **Button prompt icons** — [Kenney Input Prompts](https://kenney.nl/assets/input-prompts) (CC0 1.0 Public Domain), adapted via [@thyaguster](https://github.com/thyaguster) (MIT).
 
 See [CREDITS.md](CREDITS.md) for full dependency credits.
 

@@ -17,9 +17,11 @@
 #include <vector>
 
 #include "core/pause_menu_logic.hpp"
+#include "plugin/button_icons.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/hud.hpp"
 #include "plugin/plugin_state.hpp"
+#include "plugin/sony_hid.hpp"
 #include "plugin/vise_util.hpp"
 
 namespace mt::plugin {
@@ -221,13 +223,24 @@ bool any_gamepad_connected() {
     bool connected = false;
     (void)poll_sdl3_mask(connected);
     if (connected) return true;
+    const auto [sony_mask, sony_connected] = sony_hid::buttons();
+    (void)sony_mask;
+    if (sony_connected) {
+        g_gamepad_kind.store(1, std::memory_order_relaxed);
+        return true;
+    }
     (void)poll_xinput_mask(connected);
+    if (connected) {
+        g_gamepad_kind.store(0, std::memory_order_relaxed);
+    }
     return connected;
 }
 
 bool is_back_input_held() {
     bool connected = false;
-    const std::uint16_t pad_mask = poll_sdl3_mask(connected) | poll_xinput_mask(connected);
+    const auto [sony_mask, sony_connected] = sony_hid::buttons();
+    (void)sony_connected;
+    const std::uint16_t pad_mask = poll_sdl3_mask(connected) | poll_xinput_mask(connected) | sony_mask;
     if ((pad_mask & kPadB) != 0) return true;
     if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) return true;
     if ((GetAsyncKeyState(VK_BACK) & 0x8000) != 0) return true;
@@ -255,8 +268,17 @@ struct PadPoller {
     }
 
     std::optional<PauseAction> poll() {
-        bool connected = false;
-        const std::uint16_t mask = poll_sdl3_mask(connected) | poll_xinput_mask(connected);
+        bool sdl_connected = false;
+        bool xi_connected = false;
+        const std::uint16_t sdl_mask = poll_sdl3_mask(sdl_connected);
+        const std::uint16_t xi_mask = poll_xinput_mask(xi_connected);
+        const auto [sony_mask, sony_connected] = sony_hid::buttons();
+        if (sony_mask != 0 || (sony_connected && !sdl_connected && !xi_connected)) {
+            g_gamepad_kind.store(1, std::memory_order_relaxed);
+        } else if (xi_mask != 0 && sdl_mask == 0) {
+            g_gamepad_kind.store(0, std::memory_order_relaxed);
+        }
+        const std::uint16_t mask = sdl_mask | xi_mask | sony_mask;
         const std::uint16_t pressed = static_cast<std::uint16_t>(mask & ~prev_mask);
         prev_mask = mask;
 
@@ -621,8 +643,10 @@ void draw_badge_glyph(const vise_draw_api_v1* d, float cx, float cy, float cap_h
             return;
         }
     }
+    const std::string_view display =
+        (keycap == "DPAD_LR") ? "L/R" : (keycap == "DPAD_DOWN" ? "D-Down" : keycap);
     const float cap_text_size = (is_circle_badge ? 13.5f : 12.5f) * s;
-    draw_crisp_text(d, cx, cy - cap_text_size * 0.5f - 0.5f * s, keycap, cap_text_size, kWeightBold, kr, kg, kb, alpha,
+    draw_crisp_text(d, cx, cy - cap_text_size * 0.5f - 0.5f * s, display, cap_text_size, kWeightBold, kr, kg, kb, alpha,
                     VISE_TEXT_ALIGN_CENTER);
 }
 
@@ -637,8 +661,71 @@ float measure_crisp_text_w(const vise_draw_api_v1* d, std::string_view text, flo
     return static_cast<float>(text.size()) * size_px * 0.52f;
 }
 
+std::optional<icons::IconId> icon_for_single(std::string_view keycap, bool is_pad, std::uint8_t gk) {
+    using icons::IconId;
+    if (!is_pad) {
+        if (keycap == "Esc") return IconId::KeyEsc;
+        if (keycap == "Enter") return IconId::KeyEnter;
+        if (keycap == "Shift") return IconId::KeyShift;
+        if (keycap == "Arrows") return IconId::KeyArrows;
+        if (keycap == "DPAD_LR") return IconId::KeyArrowsLr;
+        if (keycap == "0") return IconId::Key0;
+        if (keycap == "=") return IconId::KeyEquals;
+        if (keycap == "W") return IconId::KeyW;
+        return std::nullopt;
+    }
+    if (gk == 1) {  // PlayStation
+        if (keycap == "X") return IconId::PsCross;
+        if (keycap == "O") return IconId::PsCircle;
+        if (keycap == "SQ") return IconId::PsSquare;
+        if (keycap == "L1") return IconId::PsL1;
+        if (keycap == "R1") return IconId::PsR1;
+        if (keycap == "R2") return IconId::PsR2;
+        if (keycap == "DPAD_DOWN") return IconId::PsDpadDown;
+        if (keycap == "DPAD_LR") return IconId::PsDpadLr;
+    } else if (gk == 2) {  // Nintendo Switch
+        if (keycap == "A") return IconId::SwitchA;
+        if (keycap == "B") return IconId::SwitchB;
+        if (keycap == "Y") return IconId::SwitchY;
+        if (keycap == "L") return IconId::SwitchL;
+        if (keycap == "R") return IconId::SwitchR;
+        if (keycap == "ZR") return IconId::SwitchZr;
+        if (keycap == "DPAD_DOWN") return IconId::SwitchDpadDown;
+        if (keycap == "DPAD_LR") return IconId::SwitchDpadLr;
+    } else {  // Xbox
+        if (keycap == "A") return IconId::XboxA;
+        if (keycap == "B") return IconId::XboxB;
+        if (keycap == "X") return IconId::XboxX;
+        if (keycap == "LB") return IconId::XboxLb;
+        if (keycap == "RB") return IconId::XboxRb;
+        if (keycap == "RT") return IconId::XboxRt;
+        if (keycap == "DPAD_DOWN") return IconId::XboxDpadDown;
+        if (keycap == "DPAD_LR") return IconId::XboxDpadLr;
+    }
+    return std::nullopt;
+}
+
 float draw_inline_badge(const vise_draw_api_v1* d, float x, float line_y, float text_size, std::string_view keycap,
-                        bool is_circle_badge, bool ps_symbols, float s, float alpha) {
+                        bool is_circle_badge, bool ps_symbols, bool is_pad, std::uint8_t gk, float s, float alpha) {
+    if (is_pad && (keycap == "LB / RB" || keycap == "L1 / R1" || keycap == "L / R")) {
+        const auto left_ic = gk == 1 ? icons::IconId::PsL1 : (gk == 2 ? icons::IconId::SwitchL : icons::IconId::XboxLb);
+        const auto right_ic =
+            gk == 1 ? icons::IconId::PsR1 : (gk == 2 ? icons::IconId::SwitchR : icons::IconId::XboxRb);
+        const float icon_sz = std::round(24.0f * s);
+        const float gap = std::round(3.0f * s);
+        const float icon_y = std::round(line_y + (text_size - icon_sz) * 0.5f + 0.5f * s);
+        if (icons::draw_icon(d, left_ic, x, icon_y, icon_sz, 0.98f, 0.97f, 1.0f, 0.96f * alpha) &&
+            icons::draw_icon(d, right_ic, x + icon_sz + gap, icon_y, icon_sz, 0.98f, 0.97f, 1.0f, 0.96f * alpha)) {
+            return icon_sz * 2.0f + gap;
+        }
+    }
+    if (auto icon = icon_for_single(keycap, is_pad, gk)) {
+        const float icon_sz = std::round(24.0f * s);
+        const float icon_y = std::round(line_y + (text_size - icon_sz) * 0.5f + 0.5f * s);
+        if (icons::draw_icon(d, *icon, x, icon_y, icon_sz, 0.98f, 0.97f, 1.0f, 0.96f * alpha)) {
+            return icon_sz;
+        }
+    }
     const float cap_h = std::round(21.0f * s);
     const float pad_x = is_circle_badge ? 0.0f : std::round(7.0f * s);
     const float text_w = measure_crisp_text_w(d, keycap, 12.5f * s, kWeightBold);
@@ -689,6 +776,16 @@ InlineToken resolve_inline_token(std::string_view tok, bool is_pad, std::uint8_t
         if (!is_pad) return {"W", false, false};
         return {is_ps ? "R2" : (is_nin ? "ZR" : "RT"), false, false};
     }
+    if (tok == "dpad_down") {
+        return {"DPAD_DOWN", false, false};
+    }
+    if (tok == "dpad_lr") {
+        return {"DPAD_LR", false, false};
+    }
+    if (tok == "fast_step") {
+        if (!is_pad) return {"Shift", false, false};
+        return {is_ps ? "L1 / R1" : (is_nin ? "L / R" : "LB / RB"), false, false};
+    }
     if (tok == "gauge_key") {
         if (!is_pad) return {"0", false, false};
         return {is_ps ? "O" : (is_nin ? "A" : "B"), true, is_ps};
@@ -696,7 +793,7 @@ InlineToken resolve_inline_token(std::string_view tok, bool is_pad, std::uint8_t
     return {tok, false, false};
 }
 
-// Draws a single description line, rendering any `{token}` markers as crisp inline button badges.
+// Draws a single description line, rendering any `{token}` markers as crisp inline button icons.
 void draw_rich_desc_line(const vise_draw_api_v1* d, float start_x, float y, std::string_view text, float size_px,
                          float r, float g, float b, float a, bool is_pad, std::uint8_t gk, float s) {
     float cx = start_x;
@@ -720,23 +817,56 @@ void draw_rich_desc_line(const vise_draw_api_v1* d, float start_x, float y, std:
         const std::string_view tok = text.substr(open + 1, close - open - 1);
         const InlineToken badge = resolve_inline_token(tok, is_pad, gk);
         cx += 2.0f * s;
-        cx += draw_inline_badge(d, cx, y, size_px, badge.keycap, badge.circle, badge.ps, s, a);
+        cx += draw_inline_badge(d, cx, y, size_px, badge.keycap, badge.circle, badge.ps, is_pad, gk, s, a);
         cx += 2.0f * s;
         pos = close + 1;
     }
 }
 
 float draw_footer_prompt(const vise_draw_api_v1* d, float right_x, float y, float h, std::string_view label,
-                         std::string_view keycap, float keycap_w, bool is_circle_badge, bool ps_symbols, bool hovered,
-                         float s, float alpha) {
+                         std::string_view keycap, float keycap_w, bool is_circle_badge, bool ps_symbols, bool is_pad,
+                         std::uint8_t gk, bool hovered, float s, float alpha) {
+    const float label_size = 15.0f * s;
+    const float label_y = y + (h - label_size) * 0.5f - 0.5f * s;
+
+    // Pair of bumper icons (LB / RB, L1 / R1, L / R) when on gamepad.
+    if (is_pad && (keycap == "LB / RB" || keycap == "L1 / R1" || keycap == "L / R")) {
+        const auto left_ic = gk == 1 ? icons::IconId::PsL1 : (gk == 2 ? icons::IconId::SwitchL : icons::IconId::XboxLb);
+        const auto right_ic =
+            gk == 1 ? icons::IconId::PsR1 : (gk == 2 ? icons::IconId::SwitchR : icons::IconId::XboxRb);
+        const float icon_sz = std::round(28.0f * s);
+        const float gap = std::round(4.0f * s);
+        const float icon_y = std::round(y + (h - icon_sz) * 0.5f);
+        const float rx = std::round(right_x - icon_sz);
+        const float lx = std::round(rx - gap - icon_sz);
+        if (icons::draw_icon(d, right_ic, rx, icon_y, icon_sz, 0.98f, 0.97f, 1.0f, alpha) &&
+            icons::draw_icon(d, left_ic, lx, icon_y, icon_sz, 0.98f, 0.97f, 1.0f, alpha)) {
+            const float label_x = lx - 8.0f * s;
+            draw_crisp_text(d, label_x, label_y, label, label_size, kWeightBold, 0.98f, 0.97f, 1.0f,
+                            (hovered ? 1.0f : 0.92f) * alpha, VISE_TEXT_ALIGN_RIGHT);
+            return label_x - measure_crisp_text_w(d, label, label_size, kWeightBold);
+        }
+    }
+
+    if (auto icon = icon_for_single(keycap, is_pad, gk)) {
+        const float icon_sz = std::round(28.0f * s);
+        const float icon_x = std::round(right_x - icon_sz);
+        const float icon_y = std::round(y + (h - icon_sz) * 0.5f);
+        if (icons::draw_icon(d, *icon, icon_x, icon_y, icon_sz, 0.98f, 0.97f, 1.0f,
+                             (hovered ? 1.0f : 0.96f) * alpha)) {
+            const float label_x = icon_x - 8.0f * s;
+            draw_crisp_text(d, label_x, label_y, label, label_size, kWeightBold, 0.98f, 0.97f, 1.0f,
+                            (hovered ? 1.0f : 0.92f) * alpha, VISE_TEXT_ALIGN_RIGHT);
+            return label_x - measure_crisp_text_w(d, label, label_size, kWeightBold);
+        }
+    }
+
     const float cap_h = std::round(24.0f * s);
     const float cap_w = is_circle_badge ? cap_h : std::round(keycap_w);
     const float cap_x = std::round(right_x - cap_w);
     const float cap_y = std::round(y + (h - cap_h) * 0.5f);
     const float radius = is_circle_badge ? cap_h * 0.5f : 4.0f * s;
-    const float label_size = 15.0f * s;
     const float label_x = cap_x - 8.0f * s;
-    const float label_y = y + (h - label_size) * 0.5f - 0.5f * s;
 
     draw_crisp_text(d, label_x, label_y, label, label_size, kWeightBold, 0.98f, 0.97f, 1.0f,
                     (hovered ? 1.0f : 0.92f) * alpha, VISE_TEXT_ALIGN_RIGHT);
@@ -1118,30 +1248,39 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
             const bool is_ps = is_pad && gk == 1;
             const std::string_view keycap =
                 !is_pad ? "Enter" : (gk == 1 ? "X" : (gk == 2 ? "B" : "A"));
-            const float cap_h = std::round(22.0f * s);
-            const float cap_w = is_pad ? cap_h : std::round(48.0f * s);
-            const float cap_x = std::round(row_right_x - cap_w);
-            const float cap_y = std::round(ry + (row_h - cap_h) * 0.5f);
-            const float radius = is_pad ? cap_h * 0.5f : 4.0f * s;
             const float text_size = 16.0f * s;
-            draw_crisp_text(d, cap_x - 8.0f * s, ry + (row_h - text_size) * 0.5f - 1.0f * s,
-                            is_pad ? "Press" : "Click /", text_size, kWeightRegular, lr, lg, lb,
-                            (selected ? 0.85f : 0.70f) * alpha, VISE_TEXT_ALIGN_RIGHT);
-            if (is_pad) {
-                d->draw_rect(d->ctx, cap_x, cap_y, cap_w, cap_h, selected ? 0.14f : 0.98f, selected ? 0.10f : 0.97f,
-                             selected ? 0.18f : 1.0f, 0.95f * alpha, radius);
-                const float gr = selected ? 0.98f : 0.10f;
-                const float gg = selected ? 0.97f : 0.08f;
-                const float gb = selected ? 1.0f : 0.14f;
-                draw_badge_glyph(d, cap_x + cap_w * 0.5f, cap_y + cap_h * 0.5f, cap_h, keycap, true, is_ps, gr, gg,
-                                 gb, s, alpha);
+            const auto icon_opt = icon_for_single(keycap, is_pad, gk);
+            const float icon_sz = std::round(25.0f * s);
+            const float icon_x = std::round(row_right_x - icon_sz);
+            const float icon_y = std::round(ry + (row_h - icon_sz) * 0.5f);
+            if (icon_opt && icons::draw_icon(d, *icon_opt, icon_x, icon_y, icon_sz, lr, lg, lb,
+                                             (selected ? 0.92f : 0.88f) * alpha)) {
+                draw_crisp_text(d, icon_x - 8.0f * s, ry + (row_h - text_size) * 0.5f - 1.0f * s,
+                                is_pad ? "Press" : "Click /", text_size, kWeightRegular, lr, lg, lb,
+                                (selected ? 0.85f : 0.70f) * alpha, VISE_TEXT_ALIGN_RIGHT);
             } else {
-                if (d->draw_rect_outline) {
-                    d->draw_rect_outline(d->ctx, cap_x, cap_y, cap_w, cap_h, lr, lg, lb, 0.72f * alpha, radius,
-                                         std::max(1.0f, 1.2f * s));
+                const float cap_h = std::round(22.0f * s);
+                const float cap_w = is_pad ? cap_h : std::round(48.0f * s);
+                const float cap_x = std::round(row_right_x - cap_w);
+                const float cap_y = std::round(ry + (row_h - cap_h) * 0.5f);
+                const float radius = is_pad ? cap_h * 0.5f : 4.0f * s;
+                draw_crisp_text(d, cap_x - 8.0f * s, ry + (row_h - text_size) * 0.5f - 1.0f * s,
+                                is_pad ? "Press" : "Click /", text_size, kWeightRegular, lr, lg, lb,
+                                (selected ? 0.85f : 0.70f) * alpha, VISE_TEXT_ALIGN_RIGHT);
+                if (is_pad) {
+                    d->draw_rect(d->ctx, cap_x, cap_y, cap_w, cap_h, selected ? 0.14f : 0.98f, selected ? 0.10f : 0.97f,
+                                 selected ? 0.18f : 1.0f, 0.95f * alpha, radius);
+                    draw_badge_glyph(d, cap_x + cap_w * 0.5f, cap_y + cap_h * 0.5f, cap_h, keycap, true, is_ps,
+                                     selected ? 0.98f : 0.10f, selected ? 0.97f : 0.08f, selected ? 1.0f : 0.14f, s,
+                                     alpha);
+                } else {
+                    if (d->draw_rect_outline) {
+                        d->draw_rect_outline(d->ctx, cap_x, cap_y, cap_w, cap_h, lr, lg, lb, 0.72f * alpha, radius,
+                                             std::max(1.0f, 1.2f * s));
+                    }
+                    draw_badge_glyph(d, cap_x + cap_w * 0.5f, cap_y + cap_h * 0.5f, cap_h, keycap, false, false, lr, lg,
+                                     lb, s, (selected ? 0.90f : 0.82f) * alpha);
                 }
-                draw_badge_glyph(d, cap_x + cap_w * 0.5f, cap_y + cap_h * 0.5f, cap_h, keycap, false, false, lr, lg,
-                                 lb, s, (selected ? 0.90f : 0.82f) * alpha);
             }
         }
     }
@@ -1186,15 +1325,33 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
             desc2 = is_pad ? "Switch anytime with {mode_a} + {back}."
                            : "Switch anytime with {mode_a} on keyboard.";
             break;
+        case PauseRow::SpeedUnit:
+            desc2 = "Use {dpad_lr} to choose. Applies live and saves to INI.";
+            break;
         case PauseRow::HudStartMode:
-            desc2 = is_pad ? "When Off, hold D-Pad Down + {gauge_key} to show it."
-                           : "When Off, press {gauge_key} on keyboard to show it.";
+            desc2 = is_pad ? "Use {dpad_lr} here. In-game: hold {dpad_down} + {gauge_key}."
+                           : "Use {dpad_lr} here. In-game: press {gauge_key} to cycle.";
+            break;
+        case PauseRow::CreepStrength:
+            desc2 = "Range 0.2x-2.0x (default 1.0x). Use {dpad_lr} or {fast_step} for fast step.";
+            break;
+        case PauseRow::ShiftThrottleCutMs:
+            desc2 = "Default 120 ms. Use {dpad_lr} or {fast_step} for fast step.";
             break;
         case PauseRow::AutoClutchArmed:
             desc1 = "Returns the clutch button ({clutch}) to the game when armed.";
             break;
         case PauseRow::StallEngine:
-            desc2 = "Press {throttle} with clutch (or in P/1st) to restart.";
+            desc2 = "Press {throttle} with {clutch} (or in P/1st) to restart.";
+            break;
+        case PauseRow::EngineDamageScale:
+            desc2 = "Range 0.1x-5.0x (default 1.0x). Use {dpad_lr} or {fast_step} for fast step.";
+            break;
+        case PauseRow::OverRevLimit:
+            desc2 = "Default 1.15x (Off = unrestricted). Use {dpad_lr} or {fast_step}.";
+            break;
+        case PauseRow::HudSize:
+            desc2 = "Scales with display resolution. Use {dpad_lr} or {fast_step} for fast step.";
             break;
         case PauseRow::ResetDefaults:
             desc2 = is_pad ? "Press {accept} to reset immediately."
@@ -1210,6 +1367,7 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                         gk, s);
 
     // 5. Bottom-right adaptive native prompt bar (auto-detects Xbox / PlayStation / Nintendo / Keyboard)
+    const bool on_adjust_row = cur_meta.is_slider || cur_meta.is_selector;
     const std::string_view back_key =
         !is_pad ? "Esc" : (gk == 1 ? "O" : (gk == 2 ? "A" : "B"));
     const float back_w = (is_pad ? 24.0f : 44.0f) * s;
@@ -1217,16 +1375,17 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
         !is_pad ? "Shift" : (gk == 1 ? "L1 / R1" : (gk == 2 ? "L / R" : "LB / RB"));
     const float fast_w = (!is_pad ? 52.0f : (gk == 2 ? 56.0f : 68.0f)) * s;
     const std::string_view adj_key =
-        !is_pad ? "Arrows" : (gk == 1 ? "X" : (gk == 2 ? "B" : "A"));
-    const float adj_w = (is_pad ? 24.0f : 64.0f) * s;
-    const std::string_view adj_label = is_pad ? "SELECT" : "ADJUST";
+        on_adjust_row ? "DPAD_LR" : (!is_pad ? "Enter" : (gk == 1 ? "X" : (gk == 2 ? "B" : "A")));
+    const float adj_w = (on_adjust_row ? 46.0f : (is_pad ? 24.0f : 50.0f)) * s;
+    const std::string_view adj_label = on_adjust_row ? "ADJUST" : "SELECT";
+    const bool adj_circle = !on_adjust_row && is_pad;
 
     const float back_left = draw_footer_prompt(d, back_right_x, footer_y, footer_h, "BACK", back_key, back_w, is_pad,
-                                               is_pad && gk == 1, back_hovered, s, alpha);
+                                               is_pad && gk == 1, is_pad, gk, back_hovered, s, alpha);
     const float adj_left = draw_footer_prompt(d, back_left - 22.0f * s, footer_y, footer_h, adj_label, adj_key, adj_w,
-                                              is_pad, is_pad && gk == 1, false, s, alpha);
+                                              adj_circle, adj_circle && gk == 1, is_pad, gk, false, s, alpha);
     (void)draw_footer_prompt(d, adj_left - 22.0f * s, footer_y, footer_h, "FAST STEP", fast_key, fast_w, false, false,
-                             false, s, alpha);
+                             is_pad, gk, false, s, alpha);
 }
 
 void sync_pause_entry() {
@@ -1299,6 +1458,7 @@ void pause_menu_install(const vise_host_api_v1* host, bool overlay_draw, const s
 void pause_menu_shutdown(const vise_host_api_v1* host) {
     g_open.store(false, std::memory_order_release);
     g_visible.store(false, std::memory_order_release);
+    sony_hid::stop();
     if (host) {
         if (vise_handle_valid(g_tick)) host->unregister_tick(host->ctx, g_tick);
         if (vise_handle_valid(g_key) && host->unregister_key) host->unregister_key(host->ctx, g_key);
