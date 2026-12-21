@@ -21,6 +21,7 @@ bool g_natives_live = false;
 InVehicle g_last = InVehicle::Unknown;
 bool g_last_hidden = false;
 bool g_brake_hold_active = false;
+bool g_handbrake_active = false;
 std::uint64_t g_brake_veh_lo = 0;
 std::uint64_t g_brake_veh_hi = 0;
 std::uint64_t g_cached_veh_lo = 0;
@@ -186,12 +187,18 @@ bool is_ped_armed(std::uint64_t ped_lo, std::uint64_t ped_hi) {
 }
 
 void release_brake_hold() {
-    if (!g_brake_hold_active) return;
+    if (!g_brake_hold_active && !g_handbrake_active) return;
     if (g_brake_veh_lo != 0 || g_brake_veh_hi != 0) {
-        set_vehicle_brake_amount(g_brake_veh_lo, g_brake_veh_hi, 0.0f);
-        set_vehicle_flag(native::kSetVehicleBrakeLights, g_brake_veh_lo, g_brake_veh_hi, false);
+        if (g_brake_hold_active) {
+            set_vehicle_brake_amount(g_brake_veh_lo, g_brake_veh_hi, 0.0f);
+            set_vehicle_flag(native::kSetVehicleBrakeLights, g_brake_veh_lo, g_brake_veh_hi, false);
+        }
+        if (g_handbrake_active) {
+            set_vehicle_flag(native::kSetVehicleHandbrake, g_brake_veh_lo, g_brake_veh_hi, false);
+        }
     }
     g_brake_hold_active = false;
+    g_handbrake_active = false;
     g_brake_veh_lo = 0;
     g_brake_veh_hi = 0;
 }
@@ -271,6 +278,13 @@ InVehicle probe(double dt) {
         g_brake_hold_active = true;
         set_vehicle_brake_amount(veh_lo, veh_hi, 1.0f);
         set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, lt_held);
+        if (parked) {
+            g_handbrake_active = true;
+            set_vehicle_flag(native::kSetVehicleHandbrake, veh_lo, veh_hi, true);
+        } else if (g_handbrake_active) {
+            g_handbrake_active = false;
+            set_vehicle_flag(native::kSetVehicleHandbrake, veh_lo, veh_hi, false);
+        }
     } else {
         release_brake_hold();
     }
@@ -362,6 +376,9 @@ void VISE_CALL tick(void* /*user*/, double dt) {
     const InVehicle now = probe(dt);
     shared().in_vehicle.store(static_cast<std::int8_t>(now), std::memory_order_relaxed);
     if (now != g_last) {
+        if (g_last == InVehicle::Yes && now == InVehicle::No) {
+            shared().on_exit_vehicle();
+        }
         if (shared().live_log.load(std::memory_order_relaxed))
             MT_INFO("in a vehicle: %s", now == InVehicle::Yes ? "yes" : now == InVehicle::No ? "no" : "unknown");
         g_last = now;

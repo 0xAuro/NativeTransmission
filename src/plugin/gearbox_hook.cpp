@@ -176,7 +176,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             s.park_req.store(false, kRelaxed);
         }
         g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
-        if (s.manual.load(kRelaxed)) clutch_after(gearbox, key, s.clutch.load(kRelaxed));
+        if (s.manual.load(kRelaxed)) clutch_after(gearbox, key, s.clutch.load(kRelaxed) || s.parked.load(kRelaxed));
         return;
     }
 

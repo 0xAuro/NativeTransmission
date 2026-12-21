@@ -65,6 +65,30 @@ TEST_CASE("a new player car starts from its own gear") {
     CHECK(s.players_found == 1u);
 }
 
+TEST_CASE("exiting a vehicle in manual mode shifts into Park and clears stale reverse/shift state") {
+    SharedState s;
+    s.manual = true;
+    s.held = 0;
+    s.in_reverse = true;
+    s.clutch = true;
+    s.stalled = true;
+    s.pending = -2;
+    s.on_exit_vehicle();
+    CHECK(s.parked);
+    CHECK_FALSE(s.in_reverse);
+    CHECK_FALSE(s.clutch);
+    CHECK_FALSE(s.stalled);
+    CHECK(s.held == -1);
+    CHECK(s.pending == 0);
+
+    // In automatic mode, exiting does not engage Park.
+    s.manual = false;
+    s.in_reverse = true;
+    s.on_exit_vehicle();
+    CHECK_FALSE(s.parked);
+    CHECK_FALSE(s.in_reverse);
+}
+
 TEST_CASE("AtomicFloat round-trips") {
     AtomicFloat f;
     f.store(0.42f);
@@ -137,6 +161,7 @@ TEST_CASE("idle creep tapers with speed, scales by torque, and cancels on brake 
     CHECK(route_manual_triggers(0, 0, false, 0.0f, full, true) == TriggerOut{0, 0});
     CHECK(route_manual_triggers(0, 22000, false, 0.0f, 0, true) == TriggerOut{0, 22000});
     CHECK(route_manual_triggers(32767, 0, false, 0.0f, 0, true) == TriggerOut{0, 0});
+    CHECK(route_manual_triggers(32767, 22000, false, 0.0f, 0, true) == TriggerOut{0, 22000});
 }
 
 TEST_CASE("engine damage respects redline grace period, smooth cooldown, reverse slam, and safe floor") {

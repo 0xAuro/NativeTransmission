@@ -128,9 +128,10 @@ inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt
     const bool stopped = road_speed_ms <= kStoppedSpeedMs;
     const bool braking = raw_lt > kBrakeCancelRawLt;
     if (parked) {
-        // In Park: suppress LT so the game never reverses; pass RT so the engine revs freely
-        // while gearbox_hook decouples the drivetrain and vehicle_probe holds the parking brake.
-        return {0, braking ? std::int16_t{0} : raw_rt};
+        // In Park: suppress LT so the game never reverses; always pass RT so the engine
+        // revs freely even while pressing the brake pedal, while gearbox_hook decouples
+        // the drivetrain and vehicle_probe holds the parking brake + handbrake.
+        return {0, raw_rt};
     }
     if (in_reverse) {
         const std::int16_t light_floor = braking ? kReverseLightBrakeLt : kReverseLightLt;
@@ -295,6 +296,20 @@ struct SharedState {
         pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
         pending.store(0, std::memory_order_relaxed);
         players_found.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // Player exited their vehicle: clear stale gear/reverse/clutch state, and if in
+    // manual mode shift into Park (P) so re-entering the same car requires shifting
+    // into gear before moving.
+    void on_exit_vehicle() {
+        const bool is_manual = manual.load(std::memory_order_relaxed);
+        held.store(-1, std::memory_order_relaxed);
+        in_reverse.store(false, std::memory_order_relaxed);
+        parked.store(is_manual, std::memory_order_relaxed);
+        park_req.store(false, std::memory_order_relaxed);
+        clutch.store(false, std::memory_order_relaxed);
+        stalled.store(false, std::memory_order_relaxed);
+        pending.store(0, std::memory_order_relaxed);
     }
 };
 
