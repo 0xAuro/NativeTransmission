@@ -182,7 +182,77 @@ std::string vise_requesters_line() {
     return out;
 }
 
-// ---- Shared pending notices & toast slot mutexes ----------------------------
+// ---- Shared cross-mod ToastBoard (exact ABI match with NQ & NFP) ------------
+
+constexpr float kFeatureGraceS = 1.5f;
+constexpr std::uint64_t kToastModId = 3;  // 1 = NQ, 2 = NFP, 3 = NT
+
+struct ToastBoardHandle {
+    HANDLE mutex = nullptr;
+    HANDLE mapping = nullptr;
+    ToastBoard* board = nullptr;
+};
+
+ToastBoardHandle* toast_board() {
+    static ToastBoardHandle handle = [] {
+        ToastBoardHandle h;
+        const std::wstring pid = std::to_wstring(GetCurrentProcessId());
+        const std::wstring lock_name = L"Local\\AuroViseToastBoardLock_" + pid;
+        h.mutex = CreateMutexW(nullptr, FALSE, lock_name.c_str());
+        if (!h.mutex) return h;
+        const std::wstring map_name = L"Local\\AuroViseToastBoard_" + pid;
+        h.mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                                       static_cast<DWORD>(sizeof(ToastBoard)), map_name.c_str());
+        if (!h.mapping) {
+            CloseHandle(h.mutex);
+            h.mutex = nullptr;
+            return h;
+        }
+        h.board = static_cast<ToastBoard*>(MapViewOfFile(h.mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(ToastBoard)));
+        if (!h.board) {
+            CloseHandle(h.mapping);
+            CloseHandle(h.mutex);
+            h.mapping = nullptr;
+            h.mutex = nullptr;
+        }
+        return h;
+    }();
+    return handle.board != nullptr ? &handle : nullptr;
+}
+
+template <typename Fn>
+auto with_toast_board(Fn&& fn) -> std::optional<decltype(fn(std::declval<ToastBoard&>(), std::uint64_t{}))> {
+    ToastBoardHandle* h = toast_board();
+    if (!h) return std::nullopt;
+    const DWORD wait = WaitForSingleObject(h->mutex, 50);
+    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) return std::nullopt;
+    const std::uint64_t now_ms = GetTickCount64();
+    toast_board_expire_stale(*h->board, now_ms);
+    auto res = fn(*h->board, now_ms);
+    ReleaseMutex(h->mutex);
+    return res;
+}
+
+bool board_try_acquire(std::uint64_t owner_key, std::uint32_t priority, float initial_height) {
+    auto ok = with_toast_board([&](ToastBoard& board, std::uint64_t now_ms) -> bool {
+        return toast_board_try_acquire(board, now_ms, owner_key, priority, initial_height);
+    });
+    return ok.value_or(false);
+}
+
+float board_update_and_target_y(std::uint64_t owner_key, float height_px, float base_y, float gap_px) {
+    auto y = with_toast_board([&](ToastBoard& board, std::uint64_t now_ms) -> float {
+        return toast_board_target_y(board, now_ms, owner_key, height_px, base_y, gap_px);
+    });
+    return y.value_or(base_y);
+}
+
+void board_release(std::uint64_t owner_key) {
+    (void)with_toast_board([&](ToastBoard& board, std::uint64_t) -> int {
+        toast_board_release(board, owner_key);
+        return 0;
+    });
+}
 
 std::mutex g_notice_mu;
 std::optional<UpdateNotice> g_pending_mod;
@@ -193,47 +263,59 @@ std::atomic<bool> g_has_mod{false};
 std::atomic<bool> g_has_vise{false};
 std::atomic<bool> g_has_feature{false};
 std::atomic<bool> g_shutdown{false};
+std::optional<std::chrono::steady_clock::time_point> g_hud_first_seen;
 
 struct ToastSlot {
     std::chrono::steady_clock::time_point started{};
-    std::uint32_t slot = 0;
-    HANDLE mutex = nullptr;
+    std::chrono::steady_clock::time_point last_frame{};
+    std::uint64_t owner_key = 0;
+    std::optional<float> smooth_y;
 
     ~ToastSlot() {
-        if (mutex != nullptr) CloseHandle(mutex);
+        if (owner_key != 0) board_release(owner_key);
     }
     ToastSlot(const ToastSlot&) = delete;
     ToastSlot& operator=(const ToastSlot&) = delete;
     ToastSlot() = default;
-    ToastSlot(ToastSlot&& o) noexcept : started(o.started), slot(o.slot), mutex(o.mutex) { o.mutex = nullptr; }
+    ToastSlot(ToastSlot&& o) noexcept
+        : started(o.started), last_frame(o.last_frame), owner_key(o.owner_key), smooth_y(o.smooth_y) {
+        o.owner_key = 0;
+    }
     ToastSlot& operator=(ToastSlot&& o) noexcept {
         if (this != &o) {
-            if (mutex != nullptr) CloseHandle(mutex);
+            if (owner_key != 0) board_release(owner_key);
             started = o.started;
-            slot = o.slot;
-            mutex = o.mutex;
-            o.mutex = nullptr;
+            last_frame = o.last_frame;
+            owner_key = o.owner_key;
+            smooth_y = o.smooth_y;
+            o.owner_key = 0;
         }
         return *this;
     }
 
-    static std::optional<ToastSlot> try_acquire() {
-        constexpr std::uint32_t kMaxVisibleToasts = 4;
-        const std::wstring pid = std::to_wstring(GetCurrentProcessId());
-        for (std::uint32_t s = 0; s < kMaxVisibleToasts; ++s) {
-            const std::wstring name = L"Local\\AuroViseToastSlot_" + pid + L"_" + std::to_wstring(s);
-            HANDLE h = CreateMutexW(nullptr, FALSE, name.c_str());
-            if (h == nullptr) continue;
-            if (GetLastError() != ERROR_ALREADY_EXISTS) {
-                ToastSlot ts;
-                ts.started = std::chrono::steady_clock::now();
-                ts.slot = s;
-                ts.mutex = h;
-                return ts;
-            }
-            CloseHandle(h);
+    static std::optional<ToastSlot> try_acquire(std::uint64_t key, std::uint32_t priority, float initial_h) {
+        if (!board_try_acquire(key, priority, initial_h)) return std::nullopt;
+        ToastSlot ts;
+        const auto now = std::chrono::steady_clock::now();
+        ts.started = now;
+        ts.last_frame = now;
+        ts.owner_key = key;
+        return ts;
+    }
+
+    float advance_y(float card_h, float base_y, float gap_px) {
+        const float target_y = board_update_and_target_y(owner_key, card_h, base_y, gap_px);
+        const auto now = std::chrono::steady_clock::now();
+        const float dt = std::min(std::chrono::duration<float>(now - last_frame).count(), 0.1f);
+        last_frame = now;
+        float y = target_y;
+        if (smooth_y) {
+            const float k = 1.0f - std::exp(-14.0f * dt);
+            const float next = *smooth_y + (target_y - *smooth_y) * k;
+            y = std::fabs(target_y - next) < 0.5f ? target_y : next;
         }
-        return std::nullopt;
+        smooth_y = y;
+        return y;
     }
 };
 
@@ -290,7 +372,7 @@ void draw_crisp(const vise_draw_api_v1* d, float x, float y, std::string_view te
 }
 
 void draw_toast_card(const vise_draw_api_v1* d, const UpdateNotice& notice, float elapsed_s, float total_s,
-                     std::uint32_t slot) {
+                     std::optional<ToastSlot>& toast_slot) {
     const float alpha = toast_alpha(elapsed_s, total_s);
     if (alpha <= 0.001f) return;
 
@@ -341,7 +423,7 @@ void draw_toast_card(const vise_draw_api_v1* d, const UpdateNotice& notice, floa
 
     float tw = 0, th = 0, tmw = 0, tmh = 0, l1w = 0, l1h = 0, l2w = 0, l2h = 0, l3w = 0, l3h = 0;
     measure_px(d, title, title_px, VISE_TEXT_WEIGHT_BOLD, 1.08f * s, tw, th);
-    measure_px(d, "(hiding alert in 30s)", timer_px, VISE_TEXT_WEIGHT_REGULAR, 0.84f * s, tmw, tmh);
+    measure_px(d, "(hiding alert in 15s)", timer_px, VISE_TEXT_WEIGHT_REGULAR, 0.84f * s, tmw, tmh);
     measure_px(d, line1, body_px, VISE_TEXT_WEIGHT_REGULAR, 0.94f * s, l1w, l1h);
     measure_px(d, line2, sub_px, VISE_TEXT_WEIGHT_REGULAR, 0.84f * s, l2w, l2h);
     if (line3) measure_px(d, *line3, 13.5f * s, VISE_TEXT_WEIGHT_REGULAR, 0.78f * s, l3w, l3h);
@@ -356,10 +438,13 @@ void draw_toast_card(const vise_draw_api_v1* d, const UpdateNotice& notice, floa
     const float extra_h = line3 ? (gap * 0.7f + l3h) : 0.0f;
     const float card_h = pad_y * 2.0f + th + gap + l1h + gap * 0.7f + l2h + extra_h;
 
-    constexpr float kMinSlotH = 108.0f;
-    const float slot_stride = std::max(card_h, kMinSlotH * s) + 12.0f * s;
+    const float base_y = std::max(d->viewport_height * 0.34f, 24.0f * s);
     const float x = 28.0f * s;
-    const float y = std::max(d->viewport_height * 0.34f + static_cast<float>(slot) * slot_stride, 24.0f * s);
+    float y = base_y;
+    {
+        std::lock_guard lock(g_toast_mu);
+        if (toast_slot) y = toast_slot->advance_y(card_h, base_y, kToastGapPx * s);
+    }
     const float rounding = 8.0f * s;
 
     d->draw_rect(d->ctx, x, y, card_w, card_h, 0.07f, 0.08f, 0.11f, 0.88f * alpha, rounding);
@@ -385,7 +470,7 @@ void draw_toast_card(const vise_draw_api_v1* d, const UpdateNotice& notice, floa
 }
 
 void tick_and_draw(const vise_draw_api_v1* d, std::atomic<bool>& has_flag, std::optional<UpdateNotice>& pending_slot,
-                   std::optional<ToastSlot>& toast_slot) {
+                   std::optional<ToastSlot>& toast_slot, std::uint64_t owner_key, std::uint32_t priority) {
     if (!has_flag.load(std::memory_order_acquire)) return;
     std::optional<UpdateNotice> notice;
     {
@@ -394,16 +479,16 @@ void tick_and_draw(const vise_draw_api_v1* d, std::atomic<bool>& has_flag, std::
     }
     if (!notice) return;
 
+    const float s = std::clamp(d->viewport_height / 1080.0f, 0.75f, 2.0f);
+    const float initial_h = (priority == kToastPrioVise) ? (102.0f * s) : (85.0f * s);
     float elapsed_s = 0.0f;
-    std::uint32_t slot = 0;
     {
         std::lock_guard lock(g_toast_mu);
         if (!toast_slot) {
-            toast_slot = ToastSlot::try_acquire();
+            toast_slot = ToastSlot::try_acquire(owner_key, priority, initial_h);
             if (!toast_slot) return;  // All 4 cross-mod toast slots occupied; defer.
         }
         elapsed_s = std::chrono::duration<float>(std::chrono::steady_clock::now() - toast_slot->started).count();
-        slot = toast_slot->slot;
     }
     if (elapsed_s >= kToastTotalS) {
         {
@@ -417,11 +502,18 @@ void tick_and_draw(const vise_draw_api_v1* d, std::atomic<bool>& has_flag, std::
         }
         return;
     }
-    draw_toast_card(d, *notice, elapsed_s, kToastTotalS, slot);
+    draw_toast_card(d, *notice, elapsed_s, kToastTotalS, toast_slot);
 }
 
 void tick_and_draw_feature(const vise_draw_api_v1* d) {
     if (!g_has_feature.load(std::memory_order_acquire)) return;
+    {
+        std::lock_guard lock(g_toast_mu);
+        if (!g_hud_first_seen) g_hud_first_seen = std::chrono::steady_clock::now();
+        const float hud_age =
+            std::chrono::duration<float>(std::chrono::steady_clock::now() - *g_hud_first_seen).count();
+        if (hud_age < kFeatureGraceS) return;
+    }
     const FeatureAnnouncement* front = nullptr;
     std::filesystem::path state_path;
     {
@@ -435,18 +527,17 @@ void tick_and_draw_feature(const vise_draw_api_v1* d) {
     }
     if (front == nullptr) return;
 
+    const float s = std::clamp(d->viewport_height / 1080.0f, 0.75f, 2.0f);
     float elapsed_s = 0.0f;
-    std::uint32_t slot = 0;
     bool first_show = false;
     {
         std::lock_guard lock(g_toast_mu);
         first_show = !g_feature_toast.has_value();
         if (first_show) {
-            g_feature_toast = ToastSlot::try_acquire();
+            g_feature_toast = ToastSlot::try_acquire((kToastModId << 32) | 2u, kToastPrioFeature, 85.0f * s);
             if (!g_feature_toast) return;  // All 4 cross-mod toast slots occupied; defer.
         }
         elapsed_s = std::chrono::duration<float>(std::chrono::steady_clock::now() - g_feature_toast->started).count();
-        slot = g_feature_toast->slot;
     }
     if (first_show && !state_path.empty()) {
         if (!record_feature_seen(state_path, front->id)) {
@@ -472,13 +563,17 @@ void tick_and_draw_feature(const vise_draw_api_v1* d) {
         std::string(front->line2),
         std::string(front->title),
     };
-    draw_toast_card(d, notice, elapsed_s, kFeatureToastTotalS, slot);
+    draw_toast_card(d, notice, elapsed_s, kFeatureToastTotalS, g_feature_toast);
 }
 
 void VISE_CALL draw_toasts(void* /*user*/, const vise_draw_api_v1* d) {
     if (d == nullptr || d->draw_rect == nullptr || d->viewport_width <= 0.0f || d->viewport_height <= 0.0f) return;
-    tick_and_draw(d, g_has_vise, g_pending_vise, g_vise_toast);
-    tick_and_draw(d, g_has_mod, g_pending_mod, g_mod_toast);
+    {
+        std::lock_guard lock(g_toast_mu);
+        if (!g_hud_first_seen) g_hud_first_seen = std::chrono::steady_clock::now();
+    }
+    tick_and_draw(d, g_has_vise, g_pending_vise, g_vise_toast, (kToastModId << 32) | 0u, kToastPrioVise);
+    tick_and_draw(d, g_has_mod, g_pending_mod, g_mod_toast, (kToastModId << 32) | 1u, kToastPrioMod);
     tick_and_draw_feature(d);
 }
 

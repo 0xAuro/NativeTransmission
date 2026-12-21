@@ -51,3 +51,39 @@ TEST_CASE("toast alpha fades in, holds at 1, and fades out") {
     CHECK(toast_alpha(kToastTotalS - 0.3f) < 1.0f);
     CHECK(toast_alpha(kToastTotalS) == 0.0f);
 }
+
+TEST_CASE("toast board caps at four and yields open slots to waiting update alerts") {
+    ToastBoard b{};
+    CHECK(toast_board_try_acquire(b, 100, 1, kToastPrioFeature, 80.0f));
+    CHECK(toast_board_try_acquire(b, 101, 2, kToastPrioMod, 80.0f));
+    CHECK(toast_board_try_acquire(b, 102, 3, kToastPrioMod, 80.0f));
+    CHECK(toast_board_try_acquire(b, 103, 4, kToastPrioMod, 80.0f));
+    CHECK_FALSE(toast_board_try_acquire(b, 110, 5, kToastPrioVise, 100.0f));
+    toast_board_release(b, 1);
+    CHECK_FALSE(toast_board_try_acquire(b, 120, 6, kToastPrioFeature, 80.0f));
+    CHECK(toast_board_try_acquire(b, 125, 5, kToastPrioVise, 100.0f));
+}
+
+TEST_CASE("toast board sorts by priority, uses even gaps, and compacts upward") {
+    ToastBoard b{};
+    CHECK(toast_board_try_acquire(b, 10, 10, kToastPrioFeature, 80.0f));
+    CHECK(toast_board_try_acquire(b, 20, 20, kToastPrioVise, 100.0f));
+    CHECK(toast_board_try_acquire(b, 30, 30, kToastPrioMod, 85.0f));
+
+    CHECK(toast_board_target_y(b, 31, 20, 100.0f, 300.0f, 12.0f) == doctest::Approx(300.0f));
+    CHECK(toast_board_target_y(b, 31, 30, 85.0f, 300.0f, 12.0f) == doctest::Approx(412.0f));
+    CHECK(toast_board_target_y(b, 31, 10, 80.0f, 300.0f, 12.0f) == doctest::Approx(509.0f));
+
+    toast_board_release(b, 20);
+    CHECK(toast_board_target_y(b, 32, 30, 85.0f, 300.0f, 12.0f) == doctest::Approx(300.0f));
+    CHECK(toast_board_target_y(b, 32, 10, 80.0f, 300.0f, 12.0f) == doctest::Approx(397.0f));
+}
+
+TEST_CASE("toast board expires stale heartbeats") {
+    ToastBoard b{};
+    CHECK(toast_board_try_acquire(b, 100, 1, kToastPrioMod, 80.0f));
+    toast_board_expire_stale(b, 100 + kToastStaleMs);
+    CHECK(b.entries[0].active == 1u);
+    toast_board_expire_stale(b, 100 + kToastStaleMs + 1);
+    CHECK(b.entries[0].active == 0u);
+}

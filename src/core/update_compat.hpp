@@ -13,10 +13,42 @@ namespace mt {
 inline constexpr std::string_view kFallbackMinViseVersion = "0.9.1";
 inline constexpr std::string_view kFallbackRecViseVersion = "0.9.5";
 
-inline constexpr float kToastTotalS = 30.0f;
+inline constexpr float kToastTotalS = 15.0f;
 inline constexpr float kFeatureToastTotalS = 15.0f;
 inline constexpr float kToastFadeInS = 0.35f;
 inline constexpr float kToastFadeOutS = 0.60f;
+
+// Shared cross-mod ToastBoard layout (exact ABI match with NativeQuit & NativeFirstPerson).
+inline constexpr std::size_t kMaxVisibleToasts = 4;
+inline constexpr float kToastGapPx = 12.0f;
+inline constexpr std::uint64_t kToastStaleMs = 2000;
+inline constexpr std::uint32_t kToastPrioVise = 0;
+inline constexpr std::uint32_t kToastPrioMod = 1;
+inline constexpr std::uint32_t kToastPrioFeature = 2;
+
+struct ToastBoardEntry {
+    std::uint32_t active = 0;
+    std::uint32_t priority = 0;
+    std::uint64_t owner_key = 0;
+    std::uint64_t started_ms = 0;
+    std::uint64_t heartbeat_ms = 0;
+    float height_px = 0.0f;
+    std::uint32_t pad = 0;
+};
+
+struct ToastBoard {
+    std::uint32_t version = 1;
+    std::uint32_t pad = 0;
+    std::uint64_t high_prio_wait_until_ms = 0;
+    ToastBoardEntry entries[kMaxVisibleToasts]{};
+};
+
+void toast_board_expire_stale(ToastBoard& board, std::uint64_t now_ms);
+bool toast_board_try_acquire(ToastBoard& board, std::uint64_t now_ms, std::uint64_t owner_key,
+                             std::uint32_t priority, float initial_height);
+float toast_board_target_y(ToastBoard& board, std::uint64_t now_ms, std::uint64_t owner_key,
+                           float height_px, float base_y, float gap_px);
+void toast_board_release(ToastBoard& board, std::uint64_t owner_key);
 
 struct Semver {
     std::uint32_t major = 0;
