@@ -54,6 +54,7 @@ private:
         std::uint64_t gearbox = 0;  // 0 = empty slot
         std::uint32_t score = 0;
         std::uint64_t seen = 0;
+        bool active_match = false;  // matched a pressed trigger (rt > 0.05) since last reset to 0
     };
     std::array<Candidate, kCapacity> candidates_{};
     std::uint64_t player_ = 0;

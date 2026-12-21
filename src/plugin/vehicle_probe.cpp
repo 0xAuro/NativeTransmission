@@ -19,6 +19,7 @@ const vise_host_api_v1* g_host = nullptr;
 vise_handle_t g_tick{};
 bool g_natives_live = false;
 InVehicle g_last = InVehicle::Unknown;
+int g_exit_ticks = 0;
 bool g_last_hidden = false;
 bool g_brake_hold_active = false;
 bool g_handbrake_active = false;
@@ -461,7 +462,16 @@ void VISE_CALL tick(void* /*user*/, double dt) {
         if (shared().live_log.load(std::memory_order_relaxed)) MT_INFO("screen hidden (loading or faded out): %s", hidden ? "yes" : "no");
         g_last_hidden = hidden;
     }
-    const InVehicle now = probe(dt);
+    InVehicle now = probe(dt);
+    // Debounce Yes -> No over 3 consecutive ticks so a single-frame native glitch
+    // never drops the locked vehicle or flickers the HUD.
+    if (g_last == InVehicle::Yes && now == InVehicle::No) {
+        if (++g_exit_ticks < 3) {
+            now = InVehicle::Yes;
+        }
+    } else {
+        g_exit_ticks = 0;
+    }
     shared().in_vehicle.store(static_cast<std::int8_t>(now), std::memory_order_relaxed);
     if (now != g_last) {
         if (g_last == InVehicle::Yes && now == InVehicle::No) {
@@ -484,6 +494,7 @@ void vehicle_probe_install(const vise_host_api_v1* host) {
     g_host = host;
     g_natives_live = false;
     g_last = InVehicle::Unknown;
+    g_exit_ticks = 0;
     if (const vise_status_t st = host->register_tick(host->ctx, &tick, nullptr, &g_tick); st != VISE_OK) {
         MT_WARN("vehicle probe: register_tick failed (%s); finding the car from the throttle alone",
                 vise_status_name(st));

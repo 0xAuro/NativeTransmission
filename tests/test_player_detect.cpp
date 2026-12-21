@@ -117,3 +117,20 @@ TEST_CASE("reset forgets the current player and all candidates") {
     CHECK(f.player() == 0);
     CHECK_FALSE(f.observe(0x1000, 0.0f, 0.0f, false, 100));
 }
+
+TEST_CASE("idle NPC cars never promote to player while trigger is released") {
+    PlayerDetect f;
+    for (std::uint64_t t = 1; t <= kNeeded * 4; ++t) {
+        CHECK_FALSE(f.observe(0x2000, 0.0f, 0.0f, false, t));
+        CHECK_FALSE(f.observe(0x3000, 0.0f, 0.0f, false, t));
+    }
+    CHECK(f.player() == 0);
+    // Once the player presses throttle, only the matching car promotes.
+    bool found = false;
+    for (std::uint64_t t = 100; t < 100 + kNeeded; ++t) {
+        found = f.observe(0x1000, 0.45f, 0.45f, false, t);
+        CHECK_FALSE(f.observe(0x2000, 0.0f, 0.45f, false, t));
+    }
+    CHECK(found);
+    CHECK(f.player() == 0x1000);
+}
