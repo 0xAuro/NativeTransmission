@@ -275,9 +275,11 @@ struct SharedState {
     }
 
     // Script tick pauses whenever the Pause Menu is open; stale probe_seen_ms means paused.
+    // 200 ms tolerates ~100 ms single-frame hitches from other plugins while still hiding
+    // the HUD and releasing Pause Menu buttons immediately on pause.
     bool probe_fresh(std::uint64_t now_ms) const {
         const std::uint64_t seen = probe_seen_ms.load(std::memory_order_relaxed);
-        return seen != 0 && now_ms >= seen && (now_ms - seen) < 120;
+        return seen != 0 && now_ms >= seen && (now_ms - seen) < 200;
     }
 
     // The switch was pressed: flip manual and start from the gear in (or Park if

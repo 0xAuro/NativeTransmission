@@ -51,6 +51,7 @@ std::atomic<bool> g_was_paused{false};
 // back at that gearbox's next entry so the gearbox's own logic never sees ours.
 std::atomic<std::uintptr_t> g_saved_gearbox{0};
 std::atomic<std::int32_t> g_saved_drive{0};
+std::atomic_flag g_saved_busy = ATOMIC_FLAG_INIT;
 std::atomic<std::uint64_t> g_throttle_cut_until_ms{0};
 
 // The player's gearbox as last updated, for the log (relaxed: a line may mix two steps).
@@ -111,9 +112,11 @@ void clutch_after(void* gearbox, std::uintptr_t key, bool disengage) {
     if (!disengage || s.player.load(kRelaxed) != key) return;
     const auto own = field<std::int32_t>(gearbox, gb::kDriveState);
     if (!clutch_may_replace(own)) return;
+    if (g_saved_busy.test_and_set(std::memory_order_acquire)) return;
     g_saved_drive.store(own, kRelaxed);
     g_saved_gearbox.store(key, std::memory_order_release);
     set_field<std::int32_t>(gearbox, gb::kDriveState, gb::kDriveStateNone);
+    g_saved_busy.clear(std::memory_order_release);
 }
 
 // Physics thread, every geared car, every step: no locks, no logging.
@@ -127,10 +130,14 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     note_thread();
 
     // The game's own drive state back first, if the clutch replaced it last step.
-    if (g_saved_gearbox.load(kRelaxed) == key) {
-        std::uintptr_t expected = key;
-        if (g_saved_gearbox.compare_exchange_strong(expected, 0, std::memory_order_acquire))
-            set_field<std::int32_t>(gearbox, gb::kDriveState, g_saved_drive.load(kRelaxed));
+    if (g_saved_gearbox.load(std::memory_order_acquire) == key) {
+        if (!g_saved_busy.test_and_set(std::memory_order_acquire)) {
+            if (g_saved_gearbox.load(kRelaxed) == key) {
+                set_field<std::int32_t>(gearbox, gb::kDriveState, g_saved_drive.load(kRelaxed));
+                g_saved_gearbox.store(0, std::memory_order_release);
+            }
+            g_saved_busy.clear(std::memory_order_release);
+        }
     }
 
     const GearboxView b{field<std::int32_t>(gearbox, gb::kEngaged), field<std::int32_t>(gearbox, gb::kWanted),
@@ -156,17 +163,19 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         s.player.store(0, kRelaxed);
         s.player_seen_ms.store(0, kRelaxed);
     }
-    // While the game is paused (script tick stale), don't run PlayerDetect expiry.
-    // On resume, refresh candidate timestamps so pause duration never drops the car.
-    const bool probe_ok = s.probe_fresh(now);
-    if (!probe_ok) {
+    // While the game is paused (natives live, script tick stale), don't run PlayerDetect
+    // expiry. On resume, refresh candidate timestamps so pause duration never drops the car.
+    // Skip this gate when probe_seen_ms == 0 (natives not live) to preserve fallback mode.
+    const std::uint64_t probe_seen = s.probe_seen_ms.load(kRelaxed);
+    if (probe_seen != 0 && !s.probe_fresh(now)) {
         g_was_paused.store(true, kRelaxed);
         g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
         return;
     }
-    if (g_was_paused.exchange(false, kRelaxed)) {
+    if (g_was_paused.load(kRelaxed)) {
         if (!g_detect_busy.test_and_set(std::memory_order_acquire)) {
             g_detect.refresh_all(now);
+            g_was_paused.store(false, kRelaxed);
             g_detect_busy.clear(std::memory_order_release);
         }
         if (s.player.load(kRelaxed) != 0) {
@@ -216,14 +225,18 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             g_player_confirmed.store(false, kRelaxed);
             g_confirm_hits.store(0, kRelaxed);
         }
-        // Confirm once this gearbox's throttle actively matches a pressed RT while seated
-        // in a verified vehicle (prevents confirming an idle NPC car at rt == 0).
+        // Confirm once this gearbox's throttle consecutively matches a pressed RT while
+        // seated in a verified vehicle (prevents confirming an idle or stray NPC car).
         if (in_veh == InVehicle::Yes && !g_player_confirmed.load(kRelaxed)) {
             const float rt_now = s.rt.load();
-            if (rt_now > 0.1f && throttle > 0.1f && std::fabs(throttle - rt_now) < 0.15f) {
-                const std::uint32_t add = rt_now < 0.95f ? 3u : 1u;
-                if (g_confirm_hits.fetch_add(add, kRelaxed) + add >= 6u) {
-                    g_player_confirmed.store(true, kRelaxed);
+            if (rt_now > 0.1f) {
+                if (throttle > 0.1f && std::fabs(throttle - rt_now) < 0.15f) {
+                    const std::uint32_t add = rt_now < 0.95f ? 3u : 1u;
+                    if (g_confirm_hits.fetch_add(add, kRelaxed) + add >= 6u) {
+                        g_player_confirmed.store(true, kRelaxed);
+                    }
+                } else if (std::fabs(throttle - rt_now) >= 0.25f) {
+                    g_confirm_hits.store(0, kRelaxed);
                 }
             }
         }
@@ -254,17 +267,18 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
         if (s.manual.load(kRelaxed)) {
             const bool provisional_park =
-                !player && s.player.load(kRelaxed) == 0 && in_veh == InVehicle::Yes &&
+                !player && !g_player_confirmed.load(kRelaxed) && in_veh == InVehicle::Yes &&
                 s.parked.load(kRelaxed) && s.rt.load() > 0.05f && throttle > 0.05f &&
                 std::fabs(throttle - s.rt.load()) < 0.2f;
             if (provisional_park) {
                 const auto own = field<std::int32_t>(gearbox, gb::kDriveState);
-                std::uintptr_t expected = 0;
-                if (clutch_may_replace(own) && g_saved_gearbox.load(kRelaxed) == 0) {
-                    g_saved_drive.store(own, kRelaxed);
-                    if (g_saved_gearbox.compare_exchange_strong(expected, key, std::memory_order_release)) {
+                if (clutch_may_replace(own) && !g_saved_busy.test_and_set(std::memory_order_acquire)) {
+                    if (g_saved_gearbox.load(kRelaxed) == 0) {
+                        g_saved_drive.store(own, kRelaxed);
+                        g_saved_gearbox.store(key, std::memory_order_release);
                         set_field<std::int32_t>(gearbox, gb::kDriveState, gb::kDriveStateNone);
                     }
+                    g_saved_busy.clear(std::memory_order_release);
                 }
             } else {
                 clutch_after(gearbox, key, s.clutch.load(kRelaxed) || s.parked.load(kRelaxed));

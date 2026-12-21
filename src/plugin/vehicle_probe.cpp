@@ -203,8 +203,8 @@ void release_brake_hold() {
     if (g_brake_veh_lo != 0 || g_brake_veh_hi != 0) {
         if (g_brake_hold_active) {
             set_vehicle_brake_amount(g_brake_veh_lo, g_brake_veh_hi, 0.0f);
-            set_vehicle_flag(native::kSetVehicleBrakeLights, g_brake_veh_lo, g_brake_veh_hi, false);
         }
+        set_vehicle_flag(native::kSetVehicleBrakeLights, g_brake_veh_lo, g_brake_veh_hi, false);
         if (g_handbrake_active) {
             set_vehicle_flag(native::kSetVehicleHandbrake, g_brake_veh_lo, g_brake_veh_hi, false);
         }
@@ -314,6 +314,10 @@ InVehicle probe(double dt) {
     // In Park, use SET_VEHICLE_HANDBRAKE only (never foot brake) so revving never triggers
     // the game's burnout controller and residual torque never creeps the car forward.
     if ((parked || want_stopped_brake) && has_veh) {
+        if ((g_brake_hold_active || g_handbrake_active) &&
+            (g_brake_veh_lo != veh_lo || g_brake_veh_hi != veh_hi)) {
+            release_brake_hold();
+        }
         g_brake_veh_lo = veh_lo;
         g_brake_veh_hi = veh_hi;
         if (want_stopped_brake && !parked) {
