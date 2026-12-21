@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -65,6 +66,19 @@ struct ConfigResult {
 // keys case-insensitive. Unknown keys and bad values keep the default and
 // add a warning; parsing never fails.
 ConfigResult parse_config(std::string_view text);
+
+struct IniAppendResult {
+    std::string text;
+    std::vector<std::string_view> added_keys;
+};
+
+// Returns the full default NativeTransmission.ini template text.
+std::string default_ini_text();
+
+// Returns a new file body with any missing template keys appended (preserving all
+// existing lines, comments, values, and CRLF/LF line endings), or std::nullopt
+// when every template key is already present.
+std::optional<IniAppendResult> append_missing_ini_keys(std::string_view existing);
 
 inline constexpr std::wstring_view kIniFileName = L"NativeTransmission.ini";
 

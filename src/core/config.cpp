@@ -1,6 +1,8 @@
 #include "core/config.hpp"
 
+#include <algorithm>
 #include <charconv>
+#include <iterator>
 #include <optional>
 
 namespace mt {
@@ -183,6 +185,242 @@ ConfigResult parse_config(std::string_view text) {
         r.config.gauge_toggle = 0;
     }
     return r;
+}
+
+namespace {
+
+struct IniTemplateEntry {
+    std::string_view key;
+    std::string_view block;
+};
+
+constexpr std::string_view kIniHeader =
+    "; NativeTransmission settings. Keep this file next to NativeTransmission.asi\n"
+    "\n"
+    "[NativeTransmission]\n";
+
+constexpr IniTemplateEntry kIniTemplate[] = {
+    {"start_manual",
+     "; Start every session in manual (otherwise automatic until you switch: key_toggle, or\n"
+     "; shift_up + shift_down together).\n"
+     "start_manual = false"},
+    {"speed_unit",
+     "; Road speed unit: mph or kmh (hot-reloads live).\n"
+     "speed_unit = mph"},
+    {"idle_creep",
+     "; Gentle idle creep in 1st, 2nd (weaker), and Reverse when off brakes/clutch.\n"
+     "idle_creep = true"},
+    {"creep_strength",
+     "; Multiplier (0.2 to 2.0) for idle creep pull.\n"
+     "creep_strength = 1.0"},
+    {"shift_throttle_cut",
+     "; Brief throttle cut on upshifts for a crisp rev drop and shift sound.\n"
+     "shift_throttle_cut = true"},
+    {"shift_throttle_cut_ms",
+     "; Upshift throttle cut duration in milliseconds (20 to 500; hot-reloads live).\n"
+     "shift_throttle_cut_ms = 120"},
+    {"auto_clutch_when_armed",
+     "; Automatically return the clutch button (LB) to the game when armed in a vehicle.\n"
+     "auto_clutch_when_armed = true"},
+    {"stall_engine",
+     "; Opt-in: stall the engine when lugging to a stop in 2nd+ gear without clutch.\n"
+     "stall_engine = false"},
+    {"engine_damage",
+     "; Light engine wear in manual mode from sustained redlining and bad downshifts.\n"
+     "engine_damage = true"},
+    {"engine_damage_scale",
+     "; Engine wear multiplier (0.1 to 5.0; 1.0 is light/realistic wear).\n"
+     "engine_damage_scale = 1.0"},
+    {"over_rev_limit",
+     "; Refuse a downshift that would rev past this share of redline (1.0 to 2.0, or \"off\").\n"
+     "over_rev_limit = 1.15"},
+    {"hud",
+     "; On-screen gauge beside the minimap while driving.\n"
+     "hud = true"},
+    {"hud_start_mode",
+     "; Initial gauge phase on startup: verbose (full dial), minimal (gear only), or off.\n"
+     "hud_start_mode = verbose"},
+    {"pause_menu",
+     "; Add a \"Native Transmission\" settings page to the Pause Menu (hot-reloads live).\n"
+     "pause_menu = true"},
+    {"hud_size",
+     "; Gauge size in pixels on a 1080p screen (75 to 400); scales with screen height.\n"
+     "hud_size = 150"},
+    {"hud_x",
+     "; Gauge left edge in % of screen width (0 to 100).\n"
+     "hud_x = 18.5"},
+    {"hud_y",
+     "; Gauge bottom edge in % of screen height (0 to 100).\n"
+     "hud_y = 96.5"},
+    {"input",
+     "; Input mode: auto (gamepad + keyboard), gamepad, or keyboard.\n"
+     "input = auto"},
+    {"shift_up",
+     "; Gamepad shift-up button (tap to shift; press with shift_down to toggle manual/auto).\n"
+     "shift_up = X"},
+    {"shift_down",
+     "; Gamepad shift-down button (hold ~1.2s while stopped for Park).\n"
+     "shift_down = B"},
+    {"clutch",
+     "; Gamepad clutch button in manual mode, or \"off\".\n"
+     "clutch = LB"},
+    {"hands_off",
+     "; Gamepad hands-off button: while held, buttons perform normal game actions (or \"off\").\n"
+     "hands_off = DOWN"},
+    {"gauge_toggle",
+     "; Gamepad gauge cycle button (hold hands_off + press this to cycle HUD, or \"off\").\n"
+     "gauge_toggle = B"},
+    {"key_up",
+     "; Keyboard shift-up key.\n"
+     "key_up = ["},
+    {"key_down",
+     "; Keyboard shift-down key (hold ~1.2s while stopped for Park).\n"
+     "key_down = ]"},
+    {"key_clutch",
+     "; Keyboard clutch key, or \"off\".\n"
+     "key_clutch = -"},
+    {"key_toggle",
+     "; Keyboard manual/auto toggle key, or \"off\".\n"
+     "key_toggle = ="},
+    {"key_gauge",
+     "; Keyboard HUD cycle key, or \"off\".\n"
+     "key_gauge = 0"},
+    {"prompt_x",
+     "; Camera-menu button column right edge in % of screen width (hot-reloads live).\n"
+     "prompt_x = 98"},
+    {"prompt_y",
+     "; Camera-menu button column vertical anchor in % of screen height (hot-reloads live).\n"
+     "prompt_y = 86.4"},
+    {"enabled",
+     "; Master toggle: false loads the plugin without enabling any hooks or features.\n"
+     "enabled = true"},
+    {"check_updates",
+     "; One-shot startup check for newer NativeTransmission releases on GitHub.\n"
+     "check_updates = true"},
+    {"warn_outdated_vise",
+     "; Startup warning when the installed VISE version is below the recommended/minimum pin.\n"
+     "warn_outdated_vise = true"},
+    {"log",
+     "; Write gearbox details to vise.log twice a second (for bug reports).\n"
+     "log = false"},
+};
+
+std::optional<std::string> key_on_line(std::string_view raw) {
+    if (const auto c = raw.find_first_of(";#"); c != std::string_view::npos) raw = raw.substr(0, c);
+    raw = trim(raw);
+    if (raw.empty() || raw.front() == '[') return std::nullopt;
+    const auto eq = raw.find('=');
+    if (eq == std::string_view::npos) return std::nullopt;
+    const auto k = trim(raw.substr(0, eq));
+    if (k.empty()) return std::nullopt;
+    return lower(k);
+}
+
+std::vector<std::string> split_lines(std::string_view text) {
+    std::vector<std::string> lines;
+    while (!text.empty()) {
+        const auto nl = text.find('\n');
+        auto line = text.substr(0, nl);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        lines.emplace_back(line);
+        if (nl == std::string_view::npos) break;
+        text.remove_prefix(nl + 1);
+    }
+    return lines;
+}
+
+}  // namespace
+
+std::string default_ini_text() {
+    std::string out(kIniHeader);
+    for (const auto& entry : kIniTemplate) {
+        out.push_back('\n');
+        out.append(entry.block);
+        out.push_back('\n');
+    }
+    return out;
+}
+
+std::optional<IniAppendResult> append_missing_ini_keys(std::string_view existing) {
+    const bool has_bom = existing.starts_with("\xEF\xBB\xBF");
+    std::string_view body = has_bom ? existing.substr(3) : existing;
+    const std::string_view eol = (body.find("\r\n") != std::string_view::npos) ? "\r\n" : "\n";
+
+    std::vector<std::string> lines = split_lines(body);
+
+    auto find_key = [&](std::string_view key) -> std::optional<std::size_t> {
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            if (auto k = key_on_line(lines[i]); k && *k == key) return i;
+        }
+        return std::nullopt;
+    };
+
+    bool any_missing = false;
+    for (const auto& entry : kIniTemplate) {
+        if (!find_key(entry.key)) {
+            any_missing = true;
+            break;
+        }
+    }
+    if (!any_missing) return std::nullopt;
+
+    constexpr std::size_t kCount = std::size(kIniTemplate);
+    IniAppendResult res;
+    for (std::size_t idx = 0; idx < kCount; ++idx) {
+        const auto& entry = kIniTemplate[idx];
+        if (find_key(entry.key)) continue;
+
+        std::optional<std::size_t> anchor;
+        for (std::size_t j = idx + 1; j < kCount; ++j) {
+            if (auto pos = find_key(kIniTemplate[j].key)) {
+                anchor = pos;
+                break;
+            }
+        }
+
+        std::vector<std::string> block_lines = split_lines(entry.block);
+
+        if (anchor) {
+            std::size_t insert_at = *anchor;
+            while (insert_at > 0) {
+                const auto prev = trim(lines[insert_at - 1]);
+                if (!prev.empty() && (prev.front() == ';' || prev.front() == '#')) {
+                    --insert_at;
+                } else {
+                    break;
+                }
+            }
+            while (insert_at > 0 && trim(lines[insert_at - 1]).empty()) {
+                --insert_at;
+                lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(insert_at));
+            }
+            std::vector<std::string> to_insert;
+            to_insert.reserve(block_lines.size() + 2);
+            if (insert_at > 0) to_insert.emplace_back();
+            for (auto& bl : block_lines) to_insert.push_back(std::move(bl));
+            to_insert.emplace_back();
+            lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(insert_at),
+                         std::make_move_iterator(to_insert.begin()),
+                         std::make_move_iterator(to_insert.end()));
+        } else {
+            while (!lines.empty() && trim(lines.back()).empty()) lines.pop_back();
+            if (!lines.empty()) lines.emplace_back();
+            for (auto& bl : block_lines) lines.push_back(std::move(bl));
+        }
+        res.added_keys.push_back(entry.key);
+    }
+
+    while (!lines.empty() && trim(lines.back()).empty()) lines.pop_back();
+
+    std::string out;
+    if (has_bom) out.append("\xEF\xBB\xBF");
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (i > 0) out.append(eol);
+        out.append(lines[i]);
+    }
+    out.append(eol);
+    res.text = std::move(out);
+    return res;
 }
 
 std::wstring ini_path_for_module(std::wstring_view module_path) {

@@ -6,6 +6,7 @@
 // feature in a future release, add an entry to kFeatureAlerts in feature_alert.cpp.
 #pragma once
 
+#include <cstddef>
 #include <deque>
 #include <filesystem>
 #include <span>
@@ -13,12 +14,17 @@
 
 namespace mt {
 
+// Maximum number of unseen feature alerts shown to a returning user who skipped several releases.
+// Older unseen entries beyond this cap are silently marked as seen.
+inline constexpr std::size_t kMaxUnseenFeatureAlerts = 2;
+
 struct FeatureAnnouncement {
     std::string_view id;
     std::string_view title;
     std::string_view line1;
     std::string_view line2;
     bool (*is_applicable)() = nullptr;  // nullptr means always applicable
+    bool bypass_fresh_baseline = false;   // true only for a single transition release
 };
 
 // Ordered registry of one-time feature announcements.
@@ -35,6 +41,14 @@ bool record_feature_seen(const std::filesystem::path& path, std::string_view fea
 
 // Collects all unseen, applicable feature announcements in FIFO order.
 std::deque<const FeatureAnnouncement*> collect_unseen_features(
+    const std::filesystem::path& path,
+    std::span<const FeatureAnnouncement> features);
+
+// Prepares the startup queue using seen_features.txt as the sole source of truth:
+// when seen_features.txt does not exist yet, creates it immediately (even if empty) and
+// silently seeds current features unless marked bypass_fresh_baseline. For returning users,
+// caps the backlog to the latest kMaxUnseenFeatureAlerts and silently retires older entries.
+std::deque<const FeatureAnnouncement*> prepare_feature_alert_queue(
     const std::filesystem::path& path,
     std::span<const FeatureAnnouncement> features);
 

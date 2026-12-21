@@ -493,7 +493,7 @@ void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const s
     if (!ini_path.empty()) {
         const std::filesystem::path plugin_dir = std::filesystem::path(ini_path).parent_path();
         const std::filesystem::path state_path = feature_alert_state_path(plugin_dir);
-        auto unseen = collect_unseen_features(state_path, registered_feature_alerts());
+        auto unseen = prepare_feature_alert_queue(state_path, registered_feature_alerts());
         if (!unseen.empty()) {
             std::string ids;
             for (std::size_t i = 0; i < unseen.size(); ++i) {

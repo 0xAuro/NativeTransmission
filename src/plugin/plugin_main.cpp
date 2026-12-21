@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <string_view>
 
@@ -62,10 +63,28 @@ std::string narrow(const std::wstring& w) {
 
 void load_config() {
     const std::wstring path = ini_path();
-    const auto text = plugin::read_text_file(path);
+    auto text = plugin::read_text_file(path);
     if (!text) {
-        MT_INFO("no %s, using defaults", narrow(path).c_str());
+        const std::string defaults = default_ini_text();
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        if (out.is_open() && (out << defaults)) {
+            MT_INFO("created default %s", narrow(path).c_str());
+        } else {
+            MT_INFO("no %s, using defaults", narrow(path).c_str());
+        }
         return;
+    }
+    if (auto appended = append_missing_ini_keys(*text)) {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        if (out.is_open() && (out << appended->text)) {
+            std::string keys;
+            for (std::size_t i = 0; i < appended->added_keys.size(); ++i) {
+                if (i > 0) keys += ", ";
+                keys.append(appended->added_keys[i]);
+            }
+            MT_INFO("appended missing NativeTransmission.ini setting(s): %s", keys.c_str());
+            text = std::move(appended->text);
+        }
     }
     MT_INFO("settings from %s", narrow(path).c_str());
     auto result = parse_config(*text);
