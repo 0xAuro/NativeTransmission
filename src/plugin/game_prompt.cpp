@@ -46,6 +46,9 @@ AtlasFont g_font;
 AtlasRect g_button{}, g_button_a{};
 
 float g_alpha = 0.0f;
+double g_show_delay = 0.0;
+double g_hide_hold = 0.0;
+bool g_shown = false;
 int g_latched_extra_rows = 0;
 std::int32_t g_last_frame = -1;
 int g_skipped = 0;  // prompt frames VISE ticked past (logged once at 30)
@@ -317,9 +320,24 @@ void VISE_CALL tick(void* /*user*/, double dt) {
     const SharedState& s = shared();
     const bool want = s.gauge_prompt.load(kRelaxed) && s.vehicle() == InVehicle::Yes &&
                       !s.screen_hidden.load(kRelaxed);
-    // Match native camera-menu timing: crisp fade-in, slightly softer fade-out.
-    g_alpha = ease_toward(g_alpha, want ? 1.0f : 0.0f, static_cast<float>(std::min(dt, 0.1)), want ? 22.0f : 16.0f);
-    if (g_alpha < 0.02f) {
+    const double step = std::min(std::max(dt, 0.0), 0.1);
+    // Match native camera-menu rows measured frame-by-frame at 60fps:
+    // snap to 1.0 ~33ms after opening, hold at 1.0 for ~115ms after releasing DOWN, then snap off.
+    if (want) {
+        g_hide_hold = 0.0;
+        if (!g_shown) {
+            g_show_delay += step;
+            if (g_show_delay >= 0.033) g_shown = true;
+        }
+    } else {
+        g_show_delay = 0.0;
+        if (g_shown) {
+            g_hide_hold += step;
+            if (g_hide_hold >= 0.115) g_shown = false;
+        }
+    }
+    g_alpha = g_shown ? 1.0f : 0.0f;
+    if (!g_shown) {
         g_last_frame = -1;
         return;
     }
@@ -387,6 +405,9 @@ void game_prompt_install(const vise_host_api_v1* host) {
     g_state = Atlas::Asking;
     g_wait = 0.0;
     g_alpha = 0.0f;
+    g_show_delay = 0.0;
+    g_hide_hold = 0.0;
+    g_shown = false;
     g_latched_extra_rows = 0;
     g_last_frame = -1;
     g_skipped = 0;
@@ -449,6 +470,9 @@ void game_prompt_shutdown(const vise_host_api_v1* host) {
     }
     if (vise_handle_valid(g_tick)) host->unregister_tick(host->ctx, g_tick);
     g_tick = {};
+    g_show_delay = 0.0;
+    g_hide_hold = 0.0;
+    g_shown = false;
     g_latched_extra_rows = 0;
     g_state = Atlas::Asking;
 }
