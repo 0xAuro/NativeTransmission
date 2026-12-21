@@ -217,9 +217,10 @@ struct ToastSlot {
         return *this;
     }
 
-    static ToastSlot acquire_in(std::uint32_t start_slot, std::uint32_t end_slot) {
+    static std::optional<ToastSlot> try_acquire() {
+        constexpr std::uint32_t kMaxVisibleToasts = 4;
         const std::wstring pid = std::to_wstring(GetCurrentProcessId());
-        for (std::uint32_t s = start_slot; s < end_slot; ++s) {
+        for (std::uint32_t s = 0; s < kMaxVisibleToasts; ++s) {
             const std::wstring name = L"Local\\AuroViseToastSlot_" + pid + L"_" + std::to_wstring(s);
             HANDLE h = CreateMutexW(nullptr, FALSE, name.c_str());
             if (h == nullptr) continue;
@@ -232,10 +233,7 @@ struct ToastSlot {
             }
             CloseHandle(h);
         }
-        ToastSlot ts;
-        ts.started = std::chrono::steady_clock::now();
-        ts.slot = start_slot;
-        return ts;
+        return std::nullopt;
     }
 };
 
@@ -358,10 +356,10 @@ void draw_toast_card(const vise_draw_api_v1* d, const UpdateNotice& notice, floa
     const float extra_h = line3 ? (gap * 0.7f + l3h) : 0.0f;
     const float card_h = pad_y * 2.0f + th + gap + l1h + gap * 0.7f + l2h + extra_h;
 
-    const float vise_extra = slot > 0 ? 24.0f * s : 0.0f;
+    constexpr float kMinSlotH = 108.0f;
+    const float slot_stride = std::max(card_h, kMinSlotH * s) + 12.0f * s;
     const float x = 28.0f * s;
-    const float y = std::max(d->viewport_height * 0.34f + vise_extra + static_cast<float>(slot) * (card_h + 12.0f * s),
-                             24.0f * s);
+    const float y = std::max(d->viewport_height * 0.34f + static_cast<float>(slot) * slot_stride, 24.0f * s);
     const float rounding = 8.0f * s;
 
     d->draw_rect(d->ctx, x, y, card_w, card_h, 0.07f, 0.08f, 0.11f, 0.88f * alpha, rounding);
@@ -387,7 +385,7 @@ void draw_toast_card(const vise_draw_api_v1* d, const UpdateNotice& notice, floa
 }
 
 void tick_and_draw(const vise_draw_api_v1* d, std::atomic<bool>& has_flag, std::optional<UpdateNotice>& pending_slot,
-                   std::optional<ToastSlot>& toast_slot, std::uint32_t start_slot, std::uint32_t end_slot) {
+                   std::optional<ToastSlot>& toast_slot) {
     if (!has_flag.load(std::memory_order_acquire)) return;
     std::optional<UpdateNotice> notice;
     {
@@ -397,10 +395,13 @@ void tick_and_draw(const vise_draw_api_v1* d, std::atomic<bool>& has_flag, std::
     if (!notice) return;
 
     float elapsed_s = 0.0f;
-    std::uint32_t slot = start_slot;
+    std::uint32_t slot = 0;
     {
         std::lock_guard lock(g_toast_mu);
-        if (!toast_slot) toast_slot = ToastSlot::acquire_in(start_slot, end_slot);
+        if (!toast_slot) {
+            toast_slot = ToastSlot::try_acquire();
+            if (!toast_slot) return;  // All 4 cross-mod toast slots occupied; defer.
+        }
         elapsed_s = std::chrono::duration<float>(std::chrono::steady_clock::now() - toast_slot->started).count();
         slot = toast_slot->slot;
     }
@@ -419,7 +420,7 @@ void tick_and_draw(const vise_draw_api_v1* d, std::atomic<bool>& has_flag, std::
     draw_toast_card(d, *notice, elapsed_s, kToastTotalS, slot);
 }
 
-void tick_and_draw_feature(const vise_draw_api_v1* d, std::uint32_t start_slot, std::uint32_t end_slot) {
+void tick_and_draw_feature(const vise_draw_api_v1* d) {
     if (!g_has_feature.load(std::memory_order_acquire)) return;
     const FeatureAnnouncement* front = nullptr;
     std::filesystem::path state_path;
@@ -435,12 +436,15 @@ void tick_and_draw_feature(const vise_draw_api_v1* d, std::uint32_t start_slot, 
     if (front == nullptr) return;
 
     float elapsed_s = 0.0f;
-    std::uint32_t slot = start_slot;
+    std::uint32_t slot = 0;
     bool first_show = false;
     {
         std::lock_guard lock(g_toast_mu);
         first_show = !g_feature_toast.has_value();
-        if (first_show) g_feature_toast = ToastSlot::acquire_in(start_slot, end_slot);
+        if (first_show) {
+            g_feature_toast = ToastSlot::try_acquire();
+            if (!g_feature_toast) return;  // All 4 cross-mod toast slots occupied; defer.
+        }
         elapsed_s = std::chrono::duration<float>(std::chrono::steady_clock::now() - g_feature_toast->started).count();
         slot = g_feature_toast->slot;
     }
@@ -473,9 +477,9 @@ void tick_and_draw_feature(const vise_draw_api_v1* d, std::uint32_t start_slot, 
 
 void VISE_CALL draw_toasts(void* /*user*/, const vise_draw_api_v1* d) {
     if (d == nullptr || d->draw_rect == nullptr || d->viewport_width <= 0.0f || d->viewport_height <= 0.0f) return;
-    tick_and_draw(d, g_has_vise, g_pending_vise, g_vise_toast, 0, 1);
-    tick_and_draw(d, g_has_mod, g_pending_mod, g_mod_toast, 1, 5);
-    tick_and_draw_feature(d, 1, 5);
+    tick_and_draw(d, g_has_vise, g_pending_vise, g_vise_toast);
+    tick_and_draw(d, g_has_mod, g_pending_mod, g_mod_toast);
+    tick_and_draw_feature(d);
 }
 
 }  // namespace
