@@ -184,8 +184,10 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     }
 
     const InVehicle in_veh = s.vehicle();
-    if (in_veh == InVehicle::No || (in_veh == InVehicle::Yes && !s.engine_running.load(kRelaxed))) {
-        if (in_veh == InVehicle::No && s.player.load(kRelaxed) != 0) {
+    const bool is_current_player = s.player.load(kRelaxed) == key;
+    const bool confirmed = in_veh == InVehicle::Yes && g_player_confirmed.load(kRelaxed);
+    if (in_veh == InVehicle::No) {
+        if (s.player.load(kRelaxed) != 0) {
             reset_player_detect();
             s.player.store(0, kRelaxed);
             s.player_seen_ms.store(0, kRelaxed);
@@ -193,8 +195,15 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
         return;
     }
+    // While sitting in a turned-off car before it has been confirmed, skip observe() so
+    // PlayerDetect never locks onto a nearby idle NPC car. Once confirmed, keep running
+    // for the player's own gearbox even if the engine stalls or is turned off so shifting
+    // gears and restarting from a stall continue to work normally.
+    if (in_veh == InVehicle::Yes && !s.engine_running.load(kRelaxed) && !(is_current_player && confirmed)) {
+        g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+        return;
+    }
 
-    const bool is_current_player = s.player.load(kRelaxed) == key;
     const bool manual_active = s.input_ready.load(kRelaxed) && s.manual.load(kRelaxed) &&
                                in_veh != InVehicle::No;
     const bool raw_brake_only = s.lt.load() > kBrakeCancelNorm && s.rt.load() < 0.05f;
@@ -204,14 +213,14 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                               s.creep_target_ms.load() > 0.0f &&
                               s.road_speed.load() < s.creep_target_ms.load();
     // Keep the player's car locked once confirmed for the current vehicle (vehicle_probe
-    // resets PlayerDetect on every vehicle exit/switch, so rapid throttle blipping can never
-    // falsely drop the car and hand control back to the game's automatic gearbox). Also hold
-    // while LT is driving reverse, during idle creep, or while manual reverse remaps RT -> LT.
-    const bool confirmed = in_veh == InVehicle::Yes && g_player_confirmed.load(kRelaxed);
+    // resets PlayerDetect on every vehicle exit/switch, so rapid throttle blipping, stalls,
+    // or engine-off while seated can never drop the car). Also hold while LT is driving
+    // reverse, during idle creep, or while manual reverse remaps RT -> LT.
     const bool hold_player = is_current_player && in_veh != InVehicle::No &&
-                             s.engine_running.load(kRelaxed) &&
-                             (confirmed || raw_brake_only || creep_active ||
-                              (manual_active && s.in_reverse.load(kRelaxed)));
+                             (confirmed ||
+                              (s.engine_running.load(kRelaxed) &&
+                               (raw_brake_only || creep_active ||
+                                (manual_active && s.in_reverse.load(kRelaxed)))));
     bool player = false;
     if (hold_player) {
         keep_player_alive(key, now);
