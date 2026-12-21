@@ -5,6 +5,20 @@ All notable changes to NativeTransmission will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0](https://github.com/0xAuro/NativeTransmission/compare/v0.2.1...v0.3.0) (2026-12-21)
+
+
+### Features
+
+* add unified NativeSeries one-time feature alerts ([#20](https://github.com/0xAuro/NativeTransmission/issues/20)) ([77a7190](https://github.com/0xAuro/NativeTransmission/commit/77a7190eac5dfc6cbc872caedc08b597f6da60ca))
+* append missing template keys to outdated NativeTransmission.ini ([#22](https://github.com/0xAuro/NativeTransmission/issues/22)) ([8dadc3b](https://github.com/0xAuro/NativeTransmission/commit/8dadc3b9d3b7a9deb25631a3af6efcf269448006))
+
+
+### Bug Fixes
+
+* smooth cross-mod toast board and 15s alert duration ([#23](https://github.com/0xAuro/NativeTransmission/issues/23)) ([73bd232](https://github.com/0xAuro/NativeTransmission/commit/73bd23236f40f290330fb6dcbc2bc99bb4f359f4))
+* support PlayStation and multi-controller input via GameInput hook ([#25](https://github.com/0xAuro/NativeTransmission/issues/25)) ([8ce96a6](https://github.com/0xAuro/NativeTransmission/commit/8ce96a6feb2bc46d513fde9acb70b78df01e6bda))
+
 ## [0.2.1](https://github.com/0xAuro/NativeTransmission/compare/v0.2.0...v0.2.1) (2026-12-21)
 
 
