@@ -184,31 +184,8 @@ std::string vise_requesters_line() {
 
 // ---- Shared cross-mod ToastBoard (exact ABI match with NQ & NFP) ------------
 
-constexpr std::size_t kMaxVisibleToasts = 4;
-constexpr float kToastGapPx = 12.0f;
-constexpr std::uint64_t kToastStaleMs = 2000;
 constexpr float kFeatureGraceS = 1.5f;
 constexpr std::uint64_t kToastModId = 3;  // 1 = NQ, 2 = NFP, 3 = NT
-constexpr std::uint32_t kToastPrioVise = 0;
-constexpr std::uint32_t kToastPrioMod = 1;
-constexpr std::uint32_t kToastPrioFeature = 2;
-
-struct ToastBoardEntry {
-    std::uint32_t active;
-    std::uint32_t priority;
-    std::uint64_t owner_key;
-    std::uint64_t started_ms;
-    std::uint64_t heartbeat_ms;
-    float height_px;
-    std::uint32_t pad;
-};
-
-struct ToastBoard {
-    std::uint32_t version;
-    std::uint32_t pad;
-    std::uint64_t high_prio_wait_until_ms;
-    ToastBoardEntry entries[kMaxVisibleToasts];
-};
 
 struct ToastBoardHandle {
     HANDLE mutex = nullptr;
@@ -250,12 +227,7 @@ auto with_toast_board(Fn&& fn) -> std::optional<decltype(fn(std::declval<ToastBo
     const DWORD wait = WaitForSingleObject(h->mutex, 50);
     if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) return std::nullopt;
     const std::uint64_t now_ms = GetTickCount64();
-    if (h->board->version != 1) h->board->version = 1;
-    for (auto& e : h->board->entries) {
-        if (e.active != 0 && now_ms > e.heartbeat_ms && (now_ms - e.heartbeat_ms) > kToastStaleMs) {
-            e.active = 0;
-        }
-    }
+    toast_board_expire_stale(*h->board, now_ms);
     auto res = fn(*h->board, now_ms);
     ReleaseMutex(h->mutex);
     return res;
@@ -263,58 +235,21 @@ auto with_toast_board(Fn&& fn) -> std::optional<decltype(fn(std::declval<ToastBo
 
 bool board_try_acquire(std::uint64_t owner_key, std::uint32_t priority, float initial_height) {
     auto ok = with_toast_board([&](ToastBoard& board, std::uint64_t now_ms) -> bool {
-        for (auto& e : board.entries) {
-            if (e.active != 0 && e.owner_key == owner_key) {
-                e.heartbeat_ms = now_ms;
-                return true;
-            }
-        }
-        if (priority >= kToastPrioFeature && now_ms < board.high_prio_wait_until_ms) return false;
-        for (auto& e : board.entries) {
-            if (e.active == 0) {
-                e = ToastBoardEntry{1, priority, owner_key, now_ms, now_ms, initial_height, 0};
-                return true;
-            }
-        }
-        if (priority < kToastPrioFeature) board.high_prio_wait_until_ms = now_ms + 500;
-        return false;
+        return toast_board_try_acquire(board, now_ms, owner_key, priority, initial_height);
     });
     return ok.value_or(false);
 }
 
 float board_update_and_target_y(std::uint64_t owner_key, float height_px, float base_y, float gap_px) {
     auto y = with_toast_board([&](ToastBoard& board, std::uint64_t now_ms) -> float {
-        std::vector<ToastBoardEntry> active;
-        active.reserve(kMaxVisibleToasts);
-        for (auto& e : board.entries) {
-            if (e.active != 0) {
-                if (e.owner_key == owner_key) {
-                    e.heartbeat_ms = now_ms;
-                    e.height_px = height_px;
-                }
-                active.push_back(e);
-            }
-        }
-        std::sort(active.begin(), active.end(), [](const ToastBoardEntry& a, const ToastBoardEntry& b) {
-            if (a.priority != b.priority) return a.priority < b.priority;
-            if (a.started_ms != b.started_ms) return a.started_ms < b.started_ms;
-            return a.owner_key < b.owner_key;
-        });
-        float cur_y = base_y;
-        for (const auto& e : active) {
-            if (e.owner_key == owner_key) break;
-            cur_y += std::max(e.height_px, 40.0f) + gap_px;
-        }
-        return cur_y;
+        return toast_board_target_y(board, now_ms, owner_key, height_px, base_y, gap_px);
     });
     return y.value_or(base_y);
 }
 
 void board_release(std::uint64_t owner_key) {
     (void)with_toast_board([&](ToastBoard& board, std::uint64_t) -> int {
-        for (auto& e : board.entries) {
-            if (e.active != 0 && e.owner_key == owner_key) e.active = 0;
-        }
+        toast_board_release(board, owner_key);
         return 0;
     });
 }

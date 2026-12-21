@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <vector>
 
 namespace mt {
 namespace {
@@ -130,6 +131,66 @@ float toast_alpha(float elapsed_s, float total_s) {
     const float fade_in = std::clamp(elapsed_s / kToastFadeInS, 0.0f, 1.0f);
     const float fade_out = std::clamp((total_s - elapsed_s) / kToastFadeOutS, 0.0f, 1.0f);
     return std::min(fade_in, fade_out);
+}
+
+void toast_board_expire_stale(ToastBoard& board, std::uint64_t now_ms) {
+    if (board.version != 1) board.version = 1;
+    for (auto& e : board.entries) {
+        if (e.active != 0 && now_ms > e.heartbeat_ms && (now_ms - e.heartbeat_ms) > kToastStaleMs) {
+            e.active = 0;
+        }
+    }
+}
+
+bool toast_board_try_acquire(ToastBoard& board, std::uint64_t now_ms, std::uint64_t owner_key,
+                             std::uint32_t priority, float initial_height) {
+    for (auto& e : board.entries) {
+        if (e.active != 0 && e.owner_key == owner_key) {
+            e.heartbeat_ms = now_ms;
+            return true;
+        }
+    }
+    if (priority >= kToastPrioFeature && now_ms < board.high_prio_wait_until_ms) return false;
+    for (auto& e : board.entries) {
+        if (e.active == 0) {
+            e = ToastBoardEntry{1, priority, owner_key, now_ms, now_ms, initial_height, 0};
+            return true;
+        }
+    }
+    if (priority < kToastPrioFeature) board.high_prio_wait_until_ms = now_ms + 500;
+    return false;
+}
+
+float toast_board_target_y(ToastBoard& board, std::uint64_t now_ms, std::uint64_t owner_key,
+                           float height_px, float base_y, float gap_px) {
+    std::vector<ToastBoardEntry> active;
+    active.reserve(kMaxVisibleToasts);
+    for (auto& e : board.entries) {
+        if (e.active != 0) {
+            if (e.owner_key == owner_key) {
+                e.heartbeat_ms = now_ms;
+                e.height_px = height_px;
+            }
+            active.push_back(e);
+        }
+    }
+    std::sort(active.begin(), active.end(), [](const ToastBoardEntry& a, const ToastBoardEntry& b) {
+        if (a.priority != b.priority) return a.priority < b.priority;
+        if (a.started_ms != b.started_ms) return a.started_ms < b.started_ms;
+        return a.owner_key < b.owner_key;
+    });
+    float cur_y = base_y;
+    for (const auto& e : active) {
+        if (e.owner_key == owner_key) break;
+        cur_y += std::max(e.height_px, 40.0f) + gap_px;
+    }
+    return cur_y;
+}
+
+void toast_board_release(ToastBoard& board, std::uint64_t owner_key) {
+    for (auto& e : board.entries) {
+        if (e.active != 0 && e.owner_key == owner_key) e.active = 0;
+    }
 }
 
 }  // namespace mt
