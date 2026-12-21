@@ -290,6 +290,13 @@ struct SharedState {
         return seen != 0 && now_ms >= seen && (now_ms - seen) < 200;
     }
 
+    // Wider staleness window for HUD visibility so brief streaming/shader hitches
+    // (>200 ms) do not blink the gauge off and back on, while Pause Menu still hides it.
+    bool hud_probe_fresh(std::uint64_t now_ms) const {
+        const std::uint64_t seen = probe_seen_ms.load(std::memory_order_relaxed);
+        return seen != 0 && now_ms >= seen && (now_ms - seen) < 600;
+    }
+
     // The switch was pressed: flip manual and start from the gear in (or Park if
     // sitting in a car whose engine hasn't been turned on yet since entering).
     void toggle() {

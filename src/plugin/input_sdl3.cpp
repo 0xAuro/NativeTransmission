@@ -31,11 +31,12 @@ std::uint32_t g_watched = 0;  // shift up | shift down | clutch | hands-off | ga
 ShiftInput g_shift{ShiftKeys{}};
 bool g_pad_shifts = false;  // input = gamepad: the pad shifts and has the clutch
 
-// One pad is the player's: the first one read, until it goes quiet for a second
-// (unplugged). Other pads pass through untouched.
+// One pad is the player's: the first one read, switching automatically if another
+// pad sends live input while the current owner has been idle (or unplugged).
 constexpr std::uint64_t kPadQuietMs = 1000;
 std::atomic<void*> g_pad{nullptr};
 std::atomic<std::uint64_t> g_pad_seen{0};
+std::atomic<std::uint64_t> g_pad_active_seen{0};
 
 std::atomic<std::uint32_t> g_raw{0};  // watched buttons as SDL reports them
 std::atomic<std::uint32_t> g_out{0};  // watched buttons as the game last got them
@@ -43,15 +44,21 @@ std::atomic<std::uint32_t> g_out{0};  // watched buttons as the game last got th
 // arriving at the same moment never waits: it gets the last answer.
 std::atomic_flag g_busy = ATOMIC_FLAG_INIT;
 
-bool is_player_pad(void* pad, std::uint64_t now) {
+bool is_player_pad(void* pad, std::uint64_t now, bool active) {
     void* owner = g_pad.load(std::memory_order_relaxed);
     if (owner != pad) {
         const std::uint64_t seen = g_pad_seen.load(std::memory_order_relaxed);
-        if (owner != nullptr && now - seen < kPadQuietMs) return false;
+        const std::uint64_t active_seen = g_pad_active_seen.load(std::memory_order_relaxed);
+        const bool owner_gone = owner == nullptr || (now >= seen && now - seen >= kPadQuietMs);
+        const bool owner_idle = active && (active_seen == 0 || (now >= active_seen && now - active_seen >= kPadQuietMs));
+        if (!owner_gone && !owner_idle) return false;
         g_pad.compare_exchange_strong(owner, pad, std::memory_order_relaxed);
         if (g_pad.load(std::memory_order_relaxed) != pad) return false;
+        g_raw.store(0, std::memory_order_relaxed);
+        g_out.store(0, std::memory_order_relaxed);
     }
     g_pad_seen.store(now, std::memory_order_relaxed);
+    if (active) g_pad_active_seen.store(now, std::memory_order_relaxed);
     return true;
 }
 
@@ -63,7 +70,7 @@ bool button_detour(void* gamepad, int sdl_button) {
     // native handbrake button (A / Cross) directly so revving never creeps forward.
     if (bit == button::kA && (g_watched & button::kA) == 0) {
         const std::uint64_t now = now_ms();
-        if (is_player_pad(gamepad, now)) {
+        if (is_player_pad(gamepad, now, down)) {
             const SharedState& s = shared();
             const bool hands_off_held =
                 config().hands_off != 0 && (g_raw.load(std::memory_order_relaxed) & config().hands_off) != 0;
@@ -81,7 +88,7 @@ bool button_detour(void* gamepad, int sdl_button) {
     }
     if ((bit & g_watched) == 0) return down;
     const std::uint64_t now = now_ms();
-    if (!is_player_pad(gamepad, now)) return down;
+    if (!is_player_pad(gamepad, now, down)) return down;
 
     const std::uint32_t raw = down ? (g_raw.fetch_or(bit, std::memory_order_relaxed) | bit)
                                    : (g_raw.fetch_and(~bit, std::memory_order_relaxed) & ~bit);
@@ -132,7 +139,7 @@ std::int16_t axis_detour(void* gamepad, int axis) {
     const std::uint64_t now = now_ms();
     // Claims the pad too: with input = keyboard and no pad button watched, this is
     // the only way the player's pad is found (and the trigger finds their car).
-    if (!is_player_pad(gamepad, now)) return v;
+    if (!is_player_pad(gamepad, now, v > 1000)) return v;
 
     SharedState& s = shared();
     const float norm = v > 0 ? static_cast<float>(v) / 32767.0f : 0.0f;

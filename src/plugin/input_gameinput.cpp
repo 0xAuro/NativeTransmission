@@ -1,0 +1,329 @@
+#include "plugin/input_gameinput.hpp"
+
+#include <windows.h>
+
+#include <MinHook.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <cstdint>
+#include <cstring>
+
+#include "core/pad.hpp"
+#include "core/shift_input.hpp"
+#include "plugin/host_log.hpp"
+#include "plugin/plugin_state.hpp"
+
+namespace mt::plugin {
+namespace {
+
+// Official GameInputGamepadState ABI (28 bytes, matching GameInput.h and VODKA's PadState).
+struct GameInputGamepadState {
+    std::uint32_t buttons;
+    float left_trigger;
+    float right_trigger;
+    float left_thumbstick_x;
+    float left_thumbstick_y;
+    float right_thumbstick_x;
+    float right_thumbstick_y;
+};
+static_assert(sizeof(GameInputGamepadState) == 28);
+
+constexpr std::uint32_t kGameInputKindGamepad = 0x00040000u;
+constexpr HRESULT kGameInputReadingNotFound = static_cast<HRESULT>(0x838A0003u);
+constexpr std::size_t kVtblRelease = 2;
+constexpr std::size_t kVtblGetCurrentReading = 4;   // IGameInput::GetCurrentReading (0x20)
+constexpr std::size_t kVtblGetGamepadState = 22;    // IGameInputReading::GetGamepadState (0xB0)
+constexpr int kMaxNotReadyTicks = 300;              // ~5 s at 60 Hz before falling back
+
+using GameInputCreateFn = HRESULT(WINAPI*)(void** out_input);
+using ReleaseFn = std::uint32_t(WINAPI*)(void* self);
+using GetCurrentReadingFn = HRESULT(WINAPI*)(void* self, std::uint32_t kind, void* device, void** out_reading);
+using GetGamepadStateFn = bool(WINAPI*)(void* reading, GameInputGamepadState* out_state);
+
+GetGamepadStateFn g_original = nullptr;
+void* g_target = nullptr;
+bool g_hooked = false;
+
+std::uint32_t g_watched = 0;
+ShiftInput g_shift{ShiftKeys{}};
+bool g_pad_shifts = false;
+
+std::atomic<std::uint32_t> g_out{0};
+std::atomic_flag g_busy = ATOMIC_FLAG_INIT;
+
+bool iequals_cstr(const char* a, const char* b) {
+    if (a == nullptr || b == nullptr) return false;
+    while (*a != '\0' && *b != '\0') {
+        if (std::tolower(static_cast<unsigned char>(*a)) != std::tolower(static_cast<unsigned char>(*b))) {
+            return false;
+        }
+        ++a;
+        ++b;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+// Walks the loaded game image's PE import table to find the resolved IAT entry for
+// gameinput.dll ordinal #1 (or "GameInputCreate"). SEH-guarded with no C++ unwinders.
+void* find_gameinput_create_in_iat(std::uintptr_t base, std::size_t image_size) {
+    if (base == 0 || image_size < sizeof(IMAGE_DOS_HEADER)) return nullptr;
+    __try {
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return nullptr;
+        if (dos->e_lfanew <= 0 ||
+            static_cast<std::size_t>(dos->e_lfanew) + sizeof(IMAGE_NT_HEADERS64) > image_size) {
+            return nullptr;
+        }
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + static_cast<std::size_t>(dos->e_lfanew));
+        if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
+            return nullptr;
+        }
+        const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        if (dir.VirtualAddress == 0 || dir.Size < sizeof(IMAGE_IMPORT_DESCRIPTOR)) return nullptr;
+        if (static_cast<std::size_t>(dir.VirtualAddress) + dir.Size > image_size) return nullptr;
+
+        const auto* desc = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress);
+        const std::size_t max_descs = dir.Size / sizeof(IMAGE_IMPORT_DESCRIPTOR);
+        for (std::size_t d = 0; d < max_descs && desc[d].Name != 0; ++d) {
+            if (desc[d].Name >= image_size) continue;
+            const auto* dll_name = reinterpret_cast<const char*>(base + desc[d].Name);
+            if (!iequals_cstr(dll_name, "gameinput.dll")) continue;
+
+            const std::uint32_t ilt_rva = desc[d].OriginalFirstThunk != 0 ? desc[d].OriginalFirstThunk : desc[d].FirstThunk;
+            const std::uint32_t iat_rva = desc[d].FirstThunk;
+            if (ilt_rva == 0 || iat_rva == 0 || ilt_rva >= image_size || iat_rva >= image_size) continue;
+
+            const auto* ilt = reinterpret_cast<const IMAGE_THUNK_DATA64*>(base + ilt_rva);
+            const auto* iat = reinterpret_cast<const IMAGE_THUNK_DATA64*>(base + iat_rva);
+            for (std::size_t i = 0;
+                 ilt_rva + (i + 1) * sizeof(IMAGE_THUNK_DATA64) <= image_size &&
+                 iat_rva + (i + 1) * sizeof(IMAGE_THUNK_DATA64) <= image_size;
+                 ++i) {
+                const std::uint64_t entry = ilt[i].u1.Ordinal;
+                if (entry == 0) break;
+                bool match = false;
+                if (IMAGE_SNAP_BY_ORDINAL64(entry)) {
+                    match = IMAGE_ORDINAL64(entry) == 1;
+                } else if (entry + sizeof(WORD) + 1 < image_size) {
+                    const auto* ibn = reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(base + entry);
+                    match = std::strcmp(ibn->Name, "GameInputCreate") == 0;
+                }
+                if (match && iat[i].u1.Function != 0) {
+                    return reinterpret_cast<void*>(iat[i].u1.Function);
+                }
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+    return nullptr;
+}
+
+GameInputCreateFn resolve_gameinput_create(std::uintptr_t base, std::size_t size) {
+    if (HMODULE mod = GetModuleHandleW(L"gameinput.dll"); mod != nullptr) {
+        if (auto* fn = reinterpret_cast<GameInputCreateFn>(GetProcAddress(mod, "GameInputCreate"))) return fn;
+        if (auto* fn = reinterpret_cast<GameInputCreateFn>(GetProcAddress(mod, MAKEINTRESOURCEA(1)))) return fn;
+    }
+    return reinterpret_cast<GameInputCreateFn>(find_gameinput_create_in_iat(base, size));
+}
+
+// Queries IGameInput::GetCurrentReading(GameInputKindGamepad) and extracts slot 22
+// (IGameInputReading::GetGamepadState) from the returned reading's COM vtable.
+InstallResult resolve_get_gamepad_state(GameInputCreateFn create_fn, void** out_fn) {
+    *out_fn = nullptr;
+    __try {
+        void* input = nullptr;
+        const HRESULT hr = create_fn(&input);
+        if (FAILED(hr) || input == nullptr) return InstallResult::Failed;
+
+        auto** input_vtbl = *reinterpret_cast<void***>(input);
+        if (input_vtbl == nullptr || input_vtbl[kVtblGetCurrentReading] == nullptr) {
+            if (input_vtbl != nullptr && input_vtbl[kVtblRelease] != nullptr) {
+                reinterpret_cast<ReleaseFn>(input_vtbl[kVtblRelease])(input);
+            }
+            return InstallResult::Failed;
+        }
+        auto get_reading = reinterpret_cast<GetCurrentReadingFn>(input_vtbl[kVtblGetCurrentReading]);
+        void* reading = nullptr;
+        const HRESULT rhr = get_reading(input, kGameInputKindGamepad, nullptr, &reading);
+        if (input_vtbl[kVtblRelease] != nullptr) {
+            reinterpret_cast<ReleaseFn>(input_vtbl[kVtblRelease])(input);
+        }
+        if (rhr == kGameInputReadingNotFound || reading == nullptr) {
+            return InstallResult::NotYet;
+        }
+        if (FAILED(rhr)) {
+            return InstallResult::Failed;
+        }
+        auto** reading_vtbl = *reinterpret_cast<void***>(reading);
+        void* fn = (reading_vtbl != nullptr) ? reading_vtbl[kVtblGetGamepadState] : nullptr;
+        if (reading_vtbl != nullptr && reading_vtbl[kVtblRelease] != nullptr) {
+            reinterpret_cast<ReleaseFn>(reading_vtbl[kVtblRelease])(reading);
+        }
+        if (fn == nullptr) return InstallResult::Failed;
+        *out_fn = fn;
+        return InstallResult::Installed;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return InstallResult::Failed;
+    }
+}
+
+bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
+    const bool ok = g_original(reading, out);
+    if (!ok || out == nullptr) return ok;
+
+    const std::uint64_t now = now_ms();
+    SharedState& s = shared();
+
+    const float raw_lt_f = std::clamp(out->left_trigger, 0.0f, 1.0f);
+    const float raw_rt_f = std::clamp(out->right_trigger, 0.0f, 1.0f);
+    s.lt.store(raw_lt_f);
+    s.rt.store(raw_rt_f);
+
+    const std::uint32_t raw_pad = gameinput_to_pad_buttons(out->buttons);
+    const std::uint32_t raw_watched = raw_pad & g_watched;
+
+    std::uint32_t out_pad = raw_watched;
+    if (g_watched != 0) {
+        if (!g_busy.test_and_set(std::memory_order_acquire)) {
+            const bool driving = s.driving(now);
+            const bool live_in_car = s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
+            const bool clutch_bypass = s.live_auto_clutch_when_armed.load(std::memory_order_relaxed) &&
+                                       s.ped_armed.load(std::memory_order_relaxed);
+            const ShiftContext ctx{driving || live_in_car,
+                                   is_in_car(s.vehicle(), driving) && (driving || live_in_car),
+                                   s.manual.load(std::memory_order_relaxed), s.gauge_ready.load(std::memory_order_relaxed),
+                                   clutch_bypass};
+            const ShiftOutput o = g_shift.update(raw_watched, now, ctx);
+            if (o.toggled) s.toggle();
+            if (o.gauge_toggled) {
+                HWND fg = GetForegroundWindow();
+                DWORD fg_pid = 0;
+                if (fg != nullptr) GetWindowThreadProcessId(fg, &fg_pid);
+                if (fg_pid == GetCurrentProcessId()) s.cycle_gauge_mode();
+            }
+            const bool hands_off_now = config().hands_off != 0 && (raw_watched & config().hands_off) != 0;
+            const bool was_hands_off = s.hands_off_held.exchange(hands_off_now, std::memory_order_relaxed);
+            if (hands_off_now && !was_hands_off) {
+                s.hands_off_since_ms.store(now, std::memory_order_relaxed);
+            }
+            s.gauge_prompt.store(o.gauge_prompt, std::memory_order_relaxed);
+            if (o.park) s.park_req.store(true, std::memory_order_relaxed);
+            if (o.shift != 0) s.pending.fetch_add(o.shift, std::memory_order_relaxed);
+            if (g_pad_shifts) s.clutch.store(o.clutch, std::memory_order_relaxed);
+            out_pad = o.buttons;
+            g_out.store(out_pad, std::memory_order_relaxed);
+            g_busy.clear(std::memory_order_release);
+        } else {
+            out_pad = g_out.load(std::memory_order_relaxed);
+        }
+        const std::uint32_t watched_gi = pad_to_gameinput_buttons(g_watched);
+        out->buttons = (out->buttons & ~watched_gi) | pad_to_gameinput_buttons(out_pad & g_watched);
+    }
+
+    // While parked in manual mode (unpaused, seated, camera menu closed), hold the game's
+    // native handbrake button (A / Cross) directly so revving never creeps forward.
+    if ((g_watched & button::kA) == 0) {
+        const bool hands_off_held = config().hands_off != 0 && (raw_pad & config().hands_off) != 0;
+        if (s.input_ready.load(std::memory_order_relaxed) &&
+            s.manual.load(std::memory_order_relaxed) &&
+            s.parked.load(std::memory_order_relaxed) &&
+            s.vehicle() == InVehicle::Yes &&
+            s.probe_fresh(now) &&
+            !s.screen_hidden.load(std::memory_order_relaxed) &&
+            !hands_off_held) {
+            out->buttons |= gameinput_button::kA;
+        }
+    }
+
+    const bool remap = s.input_ready.load(std::memory_order_relaxed) &&
+                       s.manual.load(std::memory_order_relaxed) &&
+                       (s.driving(now) || (s.vehicle() == InVehicle::Yes && s.probe_fresh(now))) &&
+                       s.vehicle() != InVehicle::No;
+    if (remap) {
+        const auto raw_lt = static_cast<std::int16_t>(raw_lt_f * 32767.0f + 0.5f);
+        const auto raw_rt = static_cast<std::int16_t>(raw_rt_f * 32767.0f + 0.5f);
+        const bool in_rev = s.in_reverse.load(std::memory_order_relaxed);
+        const bool parked = s.parked.load(std::memory_order_relaxed);
+        const bool stalled = s.stalled.load(std::memory_order_relaxed);
+        const float speed = s.road_speed.load();
+        const bool clutch_held = s.clutch.load(std::memory_order_relaxed);
+        const std::int16_t creep = compute_creep_trigger(
+            s.live_idle_creep.load(std::memory_order_relaxed) && !stalled, clutch_held,
+            raw_lt, speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked,
+            s.live_creep_strength.load());
+        const TriggerOut routed = route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_held);
+        out->left_trigger = static_cast<float>(routed.lt) / 32767.0f;
+        out->right_trigger = static_cast<float>(routed.rt) / 32767.0f;
+    }
+
+    return true;
+}
+
+}  // namespace
+
+InstallResult GameInputInputSource::install() {
+    if (g_hooked) return InstallResult::Installed;
+
+    const GameInputCreateFn create_fn = resolve_gameinput_create(image_base_, image_size_);
+    if (create_fn == nullptr) {
+        MT_INFO("input: gameinput.dll not found in process or game IAT; trying next input source");
+        return InstallResult::Failed;
+    }
+
+    void* target = nullptr;
+    const InstallResult probe = resolve_get_gamepad_state(create_fn, &target);
+    if (probe == InstallResult::NotYet) {
+        if (++not_ready_ticks_ >= kMaxNotReadyTicks) {
+            MT_WARN("input: GameInput has no gamepad reading yet after %d ticks; trying next input source",
+                    not_ready_ticks_);
+            return InstallResult::Failed;
+        }
+        return InstallResult::NotYet;
+    }
+    if (probe != InstallResult::Installed || target == nullptr) {
+        MT_WARN("input: could not resolve IGameInputReading::GetGamepadState; trying next input source");
+        return InstallResult::Failed;
+    }
+
+    const Config& c = config();
+    g_pad_shifts = c.input == InputMode::Gamepad || c.input == InputMode::Auto;
+    const std::uint32_t up = g_pad_shifts ? c.shift_up : 0;
+    const std::uint32_t down = g_pad_shifts ? c.shift_down : 0;
+    const std::uint32_t clutch = g_pad_shifts ? c.clutch : 0;
+    const std::uint32_t gauge = c.gauge_toggle;
+    const bool gauge_elsewhere = c.input != InputMode::Gamepad && c.keys.gauge != 0;
+    g_shift = ShiftInput(ShiftKeys{up, down, clutch, c.hands_off, gauge, gauge_elsewhere});
+    g_watched = up | down | clutch | c.hands_off | gauge;
+
+    MH_STATUS st = MH_Initialize();
+    if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) {
+        MT_WARN("input: MinHook init failed (%s)", MH_StatusToString(st));
+        return InstallResult::Failed;
+    }
+    g_target = target;
+    if ((st = MH_CreateHook(g_target, reinterpret_cast<void*>(&gamepad_state_detour),
+                            reinterpret_cast<void**>(&g_original))) != MH_OK) {
+        MT_WARN("input: GameInput hook not created (%s)", MH_StatusToString(st));
+        g_target = nullptr;
+        return InstallResult::Failed;
+    }
+    if ((st = MH_EnableHook(g_target)) != MH_OK) {
+        MT_WARN("input: GameInput hook not enabled (%s)", MH_StatusToString(st));
+        MH_RemoveHook(g_target);
+        g_target = nullptr;
+        return InstallResult::Failed;
+    }
+    g_hooked = true;
+    return InstallResult::Installed;
+}
+
+void GameInputInputSource::uninstall() {
+    if (!g_hooked) return;
+    if (g_target != nullptr) MH_DisableHook(g_target);
+    g_hooked = false;
+}
+
+}  // namespace mt::plugin

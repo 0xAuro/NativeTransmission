@@ -65,4 +65,44 @@ std::uint32_t sdl_button_bit(int sdl_button) {
     }
 }
 
+std::uint32_t gameinput_to_pad_buttons(std::uint32_t gi) {
+    namespace gi_b = gameinput_button;
+    std::uint32_t out = 0;
+    if (gi & gi_b::kMenu) out |= button::kMenu;
+    if (gi & gi_b::kView) out |= button::kView;
+    if (gi & gi_b::kA) out |= button::kA;
+    if (gi & gi_b::kB) out |= button::kB;
+    if (gi & gi_b::kX) out |= button::kX;
+    if (gi & gi_b::kY) out |= button::kY;
+    if (gi & gi_b::kUp) out |= button::kUp;
+    if (gi & gi_b::kDown) out |= button::kDown;
+    if (gi & gi_b::kLeft) out |= button::kLeft;
+    if (gi & gi_b::kRight) out |= button::kRight;
+    if (gi & gi_b::kLB) out |= button::kLB;
+    if (gi & gi_b::kRB) out |= button::kRB;
+    if (gi & gi_b::kLS) out |= button::kLS;
+    if (gi & gi_b::kRS) out |= button::kRS;
+    return out;
+}
+
+std::uint32_t pad_to_gameinput_buttons(std::uint32_t pad) {
+    namespace gi_b = gameinput_button;
+    std::uint32_t out = 0;
+    if (pad & button::kMenu) out |= gi_b::kMenu;
+    if (pad & button::kView) out |= gi_b::kView;
+    if (pad & button::kA) out |= gi_b::kA;
+    if (pad & button::kB) out |= gi_b::kB;
+    if (pad & button::kX) out |= gi_b::kX;
+    if (pad & button::kY) out |= gi_b::kY;
+    if (pad & button::kUp) out |= gi_b::kUp;
+    if (pad & button::kDown) out |= gi_b::kDown;
+    if (pad & button::kLeft) out |= gi_b::kLeft;
+    if (pad & button::kRight) out |= gi_b::kRight;
+    if (pad & button::kLB) out |= gi_b::kLB;
+    if (pad & button::kRB) out |= gi_b::kRB;
+    if (pad & button::kLS) out |= gi_b::kLS;
+    if (pad & button::kRS) out |= gi_b::kRS;
+    return out;
+}
+
 }  // namespace mt

@@ -45,6 +45,7 @@ std::atomic_flag g_detect_busy = ATOMIC_FLAG_INIT;
 std::atomic<std::uint32_t> g_seen_reset_seq{0};
 std::atomic<bool> g_player_confirmed{false};
 std::atomic<std::uint32_t> g_confirm_hits{0};
+std::atomic<std::uint32_t> g_confirm_mismatches{0};
 std::atomic<bool> g_was_paused{false};
 
 // The clutch: the drive state it replaced after the player's last update, put
@@ -96,6 +97,7 @@ void reset_player_detect() {
     g_detect.reset();
     g_player_confirmed.store(false, kRelaxed);
     g_confirm_hits.store(0, kRelaxed);
+    g_confirm_mismatches.store(0, kRelaxed);
     g_detect_busy.clear(std::memory_order_release);
 }
 
@@ -157,6 +159,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             g_detect.reset();
             g_player_confirmed.store(false, kRelaxed);
             g_confirm_hits.store(0, kRelaxed);
+            g_confirm_mismatches.store(0, kRelaxed);
             g_seen_reset_seq.store(reset_seq, kRelaxed);
             g_detect_busy.clear(std::memory_order_release);
         }
@@ -233,6 +236,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             s.new_player(key);
             g_player_confirmed.store(false, kRelaxed);
             g_confirm_hits.store(0, kRelaxed);
+            g_confirm_mismatches.store(0, kRelaxed);
         }
         // Confirm once this gearbox's throttle consecutively matches a pressed RT while
         // seated in a verified vehicle (prevents confirming an idle or stray NPC car).
@@ -243,25 +247,51 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                     const std::uint32_t add = rt_now < 0.95f ? 3u : 1u;
                     if (g_confirm_hits.fetch_add(add, kRelaxed) + add >= 6u) {
                         g_player_confirmed.store(true, kRelaxed);
+                        g_confirm_mismatches.store(0, kRelaxed);
                     }
                 } else if (std::fabs(throttle - rt_now) >= 0.25f) {
                     g_confirm_hits.store(0, kRelaxed);
                 }
             }
+        } else if (in_veh == InVehicle::Yes && g_player_confirmed.load(kRelaxed)) {
+            // Self-heal if confirmation ever locked onto an NPC car: drop after sustained
+            // unambiguous throttle disagreement while the engine is running normally.
+            const bool shift_cut_now = now < g_throttle_cut_until_ms.load(kRelaxed);
+            const bool normal_drive = s.engine_running.load(kRelaxed) && !s.parked.load(kRelaxed) &&
+                                      !s.in_reverse.load(kRelaxed) && !s.clutch.load(kRelaxed) &&
+                                      !raw_brake_only && !creep_active && !shift_cut_now &&
+                                      !throttle_may_be_cut(b, e);
+            if (normal_drive) {
+                const float rt_now = s.rt.load();
+                const bool clear_mismatch =
+                    (rt_now > 0.25f && throttle < 0.05f) || (rt_now < 0.05f && throttle > 0.35f);
+                if (clear_mismatch) {
+                    if (g_confirm_mismatches.fetch_add(1u, kRelaxed) + 1u >= 30u) {
+                        reset_player_detect();
+                        s.player.store(0, kRelaxed);
+                        s.player_seen_ms.store(0, kRelaxed);
+                        player = false;
+                    }
+                } else if (std::fabs(throttle - rt_now) < 0.15f) {
+                    g_confirm_mismatches.store(0, kRelaxed);
+                }
+            }
         }
-        s.player_seen_ms.store(now, kRelaxed);
-        g_reading.engaged.store(b.engaged, kRelaxed);
-        g_reading.wanted.store(b.wanted, kRelaxed);
-        g_reading.count.store(b.count, kRelaxed);
-        g_reading.highest.store(b.highest, kRelaxed);
-        g_reading.lowest.store(b.lowest, kRelaxed);
-        g_reading.drive.store(field<std::int32_t>(gearbox, gb::kDriveState), kRelaxed);
-        g_reading.throttle.store(throttle);
-        g_reading.top.store(top);
-        g_reading.speed.store(speed);
-        s.gear.store(driver_gear(b), kRelaxed);
-        s.rpm.store(speed * kRadPerSecToRpm);
-        s.top_rpm.store(top * kRadPerSecToRpm);
+        if (player) {
+            s.player_seen_ms.store(now, kRelaxed);
+            g_reading.engaged.store(b.engaged, kRelaxed);
+            g_reading.wanted.store(b.wanted, kRelaxed);
+            g_reading.count.store(b.count, kRelaxed);
+            g_reading.highest.store(b.highest, kRelaxed);
+            g_reading.lowest.store(b.lowest, kRelaxed);
+            g_reading.drive.store(field<std::int32_t>(gearbox, gb::kDriveState), kRelaxed);
+            g_reading.throttle.store(throttle);
+            g_reading.top.store(top);
+            g_reading.speed.store(speed);
+            s.gear.store(driver_gear(b), kRelaxed);
+            s.rpm.store(speed * kRadPerSecToRpm);
+            s.top_rpm.store(top * kRadPerSecToRpm);
+        }
     }
 
     const bool act = player && s.player.load(kRelaxed) == key && s.input_ready.load(kRelaxed) &&

@@ -50,15 +50,17 @@ bool PlayerDetect::observe(std::uint64_t gearbox, float throttle, float rt, bool
     c->seen = now;
     if (gain > 0) {
         c->score = std::min(c->score + static_cast<std::uint32_t>(gain), kNeeded * 4);
+        if (rt > 0.05f) c->active_match = true;
     } else if (gain < 0) {
         c->score = c->score > cost ? c->score - cost : 0;
+        if (c->score == 0) c->active_match = false;
     }
     const std::uint32_t score = c->score;
     if (player_ == gearbox && score < kNeeded / 2) player_ = 0;
-    if (player_ == 0 && score >= kNeeded) {
+    if (player_ == 0 && score >= kNeeded && c->active_match) {
         std::uint32_t best = 0;
         for (const auto& k : candidates_) {
-            if (k.gearbox != 0) best = std::max(best, k.score);
+            if (k.gearbox != 0 && k.active_match) best = std::max(best, k.score);
         }
         if (score >= best) player_ = gearbox;
     }
