@@ -69,11 +69,13 @@ bool button_detour(void* gamepad, int sdl_button) {
     if (!g_busy.test_and_set(std::memory_order_acquire)) {
         SharedState& s = shared();
         const bool driving = s.driving(now);
+        const bool live_in_car = s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
         const bool clutch_bypass = s.live_auto_clutch_when_armed.load(std::memory_order_relaxed) &&
                                    s.ped_armed.load(std::memory_order_relaxed);
         // Allow manual/auto toggle (X+B) and shift/Park inputs while seated in a car
-        // even when the engine is off (before PlayerDetect locks onto the started car).
-        const ShiftContext ctx{driving || s.vehicle() == InVehicle::Yes, is_in_car(s.vehicle(), driving),
+        // even when the engine is off, but stop suppressing X/B/LB whenever the game is paused.
+        const ShiftContext ctx{driving || live_in_car,
+                               is_in_car(s.vehicle(), driving) && (driving || live_in_car),
                                s.manual.load(std::memory_order_relaxed), s.gauge_ready.load(std::memory_order_relaxed),
                                clutch_bypass};
         const ShiftOutput o = g_shift.update(raw, now, ctx);
@@ -117,7 +119,7 @@ std::int16_t axis_detour(void* gamepad, int axis) {
 
     const bool remap = s.input_ready.load(std::memory_order_relaxed) &&
                        s.manual.load(std::memory_order_relaxed) &&
-                       (s.driving(now) || s.vehicle() == InVehicle::Yes) &&
+                       (s.driving(now) || (s.vehicle() == InVehicle::Yes && s.probe_fresh(now))) &&
                        s.vehicle() != InVehicle::No;
     if (!remap) return v;
 

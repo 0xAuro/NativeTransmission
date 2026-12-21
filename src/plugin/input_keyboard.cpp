@@ -43,7 +43,9 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     static bool prev_focused = false;
     const std::uint64_t now = now_ms();
     const bool driving = s.driving(now);
-    const ShiftContext ctx{driving || s.vehicle() == InVehicle::Yes, is_in_car(s.vehicle(), driving),
+    const bool live_in_car = s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
+    const ShiftContext ctx{driving || live_in_car,
+                           is_in_car(s.vehicle(), driving) && (driving || live_in_car),
                            s.manual.load(std::memory_order_relaxed), s.gauge_ready.load(std::memory_order_relaxed)};
     const ShiftOutput o = g_keys.update(down, ctx, now);
     // Ignore edge triggers on the exact focus-regain tick (e.g. returning from Alt+Tab)

@@ -56,6 +56,7 @@ inline constexpr std::uint64_t kIsThisModelAHeli = 0x6241EB3F464A92E9ull;      /
 inline constexpr std::uint64_t kIsThisModelAPlane = 0x535078529427C5E3ull;     // (hash) -> bool
 inline constexpr std::uint64_t kIsThisModelATrain = 0x3E120E8B03F73707ull;     // (hash) -> bool
 inline constexpr std::uint64_t kSetVehicleBrake = 0xA1F1DEE0AEDBD5CFull;       // (veh, toggle) -> void
+inline constexpr std::uint64_t kSetVehicleHandbrake = 0x3B1668EF6E41AE51ull;   // (veh, toggle) -> void
 inline constexpr std::uint64_t kSetVehicleBrakeLights = 0x50DA6AD7E0691AF6ull; // (veh, toggle) -> void
 inline constexpr std::uint64_t kGetVehicleEngineHealth = 0xBC4DDF7E6F240053ull; // (veh) -> float
 inline constexpr std::uint64_t kSetVehicleEngineHealth = 0x74B9AB107423A466ull; // (veh, float) -> void

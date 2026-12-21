@@ -229,6 +229,7 @@ struct SharedState {
 
     // Script tick → everyone.
     std::atomic<std::int8_t> in_vehicle{static_cast<std::int8_t>(InVehicle::Unknown)};
+    std::atomic<std::uint64_t> probe_seen_ms{0};  // last script tick timestamp (pauses when game is paused)
     AtomicFloat road_speed;  // the player's speed in m/s (GET_ENTITY_SPEED), 0 when unknown
     std::atomic<bool> screen_hidden{false};  // a loading screen is up or the screen is faded out
     std::atomic<bool> ped_armed{false};      // driver holds a firearm/projectile in vehicle (for LB drive-by)
@@ -271,6 +272,12 @@ struct SharedState {
     bool driving(std::uint64_t now_ms) const {
         return is_driving(vehicle(), player.load(std::memory_order_relaxed),
                           player_seen_ms.load(std::memory_order_relaxed), now_ms);
+    }
+
+    // Script tick pauses whenever the Pause Menu is open; stale probe_seen_ms means paused.
+    bool probe_fresh(std::uint64_t now_ms) const {
+        const std::uint64_t seen = probe_seen_ms.load(std::memory_order_relaxed);
+        return seen != 0 && now_ms >= seen && (now_ms - seen) < 120;
     }
 
     // The switch was pressed: flip manual and start from the gear in (or Park if

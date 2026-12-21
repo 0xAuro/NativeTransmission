@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <span>
 
@@ -42,6 +43,8 @@ constexpr std::int32_t kMaxGears = 16;  // ratio table entries we read at most
 PlayerDetect g_detect;
 std::atomic_flag g_detect_busy = ATOMIC_FLAG_INIT;
 std::atomic<std::uint32_t> g_seen_reset_seq{0};
+std::atomic<bool> g_player_confirmed{false};
+std::atomic<std::uint32_t> g_confirm_hits{0};
 
 // The clutch: the drive state it replaced after the player's last update, put
 // back at that gearbox's next entry so the gearbox's own logic never sees ours.
@@ -89,6 +92,8 @@ bool observe(std::uintptr_t key, float throttle, float rt, bool cut, std::uint64
 void reset_player_detect() {
     if (g_detect_busy.test_and_set(std::memory_order_acquire)) return;
     g_detect.reset();
+    g_player_confirmed.store(false, kRelaxed);
+    g_confirm_hits.store(0, kRelaxed);
     g_detect_busy.clear(std::memory_order_release);
 }
 
@@ -142,6 +147,8 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     if (reset_seq != g_seen_reset_seq.load(kRelaxed)) {
         if (!g_detect_busy.test_and_set(std::memory_order_acquire)) {
             g_detect.reset();
+            g_player_confirmed.store(false, kRelaxed);
+            g_confirm_hits.store(0, kRelaxed);
             g_seen_reset_seq.store(reset_seq, kRelaxed);
             g_detect_busy.clear(std::memory_order_release);
         }
@@ -168,13 +175,14 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                               s.lt.load() <= kBrakeCancelNorm && s.rt.load() < 0.05f &&
                               s.creep_target_ms.load() > 0.0f &&
                               s.road_speed.load() < s.creep_target_ms.load();
-    // Keep the player's car locked and fresh while LT is driving reverse (in auto),
-    // while idle creep is active, or while manual reverse remaps RT -> LT.
-    // Do NOT hold for Park: in Park RT passes straight through, so observe() naturally
-    // confirms the real player car and immediately drops any wrong NPC gearbox.
+    // Keep the player's car locked once confirmed for the current vehicle (vehicle_probe
+    // resets PlayerDetect on every vehicle exit/switch, so rapid throttle blipping can never
+    // falsely drop the car and hand control back to the game's automatic gearbox). Also hold
+    // while LT is driving reverse, during idle creep, or while manual reverse remaps RT -> LT.
+    const bool confirmed = in_veh == InVehicle::Yes && g_player_confirmed.load(kRelaxed);
     const bool hold_player = is_current_player && in_veh != InVehicle::No &&
                              s.engine_running.load(kRelaxed) &&
-                             (raw_brake_only || creep_active ||
+                             (confirmed || raw_brake_only || creep_active ||
                               (manual_active && s.in_reverse.load(kRelaxed)));
     bool player = false;
     if (hold_player) {
@@ -184,7 +192,22 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         player = observe(key, throttle, s.rt.load(), throttle_may_be_cut(b, e), now);
     }
     if (player) {
-        if (s.player.load(kRelaxed) != key) s.new_player(key);
+        if (s.player.load(kRelaxed) != key) {
+            s.new_player(key);
+            g_player_confirmed.store(false, kRelaxed);
+            g_confirm_hits.store(0, kRelaxed);
+        }
+        // Confirm once this gearbox's throttle actively matches a pressed RT while seated
+        // in a verified vehicle (prevents confirming an idle NPC car at rt == 0).
+        if (in_veh == InVehicle::Yes && !g_player_confirmed.load(kRelaxed)) {
+            const float rt_now = s.rt.load();
+            if (rt_now > 0.1f && throttle > 0.1f && std::fabs(throttle - rt_now) < 0.15f) {
+                const std::uint32_t add = rt_now < 0.95f ? 3u : 1u;
+                if (g_confirm_hits.fetch_add(add, kRelaxed) + add >= 6u) {
+                    g_player_confirmed.store(true, kRelaxed);
+                }
+            }
+        }
         s.player_seen_ms.store(now, kRelaxed);
         g_reading.engaged.store(b.engaged, kRelaxed);
         g_reading.wanted.store(b.wanted, kRelaxed);

@@ -21,6 +21,7 @@ bool g_natives_live = false;
 InVehicle g_last = InVehicle::Unknown;
 bool g_last_hidden = false;
 bool g_brake_hold_active = false;
+bool g_handbrake_active = false;
 std::uint64_t g_brake_veh_lo = 0;
 std::uint64_t g_brake_veh_hi = 0;
 std::uint64_t g_cached_veh_lo = 0;
@@ -198,12 +199,18 @@ bool is_ped_armed(std::uint64_t ped_lo, std::uint64_t ped_hi) {
 }
 
 void release_brake_hold() {
-    if (!g_brake_hold_active) return;
+    if (!g_brake_hold_active && !g_handbrake_active) return;
     if (g_brake_veh_lo != 0 || g_brake_veh_hi != 0) {
-        set_vehicle_brake_amount(g_brake_veh_lo, g_brake_veh_hi, 0.0f);
-        set_vehicle_flag(native::kSetVehicleBrakeLights, g_brake_veh_lo, g_brake_veh_hi, false);
+        if (g_brake_hold_active) {
+            set_vehicle_brake_amount(g_brake_veh_lo, g_brake_veh_hi, 0.0f);
+            set_vehicle_flag(native::kSetVehicleBrakeLights, g_brake_veh_lo, g_brake_veh_hi, false);
+        }
+        if (g_handbrake_active) {
+            set_vehicle_flag(native::kSetVehicleHandbrake, g_brake_veh_lo, g_brake_veh_hi, false);
+        }
     }
     g_brake_hold_active = false;
+    g_handbrake_active = false;
     g_brake_veh_lo = 0;
     g_brake_veh_hi = 0;
 }
@@ -299,27 +306,35 @@ InVehicle probe(double dt) {
     const bool brake_only = lt_held && !rt_held;
     const float stop_thresh = g_brake_hold_active ? 1.5f : (kStoppedSpeedMs + 0.1f);
     const bool want_stopped_brake = manual_driving && brake_only && speed <= stop_thresh;
-    // In Park, only hold the native brake while off the throttle. Holding SET_VEHICLE_BRAKE
-    // simultaneously with RT triggers the game's burnout controller and pushes the car forward;
-    // releasing it while revving lets gearbox_hook's clutch decouple (kDriveStateNone) rev
-    // cleanly in place, identical to holding the clutch button.
+    // In Park, keep SET_VEHICLE_HANDBRAKE engaged (like holding A) so residual torque never
+    // creeps the car forward while revving, and hold SET_VEHICLE_BRAKE only while off the
+    // throttle (holding foot brake + RT simultaneously triggers the game's burnout controller).
     const bool want_park_brake = parked && !rt_held;
 
     const bool dmg_enabled = s.live_engine_damage.load(std::memory_order_relaxed);
     const bool stall_enabled = s.live_stall_engine.load(std::memory_order_relaxed);
     has_veh = has_veh && (in_veh == InVehicle::Yes || s.stalled.load(std::memory_order_relaxed));
 
-    if ((want_park_brake || want_stopped_brake) && has_veh) {
+    if ((parked || want_stopped_brake) && has_veh) {
         g_brake_veh_lo = veh_lo;
         g_brake_veh_hi = veh_hi;
-        g_brake_hold_active = true;
-        set_vehicle_brake_amount(veh_lo, veh_hi, 1.0f);
+        if (want_park_brake || want_stopped_brake) {
+            g_brake_hold_active = true;
+            set_vehicle_brake_amount(veh_lo, veh_hi, 1.0f);
+        } else if (g_brake_hold_active) {
+            g_brake_hold_active = false;
+            set_vehicle_brake_amount(veh_lo, veh_hi, 0.0f);
+        }
         set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, lt_held);
+        if (parked) {
+            g_handbrake_active = true;
+            set_vehicle_flag(native::kSetVehicleHandbrake, veh_lo, veh_hi, true);
+        } else if (g_handbrake_active) {
+            g_handbrake_active = false;
+            set_vehicle_flag(native::kSetVehicleHandbrake, veh_lo, veh_hi, false);
+        }
     } else {
         release_brake_hold();
-        if (parked && has_veh) {
-            set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, lt_held);
-        }
     }
 
     // Light engine wear from sustained redlining and bad downshifts (manual mode only).
@@ -400,6 +415,7 @@ void VISE_CALL tick(void* /*user*/, double dt) {
         g_natives_live = true;
         MT_INFO("vehicle probe: natives live");
     }
+    shared().probe_seen_ms.store(now_ms(), std::memory_order_relaxed);
     const bool hidden = screen_hidden();
     shared().screen_hidden.store(hidden, std::memory_order_relaxed);
     if (hidden != g_last_hidden) {
