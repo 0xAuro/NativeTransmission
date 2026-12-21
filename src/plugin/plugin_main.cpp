@@ -17,6 +17,7 @@
 #include "plugin/gearbox_hook.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/hud.hpp"
+#include "plugin/input_gameinput.hpp"
 #include "plugin/input_keyboard.hpp"
 #include "plugin/input_sdl3.hpp"
 #include "plugin/pause_menu.hpp"
@@ -34,9 +35,11 @@ Config g_config;
 vise_handle_t g_wait_tick{};
 bool g_image_checked = false;
 
-// Input paths in order of preference (D3). Only path B exists so far.
+// Input paths in order of preference: GameInput (sees PS4/PS5 native HID, SDL3,
+// XInput, and keyboard/mouse stand-ins), falling back to SDL3.
+plugin::GameInputInputSource g_gameinput;
 plugin::Sdl3InputSource g_sdl3;
-plugin::InputSource* const g_inputs[] = {&g_sdl3};
+plugin::InputSource* const g_inputs[] = {&g_gameinput, &g_sdl3};
 plugin::InputSource* g_input = nullptr;  // the one installed
 bool g_input_settled = true;            // true: nothing left to try
 
@@ -165,6 +168,8 @@ bool check_target_image() {
         return true;
     }
     if (!plugin::gearbox_install(g_host)) return true;
+    g_gameinput.set_target_image(static_cast<std::uintptr_t>(info.base_address),
+                                 static_cast<std::size_t>(info.image_size));
     plugin::vehicle_probe_install(g_host);
     plugin::hud_install(g_host, overlay_draw, ini_path());
     plugin::pause_menu_install(g_host, overlay_draw, ini_path());

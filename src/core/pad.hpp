@@ -47,4 +47,26 @@ std::uint32_t sdl_button_bit(int sdl_button);
 inline constexpr int kSdlAxisLeftTrigger = 4;
 inline constexpr int kSdlAxisRightTrigger = 5;
 
+// GameInputGamepadButtons (GameInput.h / VODKA gameinput.rs) bit layout.
+namespace gameinput_button {
+inline constexpr std::uint32_t kMenu = 0x0001;
+inline constexpr std::uint32_t kView = 0x0002;
+inline constexpr std::uint32_t kA = 0x0004;
+inline constexpr std::uint32_t kB = 0x0008;
+inline constexpr std::uint32_t kX = 0x0010;
+inline constexpr std::uint32_t kY = 0x0020;
+inline constexpr std::uint32_t kUp = 0x0040;
+inline constexpr std::uint32_t kDown = 0x0080;
+inline constexpr std::uint32_t kLeft = 0x0100;
+inline constexpr std::uint32_t kRight = 0x0200;
+inline constexpr std::uint32_t kLB = 0x0400;
+inline constexpr std::uint32_t kRB = 0x0800;
+inline constexpr std::uint32_t kLS = 0x1000;
+inline constexpr std::uint32_t kRS = 0x2000;
+}  // namespace gameinput_button
+
+// Converts between GameInputGamepadButtons and normalized mt::button bits.
+std::uint32_t gameinput_to_pad_buttons(std::uint32_t gi_buttons);
+std::uint32_t pad_to_gameinput_buttons(std::uint32_t pad_buttons);
+
 }  // namespace mt
