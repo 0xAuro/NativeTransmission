@@ -59,6 +59,26 @@ bool is_player_pad(void* pad, std::uint64_t now) {
 bool button_detour(void* gamepad, int sdl_button) {
     const bool down = g_button_original(gamepad, sdl_button);
     const std::uint32_t bit = sdl_button_bit(sdl_button);
+    // While parked in manual mode (unpaused, seated, camera menu closed), hold the game's
+    // native handbrake button (A / Cross) directly so revving never creeps forward.
+    if (bit == button::kA && (g_watched & button::kA) == 0) {
+        const std::uint64_t now = now_ms();
+        if (is_player_pad(gamepad, now)) {
+            const SharedState& s = shared();
+            const bool hands_off_held =
+                config().hands_off != 0 && (g_raw.load(std::memory_order_relaxed) & config().hands_off) != 0;
+            if (s.input_ready.load(std::memory_order_relaxed) &&
+                s.manual.load(std::memory_order_relaxed) &&
+                s.parked.load(std::memory_order_relaxed) &&
+                s.vehicle() == InVehicle::Yes &&
+                s.probe_fresh(now) &&
+                !s.screen_hidden.load(std::memory_order_relaxed) &&
+                !hands_off_held) {
+                return true;
+            }
+        }
+        return down;
+    }
     if ((bit & g_watched) == 0) return down;
     const std::uint64_t now = now_ms();
     if (!is_player_pad(gamepad, now)) return down;
