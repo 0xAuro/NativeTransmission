@@ -26,6 +26,8 @@ std::uint64_t g_brake_veh_hi = 0;
 std::uint64_t g_cached_veh_lo = 0;
 std::uint64_t g_cached_veh_hi = 0;
 bool g_cached_veh_is_land = true;
+std::uint64_t g_last_veh_lo = 0;
+std::uint64_t g_last_veh_hi = 0;
 float g_redline_sec = 0.0f;
 float g_accum_damage_hp = 0.0f;
 float g_stall_sec = 0.0f;
@@ -164,6 +166,16 @@ void set_vehicle_engine_health(std::uint64_t veh_lo, std::uint64_t veh_hi, float
     call(native::kSetVehicleEngineHealth, c);
 }
 
+bool get_vehicle_engine_running(std::uint64_t veh_lo, std::uint64_t veh_hi) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 2;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    // Default to true if the native call fails so we never block driving on a missing native.
+    if (!call(native::kGetIsVehicleEngineRunning, c) || c.return_count < 1) return true;
+    return static_cast<std::uint32_t>(c.returns[0]) != 0;
+}
+
 void set_vehicle_engine_on(std::uint64_t veh_lo, std::uint64_t veh_hi, bool on, bool instantly, bool no_auto_start) {
     vise_native_ctx_v1 c{};
     c.arg_count = 5;
@@ -251,11 +263,37 @@ InVehicle probe(double dt) {
     // game does not enter reverse mode. Hold the brakes natively; light brake lights only when LT
     // is actually pressed. Use speed hysteresis on stopped brake-hold so it never flickers at 0.5 m/s.
     SharedState& s = shared();
-    const bool manual_driving =
+    if (in_veh == InVehicle::Yes && has_veh) {
+        if ((g_last_veh_lo != 0 || g_last_veh_hi != 0) &&
+            (veh_lo != g_last_veh_lo || veh_hi != g_last_veh_hi)) {
+            s.player.store(0, std::memory_order_relaxed);
+            s.player_seen_ms.store(0, std::memory_order_relaxed);
+            s.player_reset_seq.fetch_add(1, std::memory_order_relaxed);
+        }
+        g_last_veh_lo = veh_lo;
+        g_last_veh_hi = veh_hi;
+        const bool engine_on = get_vehicle_engine_running(veh_lo, veh_hi);
+        s.engine_running.store(engine_on, std::memory_order_relaxed);
+        // Whenever the car's engine is off in manual mode (including switching to manual
+        // while sitting in a turned-off car), place the transmission in Park (P).
+        if (!engine_on && s.manual.load(std::memory_order_relaxed) &&
+            !s.stalled.load(std::memory_order_relaxed)) {
+            s.parked.store(true, std::memory_order_relaxed);
+            s.gear.store(-2, std::memory_order_relaxed);
+            s.rpm.store(0.0f);
+        }
+    } else if (in_veh == InVehicle::No) {
+        g_last_veh_lo = 0;
+        g_last_veh_hi = 0;
+        s.engine_running.store(false, std::memory_order_relaxed);
+    }
+
+    const bool manual_in_car =
         in_veh == InVehicle::Yes && s.input_ready.load(std::memory_order_relaxed) &&
-        s.manual.load(std::memory_order_relaxed) && s.driving(now_ms());
+        s.manual.load(std::memory_order_relaxed);
+    const bool manual_driving = manual_in_car && s.driving(now_ms());
     s.ped_armed.store(in_veh == InVehicle::Yes && is_ped_armed(lo, hi), std::memory_order_relaxed);
-    const bool parked = manual_driving && s.parked.load(std::memory_order_relaxed);
+    const bool parked = manual_in_car && s.parked.load(std::memory_order_relaxed);
     const bool lt_held = s.lt.load() > kBrakeCancelNorm;
     const bool rt_held = s.rt.load() >= 0.05f;
     const bool brake_only = lt_held && !rt_held;

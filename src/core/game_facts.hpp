@@ -59,6 +59,7 @@ inline constexpr std::uint64_t kSetVehicleBrake = 0xA1F1DEE0AEDBD5CFull;       /
 inline constexpr std::uint64_t kSetVehicleBrakeLights = 0x50DA6AD7E0691AF6ull; // (veh, toggle) -> void
 inline constexpr std::uint64_t kGetVehicleEngineHealth = 0xBC4DDF7E6F240053ull; // (veh) -> float
 inline constexpr std::uint64_t kSetVehicleEngineHealth = 0x74B9AB107423A466ull; // (veh, float) -> void
+inline constexpr std::uint64_t kGetIsVehicleEngineRunning = 0xD33613CFE552CF8Aull; // (veh) -> bool
 inline constexpr std::uint64_t kSetVehicleEngineOn = 0x3465D18749B305EBull;     // (veh, on, instantly, noAutoStart) -> void
 inline constexpr std::uint64_t kIsPedArmed = 0xF5C1568E3496F097ull;             // (ped, typeFlags) -> bool
 inline constexpr std::uint64_t kGetEntitySpeed = 0x5ACC207E04945AEFull;

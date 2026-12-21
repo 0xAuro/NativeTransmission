@@ -71,8 +71,11 @@ bool button_detour(void* gamepad, int sdl_button) {
         const bool driving = s.driving(now);
         const bool clutch_bypass = s.live_auto_clutch_when_armed.load(std::memory_order_relaxed) &&
                                    s.ped_armed.load(std::memory_order_relaxed);
-        const ShiftContext ctx{driving, is_in_car(s.vehicle(), driving), s.manual.load(std::memory_order_relaxed),
-                               s.gauge_ready.load(std::memory_order_relaxed), clutch_bypass};
+        // Allow manual/auto toggle (X+B) and shift/Park inputs while seated in a car
+        // even when the engine is off (before PlayerDetect locks onto the started car).
+        const ShiftContext ctx{driving || s.vehicle() == InVehicle::Yes, is_in_car(s.vehicle(), driving),
+                               s.manual.load(std::memory_order_relaxed), s.gauge_ready.load(std::memory_order_relaxed),
+                               clutch_bypass};
         const ShiftOutput o = g_shift.update(raw, now, ctx);
         if (o.toggled) s.toggle();
         if (o.gauge_toggled) {
@@ -114,7 +117,7 @@ std::int16_t axis_detour(void* gamepad, int axis) {
 
     const bool remap = s.input_ready.load(std::memory_order_relaxed) &&
                        s.manual.load(std::memory_order_relaxed) &&
-                       s.driving(now) &&
+                       (s.driving(now) || s.vehicle() == InVehicle::Yes) &&
                        s.vehicle() != InVehicle::No;
     if (!remap) return v;
 

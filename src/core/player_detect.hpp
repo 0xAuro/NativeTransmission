@@ -33,6 +33,12 @@ public:
     // or LT drives reverse, so kForgetMs never drops the car mid-manoeuvre.
     void keep_alive(std::uint64_t gearbox, std::uint64_t now_ms);
 
+    // Forget all tracked gearboxes (e.g. when exiting or switching vehicles).
+    void reset() {
+        candidates_ = {};
+        player_ = 0;
+    }
+
     std::uint64_t player() const { return player_; }
 
 private:

@@ -54,27 +54,55 @@ TEST_CASE("the switch flips manual and forgets the held gear and pending shifts"
     CHECK_FALSE(s.manual);
 }
 
-TEST_CASE("a new player car starts from its own gear") {
+TEST_CASE("a new player car starts from its own gear and preserves Park in manual mode") {
     SharedState s;
     s.held = 4;
     s.pending = -1;
+    s.manual = true;
+    s.parked = true;
     s.new_player(0x2000);
     CHECK(s.player == 0x2000u);
     CHECK(s.held == -1);
     CHECK(s.pending == 0);
+    CHECK(s.parked);
     CHECK(s.players_found == 1u);
+
+    // In automatic mode, new_player clears Park.
+    s.manual = false;
+    s.new_player(0x3000);
+    CHECK_FALSE(s.parked);
 }
 
-TEST_CASE("exiting a vehicle in manual mode shifts into Park and clears stale reverse/shift state") {
+TEST_CASE("toggling into manual while seated with engine off engages Park") {
+    SharedState s;
+    s.in_vehicle = static_cast<std::int8_t>(InVehicle::Yes);
+    s.engine_running = false;
+    s.manual = false;
+    s.toggle();
+    CHECK(s.manual);
+    CHECK(s.parked);
+    CHECK(s.gear == -2);
+
+    // Toggling back to auto clears Park.
+    s.toggle();
+    CHECK_FALSE(s.manual);
+    CHECK_FALSE(s.parked);
+}
+
+TEST_CASE("exiting a vehicle in manual mode shifts into Park and clears stale reverse/shift/player state") {
     SharedState s;
     s.manual = true;
+    s.player = 0x1000;
     s.held = 0;
     s.in_reverse = true;
     s.clutch = true;
     s.stalled = true;
     s.pending = -2;
+    const auto seq_before = s.player_reset_seq.load();
     s.on_exit_vehicle();
     CHECK(s.parked);
+    CHECK(s.player == 0u);
+    CHECK(s.player_reset_seq.load() == seq_before + 1u);
     CHECK_FALSE(s.in_reverse);
     CHECK_FALSE(s.clutch);
     CHECK_FALSE(s.stalled);

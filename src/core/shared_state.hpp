@@ -232,7 +232,9 @@ struct SharedState {
     AtomicFloat road_speed;  // the player's speed in m/s (GET_ENTITY_SPEED), 0 when unknown
     std::atomic<bool> screen_hidden{false};  // a loading screen is up or the screen is faded out
     std::atomic<bool> ped_armed{false};      // driver holds a firearm/projectile in vehicle (for LB drive-by)
+    std::atomic<bool> engine_running{true};  // current vehicle's engine is running (true when unknown)
     std::atomic<bool> stalled{false};        // engine stalled in manual mode (opt-in stall_engine)
+    std::atomic<std::uint32_t> player_reset_seq{0};  // bumped on vehicle exit/switch to reset PlayerDetect
 
     // Live hot-reloaded gameplay & diagnostic settings (written by ini_watch, read lock-free).
     std::atomic<bool> live_pause_menu{false};
@@ -271,13 +273,19 @@ struct SharedState {
                           player_seen_ms.load(std::memory_order_relaxed), now_ms);
     }
 
-    // The switch was pressed: flip manual and start from the gear in.
+    // The switch was pressed: flip manual and start from the gear in (or Park if
+    // sitting in a car whose engine is currently off).
     void toggle() {
-        manual.store(!manual.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        const bool next_manual = !manual.load(std::memory_order_relaxed);
+        const bool park_off_engine = next_manual && vehicle() == InVehicle::Yes &&
+                                     !engine_running.load(std::memory_order_relaxed) &&
+                                     !stalled.load(std::memory_order_relaxed);
+        manual.store(next_manual, std::memory_order_relaxed);
         held.store(-1, std::memory_order_relaxed);
         clutch.store(false, std::memory_order_relaxed);
         in_reverse.store(false, std::memory_order_relaxed);
-        parked.store(false, std::memory_order_relaxed);
+        parked.store(park_off_engine, std::memory_order_relaxed);
+        if (park_off_engine) gear.store(-2, std::memory_order_relaxed);
         park_req.store(false, std::memory_order_relaxed);
         stalled.store(false, std::memory_order_relaxed);
         pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
@@ -285,12 +293,15 @@ struct SharedState {
         toggles.fetch_add(1, std::memory_order_relaxed);
     }
 
-    // A different gearbox became the player's: start from its gear in.
+    // A different gearbox became the player's: start from its gear in, preserving
+    // Park if manual mode already put the car in Park (e.g. on exit or engine off).
     void new_player(std::uint64_t gearbox) {
         player.store(gearbox, std::memory_order_relaxed);
         held.store(-1, std::memory_order_relaxed);
         in_reverse.store(false, std::memory_order_relaxed);
-        parked.store(false, std::memory_order_relaxed);
+        if (!manual.load(std::memory_order_relaxed)) {
+            parked.store(false, std::memory_order_relaxed);
+        }
         park_req.store(false, std::memory_order_relaxed);
         stalled.store(false, std::memory_order_relaxed);
         pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
@@ -298,14 +309,18 @@ struct SharedState {
         players_found.fetch_add(1, std::memory_order_relaxed);
     }
 
-    // Player exited their vehicle: clear stale gear/reverse/clutch state, and if in
-    // manual mode shift into Park (P) so re-entering the same car requires shifting
-    // into gear before moving.
+    // Player exited their vehicle: clear stale gear/reverse/clutch/player state, and if in
+    // manual mode shift into Park (P) so re-entering requires shifting into gear before moving.
     void on_exit_vehicle() {
         const bool is_manual = manual.load(std::memory_order_relaxed);
+        player.store(0, std::memory_order_relaxed);
+        player_seen_ms.store(0, std::memory_order_relaxed);
+        player_reset_seq.fetch_add(1, std::memory_order_relaxed);
         held.store(-1, std::memory_order_relaxed);
         in_reverse.store(false, std::memory_order_relaxed);
         parked.store(is_manual, std::memory_order_relaxed);
+        gear.store(is_manual ? -2 : 0, std::memory_order_relaxed);
+        rpm.store(0.0f);
         park_req.store(false, std::memory_order_relaxed);
         clutch.store(false, std::memory_order_relaxed);
         stalled.store(false, std::memory_order_relaxed);

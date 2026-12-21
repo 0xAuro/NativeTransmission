@@ -41,6 +41,7 @@ constexpr std::int32_t kMaxGears = 16;  // ratio table entries we read at most
 // just compares against the player found so far.
 PlayerDetect g_detect;
 std::atomic_flag g_detect_busy = ATOMIC_FLAG_INIT;
+std::atomic<std::uint32_t> g_seen_reset_seq{0};
 
 // The clutch: the drive state it replaced after the player's last update, put
 // back at that gearbox's next entry so the gearbox's own logic never sees ours.
@@ -83,6 +84,12 @@ bool observe(std::uintptr_t key, float throttle, float rt, bool cut, std::uint64
     const bool player = g_detect.observe(key, throttle, rt, cut, now);
     g_detect_busy.clear(std::memory_order_release);
     return player;
+}
+
+void reset_player_detect() {
+    if (g_detect_busy.test_and_set(std::memory_order_acquire)) return;
+    g_detect.reset();
+    g_detect_busy.clear(std::memory_order_release);
 }
 
 void keep_player_alive(std::uintptr_t key, std::uint64_t now) {
@@ -128,20 +135,47 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     SharedState& s = shared();
     const std::uint64_t now = now_ms();
 
+    // Reset PlayerDetect whenever the player exits or switches vehicles, and never
+    // run throttle matching against NPC cars while on foot or while the player's
+    // vehicle engine is off (which otherwise locks onto an idle NPC car).
+    const std::uint32_t reset_seq = s.player_reset_seq.load(kRelaxed);
+    if (reset_seq != g_seen_reset_seq.load(kRelaxed)) {
+        if (!g_detect_busy.test_and_set(std::memory_order_acquire)) {
+            g_detect.reset();
+            g_seen_reset_seq.store(reset_seq, kRelaxed);
+            g_detect_busy.clear(std::memory_order_release);
+        }
+        s.player.store(0, kRelaxed);
+        s.player_seen_ms.store(0, kRelaxed);
+    }
+    const InVehicle in_veh = s.vehicle();
+    if (in_veh == InVehicle::No || (in_veh == InVehicle::Yes && !s.engine_running.load(kRelaxed))) {
+        if (in_veh == InVehicle::No && s.player.load(kRelaxed) != 0) {
+            reset_player_detect();
+            s.player.store(0, kRelaxed);
+            s.player_seen_ms.store(0, kRelaxed);
+        }
+        g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+        return;
+    }
+
     const bool is_current_player = s.player.load(kRelaxed) == key;
     const bool manual_active = s.input_ready.load(kRelaxed) && s.manual.load(kRelaxed) &&
-                               s.vehicle() != InVehicle::No;
+                               in_veh != InVehicle::No;
     const bool raw_brake_only = s.lt.load() > kBrakeCancelNorm && s.rt.load() < 0.05f;
     const bool creep_active = manual_active && s.live_idle_creep.load(kRelaxed) && !s.clutch.load(kRelaxed) &&
                               !s.parked.load(kRelaxed) &&
                               s.lt.load() <= kBrakeCancelNorm && s.rt.load() < 0.05f &&
                               s.creep_target_ms.load() > 0.0f &&
                               s.road_speed.load() < s.creep_target_ms.load();
-    // Keep the player's car locked and fresh while LT is driving reverse (in auto) or
-    // while manual trigger routing / Park / idle creep is active, so PlayerDetect never drops it.
-    const bool hold_player = is_current_player && s.vehicle() != InVehicle::No &&
+    // Keep the player's car locked and fresh while LT is driving reverse (in auto),
+    // while idle creep is active, or while manual reverse remaps RT -> LT.
+    // Do NOT hold for Park: in Park RT passes straight through, so observe() naturally
+    // confirms the real player car and immediately drops any wrong NPC gearbox.
+    const bool hold_player = is_current_player && in_veh != InVehicle::No &&
+                             s.engine_running.load(kRelaxed) &&
                              (raw_brake_only || creep_active ||
-                              (manual_active && (s.in_reverse.load(kRelaxed) || s.parked.load(kRelaxed))));
+                              (manual_active && s.in_reverse.load(kRelaxed)));
     bool player = false;
     if (hold_player) {
         keep_player_alive(key, now);

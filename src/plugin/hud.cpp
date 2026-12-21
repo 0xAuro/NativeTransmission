@@ -211,7 +211,10 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     static std::uint64_t last_shown_ms = 0;
     const std::uint64_t now_t = now_ms();
     const bool in_car_confirmed = s.vehicle() == InVehicle::Yes;
-    const bool live_show = in_car_confirmed && gauge_shown(s.driving(now_t), hidden, mode != GaugeMode::Off);
+    const bool parked_off_engine =
+        in_car_confirmed && s.input_ready.load(kRelaxed) && s.manual.load(kRelaxed) && s.parked.load(kRelaxed);
+    const bool live_show =
+        in_car_confirmed && gauge_shown(s.driving(now_t) || parked_off_engine, hidden, mode != GaugeMode::Off);
     if (!in_car_confirmed || hidden || mode == GaugeMode::Off) {
         last_shown_ms = 0;
     } else if (live_show) {
