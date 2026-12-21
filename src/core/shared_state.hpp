@@ -130,7 +130,7 @@ inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt
     if (parked) {
         // In Park: suppress LT so the game never reverses; always pass RT so the engine
         // revs freely even while pressing the brake pedal, while gearbox_hook decouples
-        // the drivetrain and vehicle_probe holds the parking brake + handbrake.
+        // the drivetrain and vehicle_probe holds the brake when off the throttle.
         return {0, raw_rt};
     }
     if (in_reverse) {
