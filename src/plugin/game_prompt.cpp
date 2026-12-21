@@ -124,40 +124,41 @@ std::uint64_t register_prompt_detour(void* mgr, std::uint32_t hash, void* ctx) {
 }
 
 int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
-    int count = 0;
-    bool saw_fp = g_fp_prompt_seen_ms.load(kRelaxed) != 0;
-    std::uint32_t mask_hash = 0;
-
     // Prefer VISE v0.9.5+ read-only prompt_stack_snapshot() when available so we
     // never install a competing hook on register_prompt.
+    // Default prompt_y (86.4%) places CAR GAUGE directly above 2 rows (e.g. CAMERA +
+    // CINEMATIC, or CAMERA + FIRST PERSON when stopped). Shifting by clamp(count - 2, -1, 4)
+    // closes the gap at standstill (count == 1) and stacks cleanly above 3+ rows (e.g.
+    // CAMERA + CINEMATIC + FIRST PERSON) without stale latching.
     if (g_has_prompt_stack_api && g_ui.prompt_stack_snapshot != nullptr) {
         vise_gameui_prompt_stack_v1 stack{};
         stack.size = sizeof(stack);
         if (g_ui.prompt_stack_snapshot(g_ui.ctx, static_cast<std::uint32_t>(kPromptWindowMs), &stack) == VISE_OK &&
             stack.count > 0) {
             const std::uint32_t n = std::min<std::uint32_t>(stack.count, 16u);
-            count = static_cast<int>(n);
+            const int count = static_cast<int>(n);
+            bool saw_fp = false;
+            std::uint32_t mask_hash = 0;
             for (std::uint32_t i = 0; i < n; ++i) {
                 const std::uint32_t h = stack.hashes[i];
                 mask_hash ^= h;
-                if (h == game::kNativeFpPromptHash) {
-                    saw_fp = true;
-                    g_fp_prompt_seen_ms.store(now, kRelaxed);
-                }
+                if (h == game::kNativeFpPromptHash) saw_fp = true;
             }
+            const int extra = std::clamp(count - 2, -1, 4);
             if (log_changes) {
                 const std::uint32_t prev = g_last_logged_mask.exchange(mask_hash, kRelaxed);
                 if (prev != mask_hash) {
-                    MT_INFO("hud: prompt_stack_snapshot observed %d active prompt(s) (native_fp=%d)", count,
-                            saw_fp ? 1 : 0);
+                    MT_INFO("hud: prompt_stack_snapshot observed %d active prompt(s) (native_fp=%d, extra_rows=%d)",
+                            count, saw_fp ? 1 : 0, extra);
                 }
             }
-            if (saw_fp) return 1;
-            if (GetModuleHandleW(L"NativeFirstPerson.asi") != nullptr) return 1;
-            return 0;
+            return extra;
         }
     }
 
+    int count = 0;
+    bool saw_fp = false;
+    std::uint32_t mask_hash = 0;
     for (auto& slot : g_seen_prompts) {
         const std::uint32_t h = slot.hash.load(kRelaxed);
         const std::uint64_t ts = slot.seen_ms.load(kRelaxed);
@@ -166,13 +167,17 @@ int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
         mask_hash ^= h;
         if (h == game::kNativeFpPromptHash) saw_fp = true;
     }
-    if (log_changes && count > 0) {
-        const std::uint32_t prev = g_last_logged_mask.exchange(mask_hash, kRelaxed);
-        if (prev != mask_hash) {
-            MT_INFO("hud: observed %d active camera-menu prompt(s) (native_fp=%d)", count, saw_fp ? 1 : 0);
+    if (count > 0) {
+        const int extra = std::clamp(count - 2, -1, 4);
+        if (log_changes) {
+            const std::uint32_t prev = g_last_logged_mask.exchange(mask_hash, kRelaxed);
+            if (prev != mask_hash) {
+                MT_INFO("hud: observed %d active camera-menu prompt(s) (native_fp=%d, extra_rows=%d)", count,
+                        saw_fp ? 1 : 0, extra);
+            }
         }
+        return extra;
     }
-    if (saw_fp) return 1;
     // Fallback before the first hold-DOWN cycle if NativeFirstPerson.asi is loaded.
     if (GetModuleHandleW(L"NativeFirstPerson.asi") != nullptr) return 1;
     return 0;
@@ -320,7 +325,7 @@ void VISE_CALL tick(void* /*user*/, double dt) {
     constexpr float kDefaultPromptY = 86.4f;
     if (std::fabs(place.y_pct - kDefaultPromptY) < 0.05f) {
         const int extra_rows = observed_extra_prompt_rows(now_ms(), s.live_log.load(kRelaxed));
-        if (extra_rows > 0) {
+        if (extra_rows != 0) {
             place.y_pct -= static_cast<float>(extra_rows) * (kPromptPitch / 1080.0f) * 100.0f;
         }
     }

@@ -23,6 +23,9 @@ bool g_last_hidden = false;
 bool g_brake_hold_active = false;
 std::uint64_t g_brake_veh_lo = 0;
 std::uint64_t g_brake_veh_hi = 0;
+std::uint64_t g_cached_veh_lo = 0;
+std::uint64_t g_cached_veh_hi = 0;
+bool g_cached_veh_is_land = true;
 float g_redline_sec = 0.0f;
 float g_accum_damage_hp = 0.0f;
 float g_stall_sec = 0.0f;
@@ -84,6 +87,39 @@ bool get_ped_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t& 
     veh_lo = c.returns[0];
     veh_hi = c.returns[1];
     return veh_lo != 0 || veh_hi != 0;
+}
+
+bool ask_model_flag(std::uint64_t hash, std::uint32_t model_hash) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 1;
+    c.args[0] = model_hash;
+    if (!call(hash, c) || c.return_count < 1) return false;
+    return static_cast<std::uint32_t>(c.returns[0]) != 0;
+}
+
+bool is_land_vehicle(std::uint64_t veh_lo, std::uint64_t veh_hi) {
+    if (veh_lo == g_cached_veh_lo && veh_hi == g_cached_veh_hi) {
+        return g_cached_veh_is_land;
+    }
+    bool land = true;
+    vise_native_ctx_v1 c{};
+    c.arg_count = 2;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    if (call(native::kGetEntityModel, c) && c.return_count >= 1) {
+        const auto model = static_cast<std::uint32_t>(c.returns[0]);
+        if (model != 0) {
+            const bool excluded = ask_model_flag(native::kIsThisModelABoat, model) ||
+                                  ask_model_flag(native::kIsThisModelAHeli, model) ||
+                                  ask_model_flag(native::kIsThisModelAPlane, model) ||
+                                  ask_model_flag(native::kIsThisModelATrain, model);
+            land = !excluded;
+        }
+    }
+    g_cached_veh_lo = veh_lo;
+    g_cached_veh_hi = veh_hi;
+    g_cached_veh_is_land = land;
+    return land;
 }
 
 void set_vehicle_flag(std::uint64_t hash, std::uint64_t veh_lo, std::uint64_t veh_hi, bool on) {
@@ -164,6 +200,9 @@ InVehicle probe(double dt) {
     vise_native_ctx_v1 c{};
     if (!call(native::kPlayerPedId, c) || c.return_count < 2) {
         release_brake_hold();
+    g_cached_veh_lo = 0;
+    g_cached_veh_hi = 0;
+    g_cached_veh_is_land = true;
         g_redline_sec = 0.0f;
         g_accum_damage_hp = 0.0f;
         return InVehicle::Unknown;
@@ -171,6 +210,9 @@ InVehicle probe(double dt) {
     const std::uint64_t lo = c.returns[0], hi = c.returns[1];
     if (lo == 0 && hi == 0) {
         release_brake_hold();
+    g_cached_veh_lo = 0;
+    g_cached_veh_hi = 0;
+    g_cached_veh_is_land = true;
         g_redline_sec = 0.0f;
         g_accum_damage_hp = 0.0f;
         return InVehicle::Unknown;
@@ -181,11 +223,29 @@ InVehicle probe(double dt) {
     if (!ask_about_ped(native::kIsPedSittingInAnyVehicle, lo, hi, sitting) ||
         !ask_about_ped(native::kIsPedOnFoot, lo, hi, on_foot)) {
         release_brake_hold();
+    g_cached_veh_lo = 0;
+    g_cached_veh_hi = 0;
+    g_cached_veh_is_land = true;
         g_redline_sec = 0.0f;
         g_accum_damage_hp = 0.0f;
         return InVehicle::Unknown;
     }
-    const InVehicle in_veh = in_vehicle_from(sitting, on_foot);
+    InVehicle in_veh = in_vehicle_from(sitting, on_foot);
+
+    // Exclude boats, helicopters, planes, and trains so the tachometer HUD, camera-menu
+    // toggle prompt, and manual transmission stay completely out of the way on non-land vehicles.
+    std::uint64_t veh_lo = 0, veh_hi = 0;
+    bool has_veh = false;
+    if (in_veh == InVehicle::Yes && get_ped_vehicle(lo, hi, veh_lo, veh_hi)) {
+        has_veh = true;
+        if (!is_land_vehicle(veh_lo, veh_hi)) {
+            in_veh = InVehicle::No;
+        }
+    } else if (in_veh == InVehicle::No) {
+        g_cached_veh_lo = 0;
+        g_cached_veh_hi = 0;
+        g_cached_veh_is_land = true;
+    }
 
     // While in Park (P) or stopped in manual mode holding LT (brake), SDL3 suppresses LT so the
     // game does not enter reverse mode. Hold the brakes natively; light brake lights only when LT
@@ -203,10 +263,7 @@ InVehicle probe(double dt) {
 
     const bool dmg_enabled = s.live_engine_damage.load(std::memory_order_relaxed);
     const bool stall_enabled = s.live_stall_engine.load(std::memory_order_relaxed);
-    std::uint64_t veh_lo = 0, veh_hi = 0;
-    const bool has_veh = (parked || want_stopped_brake || (manual_driving && (dmg_enabled || stall_enabled)) ||
-                          s.stalled.load(std::memory_order_relaxed)) &&
-                         get_ped_vehicle(lo, hi, veh_lo, veh_hi);
+    has_veh = has_veh && (in_veh == InVehicle::Yes || s.stalled.load(std::memory_order_relaxed));
 
     if ((parked || want_stopped_brake) && has_veh) {
         g_brake_veh_lo = veh_lo;
@@ -335,6 +392,9 @@ void vehicle_probe_install(const vise_host_api_v1* host) {
 
 void vehicle_probe_shutdown(const vise_host_api_v1* host) {
     release_brake_hold();
+    g_cached_veh_lo = 0;
+    g_cached_veh_hi = 0;
+    g_cached_veh_is_land = true;
     if (vise_handle_valid(g_tick)) host->unregister_tick(host->ctx, g_tick);
     g_tick = {};
     g_host = nullptr;
