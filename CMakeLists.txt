@@ -7,7 +7,7 @@ project(NativeTransmission
 
 option(MT_BUILD_TESTS "Build the core unit tests" ON)
 set(MT_VISE_SDK_DIR "" CACHE PATH "Use a local VISE sdk/include folder instead of downloading the SDK")
-set(MT_VISE_TAG "v0.9.1" CACHE STRING "VISE release whose SDK headers we build against")
+set(MT_VISE_TAG "v0.9.5" CACHE STRING "VISE release whose SDK headers we build against")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

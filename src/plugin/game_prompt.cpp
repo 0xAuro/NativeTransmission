@@ -69,6 +69,7 @@ struct SeenPrompt {
 std::array<SeenPrompt, kMaxSeenPrompts> g_seen_prompts{};
 std::atomic<std::uint32_t> g_last_logged_mask{0};
 std::atomic<std::uint64_t> g_fp_prompt_seen_ms{0};
+bool g_has_prompt_stack_api = false;
 
 bool ptr_ok(std::uintptr_t at) { return at >= 0x10000 && (at >> 47) == 0; }
 
@@ -126,6 +127,37 @@ int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
     int count = 0;
     bool saw_fp = g_fp_prompt_seen_ms.load(kRelaxed) != 0;
     std::uint32_t mask_hash = 0;
+
+    // Prefer VISE v0.9.5+ read-only prompt_stack_snapshot() when available so we
+    // never install a competing hook on register_prompt.
+    if (g_has_prompt_stack_api && g_ui.prompt_stack_snapshot != nullptr) {
+        vise_gameui_prompt_stack_v1 stack{};
+        stack.size = sizeof(stack);
+        if (g_ui.prompt_stack_snapshot(g_ui.ctx, static_cast<std::uint32_t>(kPromptWindowMs), &stack) == VISE_OK &&
+            stack.count > 0) {
+            const std::uint32_t n = std::min<std::uint32_t>(stack.count, 16u);
+            count = static_cast<int>(n);
+            for (std::uint32_t i = 0; i < n; ++i) {
+                const std::uint32_t h = stack.hashes[i];
+                mask_hash ^= h;
+                if (h == game::kNativeFpPromptHash) {
+                    saw_fp = true;
+                    g_fp_prompt_seen_ms.store(now, kRelaxed);
+                }
+            }
+            if (log_changes) {
+                const std::uint32_t prev = g_last_logged_mask.exchange(mask_hash, kRelaxed);
+                if (prev != mask_hash) {
+                    MT_INFO("hud: prompt_stack_snapshot observed %d active prompt(s) (native_fp=%d)", count,
+                            saw_fp ? 1 : 0);
+                }
+            }
+            if (saw_fp) return 1;
+            if (GetModuleHandleW(L"NativeFirstPerson.asi") != nullptr) return 1;
+            return 0;
+        }
+    }
+
     for (auto& slot : g_seen_prompts) {
         const std::uint32_t h = slot.hash.load(kRelaxed);
         const std::uint64_t ts = slot.seen_ms.load(kRelaxed);
@@ -335,7 +367,15 @@ void game_prompt_install(const vise_host_api_v1* host) {
         return;
     }
 
-    // Install read-only observer on prompt_mgr::register_prompt (non-fatal if unavailable).
+    constexpr std::size_t kPromptStackNeeded =
+        offsetof(vise_gameui_api_v1, prompt_stack_snapshot) + sizeof(vise_gameui_api_v1::prompt_stack_snapshot);
+    g_has_prompt_stack_api = ui.size >= kPromptStackNeeded && ui.prompt_stack_snapshot != nullptr;
+    if (g_has_prompt_stack_api) {
+        MT_INFO("hud: using VISE v0.9.5+ prompt_stack_snapshot() for camera-menu prompts");
+        return;
+    }
+
+    // Fallback for older VISE hosts (e.g. v0.9.1): read-only observer on prompt_mgr::register_prompt.
     vise_target_image_info_v1 img{};
     img.size = sizeof(img);
     if (host->target_image != nullptr && host->target_image(host->ctx, &img) == VISE_OK && img.base_address != 0) {
@@ -357,6 +397,7 @@ void game_prompt_shutdown(const vise_host_api_v1* host) {
     }
     g_reg_prompt_hook = {};
     g_reg_prompt_orig = nullptr;
+    g_has_prompt_stack_api = false;
     g_prompt_mgr_global.store(0, kRelaxed);
     g_fp_prompt_seen_ms.store(0, kRelaxed);
     g_last_logged_mask.store(0, kRelaxed);
