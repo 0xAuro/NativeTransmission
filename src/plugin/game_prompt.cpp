@@ -386,6 +386,7 @@ void game_prompt_install(const vise_host_api_v1* host) {
     g_state = Atlas::Asking;
     g_wait = 0.0;
     g_alpha = 0.0f;
+    g_latched_extra_rows = 0;
     g_last_frame = -1;
     g_skipped = 0;
     if (host->register_tick(host->ctx, &tick, nullptr, &g_tick) != VISE_OK) {
@@ -447,6 +448,7 @@ void game_prompt_shutdown(const vise_host_api_v1* host) {
     }
     if (vise_handle_valid(g_tick)) host->unregister_tick(host->ctx, g_tick);
     g_tick = {};
+    g_latched_extra_rows = 0;
     g_state = Atlas::Asking;
 }
 
