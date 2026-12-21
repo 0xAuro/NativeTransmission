@@ -5,6 +5,14 @@ All notable changes to NativeTransmission will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0](https://github.com/0xAuro/NativeTransmission/compare/v0.1.3...v0.2.0) (2026-12-21)
+
+
+### Features
+
+* auto-park, native Park handbrake, clutch coast, Pause Menu & stall fixes ([#16](https://github.com/0xAuro/NativeTransmission/issues/16)) ([80a5795](https://github.com/0xAuro/NativeTransmission/commit/80a5795473da1dee5d454edbc4fcd975fb5894b5))
+* use VISE v0.9.5 prompt_stack_snapshot API ([#14](https://github.com/0xAuro/NativeTransmission/issues/14)) ([657fed5](https://github.com/0xAuro/NativeTransmission/commit/657fed57b31aea6edfc3f77301674e5fc7d03a6d))
+
 ## [0.1.3](https://github.com/0xAuro/NativeTransmission/compare/v0.1.2...v0.1.3) (2026-12-20)
 
 
