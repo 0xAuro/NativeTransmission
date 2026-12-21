@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <deque>
 #include <filesystem>
 #include <mutex>
 #include <optional>
@@ -18,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/feature_alert.hpp"
 #include "core/update_compat.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/plugin_state.hpp"
@@ -185,8 +187,11 @@ std::string vise_requesters_line() {
 std::mutex g_notice_mu;
 std::optional<UpdateNotice> g_pending_mod;
 std::optional<UpdateNotice> g_pending_vise;
+std::filesystem::path g_feature_state_path;
+std::deque<const FeatureAnnouncement*> g_feature_queue;
 std::atomic<bool> g_has_mod{false};
 std::atomic<bool> g_has_vise{false};
+std::atomic<bool> g_has_feature{false};
 std::atomic<bool> g_shutdown{false};
 
 struct ToastSlot {
@@ -212,9 +217,10 @@ struct ToastSlot {
         return *this;
     }
 
-    static ToastSlot acquire_in(std::uint32_t start_slot, std::uint32_t end_slot) {
+    static std::optional<ToastSlot> try_acquire() {
+        constexpr std::uint32_t kMaxVisibleToasts = 4;
         const std::wstring pid = std::to_wstring(GetCurrentProcessId());
-        for (std::uint32_t s = start_slot; s < end_slot; ++s) {
+        for (std::uint32_t s = 0; s < kMaxVisibleToasts; ++s) {
             const std::wstring name = L"Local\\AuroViseToastSlot_" + pid + L"_" + std::to_wstring(s);
             HANDLE h = CreateMutexW(nullptr, FALSE, name.c_str());
             if (h == nullptr) continue;
@@ -227,16 +233,14 @@ struct ToastSlot {
             }
             CloseHandle(h);
         }
-        ToastSlot ts;
-        ts.started = std::chrono::steady_clock::now();
-        ts.slot = start_slot;
-        return ts;
+        return std::nullopt;
     }
 };
 
 std::mutex g_toast_mu;
 std::optional<ToastSlot> g_mod_toast;
 std::optional<ToastSlot> g_vise_toast;
+std::optional<ToastSlot> g_feature_toast;
 vise_handle_t g_toast_hud{};
 
 std::vector<std::filesystem::path> vise_manifest_candidates(const std::wstring& ini_path) {
@@ -285,8 +289,9 @@ void draw_crisp(const vise_draw_api_v1* d, float x, float y, std::string_view te
     }
 }
 
-void draw_toast_card(const vise_draw_api_v1* d, const UpdateNotice& notice, float elapsed_s, std::uint32_t slot) {
-    const float alpha = toast_alpha(elapsed_s);
+void draw_toast_card(const vise_draw_api_v1* d, const UpdateNotice& notice, float elapsed_s, float total_s,
+                     std::uint32_t slot) {
+    const float alpha = toast_alpha(elapsed_s, total_s);
     if (alpha <= 0.001f) return;
 
     const float s = std::clamp(d->viewport_height / 1080.0f, 0.75f, 2.0f);
@@ -316,9 +321,15 @@ void draw_toast_card(const vise_draw_api_v1* d, const UpdateNotice& notice, floa
             line3 = vise_requesters_line();
             ar = 0.96f; ag = 0.68f; ab = 0.22f;
             break;
+        case NoticeKind::FeatureAlert:
+            title = notice.title;
+            line1 = notice.current;
+            line2 = notice.target;
+            ar = 0.22f; ag = 0.78f; ab = 0.88f;
+            break;
     }
 
-    const int rem_s = std::max(1, static_cast<int>(std::ceil(kToastTotalS - elapsed_s)));
+    const int rem_s = std::max(1, static_cast<int>(std::ceil(total_s - elapsed_s)));
     char timer_buf[48];
     std::snprintf(timer_buf, sizeof(timer_buf), "(hiding alert in %ds)", rem_s);
     const std::string_view timer_text(timer_buf);
@@ -345,10 +356,10 @@ void draw_toast_card(const vise_draw_api_v1* d, const UpdateNotice& notice, floa
     const float extra_h = line3 ? (gap * 0.7f + l3h) : 0.0f;
     const float card_h = pad_y * 2.0f + th + gap + l1h + gap * 0.7f + l2h + extra_h;
 
-    const float vise_extra = slot > 0 ? 24.0f * s : 0.0f;
+    constexpr float kMinSlotH = 108.0f;
+    const float slot_stride = std::max(card_h, kMinSlotH * s) + 12.0f * s;
     const float x = 28.0f * s;
-    const float y = std::max(d->viewport_height * 0.34f + vise_extra + static_cast<float>(slot) * (card_h + 12.0f * s),
-                             24.0f * s);
+    const float y = std::max(d->viewport_height * 0.34f + static_cast<float>(slot) * slot_stride, 24.0f * s);
     const float rounding = 8.0f * s;
 
     d->draw_rect(d->ctx, x, y, card_w, card_h, 0.07f, 0.08f, 0.11f, 0.88f * alpha, rounding);
@@ -374,7 +385,7 @@ void draw_toast_card(const vise_draw_api_v1* d, const UpdateNotice& notice, floa
 }
 
 void tick_and_draw(const vise_draw_api_v1* d, std::atomic<bool>& has_flag, std::optional<UpdateNotice>& pending_slot,
-                   std::optional<ToastSlot>& toast_slot, std::uint32_t start_slot, std::uint32_t end_slot) {
+                   std::optional<ToastSlot>& toast_slot) {
     if (!has_flag.load(std::memory_order_acquire)) return;
     std::optional<UpdateNotice> notice;
     {
@@ -384,10 +395,13 @@ void tick_and_draw(const vise_draw_api_v1* d, std::atomic<bool>& has_flag, std::
     if (!notice) return;
 
     float elapsed_s = 0.0f;
-    std::uint32_t slot = start_slot;
+    std::uint32_t slot = 0;
     {
         std::lock_guard lock(g_toast_mu);
-        if (!toast_slot) toast_slot = ToastSlot::acquire_in(start_slot, end_slot);
+        if (!toast_slot) {
+            toast_slot = ToastSlot::try_acquire();
+            if (!toast_slot) return;  // All 4 cross-mod toast slots occupied; defer.
+        }
         elapsed_s = std::chrono::duration<float>(std::chrono::steady_clock::now() - toast_slot->started).count();
         slot = toast_slot->slot;
     }
@@ -403,13 +417,69 @@ void tick_and_draw(const vise_draw_api_v1* d, std::atomic<bool>& has_flag, std::
         }
         return;
     }
-    draw_toast_card(d, *notice, elapsed_s, slot);
+    draw_toast_card(d, *notice, elapsed_s, kToastTotalS, slot);
+}
+
+void tick_and_draw_feature(const vise_draw_api_v1* d) {
+    if (!g_has_feature.load(std::memory_order_acquire)) return;
+    const FeatureAnnouncement* front = nullptr;
+    std::filesystem::path state_path;
+    {
+        std::lock_guard lock(g_notice_mu);
+        if (g_feature_queue.empty()) {
+            g_has_feature.store(false, std::memory_order_release);
+            return;
+        }
+        front = g_feature_queue.front();
+        state_path = g_feature_state_path;
+    }
+    if (front == nullptr) return;
+
+    float elapsed_s = 0.0f;
+    std::uint32_t slot = 0;
+    bool first_show = false;
+    {
+        std::lock_guard lock(g_toast_mu);
+        first_show = !g_feature_toast.has_value();
+        if (first_show) {
+            g_feature_toast = ToastSlot::try_acquire();
+            if (!g_feature_toast) return;  // All 4 cross-mod toast slots occupied; defer.
+        }
+        elapsed_s = std::chrono::duration<float>(std::chrono::steady_clock::now() - g_feature_toast->started).count();
+        slot = g_feature_toast->slot;
+    }
+    if (first_show && !state_path.empty()) {
+        if (!record_feature_seen(state_path, front->id)) {
+            MT_WARN("failed to write seen feature state");
+        }
+    }
+    if (elapsed_s >= kFeatureToastTotalS) {
+        {
+            std::lock_guard lock(g_notice_mu);
+            if (!g_feature_queue.empty()) g_feature_queue.pop_front();
+            g_has_feature.store(!g_feature_queue.empty(), std::memory_order_release);
+        }
+        {
+            std::lock_guard lock(g_toast_mu);
+            g_feature_toast.reset();
+        }
+        return;
+    }
+
+    UpdateNotice notice{
+        NoticeKind::FeatureAlert,
+        std::string(front->line1),
+        std::string(front->line2),
+        std::string(front->title),
+    };
+    draw_toast_card(d, notice, elapsed_s, kFeatureToastTotalS, slot);
 }
 
 void VISE_CALL draw_toasts(void* /*user*/, const vise_draw_api_v1* d) {
     if (d == nullptr || d->draw_rect == nullptr || d->viewport_width <= 0.0f || d->viewport_height <= 0.0f) return;
-    tick_and_draw(d, g_has_vise, g_pending_vise, g_vise_toast, 0, 1);
-    tick_and_draw(d, g_has_mod, g_pending_mod, g_mod_toast, 1, 5);
+    tick_and_draw(d, g_has_vise, g_pending_vise, g_vise_toast);
+    tick_and_draw(d, g_has_mod, g_pending_mod, g_mod_toast);
+    tick_and_draw_feature(d);
 }
 
 }  // namespace
@@ -418,6 +488,24 @@ void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const s
     g_shutdown.store(false, std::memory_order_release);
     if (overlay_draw && host->register_hud != nullptr && !vise_handle_valid(g_toast_hud)) {
         if (host->register_hud(host->ctx, &draw_toasts, nullptr, &g_toast_hud) != VISE_OK) g_toast_hud = {};
+    }
+
+    if (!ini_path.empty()) {
+        const std::filesystem::path plugin_dir = std::filesystem::path(ini_path).parent_path();
+        const std::filesystem::path state_path = feature_alert_state_path(plugin_dir);
+        auto unseen = collect_unseen_features(state_path, registered_feature_alerts());
+        if (!unseen.empty()) {
+            std::string ids;
+            for (std::size_t i = 0; i < unseen.size(); ++i) {
+                if (i > 0) ids += ", ";
+                ids += unseen[i]->id;
+            }
+            MT_INFO("queued %zu one-time feature alert(s): %s", unseen.size(), ids.c_str());
+            std::lock_guard lock(g_notice_mu);
+            g_feature_state_path = state_path;
+            g_feature_queue = std::move(unseen);
+            g_has_feature.store(true, std::memory_order_release);
+        }
     }
 
     const Config& c = config();
@@ -504,13 +592,17 @@ void update_check_shutdown(const vise_host_api_v1* host) {
         std::lock_guard lock(g_toast_mu);
         g_mod_toast.reset();
         g_vise_toast.reset();
+        g_feature_toast.reset();
     }
     {
         std::lock_guard lock(g_notice_mu);
         g_pending_mod.reset();
         g_pending_vise.reset();
+        g_feature_queue.clear();
+        g_feature_state_path.clear();
         g_has_mod.store(false, std::memory_order_release);
         g_has_vise.store(false, std::memory_order_release);
+        g_has_feature.store(false, std::memory_order_release);
     }
     if (HANDLE h = g_req_handle.exchange(nullptr, std::memory_order_relaxed)) CloseHandle(h);
     if (HANDLE h = g_claim_handle.exchange(nullptr, std::memory_order_relaxed)) CloseHandle(h);

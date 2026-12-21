@@ -125,10 +125,10 @@ std::optional<UpdateNotice> evaluate_vise_compat(std::string_view installed,
     return std::nullopt;
 }
 
-float toast_alpha(float elapsed_s) {
-    if (elapsed_s < 0.0f || elapsed_s >= kToastTotalS) return 0.0f;
+float toast_alpha(float elapsed_s, float total_s) {
+    if (elapsed_s < 0.0f || elapsed_s >= total_s) return 0.0f;
     const float fade_in = std::clamp(elapsed_s / kToastFadeInS, 0.0f, 1.0f);
-    const float fade_out = std::clamp((kToastTotalS - elapsed_s) / kToastFadeOutS, 0.0f, 1.0f);
+    const float fade_out = std::clamp((total_s - elapsed_s) / kToastFadeOutS, 0.0f, 1.0f);
     return std::min(fade_in, fade_out);
 }
 

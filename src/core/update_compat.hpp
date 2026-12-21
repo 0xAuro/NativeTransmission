@@ -14,6 +14,7 @@ inline constexpr std::string_view kFallbackMinViseVersion = "0.9.1";
 inline constexpr std::string_view kFallbackRecViseVersion = "0.9.5";
 
 inline constexpr float kToastTotalS = 30.0f;
+inline constexpr float kFeatureToastTotalS = 15.0f;
 inline constexpr float kToastFadeInS = 0.35f;
 inline constexpr float kToastFadeOutS = 0.60f;
 
@@ -24,12 +25,13 @@ struct Semver {
     auto operator<=>(const Semver&) const = default;
 };
 
-enum class NoticeKind : std::uint8_t { ModUpdate, ViseRequired, ViseRecommended };
+enum class NoticeKind : std::uint8_t { ModUpdate, ViseRequired, ViseRecommended, FeatureAlert };
 
 struct UpdateNotice {
     NoticeKind kind = NoticeKind::ModUpdate;
-    std::string current;  // installed mod or VISE version
-    std::string target;   // latest mod or min/recommended VISE version
+    std::string current;  // installed mod/VISE version, or line1 for FeatureAlert
+    std::string target;   // latest mod or min/rec VISE version, or line2 for FeatureAlert
+    std::string title;    // header title for FeatureAlert
     bool operator==(const UpdateNotice&) const = default;
 };
 
@@ -56,7 +58,7 @@ std::optional<UpdateNotice> evaluate_vise_compat(std::string_view installed,
                                                  std::string_view min_ver,
                                                  std::string_view rec_ver);
 
-// Toast alpha curve (fade in, hold, fade out over kToastTotalS).
-float toast_alpha(float elapsed_s);
+// Toast alpha curve (fade in, hold, fade out over total_s).
+float toast_alpha(float elapsed_s, float total_s = kToastTotalS);
 
 }  // namespace mt

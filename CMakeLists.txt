@@ -75,6 +75,7 @@ endif()
 # ---- core: pure logic, no Windows / VISE / game memory -----------------------
 add_library(mt_core STATIC
     src/core/config.cpp
+    src/core/feature_alert.cpp
     src/core/game_text.cpp
     src/core/gear_logic.cpp
     src/core/hud.cpp
@@ -134,6 +135,7 @@ if(MT_BUILD_TESTS)
     add_executable(mt_tests
         tests/test_main.cpp
         tests/test_config.cpp
+        tests/test_feature_alert.cpp
         tests/test_game_text.cpp
         tests/test_gear_logic.cpp
         tests/test_hud.cpp
