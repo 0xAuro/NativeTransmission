@@ -317,9 +317,9 @@ void VISE_CALL tick(void* /*user*/, double dt) {
     const SharedState& s = shared();
     const bool want = s.gauge_prompt.load(kRelaxed) && s.vehicle() == InVehicle::Yes &&
                       !s.screen_hidden.load(kRelaxed);
-    // Match native camera-menu rows by snapping on/off instead of alpha-fading.
-    g_alpha = want ? 1.0f : 0.0f;
-    if (!want) {
+    // Match native camera-menu timing: crisp fade-in, slightly softer fade-out.
+    g_alpha = ease_toward(g_alpha, want ? 1.0f : 0.0f, static_cast<float>(std::min(dt, 0.1)), want ? 22.0f : 10.0f);
+    if (g_alpha < 0.02f) {
         g_last_frame = -1;
         return;
     }
