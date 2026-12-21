@@ -46,6 +46,10 @@ AtlasFont g_font;
 AtlasRect g_button{}, g_button_a{};
 
 float g_alpha = 0.0f;
+double g_show_delay = 0.0;
+double g_hide_hold = 0.0;
+bool g_shown = false;
+int g_latched_extra_rows = 0;
 std::int32_t g_last_frame = -1;
 int g_skipped = 0;  // prompt frames VISE ticked past (logged once at 30)
 
@@ -60,11 +64,13 @@ RegisterPromptFn* g_reg_prompt_orig = nullptr;
 vise_handle_t g_reg_prompt_hook{};
 std::atomic<std::uintptr_t> g_prompt_mgr_global{0};
 
-constexpr std::size_t kMaxSeenPrompts = 16;
+constexpr std::size_t kMaxSeenPrompts = 64;
 constexpr std::uint64_t kPromptWindowMs = 250;
+constexpr std::uint64_t kBaselineWindowMs = 500;
 struct SeenPrompt {
     std::atomic<std::uint32_t> hash{0};
     std::atomic<std::uint64_t> seen_ms{0};
+    std::atomic<std::uint64_t> baseline_ms{0};
 };
 std::array<SeenPrompt, kMaxSeenPrompts> g_seen_prompts{};
 std::atomic<std::uint32_t> g_last_logged_mask{0};
@@ -97,6 +103,7 @@ std::uint64_t register_prompt_detour(void* mgr, std::uint32_t hash, void* ctx) {
     }
 
     const std::uint64_t now = now_ms();
+    const bool menu_open = shared().hands_off_held.load(kRelaxed);
     if (hash == game::kNativeFpPromptHash) {
         g_fp_prompt_seen_ms.store(now, kRelaxed);
     }
@@ -105,6 +112,7 @@ std::uint64_t register_prompt_detour(void* mgr, std::uint32_t hash, void* ctx) {
     for (auto& slot : g_seen_prompts) {
         if (slot.hash.load(kRelaxed) == hash) {
             slot.seen_ms.store(now, kRelaxed);
+            if (!menu_open) slot.baseline_ms.store(now, kRelaxed);
             return ret;
         }
     }
@@ -113,8 +121,9 @@ std::uint64_t register_prompt_detour(void* mgr, std::uint32_t hash, void* ctx) {
         std::uint32_t existing = slot.hash.load(kRelaxed);
         const std::uint64_t prev_ts = slot.seen_ms.load(kRelaxed);
         const std::uint64_t age = now >= prev_ts ? (now - prev_ts) : 0;
-        if (existing == 0 || age > kPromptWindowMs) {
+        if (existing == 0 || age > 2000) {
             if (slot.hash.compare_exchange_strong(existing, hash, kRelaxed)) {
+                slot.baseline_ms.store(menu_open ? 0 : now, kRelaxed);
                 slot.seen_ms.store(now, kRelaxed);
                 return ret;
             }
@@ -123,18 +132,25 @@ std::uint64_t register_prompt_detour(void* mgr, std::uint32_t hash, void* ctx) {
     return ret;
 }
 
+bool is_waypoint_active() {
+    vise_native_ctx_v1 c{};
+    if (!call_native(g_host, game::native::kIsWaypointActive, c) || c.return_count < 1) return false;
+    return static_cast<std::uint32_t>(c.returns[0]) != 0;
+}
+
 int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
-    // Prefer VISE v0.9.5+ read-only prompt_stack_snapshot() when available so we
-    // never install a competing hook on register_prompt.
-    // Default prompt_y (86.4%) places CAR GAUGE directly above 2 rows (e.g. CAMERA +
-    // CINEMATIC, or CAMERA + FIRST PERSON when stopped). Shifting by clamp(count - 2, -1, 4)
-    // closes the gap at standstill (count == 1) and stacks cleanly above 3+ rows (e.g.
-    // CAMERA + CINEMATIC + FIRST PERSON) without stale latching.
+    const int waypoint_row = is_waypoint_active() ? 1 : 0;
+    // Prefer VISE v0.9.5+ read-only prompt_stack_snapshot() when it returns live data,
+    // falling back to our own register_prompt observer when VISE returns NOT_SUPPORTED.
+    // Default prompt_y (86.4%) sits at row 4 (above MARKERS + 2 observed prompts such as
+    // CAMERA + CINEMATIC or CAMERA + FIRST PERSON). Adding waypoint_row (REMOVE DESTINATION
+    // via MAP::IS_WAYPOINT_ACTIVE) gives extra = clamp(count + waypoint_row - 2, -1, 4).
     if (g_has_prompt_stack_api && g_ui.prompt_stack_snapshot != nullptr) {
         vise_gameui_prompt_stack_v1 stack{};
         stack.size = sizeof(stack);
-        if (g_ui.prompt_stack_snapshot(g_ui.ctx, static_cast<std::uint32_t>(kPromptWindowMs), &stack) == VISE_OK &&
-            stack.count > 0) {
+        const vise_status_t st =
+            g_ui.prompt_stack_snapshot(g_ui.ctx, static_cast<std::uint32_t>(kPromptWindowMs), &stack);
+        if (st == VISE_OK && stack.count > 0) {
             const std::uint32_t n = std::min<std::uint32_t>(stack.count, 16u);
             const int count = static_cast<int>(n);
             bool saw_fp = false;
@@ -144,18 +160,21 @@ int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
                 mask_hash ^= h;
                 if (h == game::kNativeFpPromptHash) saw_fp = true;
             }
-            const int extra = std::clamp(count - 2, -1, 4);
+            const int extra = std::clamp(count + waypoint_row - 2, -1, 4);
             if (log_changes) {
                 const std::uint32_t prev = g_last_logged_mask.exchange(mask_hash, kRelaxed);
                 if (prev != mask_hash) {
-                    MT_INFO("hud: prompt_stack_snapshot observed %d active prompt(s) (native_fp=%d, extra_rows=%d)",
-                            count, saw_fp ? 1 : 0, extra);
+                    MT_INFO("hud: prompt_stack_snapshot observed %d active prompt(s) (native_fp=%d, waypoint=%d, extra_rows=%d)",
+                            count, saw_fp ? 1 : 0, waypoint_row, extra);
                 }
             }
             return extra;
         }
     }
 
+    // Count only prompts that appeared while hands_off (DOWN) is held and were NOT
+    // continuously registered in the background baseline before DOWN was pressed.
+    const std::uint64_t since = shared().hands_off_since_ms.load(kRelaxed);
     int count = 0;
     bool saw_fp = false;
     std::uint32_t mask_hash = 0;
@@ -163,24 +182,26 @@ int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
         const std::uint32_t h = slot.hash.load(kRelaxed);
         const std::uint64_t ts = slot.seen_ms.load(kRelaxed);
         if (h == 0 || now < ts || (now - ts) > kPromptWindowMs) continue;
+        const std::uint64_t base_ts = slot.baseline_ms.load(kRelaxed);
+        if (base_ts != 0 && since != 0 && base_ts <= since && (since - base_ts) <= kBaselineWindowMs) continue;
         ++count;
         mask_hash ^= h;
         if (h == game::kNativeFpPromptHash) saw_fp = true;
     }
     if (count > 0) {
-        const int extra = std::clamp(count - 2, -1, 4);
+        const int extra = std::clamp(count + waypoint_row - 2, -1, 4);
         if (log_changes) {
             const std::uint32_t prev = g_last_logged_mask.exchange(mask_hash, kRelaxed);
             if (prev != mask_hash) {
-                MT_INFO("hud: observed %d active camera-menu prompt(s) (native_fp=%d, extra_rows=%d)", count,
-                        saw_fp ? 1 : 0, extra);
+                MT_INFO("hud: observed %d active camera-menu prompt(s) (native_fp=%d, waypoint=%d, extra_rows=%d)",
+                        count, saw_fp ? 1 : 0, waypoint_row, extra);
             }
         }
         return extra;
     }
     // Fallback before the first hold-DOWN cycle if NativeFirstPerson.asi is loaded.
-    if (GetModuleHandleW(L"NativeFirstPerson.asi") != nullptr) return 1;
-    return 0;
+    const int base_extra = GetModuleHandleW(L"NativeFirstPerson.asi") != nullptr ? 1 : 0;
+    return std::clamp(base_extra + waypoint_row, -1, 4);
 }
 
 bool find_icon(const vise_gameui_atlas& a, std::string_view name, AtlasRect& out) {
@@ -297,9 +318,26 @@ void VISE_CALL tick(void* /*user*/, double dt) {
     if (g_state != Atlas::Ready) return;
 
     const SharedState& s = shared();
-    const bool want = s.gauge_prompt.load(kRelaxed) && !s.screen_hidden.load(kRelaxed);
-    g_alpha = ease_toward(g_alpha, want ? 1.0f : 0.0f, static_cast<float>(std::min(dt, 0.1)), 22.0f);
-    if (g_alpha < 0.02f) {
+    const bool want = s.gauge_prompt.load(kRelaxed) && s.vehicle() == InVehicle::Yes &&
+                      !s.screen_hidden.load(kRelaxed);
+    const double step = std::min(std::max(dt, 0.0), 0.1);
+    // Match native camera-menu rows measured frame-by-frame at 60fps:
+    // snap to 1.0 ~33ms after opening, hold at 1.0 for ~115ms after releasing DOWN, then snap off.
+    if (want) {
+        g_hide_hold = 0.0;
+        if (!g_shown) {
+            g_show_delay += step;
+            if (g_show_delay >= 0.033) g_shown = true;
+        }
+    } else {
+        g_show_delay = 0.0;
+        if (g_shown) {
+            g_hide_hold += step;
+            if (g_hide_hold >= 0.115) g_shown = false;
+        }
+    }
+    g_alpha = g_shown ? 1.0f : 0.0f;
+    if (!g_shown) {
         g_last_frame = -1;
         return;
     }
@@ -320,13 +358,16 @@ void VISE_CALL tick(void* /*user*/, double dt) {
     PromptPlace place = hud_prompt_place();
     if (!(place.vw > 0.0f && place.vh > 0.0f)) place.vw = 1920.0f, place.vh = 1080.0f;
 
-    // Dynamically shift above extra prompts registered on prompt_mgr (e.g. NativeFirstPerson's
-    // 0x5596A781), falling back to module presence only if the observer has not fired yet.
+    // Dynamically shift above extra prompts registered on prompt_mgr (CAMERA, FIRST PERSON,
+    // CINEMATIC) plus REMOVE DESTINATION (MAP::IS_WAYPOINT_ACTIVE). Freeze the latched row
+    // offset while fading out after releasing DOWN so the prompt never jumps mid-fade.
     constexpr float kDefaultPromptY = 86.4f;
     if (std::fabs(place.y_pct - kDefaultPromptY) < 0.05f) {
-        const int extra_rows = observed_extra_prompt_rows(now_ms(), s.live_log.load(kRelaxed));
-        if (extra_rows != 0) {
-            place.y_pct -= static_cast<float>(extra_rows) * (kPromptPitch / 1080.0f) * 100.0f;
+        if (want) {
+            g_latched_extra_rows = observed_extra_prompt_rows(now_ms(), s.live_log.load(kRelaxed));
+        }
+        if (g_latched_extra_rows != 0) {
+            place.y_pct -= static_cast<float>(g_latched_extra_rows) * (kPromptPitch / 1080.0f) * 100.0f;
         }
     }
     const PromptRow row = prompt_row(place.vw, place.vh, place.x_pct, place.y_pct);
@@ -364,6 +405,10 @@ void game_prompt_install(const vise_host_api_v1* host) {
     g_state = Atlas::Asking;
     g_wait = 0.0;
     g_alpha = 0.0f;
+    g_show_delay = 0.0;
+    g_hide_hold = 0.0;
+    g_shown = false;
+    g_latched_extra_rows = 0;
     g_last_frame = -1;
     g_skipped = 0;
     if (host->register_tick(host->ctx, &tick, nullptr, &g_tick) != VISE_OK) {
@@ -376,11 +421,23 @@ void game_prompt_install(const vise_host_api_v1* host) {
         offsetof(vise_gameui_api_v1, prompt_stack_snapshot) + sizeof(vise_gameui_api_v1::prompt_stack_snapshot);
     g_has_prompt_stack_api = ui.size >= kPromptStackNeeded && ui.prompt_stack_snapshot != nullptr;
     if (g_has_prompt_stack_api) {
-        MT_INFO("hud: using VISE v0.9.5+ prompt_stack_snapshot() for camera-menu prompts");
-        return;
+        // Probe once: if VISE actually serves live prompt data, skip installing our own hook.
+        // In VISE v0.9.5 the export exists but returns VISE_ERR_NOT_SUPPORTED until wired up,
+        // so fall through to the read-only register_prompt observer in that case.
+        vise_gameui_prompt_stack_v1 probe{};
+        probe.size = sizeof(probe);
+        const vise_status_t st =
+            ui.prompt_stack_snapshot(ui.ctx, static_cast<std::uint32_t>(kPromptWindowMs), &probe);
+        if (st == VISE_OK) {
+            MT_INFO("hud: using VISE v0.9.5+ prompt_stack_snapshot() for camera-menu prompts");
+            return;
+        }
+        g_has_prompt_stack_api = false;
+        MT_INFO("hud: prompt_stack_snapshot() unavailable (%s); installing register_prompt observer fallback",
+                vise_status_name(st));
     }
 
-    // Fallback for older VISE hosts (e.g. v0.9.1): read-only observer on prompt_mgr::register_prompt.
+    // Read-only observer on prompt_mgr::register_prompt.
     vise_target_image_info_v1 img{};
     img.size = sizeof(img);
     if (host->target_image != nullptr && host->target_image(host->ctx, &img) == VISE_OK && img.base_address != 0) {
@@ -409,9 +466,14 @@ void game_prompt_shutdown(const vise_host_api_v1* host) {
     for (auto& slot : g_seen_prompts) {
         slot.hash.store(0, kRelaxed);
         slot.seen_ms.store(0, kRelaxed);
+        slot.baseline_ms.store(0, kRelaxed);
     }
     if (vise_handle_valid(g_tick)) host->unregister_tick(host->ctx, g_tick);
     g_tick = {};
+    g_show_delay = 0.0;
+    g_hide_hold = 0.0;
+    g_shown = false;
+    g_latched_extra_rows = 0;
     g_state = Atlas::Asking;
 }
 

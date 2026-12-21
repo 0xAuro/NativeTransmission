@@ -51,10 +51,13 @@ inline constexpr std::uint64_t kIsPedSittingInAnyVehicle = 0x124601077D955A79ull
 inline constexpr std::uint64_t kIsPedOnFoot = 0x4C80A64DFE011982ull;
 inline constexpr std::uint64_t kGetVehiclePedIsIn = 0xE5D157829F6B52FEull;     // (ped, last) -> veh (2 cells)
 inline constexpr std::uint64_t kGetEntityModel = 0x6DEF2C9A2589560Cull;        // (entity) -> u32 model hash
+inline constexpr std::uint64_t kIsPedInAnyBoat = 0xF73BB8B4588F1292ull;        // (ped) -> bool
 inline constexpr std::uint64_t kIsThisModelABoat = 0xA48BC4EA86630383ull;      // (hash) -> bool
+inline constexpr std::uint64_t kIsThisModelAJetski = 0xB9874E62FB539C94ull;    // (hash) -> bool
 inline constexpr std::uint64_t kIsThisModelAHeli = 0x6241EB3F464A92E9ull;      // (hash) -> bool
 inline constexpr std::uint64_t kIsThisModelAPlane = 0x535078529427C5E3ull;     // (hash) -> bool
 inline constexpr std::uint64_t kIsThisModelATrain = 0x3E120E8B03F73707ull;     // (hash) -> bool
+inline constexpr std::uint64_t kGetVehicleClass = 0xB9A1D69F41F0839Eull;       // (veh) -> int class
 inline constexpr std::uint64_t kSetVehicleBrake = 0xA1F1DEE0AEDBD5CFull;       // (veh, toggle) -> void
 inline constexpr std::uint64_t kSetVehicleHandbrake = 0x3B1668EF6E41AE51ull;   // (veh, toggle) -> void
 inline constexpr std::uint64_t kSetVehicleBrakeLights = 0x50DA6AD7E0691AF6ull; // (veh, toggle) -> void
@@ -70,6 +73,7 @@ inline constexpr std::uint64_t kGetIsLoadingScreenActive = 0x6F9A64F38E2B40A7ull
 // shares), heading (rad), r, g, b, a (0..255 ints), u1, v1, u2, v2 -> nothing (VISE's UI kit).
 inline constexpr std::uint64_t kDrawScriptSpriteWithUv = 0x9F47B86CD5A28148ull;
 inline constexpr std::uint64_t kGetFrameCount = 0x030EFF3E882056A7ull;  // MISC::GET_FRAME_COUNT () -> int
+inline constexpr std::uint64_t kIsWaypointActive = 0x3954A11BDFD4E440ull;  // MAP::IS_WAYPOINT_ACTIVE () -> bool
 }  // namespace native
 
 // ---- Camera-menu prompt manager (from NativeFirstPerson / larp 55d0a172) -----
