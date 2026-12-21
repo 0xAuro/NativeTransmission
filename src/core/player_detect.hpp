@@ -33,6 +33,14 @@ public:
     // or LT drives reverse, so kForgetMs never drops the car mid-manoeuvre.
     void keep_alive(std::uint64_t gearbox, std::uint64_t now_ms);
 
+    // Refresh all candidate timestamps (e.g. when resuming from Pause Menu so
+    // pause duration never triggers kForgetMs expiry on the player's car).
+    void refresh_all(std::uint64_t now_ms) {
+        for (auto& c : candidates_) {
+            if (c.gearbox != 0) c.seen = now_ms;
+        }
+    }
+
     // Forget all tracked gearboxes (e.g. when exiting or switching vehicles).
     void reset() {
         candidates_ = {};

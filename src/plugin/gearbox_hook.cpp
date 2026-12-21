@@ -45,6 +45,7 @@ std::atomic_flag g_detect_busy = ATOMIC_FLAG_INIT;
 std::atomic<std::uint32_t> g_seen_reset_seq{0};
 std::atomic<bool> g_player_confirmed{false};
 std::atomic<std::uint32_t> g_confirm_hits{0};
+std::atomic<bool> g_was_paused{false};
 
 // The clutch: the drive state it replaced after the player's last update, put
 // back at that gearbox's next entry so the gearbox's own logic never sees ours.
@@ -155,6 +156,24 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         s.player.store(0, kRelaxed);
         s.player_seen_ms.store(0, kRelaxed);
     }
+    // While the game is paused (script tick stale), don't run PlayerDetect expiry.
+    // On resume, refresh candidate timestamps so pause duration never drops the car.
+    const bool probe_ok = s.probe_fresh(now);
+    if (!probe_ok) {
+        g_was_paused.store(true, kRelaxed);
+        g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+        return;
+    }
+    if (g_was_paused.exchange(false, kRelaxed)) {
+        if (!g_detect_busy.test_and_set(std::memory_order_acquire)) {
+            g_detect.refresh_all(now);
+            g_detect_busy.clear(std::memory_order_release);
+        }
+        if (s.player.load(kRelaxed) != 0) {
+            s.player_seen_ms.store(now, kRelaxed);
+        }
+    }
+
     const InVehicle in_veh = s.vehicle();
     if (in_veh == InVehicle::No || (in_veh == InVehicle::Yes && !s.engine_running.load(kRelaxed))) {
         if (in_veh == InVehicle::No && s.player.load(kRelaxed) != 0) {
@@ -233,7 +252,24 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             s.park_req.store(false, kRelaxed);
         }
         g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
-        if (s.manual.load(kRelaxed)) clutch_after(gearbox, key, s.clutch.load(kRelaxed) || s.parked.load(kRelaxed));
+        if (s.manual.load(kRelaxed)) {
+            const bool provisional_park =
+                !player && s.player.load(kRelaxed) == 0 && in_veh == InVehicle::Yes &&
+                s.parked.load(kRelaxed) && s.rt.load() > 0.05f && throttle > 0.05f &&
+                std::fabs(throttle - s.rt.load()) < 0.2f;
+            if (provisional_park) {
+                const auto own = field<std::int32_t>(gearbox, gb::kDriveState);
+                std::uintptr_t expected = 0;
+                if (clutch_may_replace(own) && g_saved_gearbox.load(kRelaxed) == 0) {
+                    g_saved_drive.store(own, kRelaxed);
+                    if (g_saved_gearbox.compare_exchange_strong(expected, key, std::memory_order_release)) {
+                        set_field<std::int32_t>(gearbox, gb::kDriveState, gb::kDriveStateNone);
+                    }
+                }
+            } else {
+                clutch_after(gearbox, key, s.clutch.load(kRelaxed) || s.parked.load(kRelaxed));
+            }
+        }
         return;
     }
 
