@@ -329,23 +329,12 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     std::array<float, kMaxGears> ratios{};
     std::copy_n(table, b.count, ratios.begin());
     const bool req_park = s.park_req.exchange(false, kRelaxed);
-    std::int32_t pending = s.pending.exchange(0, kRelaxed);
-    bool is_parked = s.parked.load(kRelaxed);
-    std::int32_t held_in = s.held.load(kRelaxed);
-    if (req_park && s.road_speed.load() <= kStoppedSpeedMs) {
-        is_parked = true;
-        pending = 0;
-    } else if (is_parked && pending != 0) {
-        is_parked = false;
-        if (pending > 0) {
-            held_in = b.first;
-        } else if (b.reverse >= 0 && b.reverse < b.first) {
-            held_in = b.reverse;
-        } else {
-            held_in = b.first;
-        }
-        pending = 0;
-    }
+    const ParkStep park_step = step_park_state(s.parked.load(kRelaxed), s.held.load(kRelaxed),
+                                               s.pending.exchange(0, kRelaxed), req_park, s.road_speed.load(),
+                                               b.first, b.reverse);
+    const bool is_parked = park_step.parked;
+    const std::int32_t held_in = park_step.held;
+    const std::int32_t pending = park_step.pending;
     s.parked.store(is_parked, kRelaxed);
 
     const GearChoice c =
@@ -361,8 +350,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     const bool dmg_on = s.live_engine_damage.load(kRelaxed);
     const float dmg_scale = s.live_engine_damage_scale.load();
     const bool moving_rev_slam =
-        !is_parked && pending < 0 && c.gear != b.engaged && b.reverse >= 0 && b.engaged >= b.first &&
-        c.gear == b.reverse && s.road_speed.load() > kReverseShiftDamageSpeedMs;
+        is_moving_reverse_slam(is_parked, pending, b.engaged, c.gear, b.first, b.reverse, s.road_speed.load());
     if (!is_parked && dmg_on && dmg_scale > 0.0f && pending < 0) {
         const float scale = dmg_scale;
         float dmg_norm = 0.0f;
@@ -416,14 +404,12 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     // throttle cut, during the tiny clutch-coast nudge (so engine idles while rolling in neutral),
     // or while stopped/idle in reverse when not creeping.
     const bool shift_cut = now < g_throttle_cut_until_ms.load(kRelaxed);
-    const bool clutch_coast_nudge = s.clutch.load(kRelaxed) && s.rt.load() < 0.05f;
+    const bool clutch_held = s.clutch.load(kRelaxed);
     const bool rev_creep_now = in_rev && s.live_idle_creep.load(kRelaxed) && !s.stalled.load(kRelaxed) &&
-                               !s.clutch.load(kRelaxed) && s.lt.load() <= kBrakeCancelNorm &&
+                               !clutch_held && s.lt.load() <= kBrakeCancelNorm &&
                                s.road_speed.load() < kCreepReverseMs;
-    const float effective_throttle =
-        (raw_brake_only || shift_cut || clutch_coast_nudge || (in_rev && s.rt.load() < 0.05f && !rev_creep_now))
-            ? 0.0f
-            : throttle;
+    const float effective_throttle = compute_effective_throttle(
+        throttle, s.rt.load(), raw_brake_only, shift_cut, clutch_held, in_rev, rev_creep_now);
 
     const GearLimits limits = limits_for(b, c.gear);
     set_field<std::int32_t>(gearbox, gb::kHighest, limits.highest);

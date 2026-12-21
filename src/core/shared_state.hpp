@@ -149,6 +149,84 @@ inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt
     return {stopped ? std::int16_t{0} : raw_lt, fwd_rt};
 }
 
+// Park state machine step: refuses Park while moving faster than kStoppedSpeedMs;
+// while parked, +shift moves into first gear and -shift moves into reverse (when available).
+struct ParkStep {
+    bool parked = false;
+    std::int32_t held = -1;
+    std::int32_t pending = 0;
+    bool operator==(const ParkStep&) const = default;
+};
+
+inline ParkStep step_park_state(bool is_parked, std::int32_t held_in, std::int32_t pending,
+                                bool req_park, float road_speed_ms,
+                                std::int32_t first_gear, std::int32_t reverse_gear) {
+    if (req_park && road_speed_ms <= kStoppedSpeedMs) {
+        return {true, held_in, 0};
+    }
+    if (is_parked && pending != 0) {
+        std::int32_t next_held = first_gear;
+        if (pending < 0 && reverse_gear >= 0 && reverse_gear < first_gear) {
+            next_held = reverse_gear;
+        }
+        return {false, next_held, 0};
+    }
+    return {is_parked, held_in, pending};
+}
+
+// True when a downshift from a forward gear into Reverse occurs while moving forward
+// faster than kReverseShiftDamageSpeedMs (~5 mph).
+inline bool is_moving_reverse_slam(bool is_parked, std::int32_t pending, std::int32_t engaged,
+                                   std::int32_t next_gear, std::int32_t first_gear,
+                                   std::int32_t reverse_gear, float road_speed_ms) {
+    return !is_parked && pending < 0 && next_gear != engaged && reverse_gear >= 0 &&
+           engaged >= first_gear && next_gear == reverse_gear &&
+           road_speed_ms > kReverseShiftDamageSpeedMs;
+}
+
+// Suppresses engine throttle while only braking, during upshift throttle cut, during the
+// clutch-coast slope-roll nudge (clutch held, physical RT released), or while idle in
+// reverse when not actively creeping backwards.
+inline float compute_effective_throttle(float throttle, float raw_rt, bool raw_brake_only,
+                                        bool shift_cut, bool clutch, bool in_reverse,
+                                        bool rev_creep_now) {
+    const bool clutch_coast_nudge = clutch && raw_rt < 0.05f;
+    if (raw_brake_only || shift_cut || clutch_coast_nudge || (in_reverse && raw_rt < 0.05f && !rev_creep_now)) {
+        return 0.0f;
+    }
+    return throttle;
+}
+
+// Opt-in manual engine stall & restart state machine step.
+enum class EngineCmd : std::uint8_t { None, KeepOff, Restart };
+
+struct StallStep {
+    bool stalled = false;
+    float stall_sec = 0.0f;
+    EngineCmd cmd = EngineCmd::None;
+    bool operator==(const StallStep&) const = default;
+};
+
+inline StallStep step_stall_state(bool stalled, float stall_sec, bool engine_on, bool manual_driving,
+                                  bool parked, bool clutch, std::int32_t gear, float road_speed_ms,
+                                  float raw_rt, float dt_sec) {
+    if (stalled) {
+        const bool want_restart = raw_rt > 0.15f && (clutch || parked || gear <= 1);
+        if (want_restart) return {false, 0.0f, EngineCmd::Restart};
+        return {true, 0.0f, EngineCmd::KeepOff};
+    }
+    if (engine_on && manual_driving) {
+        const bool lugging = !parked && !clutch && road_speed_ms <= kStoppedSpeedMs &&
+                             ((gear >= 2 && raw_rt < 0.15f) || (gear >= 3 && raw_rt > 0.25f));
+        if (lugging) {
+            const float next_sec = stall_sec + (dt_sec > 0.0f ? dt_sec : 0.0f);
+            if (next_sec >= kStallHoldSec) return {true, 0.0f, EngineCmd::KeepOff};
+            return {false, next_sec, EngineCmd::None};
+        }
+    }
+    return {false, 0.0f, EngineCmd::None};
+}
+
 // Whether the player drives a car with a gearbox right now: the game does
 // not say they're out of a vehicle, and their gearbox was found and updated
 // recently. (Manual-6's driving().)
