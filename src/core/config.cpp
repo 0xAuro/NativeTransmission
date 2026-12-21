@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <charconv>
+#include <iterator>
 #include <optional>
-#include <unordered_set>
 
 namespace mt {
 namespace {
@@ -305,17 +305,28 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "log = false"},
 };
 
-void append_with_eol(std::string& out, std::string_view block, std::string_view eol) {
-    while (!block.empty()) {
-        const auto nl = block.find('\n');
-        if (nl == std::string_view::npos) {
-            out.append(block);
-            break;
-        }
-        out.append(block.substr(0, nl));
-        out.append(eol);
-        block.remove_prefix(nl + 1);
+std::optional<std::string> key_on_line(std::string_view raw) {
+    if (const auto c = raw.find_first_of(";#"); c != std::string_view::npos) raw = raw.substr(0, c);
+    raw = trim(raw);
+    if (raw.empty() || raw.front() == '[') return std::nullopt;
+    const auto eq = raw.find('=');
+    if (eq == std::string_view::npos) return std::nullopt;
+    const auto k = trim(raw.substr(0, eq));
+    if (k.empty()) return std::nullopt;
+    return lower(k);
+}
+
+std::vector<std::string> split_lines(std::string_view text) {
+    std::vector<std::string> lines;
+    while (!text.empty()) {
+        const auto nl = text.find('\n');
+        auto line = text.substr(0, nl);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        lines.emplace_back(line);
+        if (nl == std::string_view::npos) break;
+        text.remove_prefix(nl + 1);
     }
+    return lines;
 }
 
 }  // namespace
@@ -331,47 +342,83 @@ std::string default_ini_text() {
 }
 
 std::optional<IniAppendResult> append_missing_ini_keys(std::string_view existing) {
-    std::string_view scan = existing;
-    if (scan.starts_with("\xEF\xBB\xBF")) scan.remove_prefix(3);
+    const bool has_bom = existing.starts_with("\xEF\xBB\xBF");
+    std::string_view body = has_bom ? existing.substr(3) : existing;
+    const std::string_view eol = (body.find("\r\n") != std::string_view::npos) ? "\r\n" : "\n";
 
-    std::unordered_set<std::string> present;
-    while (!scan.empty()) {
-        const auto nl = scan.find('\n');
-        auto line = scan.substr(0, nl);
-        scan = (nl == std::string_view::npos) ? std::string_view{} : scan.substr(nl + 1);
+    std::vector<std::string> lines = split_lines(body);
 
-        if (const auto c = line.find_first_of(";#"); c != std::string_view::npos) line = line.substr(0, c);
-        line = trim(line);
-        if (line.empty() || line.front() == '[') continue;
-        const auto eq = line.find('=');
-        if (eq == std::string_view::npos) continue;
-        present.insert(lower(trim(line.substr(0, eq))));
-    }
+    auto find_key = [&](std::string_view key) -> std::optional<std::size_t> {
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            if (auto k = key_on_line(lines[i]); k && *k == key) return i;
+        }
+        return std::nullopt;
+    };
 
-    std::vector<const IniTemplateEntry*> missing;
+    bool any_missing = false;
     for (const auto& entry : kIniTemplate) {
-        if (!present.contains(std::string(entry.key))) {
-            missing.push_back(&entry);
+        if (!find_key(entry.key)) {
+            any_missing = true;
+            break;
         }
     }
-    if (missing.empty()) return std::nullopt;
+    if (!any_missing) return std::nullopt;
 
-    const std::string_view eol = (existing.find("\r\n") != std::string_view::npos) ? "\r\n" : "\n";
-    std::string out(existing);
-    if (!out.empty() && out.back() != '\n') {
-        out.append(eol);
-    }
-
+    constexpr std::size_t kCount = std::size(kIniTemplate);
     IniAppendResult res;
-    res.added_keys.reserve(missing.size());
-    for (std::size_t i = 0; i < missing.size(); ++i) {
-        const bool needs_blank_line =
-            (i == 0) ? (!out.empty() && !out.ends_with("\n\n") && !out.ends_with("\r\n\r\n")) : true;
-        if (needs_blank_line) out.append(eol);
-        append_with_eol(out, missing[i]->block, eol);
-        out.append(eol);
-        res.added_keys.push_back(missing[i]->key);
+    for (std::size_t idx = 0; idx < kCount; ++idx) {
+        const auto& entry = kIniTemplate[idx];
+        if (find_key(entry.key)) continue;
+
+        std::optional<std::size_t> anchor;
+        for (std::size_t j = idx + 1; j < kCount; ++j) {
+            if (auto pos = find_key(kIniTemplate[j].key)) {
+                anchor = pos;
+                break;
+            }
+        }
+
+        std::vector<std::string> block_lines = split_lines(entry.block);
+
+        if (anchor) {
+            std::size_t insert_at = *anchor;
+            while (insert_at > 0) {
+                const auto prev = trim(lines[insert_at - 1]);
+                if (!prev.empty() && (prev.front() == ';' || prev.front() == '#')) {
+                    --insert_at;
+                } else {
+                    break;
+                }
+            }
+            while (insert_at > 0 && trim(lines[insert_at - 1]).empty()) {
+                --insert_at;
+                lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(insert_at));
+            }
+            std::vector<std::string> to_insert;
+            to_insert.reserve(block_lines.size() + 2);
+            if (insert_at > 0) to_insert.emplace_back();
+            for (auto& bl : block_lines) to_insert.push_back(std::move(bl));
+            to_insert.emplace_back();
+            lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(insert_at),
+                         std::make_move_iterator(to_insert.begin()),
+                         std::make_move_iterator(to_insert.end()));
+        } else {
+            while (!lines.empty() && trim(lines.back()).empty()) lines.pop_back();
+            if (!lines.empty()) lines.emplace_back();
+            for (auto& bl : block_lines) lines.push_back(std::move(bl));
+        }
+        res.added_keys.push_back(entry.key);
     }
+
+    while (!lines.empty() && trim(lines.back()).empty()) lines.pop_back();
+
+    std::string out;
+    if (has_bom) out.append("\xEF\xBB\xBF");
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (i > 0) out.append(eol);
+        out.append(lines[i]);
+    }
+    out.append(eol);
     res.text = std::move(out);
     return res;
 }
