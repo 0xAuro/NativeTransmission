@@ -215,6 +215,8 @@ struct SharedState {
     // Input thread → HUD (overlay thread).
     std::atomic<std::int8_t> gauge_mode{static_cast<std::int8_t>(GaugeMode::Full)};  // Full -> GearOnly -> Off
     std::atomic<bool> gauge_prompt{false};  // hands-off is held in a car: show the gauge button's prompt
+    std::atomic<bool> hands_off_held{false};  // raw hands-off (DOWN) button is currently held
+    std::atomic<std::uint64_t> hands_off_since_ms{0};  // when hands-off transitioned false -> true
 
     // HUD → input thread.
     std::atomic<bool> gauge_ready{false};  // a gauge is registered, so the gauge button has a job

@@ -106,6 +106,11 @@ bool button_detour(void* gamepad, int sdl_button) {
             if (fg != nullptr) GetWindowThreadProcessId(fg, &fg_pid);
             if (fg_pid == GetCurrentProcessId()) s.cycle_gauge_mode();
         }
+        const bool hands_off_now = config().hands_off != 0 && (raw & config().hands_off) != 0;
+        const bool was_hands_off = s.hands_off_held.exchange(hands_off_now, std::memory_order_relaxed);
+        if (hands_off_now && !was_hands_off) {
+            s.hands_off_since_ms.store(now, std::memory_order_relaxed);
+        }
         s.gauge_prompt.store(o.gauge_prompt, std::memory_order_relaxed);
         if (o.park) s.park_req.store(true, std::memory_order_relaxed);
         if (o.shift != 0) s.pending.fetch_add(o.shift, std::memory_order_relaxed);

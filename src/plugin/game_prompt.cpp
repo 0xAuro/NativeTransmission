@@ -60,11 +60,13 @@ RegisterPromptFn* g_reg_prompt_orig = nullptr;
 vise_handle_t g_reg_prompt_hook{};
 std::atomic<std::uintptr_t> g_prompt_mgr_global{0};
 
-constexpr std::size_t kMaxSeenPrompts = 16;
+constexpr std::size_t kMaxSeenPrompts = 64;
 constexpr std::uint64_t kPromptWindowMs = 250;
+constexpr std::uint64_t kBaselineWindowMs = 500;
 struct SeenPrompt {
     std::atomic<std::uint32_t> hash{0};
     std::atomic<std::uint64_t> seen_ms{0};
+    std::atomic<std::uint64_t> baseline_ms{0};
 };
 std::array<SeenPrompt, kMaxSeenPrompts> g_seen_prompts{};
 std::atomic<std::uint32_t> g_last_logged_mask{0};
@@ -97,6 +99,7 @@ std::uint64_t register_prompt_detour(void* mgr, std::uint32_t hash, void* ctx) {
     }
 
     const std::uint64_t now = now_ms();
+    const bool menu_open = shared().hands_off_held.load(kRelaxed);
     if (hash == game::kNativeFpPromptHash) {
         g_fp_prompt_seen_ms.store(now, kRelaxed);
     }
@@ -105,6 +108,7 @@ std::uint64_t register_prompt_detour(void* mgr, std::uint32_t hash, void* ctx) {
     for (auto& slot : g_seen_prompts) {
         if (slot.hash.load(kRelaxed) == hash) {
             slot.seen_ms.store(now, kRelaxed);
+            if (!menu_open) slot.baseline_ms.store(now, kRelaxed);
             return ret;
         }
     }
@@ -113,8 +117,9 @@ std::uint64_t register_prompt_detour(void* mgr, std::uint32_t hash, void* ctx) {
         std::uint32_t existing = slot.hash.load(kRelaxed);
         const std::uint64_t prev_ts = slot.seen_ms.load(kRelaxed);
         const std::uint64_t age = now >= prev_ts ? (now - prev_ts) : 0;
-        if (existing == 0 || age > kPromptWindowMs) {
+        if (existing == 0 || age > 2000) {
             if (slot.hash.compare_exchange_strong(existing, hash, kRelaxed)) {
+                slot.baseline_ms.store(menu_open ? 0 : now, kRelaxed);
                 slot.seen_ms.store(now, kRelaxed);
                 return ret;
             }
@@ -146,7 +151,7 @@ int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
                 mask_hash ^= h;
                 if (h == game::kNativeFpPromptHash) saw_fp = true;
             }
-            const int extra = std::clamp(count - 2, -1, 4);
+            const int extra = std::clamp(count - 3, -2, 4);
             if (log_changes) {
                 const std::uint32_t prev = g_last_logged_mask.exchange(mask_hash, kRelaxed);
                 if (prev != mask_hash) {
@@ -158,6 +163,11 @@ int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
         }
     }
 
+    // Count only prompts that appeared while hands_off (DOWN) is held and were NOT
+    // continuously registered in the background baseline before DOWN was pressed.
+    // Default prompt_y (86.4%) sits at row 4 (above 3 rows), so count active rows
+    // place CAR GAUGE on row (count + 1) via extra = clamp(count - 3, -2, 4).
+    const std::uint64_t since = shared().hands_off_since_ms.load(kRelaxed);
     int count = 0;
     bool saw_fp = false;
     std::uint32_t mask_hash = 0;
@@ -165,12 +175,14 @@ int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
         const std::uint32_t h = slot.hash.load(kRelaxed);
         const std::uint64_t ts = slot.seen_ms.load(kRelaxed);
         if (h == 0 || now < ts || (now - ts) > kPromptWindowMs) continue;
+        const std::uint64_t base_ts = slot.baseline_ms.load(kRelaxed);
+        if (base_ts != 0 && since != 0 && base_ts <= since && (since - base_ts) <= kBaselineWindowMs) continue;
         ++count;
         mask_hash ^= h;
         if (h == game::kNativeFpPromptHash) saw_fp = true;
     }
     if (count > 0) {
-        const int extra = std::clamp(count - 2, -1, 4);
+        const int extra = std::clamp(count - 3, -2, 4);
         if (log_changes) {
             const std::uint32_t prev = g_last_logged_mask.exchange(mask_hash, kRelaxed);
             if (prev != mask_hash) {
@@ -423,6 +435,7 @@ void game_prompt_shutdown(const vise_host_api_v1* host) {
     for (auto& slot : g_seen_prompts) {
         slot.hash.store(0, kRelaxed);
         slot.seen_ms.store(0, kRelaxed);
+        slot.baseline_ms.store(0, kRelaxed);
     }
     if (vise_handle_valid(g_tick)) host->unregister_tick(host->ctx, g_tick);
     g_tick = {};
