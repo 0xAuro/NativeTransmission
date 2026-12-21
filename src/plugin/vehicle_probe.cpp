@@ -270,21 +270,27 @@ InVehicle probe(double dt) {
     // game does not enter reverse mode. Hold the brakes natively; light brake lights only when LT
     // is actually pressed. Use speed hysteresis on stopped brake-hold so it never flickers at 0.5 m/s.
     SharedState& s = shared();
+    bool engine_on = true;
     if (in_veh == InVehicle::Yes && has_veh) {
         if ((g_last_veh_lo != 0 || g_last_veh_hi != 0) &&
             (veh_lo != g_last_veh_lo || veh_hi != g_last_veh_hi)) {
             s.player.store(0, std::memory_order_relaxed);
             s.player_seen_ms.store(0, std::memory_order_relaxed);
+            s.veh_engine_was_on.store(false, std::memory_order_relaxed);
             s.player_reset_seq.fetch_add(1, std::memory_order_relaxed);
         }
         g_last_veh_lo = veh_lo;
         g_last_veh_hi = veh_hi;
-        const bool engine_on = get_vehicle_engine_running(veh_lo, veh_hi);
+        engine_on = get_vehicle_engine_running(veh_lo, veh_hi);
         s.engine_running.store(engine_on, std::memory_order_relaxed);
-        // Whenever the car's engine is off in manual mode (including switching to manual
-        // while sitting in a turned-off car), place the transmission in Park (P).
-        if (!engine_on && s.manual.load(std::memory_order_relaxed) &&
-            !s.stalled.load(std::memory_order_relaxed)) {
+        if (engine_on) {
+            s.veh_engine_was_on.store(true, std::memory_order_relaxed);
+        } else if (!s.veh_engine_was_on.load(std::memory_order_relaxed) &&
+                   s.manual.load(std::memory_order_relaxed) &&
+                   !s.stalled.load(std::memory_order_relaxed)) {
+            // Only auto-park when entering a turned-off car (before the engine has run
+            // in this vehicle). Stalls or manually turning the engine off while seated
+            // keep the current gear until the player exits the vehicle.
             s.parked.store(true, std::memory_order_relaxed);
             s.gear.store(-2, std::memory_order_relaxed);
             s.rpm.store(0.0f);
@@ -292,7 +298,9 @@ InVehicle probe(double dt) {
     } else if (in_veh == InVehicle::No) {
         g_last_veh_lo = 0;
         g_last_veh_hi = 0;
+        engine_on = false;
         s.engine_running.store(false, std::memory_order_relaxed);
+        s.veh_engine_was_on.store(false, std::memory_order_relaxed);
     }
 
     const bool manual_in_car =
@@ -368,8 +376,12 @@ InVehicle probe(double dt) {
         g_accum_damage_hp = 0.0f;
     }
 
-    // Opt-in engine stall & restart in manual mode.
-    if (manual_driving && stall_enabled && has_veh) {
+    // Opt-in engine stall & restart in manual mode. Keep the stall branch active via
+    // manual_in_car while stalled so a stopped engine (stale player_seen_ms) never
+    // falls into the else branch and auto-restarts the engine behind the player's back.
+    const bool stall_active = manual_in_car && stall_enabled && has_veh &&
+                              (manual_driving || s.stalled.load(std::memory_order_relaxed));
+    if (stall_active) {
         const float dt_f = dt > 0.0 && dt < 0.5 ? static_cast<float>(dt) : 0.0f;
         const bool clutch = s.clutch.load(std::memory_order_relaxed);
         const std::int32_t gear = s.gear.load(std::memory_order_relaxed);
@@ -384,7 +396,7 @@ InVehicle probe(double dt) {
             } else {
                 set_vehicle_engine_on(veh_lo, veh_hi, false, true, true);
             }
-        } else {
+        } else if (engine_on && manual_driving) {
             const bool lugging = !parked && !clutch && speed <= kStoppedSpeedMs &&
                                  ((gear >= 2 && rt < 0.15f) || (gear >= 3 && rt > 0.25f));
             if (lugging) {
@@ -398,6 +410,8 @@ InVehicle probe(double dt) {
             } else {
                 g_stall_sec = 0.0f;
             }
+        } else {
+            g_stall_sec = 0.0f;
         }
     } else {
         g_stall_sec = 0.0f;

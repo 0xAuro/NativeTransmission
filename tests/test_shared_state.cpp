@@ -73,10 +73,11 @@ TEST_CASE("a new player car starts from its own gear and preserves Park in manua
     CHECK_FALSE(s.parked);
 }
 
-TEST_CASE("toggling into manual while seated with engine off engages Park") {
+TEST_CASE("toggling into manual while seated with engine off engages Park only before engine has run") {
     SharedState s;
     s.in_vehicle = static_cast<std::int8_t>(InVehicle::Yes);
     s.engine_running = false;
+    s.veh_engine_was_on = false;
     s.manual = false;
     s.toggle();
     CHECK(s.manual);
@@ -87,6 +88,15 @@ TEST_CASE("toggling into manual while seated with engine off engages Park") {
     s.toggle();
     CHECK_FALSE(s.manual);
     CHECK_FALSE(s.parked);
+
+    // If the engine already ran in this car (e.g. user manually turned it off while seated),
+    // toggling to manual does not force Park.
+    s.veh_engine_was_on = true;
+    s.gear = 2;
+    s.toggle();
+    CHECK(s.manual);
+    CHECK_FALSE(s.parked);
+    CHECK(s.gear == 2);
 }
 
 TEST_CASE("exiting a vehicle in manual mode shifts into Park and clears stale reverse/shift/player state") {

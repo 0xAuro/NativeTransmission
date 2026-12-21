@@ -233,8 +233,9 @@ struct SharedState {
     AtomicFloat road_speed;  // the player's speed in m/s (GET_ENTITY_SPEED), 0 when unknown
     std::atomic<bool> screen_hidden{false};  // a loading screen is up or the screen is faded out
     std::atomic<bool> ped_armed{false};      // driver holds a firearm/projectile in vehicle (for LB drive-by)
-    std::atomic<bool> engine_running{true};  // current vehicle's engine is running (true when unknown)
-    std::atomic<bool> stalled{false};        // engine stalled in manual mode (opt-in stall_engine)
+    std::atomic<bool> engine_running{true};      // current vehicle's engine is running (true when unknown)
+    std::atomic<bool> veh_engine_was_on{false};  // engine has run at least once since entering this vehicle
+    std::atomic<bool> stalled{false};            // engine stalled in manual mode (opt-in stall_engine)
     std::atomic<std::uint32_t> player_reset_seq{0};  // bumped on vehicle exit/switch to reset PlayerDetect
 
     // Live hot-reloaded gameplay & diagnostic settings (written by ini_watch, read lock-free).
@@ -283,11 +284,12 @@ struct SharedState {
     }
 
     // The switch was pressed: flip manual and start from the gear in (or Park if
-    // sitting in a car whose engine is currently off).
+    // sitting in a car whose engine hasn't been turned on yet since entering).
     void toggle() {
         const bool next_manual = !manual.load(std::memory_order_relaxed);
         const bool park_off_engine = next_manual && vehicle() == InVehicle::Yes &&
                                      !engine_running.load(std::memory_order_relaxed) &&
+                                     !veh_engine_was_on.load(std::memory_order_relaxed) &&
                                      !stalled.load(std::memory_order_relaxed);
         manual.store(next_manual, std::memory_order_relaxed);
         held.store(-1, std::memory_order_relaxed);
@@ -332,6 +334,7 @@ struct SharedState {
         rpm.store(0.0f);
         park_req.store(false, std::memory_order_relaxed);
         clutch.store(false, std::memory_order_relaxed);
+        veh_engine_was_on.store(false, std::memory_order_relaxed);
         stalled.store(false, std::memory_order_relaxed);
         pending.store(0, std::memory_order_relaxed);
     }
