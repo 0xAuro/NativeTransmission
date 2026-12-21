@@ -80,8 +80,7 @@ ConfigResult parse_config(std::string_view text) {
             else bad();
         };
 
-        if (key == "enabled") set_bool(r.config.enabled);
-        else if (key == "input") {
+        if (key == "input") {
             const auto v = lower(value);
             if (v == "keyboard") r.config.input = InputMode::Keyboard;
             else if (v == "gamepad") r.config.input = InputMode::Gamepad;
@@ -141,11 +140,8 @@ ConfigResult parse_config(std::string_view text) {
             if (auto f = parse_float(value); f && *f >= 75.0f && *f <= 400.0f) r.config.hud_size = *f;
             else bad();
         }
-        else if (key == "hud_x" || key == "hud_y" || key == "prompt_x" || key == "prompt_y") {
-            float& field = key == "hud_x"      ? r.config.hud_x
-                           : key == "hud_y"    ? r.config.hud_y
-                           : key == "prompt_x" ? r.config.prompt_x
-                                               : r.config.prompt_y;
+        else if (key == "hud_x" || key == "hud_y") {
+            float& field = key == "hud_x" ? r.config.hud_x : r.config.hud_y;
             if (auto f = parse_float(value); f && *f >= 0.0f && *f <= 100.0f) field = *f;
             else bad();
         }
@@ -285,15 +281,6 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"key_gauge",
      "; Keyboard HUD cycle key, or \"off\".\n"
      "key_gauge = 0"},
-    {"prompt_x",
-     "; Camera-menu button column right edge in % of screen width (hot-reloads live).\n"
-     "prompt_x = 98"},
-    {"prompt_y",
-     "; Camera-menu button column vertical anchor in % of screen height (hot-reloads live).\n"
-     "prompt_y = 86.4"},
-    {"enabled",
-     "; Master toggle: false loads the plugin without enabling any hooks or features.\n"
-     "enabled = true"},
     {"check_updates",
      "; One-shot startup check for newer NativeTransmission releases on GitHub.\n"
      "check_updates = true"},

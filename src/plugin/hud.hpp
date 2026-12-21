@@ -16,7 +16,7 @@
 namespace mt::plugin {
 
 // `ini_path`: ManualTransmission.ini; VISE's scripts folder is beside its
-// folder. Saving the ini applies hud_size, hud_x, hud_y, prompt_x, prompt_y and
+// folder. Saving the ini applies hud_size, hud_x, hud_y and
 // speed_unit at once (watched from a script tick).
 void hud_install(const vise_host_api_v1* host, bool overlay_draw, const std::wstring& ini_path);
 void hud_shutdown(const vise_host_api_v1* host);
@@ -24,7 +24,7 @@ void hud_apply_live_config(const Config& c);
 void hud_mark_ini_synced();
 
 // For the gauge button's prompt (game_prompt.*): the screen as the overlay
-// last saw it and the live prompt_x / prompt_y. Any thread.
+// last saw it and the default prompt anchor constants. Any thread.
 struct PromptPlace {
     float vw = 0, vh = 0, x_pct = 0, y_pct = 0;
 };

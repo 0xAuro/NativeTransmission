@@ -7,7 +7,6 @@ using namespace mt;
 TEST_CASE("empty text gives the Manual-6 defaults") {
     const auto r = parse_config("");
     CHECK(r.warnings.empty());
-    CHECK(r.config.enabled);
     CHECK_FALSE(r.config.start_manual);
     CHECK(r.config.shift_up == button::kX);
     CHECK(r.config.shift_down == button::kB);
@@ -140,20 +139,13 @@ TEST_CASE("update and VISE compat warning flags default on and parse") {
     CHECK_FALSE(off.config.warn_outdated_vise);
 }
 
-TEST_CASE("gauge_toggle and the prompt's place") {
+TEST_CASE("gauge_toggle setting") {
     const auto d = parse_config("");
     CHECK(d.config.gauge_toggle == button::kB);
-    CHECK(d.config.prompt_x == doctest::Approx(98.0f));
-    CHECK(d.config.prompt_y == doctest::Approx(86.4f));
-    const auto r = parse_config("gauge_toggle = Y\nprompt_x = 90\nprompt_y = 61.5\n");
+    const auto r = parse_config("gauge_toggle = Y\n");
     CHECK(r.warnings.empty());
     CHECK(r.config.gauge_toggle == button::kY);
-    CHECK(r.config.prompt_x == doctest::Approx(90.0f));
-    CHECK(r.config.prompt_y == doctest::Approx(61.5f));
     CHECK(parse_config("gauge_toggle = off\n").config.gauge_toggle == 0u);
-    const auto bad = parse_config("prompt_x = 101\nprompt_y = -1\n");
-    CHECK(bad.warnings.size() == 2);
-    CHECK(bad.config.prompt_x == doctest::Approx(98.0f));
 }
 
 TEST_CASE("gauge_toggle on the hands_off button turns it off") {
