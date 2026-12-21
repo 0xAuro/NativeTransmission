@@ -124,17 +124,19 @@ std::uint64_t register_prompt_detour(void* mgr, std::uint32_t hash, void* ctx) {
 }
 
 int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
-    // Prefer VISE v0.9.5+ read-only prompt_stack_snapshot() when available so we
-    // never install a competing hook on register_prompt.
+    // Prefer VISE v0.9.5+ read-only prompt_stack_snapshot() when it returns live data,
+    // falling back to our own register_prompt observer when VISE returns NOT_SUPPORTED
+    // (e.g. VISE v0.9.5 where the API slot exists but the host hook is not wired yet).
     // Default prompt_y (86.4%) places CAR GAUGE directly above 2 rows (e.g. CAMERA +
     // CINEMATIC, or CAMERA + FIRST PERSON when stopped). Shifting by clamp(count - 2, -1, 4)
     // closes the gap at standstill (count == 1) and stacks cleanly above 3+ rows (e.g.
-    // CAMERA + CINEMATIC + FIRST PERSON) without stale latching.
+    // CAMERA + CINEMATIC + FIRST PERSON + MARKERS + REMOVE DESTINATION) without stale latching.
     if (g_has_prompt_stack_api && g_ui.prompt_stack_snapshot != nullptr) {
         vise_gameui_prompt_stack_v1 stack{};
         stack.size = sizeof(stack);
-        if (g_ui.prompt_stack_snapshot(g_ui.ctx, static_cast<std::uint32_t>(kPromptWindowMs), &stack) == VISE_OK &&
-            stack.count > 0) {
+        const vise_status_t st =
+            g_ui.prompt_stack_snapshot(g_ui.ctx, static_cast<std::uint32_t>(kPromptWindowMs), &stack);
+        if (st == VISE_OK && stack.count > 0) {
             const std::uint32_t n = std::min<std::uint32_t>(stack.count, 16u);
             const int count = static_cast<int>(n);
             bool saw_fp = false;
@@ -376,11 +378,19 @@ void game_prompt_install(const vise_host_api_v1* host) {
         offsetof(vise_gameui_api_v1, prompt_stack_snapshot) + sizeof(vise_gameui_api_v1::prompt_stack_snapshot);
     g_has_prompt_stack_api = ui.size >= kPromptStackNeeded && ui.prompt_stack_snapshot != nullptr;
     if (g_has_prompt_stack_api) {
-        MT_INFO("hud: using VISE v0.9.5+ prompt_stack_snapshot() for camera-menu prompts");
-        return;
+        // Probe once: if VISE actually serves live prompt data, skip installing our own hook.
+        // In VISE v0.9.5 the export exists but returns VISE_ERR_NOT_SUPPORTED until wired up,
+        // so fall through to the read-only register_prompt observer in that case.
+        vise_gameui_prompt_stack_v1 probe{};
+        probe.size = sizeof(probe);
+        if (ui.prompt_stack_snapshot(ui.ctx, static_cast<std::uint32_t>(kPromptWindowMs), &probe) == VISE_OK) {
+            MT_INFO("hud: using VISE v0.9.5+ prompt_stack_snapshot() for camera-menu prompts");
+            return;
+        }
+        MT_INFO("hud: prompt_stack_snapshot() returned unsupported; installing register_prompt observer fallback");
     }
 
-    // Fallback for older VISE hosts (e.g. v0.9.1): read-only observer on prompt_mgr::register_prompt.
+    // Read-only observer on prompt_mgr::register_prompt.
     vise_target_image_info_v1 img{};
     img.size = sizeof(img);
     if (host->target_image != nullptr && host->target_image(host->ctx, &img) == VISE_OK && img.base_address != 0) {
