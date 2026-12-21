@@ -133,7 +133,7 @@ bool is_land_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t v
         cc.args[1] = veh_hi;
         if (call(native::kGetVehicleClass, cc) && cc.return_count >= 1) {
             vclass = static_cast<std::int32_t>(static_cast<std::uint32_t>(cc.returns[0]));
-            // GTA vehicle classes: 14 Boats, 15 Helicopters, 16 Planes, 21 Trains.
+            // Title vehicle classes: 14 Boats, 15 Helicopters, 16 Planes, 21 Trains.
             if (vclass == 14 || vclass == 15 || vclass == 16 || vclass == 21) land = false;
         }
     }
