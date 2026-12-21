@@ -306,19 +306,17 @@ InVehicle probe(double dt) {
     const bool brake_only = lt_held && !rt_held;
     const float stop_thresh = g_brake_hold_active ? 1.5f : (kStoppedSpeedMs + 0.1f);
     const bool want_stopped_brake = manual_driving && brake_only && speed <= stop_thresh;
-    // In Park, keep SET_VEHICLE_HANDBRAKE engaged (like holding A) so residual torque never
-    // creeps the car forward while revving, and hold SET_VEHICLE_BRAKE only while off the
-    // throttle (holding foot brake + RT simultaneously triggers the game's burnout controller).
-    const bool want_park_brake = parked && !rt_held;
 
     const bool dmg_enabled = s.live_engine_damage.load(std::memory_order_relaxed);
     const bool stall_enabled = s.live_stall_engine.load(std::memory_order_relaxed);
     has_veh = has_veh && (in_veh == InVehicle::Yes || s.stalled.load(std::memory_order_relaxed));
 
+    // In Park, use SET_VEHICLE_HANDBRAKE only (never foot brake) so revving never triggers
+    // the game's burnout controller and residual torque never creeps the car forward.
     if ((parked || want_stopped_brake) && has_veh) {
         g_brake_veh_lo = veh_lo;
         g_brake_veh_hi = veh_hi;
-        if (want_park_brake || want_stopped_brake) {
+        if (want_stopped_brake && !parked) {
             g_brake_hold_active = true;
             set_vehicle_brake_amount(veh_lo, veh_hi, 1.0f);
         } else if (g_brake_hold_active) {
