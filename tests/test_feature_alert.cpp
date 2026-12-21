@@ -1,0 +1,82 @@
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "core/feature_alert.hpp"
+
+namespace {
+
+std::filesystem::path temp_dir(const char* name) {
+    const auto dir = std::filesystem::temp_directory_path() / (std::string("nt_feature_alert_") + name);
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir, ec);
+    return dir;
+}
+
+bool always_on() { return true; }
+bool always_off() { return false; }
+
+}  // namespace
+
+TEST_CASE("feature_alert state path uses unified NativeSeries hierarchy") {
+    const auto path = mt::feature_alert_state_path(std::filesystem::path("plugins"));
+    CHECK(path == (std::filesystem::path("plugins") / "NativeSeries" / "NativeTransmission" / "seen_features.txt"));
+}
+
+TEST_CASE("feature_alert records seen entries idempotently and handles UTF-8 BOM") {
+    const auto root = temp_dir("record");
+    const auto path = mt::feature_alert_state_path(root);
+
+    CHECK_FALSE(mt::is_feature_seen(path, "feat_a"));
+    REQUIRE(mt::record_feature_seen(path, "older_feature"));
+    REQUIRE(mt::record_feature_seen(path, "feat_a"));
+    REQUIRE(mt::record_feature_seen(path, "feat_a"));
+
+    CHECK(mt::is_feature_seen(path, "older_feature"));
+    CHECK(mt::is_feature_seen(path, "feat_a"));
+
+    std::ifstream in(path);
+    int lines = 0;
+    std::string line;
+    while (std::getline(in, line)) ++lines;
+    CHECK(lines == 2);
+
+    // Verify UTF-8 BOM on line 1 is stripped cleanly.
+    const auto bom_path = root / "bom_seen.txt";
+    {
+        std::ofstream out(bom_path, std::ios::binary);
+        out << "\xEF\xBB\xBF" "feat_bom\r\n";
+    }
+    CHECK(mt::is_feature_seen(bom_path, "feat_bom"));
+
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+}
+
+TEST_CASE("collect_unseen_features preserves FIFO order and skips seen or inapplicable") {
+    const auto root = temp_dir("queue");
+    const auto path = mt::feature_alert_state_path(root);
+
+    static const mt::FeatureAnnouncement kTestFeatures[] = {
+        {"feat_a", "New in NativeTransmission", "Line A1", "Line A2", &always_on},
+        {"feat_off", "Disabled", "Hidden", "", &always_off},
+        {"feat_b", "New in NativeTransmission", "Line B1", "Line B2", nullptr},
+    };
+
+    const auto all = mt::collect_unseen_features(path, kTestFeatures);
+    REQUIRE(all.size() == 2);
+    CHECK(all[0]->id == "feat_a");
+    CHECK(all[1]->id == "feat_b");
+
+    REQUIRE(mt::record_feature_seen(path, "feat_a"));
+    const auto remaining = mt::collect_unseen_features(path, kTestFeatures);
+    REQUIRE(remaining.size() == 1);
+    CHECK(remaining[0]->id == "feat_b");
+
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+}
