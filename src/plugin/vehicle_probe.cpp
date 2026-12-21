@@ -345,11 +345,6 @@ InVehicle probe(double dt) {
         }
     } else {
         release_brake_hold();
-        // When holding clutch off the brakes in gear, keep native brake at 0 so the car
-        // can roll freely down slopes like neutral.
-        if (manual_in_car && !parked && !lt_held && s.clutch.load(std::memory_order_relaxed) && has_veh) {
-            set_vehicle_brake_amount(veh_lo, veh_hi, 0.0f);
-        }
     }
 
     // Light engine wear from sustained redlining and bad downshifts (manual mode only).
