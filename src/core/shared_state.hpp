@@ -340,6 +340,7 @@ struct SharedState {
         gear.store(is_manual ? -2 : 0, std::memory_order_relaxed);
         rpm.store(0.0f);
         park_req.store(false, std::memory_order_relaxed);
+        gauge_prompt.store(false, std::memory_order_relaxed);
         clutch.store(false, std::memory_order_relaxed);
         veh_engine_was_on.store(false, std::memory_order_relaxed);
         stalled.store(false, std::memory_order_relaxed);

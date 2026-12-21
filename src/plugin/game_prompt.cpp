@@ -315,7 +315,8 @@ void VISE_CALL tick(void* /*user*/, double dt) {
     if (g_state != Atlas::Ready) return;
 
     const SharedState& s = shared();
-    const bool want = s.gauge_prompt.load(kRelaxed) && !s.screen_hidden.load(kRelaxed);
+    const bool want = s.gauge_prompt.load(kRelaxed) && s.vehicle() == InVehicle::Yes &&
+                      !s.screen_hidden.load(kRelaxed);
     g_alpha = ease_toward(g_alpha, want ? 1.0f : 0.0f, static_cast<float>(std::min(dt, 0.1)), 22.0f);
     if (g_alpha < 0.02f) {
         g_last_frame = -1;

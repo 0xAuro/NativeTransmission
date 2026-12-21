@@ -137,9 +137,11 @@ bool is_land_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t v
             if (vclass == 14 || vclass == 15 || vclass == 16 || vclass == 21) land = false;
         }
     }
-    MT_INFO("vehicle probe: model=0x%08X class=%d land=%d (in_boat=%d boat=%d jetski=%d heli=%d plane=%d train=%d)",
-            model, vclass, land ? 1 : 0, in_boat ? 1 : 0, is_boat ? 1 : 0, is_jetski ? 1 : 0, is_heli ? 1 : 0,
-            is_plane ? 1 : 0, is_train ? 1 : 0);
+    if (shared().live_log.load(std::memory_order_relaxed)) {
+        MT_INFO("vehicle probe: model=0x%08X class=%d land=%d (in_boat=%d boat=%d jetski=%d heli=%d plane=%d train=%d)",
+                model, vclass, land ? 1 : 0, in_boat ? 1 : 0, is_boat ? 1 : 0, is_jetski ? 1 : 0, is_heli ? 1 : 0,
+                is_plane ? 1 : 0, is_train ? 1 : 0);
+    }
     g_cached_veh_lo = veh_lo;
     g_cached_veh_hi = veh_hi;
     g_cached_veh_is_land = land;
