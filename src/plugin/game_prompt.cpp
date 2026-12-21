@@ -361,7 +361,6 @@ void VISE_CALL tick(void* /*user*/, double dt) {
     // Dynamically shift above extra prompts registered on prompt_mgr (CAMERA, FIRST PERSON,
     // CINEMATIC) plus REMOVE DESTINATION (MAP::IS_WAYPOINT_ACTIVE). Freeze the latched row
     // offset while fading out after releasing DOWN so the prompt never jumps mid-fade.
-    constexpr float kDefaultPromptY = 86.4f;
     if (std::fabs(place.y_pct - kDefaultPromptY) < 0.05f) {
         if (want) {
             g_latched_extra_rows = observed_extra_prompt_rows(now_ms(), s.live_log.load(kRelaxed));

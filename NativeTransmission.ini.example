@@ -105,15 +105,7 @@ key_clutch = -
 key_toggle = =
 key_gauge = 0
 
-; --- Advanced / Updates / Diagnostics -----------------------------------------
-
-; Optional: camera-menu button column position in % of screen (hot-reloads live).
-; Auto-offsets above NativeFirstPerson when left at default; adjust for ultrawide or other HUD mods.
-prompt_x = 98
-prompt_y = 86.4
-
-; Master toggle: false loads the plugin without enabling any hooks or features.
-enabled = true
+; --- Updates / Diagnostics ----------------------------------------------------
 
 ; One-shot startup check for newer NativeTransmission releases on GitHub.
 check_updates = true

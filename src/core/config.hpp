@@ -24,7 +24,6 @@ inline float speed_in(SpeedUnit u, float metres_per_second) {
 inline std::string_view speed_unit_name(SpeedUnit u) { return u == SpeedUnit::Mph ? "mph" : "km/h"; }
 
 struct Config {
-    bool enabled = true;                    // VICTORY_MANUAL=0 → enabled = false
     bool start_manual = false;              // VICTORY_MANUAL=1
     InputMode input = InputMode::Auto;      // auto (gamepad + keyboard), gamepad, or keyboard
     KeyBindings keys;                       // input = keyboard: [ up, ] down, - clutch, = manual/auto
@@ -41,8 +40,6 @@ struct Config {
     float hud_x = 18.5f;                    // the gauge's left edge, % of the screen's width (beside the minimap)
     float hud_y = 96.5f;                    // the gauge's bottom edge, % of the screen's height
     std::uint32_t gauge_toggle = button::kB;  // in the hold-hands-off view, in a car: shows/hides the gauge; 0 = off
-    float prompt_x = 98.0f;                 // that view's button column: right edge, % of the width
-    float prompt_y = 86.4f;                 // the game's CINEMATIC row's centre, % of the height (ours goes above)
     SpeedUnit speed_unit = SpeedUnit::Mph;  // not in Manual-6
     bool idle_creep = true;                 // gentle idle creep in 1st, 2nd, and Reverse when off brakes/clutch
     float creep_strength = 1.0f;            // multiplier (0.2..2.0) for idle creep pull
@@ -79,6 +76,9 @@ std::string default_ini_text();
 // existing lines, comments, values, and CRLF/LF line endings), or std::nullopt
 // when every template key is already present.
 std::optional<IniAppendResult> append_missing_ini_keys(std::string_view existing);
+
+inline constexpr float kDefaultPromptX = 98.0f;   // button column right edge, % of screen width
+inline constexpr float kDefaultPromptY = 86.4f;   // base anchor (row 4), % of screen height
 
 inline constexpr std::wstring_view kIniFileName = L"NativeTransmission.ini";
 

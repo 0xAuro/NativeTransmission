@@ -28,14 +28,12 @@ vise_handle_t g_watch{};
 // The gauge's settings, live: set at install, then again whenever the ini is
 // saved (the script tick watches it), read by the overlay thread.
 struct Live {
-    AtomicFloat size, x, y, prompt_x, prompt_y;
+    AtomicFloat size, x, y;
     std::atomic<bool> mph{false};
     void set(const Config& c) {
         size.store(c.hud_size);
         x.store(c.hud_x);
         y.store(c.hud_y);
-        prompt_x.store(c.prompt_x);
-        prompt_y.store(c.prompt_y);
         mph.store(c.speed_unit == SpeedUnit::Mph, kRelaxed);
     }
 } g_live;
@@ -385,7 +383,7 @@ void hud_mark_ini_synced() {
 }
 
 PromptPlace hud_prompt_place() {
-    return {g_view_w.load(), g_view_h.load(), g_live.prompt_x.load(), g_live.prompt_y.load()};
+    return {g_view_w.load(), g_view_h.load(), kDefaultPromptX, kDefaultPromptY};
 }
 
 void hud_shutdown(const vise_host_api_v1* host) {
