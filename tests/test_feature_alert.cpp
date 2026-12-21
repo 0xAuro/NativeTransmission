@@ -80,3 +80,45 @@ TEST_CASE("collect_unseen_features preserves FIFO order and skips seen or inappl
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
 }
+
+TEST_CASE("fresh install seeds silent baseline without queueing alerts") {
+    const auto root = temp_dir("fresh");
+    const auto path = mt::feature_alert_state_path(root);
+
+    static const mt::FeatureAnnouncement kTestFeatures[] = {
+        {"feat_a", "New", "A1", "A2", &always_on},
+        {"feat_b", "New", "B1", "B2", nullptr},
+    };
+
+    const auto queued = mt::prepare_feature_alert_queue(path, kTestFeatures, true);
+    CHECK(queued.empty());
+    CHECK(mt::is_feature_seen(path, "feat_a"));
+    CHECK(mt::is_feature_seen(path, "feat_b"));
+
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+}
+
+TEST_CASE("returning user backlog caps to latest alerts and retires older entries") {
+    const auto root = temp_dir("cap");
+    const auto path = mt::feature_alert_state_path(root);
+
+    static const mt::FeatureAnnouncement kMany[] = {
+        {"f1", "New", "1", "", &always_on},
+        {"f2", "New", "2", "", &always_on},
+        {"f3", "New", "3", "", &always_on},
+        {"f4", "New", "4", "", &always_on},
+    };
+
+    const auto queued = mt::prepare_feature_alert_queue(path, kMany, false);
+    REQUIRE(queued.size() == mt::kMaxUnseenFeatureAlerts);
+    CHECK(queued[0]->id == "f3");
+    CHECK(queued[1]->id == "f4");
+    CHECK(mt::is_feature_seen(path, "f1"));
+    CHECK(mt::is_feature_seen(path, "f2"));
+    CHECK_FALSE(mt::is_feature_seen(path, "f3"));
+    CHECK_FALSE(mt::is_feature_seen(path, "f4"));
+
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+}

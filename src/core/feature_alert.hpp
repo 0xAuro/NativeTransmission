@@ -6,12 +6,17 @@
 // feature in a future release, add an entry to kFeatureAlerts in feature_alert.cpp.
 #pragma once
 
+#include <cstddef>
 #include <deque>
 #include <filesystem>
 #include <span>
 #include <string_view>
 
 namespace mt {
+
+// Maximum number of unseen feature alerts shown to a returning user who skipped several releases.
+// Older unseen entries beyond this cap are silently marked as seen.
+inline constexpr std::size_t kMaxUnseenFeatureAlerts = 2;
 
 struct FeatureAnnouncement {
     std::string_view id;
@@ -37,5 +42,13 @@ bool record_feature_seen(const std::filesystem::path& path, std::string_view fea
 std::deque<const FeatureAnnouncement*> collect_unseen_features(
     const std::filesystem::path& path,
     std::span<const FeatureAnnouncement> features);
+
+// Prepares the startup queue: on a fresh install (INI missing and no seen_features.txt yet),
+// seeds a silent baseline without showing alerts; for returning users, caps the backlog to the
+// latest kMaxUnseenFeatureAlerts and silently marks older entries as seen.
+std::deque<const FeatureAnnouncement*> prepare_feature_alert_queue(
+    const std::filesystem::path& path,
+    std::span<const FeatureAnnouncement> features,
+    bool ini_was_missing);
 
 }  // namespace mt

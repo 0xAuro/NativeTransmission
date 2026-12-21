@@ -70,4 +70,24 @@ std::deque<const FeatureAnnouncement*> collect_unseen_features(
     return queue;
 }
 
+std::deque<const FeatureAnnouncement*> prepare_feature_alert_queue(
+    const std::filesystem::path& path,
+    std::span<const FeatureAnnouncement> features,
+    bool ini_was_missing) {
+    std::error_code ec;
+    if (ini_was_missing && !std::filesystem::exists(path, ec)) {
+        for (const auto& feat : features) {
+            (void)record_feature_seen(path, feat.id);
+        }
+        return {};
+    }
+
+    auto queue = collect_unseen_features(path, features);
+    while (queue.size() > kMaxUnseenFeatureAlerts) {
+        (void)record_feature_seen(path, queue.front()->id);
+        queue.pop_front();
+    }
+    return queue;
+}
+
 }  // namespace mt
