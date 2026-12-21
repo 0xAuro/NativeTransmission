@@ -383,11 +383,15 @@ void game_prompt_install(const vise_host_api_v1* host) {
         // so fall through to the read-only register_prompt observer in that case.
         vise_gameui_prompt_stack_v1 probe{};
         probe.size = sizeof(probe);
-        if (ui.prompt_stack_snapshot(ui.ctx, static_cast<std::uint32_t>(kPromptWindowMs), &probe) == VISE_OK) {
+        const vise_status_t st =
+            ui.prompt_stack_snapshot(ui.ctx, static_cast<std::uint32_t>(kPromptWindowMs), &probe);
+        if (st == VISE_OK) {
             MT_INFO("hud: using VISE v0.9.5+ prompt_stack_snapshot() for camera-menu prompts");
             return;
         }
-        MT_INFO("hud: prompt_stack_snapshot() returned unsupported; installing register_prompt observer fallback");
+        g_has_prompt_stack_api = false;
+        MT_INFO("hud: prompt_stack_snapshot() unavailable (%s); installing register_prompt observer fallback",
+                vise_status_name(st));
     }
 
     // Read-only observer on prompt_mgr::register_prompt.
