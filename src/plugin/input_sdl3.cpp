@@ -151,11 +151,12 @@ std::int16_t axis_detour(void* gamepad, int axis) {
     const std::int16_t raw_rt =
         axis == kSdlAxisRightTrigger ? v : g_axis_original(gamepad, kSdlAxisRightTrigger);
     const float speed = s.road_speed.load();
+    const bool clutch_held = s.clutch.load(std::memory_order_relaxed);
     const std::int16_t creep = compute_creep_trigger(
-        s.live_idle_creep.load(std::memory_order_relaxed) && !stalled, s.clutch.load(std::memory_order_relaxed),
+        s.live_idle_creep.load(std::memory_order_relaxed) && !stalled, clutch_held,
         raw_lt, speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked,
         s.live_creep_strength.load());
-    const TriggerOut out = route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked);
+    const TriggerOut out = route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_held);
     return axis == kSdlAxisLeftTrigger ? out.lt : out.rt;
 }
 

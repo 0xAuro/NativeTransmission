@@ -32,6 +32,9 @@ inline constexpr float kStoppedSpeedMs = 0.5f;
 // in reverse, use a gentler floor (kReverseLightBrakeLt) so brakes hold decisively.
 inline constexpr std::int16_t kReverseLightLt = 2048;
 inline constexpr std::int16_t kReverseLightBrakeLt = 1024;
+// Tiny RT nudge (~4.6%) sent while holding clutch off the brakes/gas so the game
+// releases its built-in standstill auto-brake and lets the car roll freely down slopes.
+inline constexpr std::int16_t kClutchCoastRt = 1500;
 inline constexpr std::int16_t kBrakeCancelRawLt = 200;
 inline constexpr float kBrakeCancelNorm = static_cast<float>(kBrakeCancelRawLt) / 32767.0f;
 
@@ -124,13 +127,13 @@ struct TriggerOut {
 
 inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt, bool in_reverse,
                                         float road_speed_ms, std::int16_t creep_trigger = 0,
-                                        bool parked = false) {
+                                        bool parked = false, bool clutch = false) {
     const bool stopped = road_speed_ms <= kStoppedSpeedMs;
     const bool braking = raw_lt > kBrakeCancelRawLt;
     if (parked) {
         // In Park: suppress LT so the game never reverses; always pass RT so the engine
         // revs freely even while pressing the brake pedal, while gearbox_hook decouples
-        // the drivetrain and vehicle_probe holds the brake when off the throttle.
+        // the drivetrain and native handbrake holds the car in place.
         return {0, raw_rt};
     }
     if (in_reverse) {
@@ -140,7 +143,9 @@ inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt
         if (stopped) return {rev_lt, 0};
         return {raw_lt > 0 ? std::int16_t{0} : rev_lt, raw_lt};
     }
-    const std::int16_t fwd_rt = braking ? raw_rt : (raw_rt > creep_trigger ? raw_rt : creep_trigger);
+    const std::int16_t coast_floor = (clutch && !braking) ? kClutchCoastRt : std::int16_t{0};
+    const std::int16_t floor_rt = creep_trigger > coast_floor ? creep_trigger : coast_floor;
+    const std::int16_t fwd_rt = braking ? raw_rt : (raw_rt > floor_rt ? raw_rt : floor_rt);
     return {stopped ? std::int16_t{0} : raw_lt, fwd_rt};
 }
 

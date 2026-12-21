@@ -200,6 +200,11 @@ TEST_CASE("idle creep tapers with speed, scales by torque, and cancels on brake 
     CHECK(route_manual_triggers(0, 22000, false, 0.0f, 0, true) == TriggerOut{0, 22000});
     CHECK(route_manual_triggers(32767, 0, false, 0.0f, 0, true) == TriggerOut{0, 0});
     CHECK(route_manual_triggers(32767, 22000, false, 0.0f, 0, true) == TriggerOut{0, 22000});
+
+    // Clutch coast nudge: releases standstill auto-brake on slopes when off brakes, cancels on LT.
+    CHECK(route_manual_triggers(0, 0, false, 0.0f, 0, false, true) == TriggerOut{0, kClutchCoastRt});
+    CHECK(route_manual_triggers(0, 18000, false, 0.0f, 0, false, true) == TriggerOut{0, 18000});
+    CHECK(route_manual_triggers(32767, 0, false, 0.0f, 0, false, true) == TriggerOut{0, 0});
 }
 
 TEST_CASE("engine damage respects redline grace period, smooth cooldown, reverse slam, and safe floor") {

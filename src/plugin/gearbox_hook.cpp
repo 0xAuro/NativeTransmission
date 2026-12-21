@@ -383,13 +383,17 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     s.creep_torque_scale.store(torque_scale);
 
     // Suppress engine revving while only the brake pedal (LT) is held, during brief upshift
-    // throttle cut, or while stopped/idle in reverse when not creeping.
+    // throttle cut, during the tiny clutch-coast nudge (so engine idles while rolling in neutral),
+    // or while stopped/idle in reverse when not creeping.
     const bool shift_cut = now < g_throttle_cut_until_ms.load(kRelaxed);
+    const bool clutch_coast_nudge = s.clutch.load(kRelaxed) && s.rt.load() < 0.05f;
     const bool rev_creep_now = in_rev && s.live_idle_creep.load(kRelaxed) && !s.stalled.load(kRelaxed) &&
                                !s.clutch.load(kRelaxed) && s.lt.load() <= kBrakeCancelNorm &&
                                s.road_speed.load() < kCreepReverseMs;
     const float effective_throttle =
-        (raw_brake_only || shift_cut || (in_rev && s.rt.load() < 0.05f && !rev_creep_now)) ? 0.0f : throttle;
+        (raw_brake_only || shift_cut || clutch_coast_nudge || (in_rev && s.rt.load() < 0.05f && !rev_creep_now))
+            ? 0.0f
+            : throttle;
 
     const GearLimits limits = limits_for(b, c.gear);
     set_field<std::int32_t>(gearbox, gb::kHighest, limits.highest);
