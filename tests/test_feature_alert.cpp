@@ -53,6 +53,16 @@ TEST_CASE("feature_alert records seen entries idempotently and handles UTF-8 BOM
     }
     CHECK(mt::is_feature_seen(bom_path, "feat_bom"));
 
+    // Appending to a hand-edited file without a trailing newline must start on a new line.
+    const auto no_nl = root / "no_nl.txt";
+    {
+        std::ofstream out(no_nl, std::ios::binary);
+        out << "manual_entry";
+    }
+    REQUIRE(mt::record_feature_seen(no_nl, "next_entry"));
+    CHECK(mt::is_feature_seen(no_nl, "manual_entry"));
+    CHECK(mt::is_feature_seen(no_nl, "next_entry"));
+
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
 }

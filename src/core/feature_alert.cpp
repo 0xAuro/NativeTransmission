@@ -52,8 +52,18 @@ bool record_feature_seen(const std::filesystem::path& path, std::string_view fea
         std::filesystem::create_directories(path.parent_path(), ec);
         if (ec) return false;
     }
+    bool needs_leading_nl = false;
+    {
+        std::ifstream in(path, std::ios::binary | std::ios::ate);
+        if (in.is_open() && in.tellg() > 0) {
+            in.seekg(-1, std::ios::end);
+            char last = '\n';
+            if (in.get(last) && last != '\n') needs_leading_nl = true;
+        }
+    }
     std::ofstream out(path, std::ios::binary | std::ios::app);
     if (!out.is_open()) return false;
+    if (needs_leading_nl) out << '\n';
     out << feature_id << '\n';
     return static_cast<bool>(out);
 }
@@ -88,9 +98,9 @@ std::deque<const FeatureAnnouncement*> prepare_feature_alert_queue(
     const std::filesystem::path& path,
     std::span<const FeatureAnnouncement> features) {
     std::error_code ec;
+    std::deque<const FeatureAnnouncement*> queue;
     if (!std::filesystem::exists(path, ec)) {
         ensure_state_file_exists(path);
-        std::deque<const FeatureAnnouncement*> queue;
         for (const auto& feat : features) {
             if (feat.bypass_fresh_baseline) {
                 if (feat.is_applicable == nullptr || feat.is_applicable()) queue.push_back(&feat);
@@ -98,10 +108,10 @@ std::deque<const FeatureAnnouncement*> prepare_feature_alert_queue(
                 (void)record_feature_seen(path, feat.id);
             }
         }
-        return queue;
+    } else {
+        queue = collect_unseen_features(path, features);
     }
 
-    auto queue = collect_unseen_features(path, features);
     while (queue.size() > kMaxUnseenFeatureAlerts) {
         (void)record_feature_seen(path, queue.front()->id);
         queue.pop_front();
