@@ -70,16 +70,35 @@ std::deque<const FeatureAnnouncement*> collect_unseen_features(
     return queue;
 }
 
+namespace {
+
+void ensure_state_file_exists(const std::filesystem::path& path) {
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec)) return;
+    if (path.has_parent_path()) {
+        std::filesystem::create_directories(path.parent_path(), ec);
+    }
+    std::ofstream out(path, std::ios::binary | std::ios::app);
+    (void)out;
+}
+
+}  // namespace
+
 std::deque<const FeatureAnnouncement*> prepare_feature_alert_queue(
     const std::filesystem::path& path,
-    std::span<const FeatureAnnouncement> features,
-    bool ini_was_missing) {
+    std::span<const FeatureAnnouncement> features) {
     std::error_code ec;
-    if (ini_was_missing && !std::filesystem::exists(path, ec)) {
+    if (!std::filesystem::exists(path, ec)) {
+        ensure_state_file_exists(path);
+        std::deque<const FeatureAnnouncement*> queue;
         for (const auto& feat : features) {
-            (void)record_feature_seen(path, feat.id);
+            if (feat.bypass_fresh_baseline) {
+                if (feat.is_applicable == nullptr || feat.is_applicable()) queue.push_back(&feat);
+            } else {
+                (void)record_feature_seen(path, feat.id);
+            }
         }
-        return {};
+        return queue;
     }
 
     auto queue = collect_unseen_features(path, features);

@@ -39,7 +39,6 @@ plugin::Sdl3InputSource g_sdl3;
 plugin::InputSource* const g_inputs[] = {&g_sdl3};
 plugin::InputSource* g_input = nullptr;  // the one installed
 bool g_input_settled = true;            // true: nothing left to try
-bool g_ini_was_missing = false;         // true when NativeTransmission.ini did not exist at startup
 
 using plugin::sv;
 
@@ -66,7 +65,6 @@ void load_config() {
     const std::wstring path = ini_path();
     auto text = plugin::read_text_file(path);
     if (!text) {
-        g_ini_was_missing = true;
         const std::string defaults = default_ini_text();
         std::ofstream out(path, std::ios::binary | std::ios::trunc);
         if (out.is_open() && (out << defaults)) {
@@ -170,7 +168,7 @@ bool check_target_image() {
     plugin::vehicle_probe_install(g_host);
     plugin::hud_install(g_host, overlay_draw, ini_path());
     plugin::pause_menu_install(g_host, overlay_draw, ini_path());
-    plugin::update_check_start(g_host, overlay_draw, ini_path(), g_ini_was_missing);
+    plugin::update_check_start(g_host, overlay_draw, ini_path());
     plugin::game_prompt_install(g_host);
     if (g_config.input == InputMode::Keyboard || g_config.input == InputMode::Auto)
         plugin::keyboard_install(g_host);

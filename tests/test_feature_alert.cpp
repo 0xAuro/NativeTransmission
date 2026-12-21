@@ -81,36 +81,49 @@ TEST_CASE("collect_unseen_features preserves FIFO order and skips seen or inappl
     std::filesystem::remove_all(root, ec);
 }
 
-TEST_CASE("fresh install seeds silent baseline without queueing alerts") {
+TEST_CASE("fresh install creates seen_features.txt baseline and respects bypass exclusion") {
     const auto root = temp_dir("fresh");
     const auto path = mt::feature_alert_state_path(root);
 
     static const mt::FeatureAnnouncement kTestFeatures[] = {
-        {"feat_a", "New", "A1", "A2", &always_on},
-        {"feat_b", "New", "B1", "B2", nullptr},
+        {"feat_a", "New", "A1", "A2", &always_on, false},
+        {"feat_b", "New", "B1", "B2", nullptr, true},
     };
 
-    const auto queued = mt::prepare_feature_alert_queue(path, kTestFeatures, true);
-    CHECK(queued.empty());
+    const auto queued = mt::prepare_feature_alert_queue(path, kTestFeatures);
+    CHECK(std::filesystem::exists(path));
+    REQUIRE(queued.size() == 1);
+    CHECK(queued[0]->id == "feat_b");
     CHECK(mt::is_feature_seen(path, "feat_a"));
-    CHECK(mt::is_feature_seen(path, "feat_b"));
+    CHECK_FALSE(mt::is_feature_seen(path, "feat_b"));
+
+    const auto empty_root = temp_dir("empty");
+    const auto empty_path = mt::feature_alert_state_path(empty_root);
+    const auto empty_q = mt::prepare_feature_alert_queue(empty_path, {});
+    CHECK(empty_q.empty());
+    CHECK(std::filesystem::exists(empty_path));
 
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
+    std::filesystem::remove_all(empty_root, ec);
 }
 
 TEST_CASE("returning user backlog caps to latest alerts and retires older entries") {
     const auto root = temp_dir("cap");
     const auto path = mt::feature_alert_state_path(root);
+    std::filesystem::create_directories(path.parent_path());
+    {
+        std::ofstream out(path, std::ios::binary);
+    }
 
     static const mt::FeatureAnnouncement kMany[] = {
-        {"f1", "New", "1", "", &always_on},
-        {"f2", "New", "2", "", &always_on},
-        {"f3", "New", "3", "", &always_on},
-        {"f4", "New", "4", "", &always_on},
+        {"f1", "New", "1", "", &always_on, false},
+        {"f2", "New", "2", "", &always_on, false},
+        {"f3", "New", "3", "", &always_on, false},
+        {"f4", "New", "4", "", &always_on, false},
     };
 
-    const auto queued = mt::prepare_feature_alert_queue(path, kMany, false);
+    const auto queued = mt::prepare_feature_alert_queue(path, kMany);
     REQUIRE(queued.size() == mt::kMaxUnseenFeatureAlerts);
     CHECK(queued[0]->id == "f3");
     CHECK(queued[1]->id == "f4");

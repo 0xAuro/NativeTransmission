@@ -484,8 +484,7 @@ void VISE_CALL draw_toasts(void* /*user*/, const vise_draw_api_v1* d) {
 
 }  // namespace
 
-void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const std::wstring& ini_path,
-                        bool ini_was_missing) {
+void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const std::wstring& ini_path) {
     g_shutdown.store(false, std::memory_order_release);
     if (overlay_draw && host->register_hud != nullptr && !vise_handle_valid(g_toast_hud)) {
         if (host->register_hud(host->ctx, &draw_toasts, nullptr, &g_toast_hud) != VISE_OK) g_toast_hud = {};
@@ -494,7 +493,7 @@ void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const s
     if (!ini_path.empty()) {
         const std::filesystem::path plugin_dir = std::filesystem::path(ini_path).parent_path();
         const std::filesystem::path state_path = feature_alert_state_path(plugin_dir);
-        auto unseen = prepare_feature_alert_queue(state_path, registered_feature_alerts(), ini_was_missing);
+        auto unseen = prepare_feature_alert_queue(state_path, registered_feature_alerts());
         if (!unseen.empty()) {
             std::string ids;
             for (std::size_t i = 0; i < unseen.size(); ++i) {

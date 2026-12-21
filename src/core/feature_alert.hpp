@@ -24,6 +24,7 @@ struct FeatureAnnouncement {
     std::string_view line1;
     std::string_view line2;
     bool (*is_applicable)() = nullptr;  // nullptr means always applicable
+    bool bypass_fresh_baseline = false;   // true only for a single transition release
 };
 
 // Ordered registry of one-time feature announcements.
@@ -43,12 +44,12 @@ std::deque<const FeatureAnnouncement*> collect_unseen_features(
     const std::filesystem::path& path,
     std::span<const FeatureAnnouncement> features);
 
-// Prepares the startup queue: on a fresh install (INI missing and no seen_features.txt yet),
-// seeds a silent baseline without showing alerts; for returning users, caps the backlog to the
-// latest kMaxUnseenFeatureAlerts and silently marks older entries as seen.
+// Prepares the startup queue using seen_features.txt as the sole source of truth:
+// when seen_features.txt does not exist yet, creates it immediately (even if empty) and
+// silently seeds current features unless marked bypass_fresh_baseline. For returning users,
+// caps the backlog to the latest kMaxUnseenFeatureAlerts and silently retires older entries.
 std::deque<const FeatureAnnouncement*> prepare_feature_alert_queue(
     const std::filesystem::path& path,
-    std::span<const FeatureAnnouncement> features,
-    bool ini_was_missing);
+    std::span<const FeatureAnnouncement> features);
 
 }  // namespace mt

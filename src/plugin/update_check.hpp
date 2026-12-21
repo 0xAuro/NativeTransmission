@@ -8,8 +8,7 @@
 
 namespace mt::plugin {
 
-void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const std::wstring& ini_path,
-                        bool ini_was_missing = false);
+void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const std::wstring& ini_path);
 void update_check_shutdown(const vise_host_api_v1* host);
 
 }  // namespace mt::plugin
