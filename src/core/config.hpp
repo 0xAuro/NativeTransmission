@@ -67,14 +67,15 @@ ConfigResult parse_config(std::string_view text);
 struct IniAppendResult {
     std::string text;
     std::vector<std::string_view> added_keys;
+    std::vector<std::string_view> removed_keys;
 };
 
 // Returns the full default NativeTransmission.ini template text.
 std::string default_ini_text();
 
-// Returns a new file body with any missing template keys appended (preserving all
-// existing lines, comments, values, and CRLF/LF line endings), or std::nullopt
-// when every template key is already present.
+// Returns a new file body with any missing template keys inserted in canonical order
+// and explicitly deprecated keys pruned (preserving all existing lines, comments, values,
+// and CRLF/LF line endings), or std::nullopt when already up to date.
 std::optional<IniAppendResult> append_missing_ini_keys(std::string_view existing);
 
 inline constexpr float kDefaultPromptX = 98.0f;   // button column right edge, % of screen width
