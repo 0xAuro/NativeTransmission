@@ -70,6 +70,7 @@ inline constexpr std::uint64_t kGetIsLoadingScreenActive = 0x6F9A64F38E2B40A7ull
 // shares), heading (rad), r, g, b, a (0..255 ints), u1, v1, u2, v2 -> nothing (VISE's UI kit).
 inline constexpr std::uint64_t kDrawScriptSpriteWithUv = 0x9F47B86CD5A28148ull;
 inline constexpr std::uint64_t kGetFrameCount = 0x030EFF3E882056A7ull;  // MISC::GET_FRAME_COUNT () -> int
+inline constexpr std::uint64_t kIsWaypointActive = 0x3954A11BDFD4E440ull;  // MAP::IS_WAYPOINT_ACTIVE () -> bool
 }  // namespace native
 
 // ---- Camera-menu prompt manager (from NativeFirstPerson / larp 55d0a172) -----

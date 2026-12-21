@@ -46,6 +46,7 @@ AtlasFont g_font;
 AtlasRect g_button{}, g_button_a{};
 
 float g_alpha = 0.0f;
+int g_latched_extra_rows = 0;
 std::int32_t g_last_frame = -1;
 int g_skipped = 0;  // prompt frames VISE ticked past (logged once at 30)
 
@@ -128,14 +129,19 @@ std::uint64_t register_prompt_detour(void* mgr, std::uint32_t hash, void* ctx) {
     return ret;
 }
 
+bool is_waypoint_active() {
+    vise_native_ctx_v1 c{};
+    if (!call_native(g_host, game::native::kIsWaypointActive, c) || c.return_count < 1) return false;
+    return static_cast<std::uint32_t>(c.returns[0]) != 0;
+}
+
 int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
+    const int waypoint_row = is_waypoint_active() ? 1 : 0;
     // Prefer VISE v0.9.5+ read-only prompt_stack_snapshot() when it returns live data,
-    // falling back to our own register_prompt observer when VISE returns NOT_SUPPORTED
-    // (e.g. VISE v0.9.5 where the API slot exists but the host hook is not wired yet).
-    // Default prompt_y (86.4%) places CAR GAUGE directly above 2 rows (e.g. CAMERA +
-    // CINEMATIC, or CAMERA + FIRST PERSON when stopped). Shifting by clamp(count - 2, -1, 4)
-    // closes the gap at standstill (count == 1) and stacks cleanly above 3+ rows (e.g.
-    // CAMERA + CINEMATIC + FIRST PERSON + MARKERS + REMOVE DESTINATION) without stale latching.
+    // falling back to our own register_prompt observer when VISE returns NOT_SUPPORTED.
+    // Default prompt_y (86.4%) sits at row 4 (above MARKERS + 2 observed prompts such as
+    // CAMERA + CINEMATIC or CAMERA + FIRST PERSON). Adding waypoint_row (REMOVE DESTINATION
+    // via MAP::IS_WAYPOINT_ACTIVE) gives extra = clamp(count + waypoint_row - 2, -1, 4).
     if (g_has_prompt_stack_api && g_ui.prompt_stack_snapshot != nullptr) {
         vise_gameui_prompt_stack_v1 stack{};
         stack.size = sizeof(stack);
@@ -151,12 +157,12 @@ int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
                 mask_hash ^= h;
                 if (h == game::kNativeFpPromptHash) saw_fp = true;
             }
-            const int extra = std::clamp(count - 3, -2, 4);
+            const int extra = std::clamp(count + waypoint_row - 2, -1, 4);
             if (log_changes) {
                 const std::uint32_t prev = g_last_logged_mask.exchange(mask_hash, kRelaxed);
                 if (prev != mask_hash) {
-                    MT_INFO("hud: prompt_stack_snapshot observed %d active prompt(s) (native_fp=%d, extra_rows=%d)",
-                            count, saw_fp ? 1 : 0, extra);
+                    MT_INFO("hud: prompt_stack_snapshot observed %d active prompt(s) (native_fp=%d, waypoint=%d, extra_rows=%d)",
+                            count, saw_fp ? 1 : 0, waypoint_row, extra);
                 }
             }
             return extra;
@@ -165,8 +171,6 @@ int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
 
     // Count only prompts that appeared while hands_off (DOWN) is held and were NOT
     // continuously registered in the background baseline before DOWN was pressed.
-    // Default prompt_y (86.4%) sits at row 4 (above 3 rows), so count active rows
-    // place CAR GAUGE on row (count + 1) via extra = clamp(count - 3, -2, 4).
     const std::uint64_t since = shared().hands_off_since_ms.load(kRelaxed);
     int count = 0;
     bool saw_fp = false;
@@ -182,19 +186,19 @@ int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
         if (h == game::kNativeFpPromptHash) saw_fp = true;
     }
     if (count > 0) {
-        const int extra = std::clamp(count - 3, -2, 4);
+        const int extra = std::clamp(count + waypoint_row - 2, -1, 4);
         if (log_changes) {
             const std::uint32_t prev = g_last_logged_mask.exchange(mask_hash, kRelaxed);
             if (prev != mask_hash) {
-                MT_INFO("hud: observed %d active camera-menu prompt(s) (native_fp=%d, extra_rows=%d)", count,
-                        saw_fp ? 1 : 0, extra);
+                MT_INFO("hud: observed %d active camera-menu prompt(s) (native_fp=%d, waypoint=%d, extra_rows=%d)",
+                        count, saw_fp ? 1 : 0, waypoint_row, extra);
             }
         }
         return extra;
     }
     // Fallback before the first hold-DOWN cycle if NativeFirstPerson.asi is loaded.
-    if (GetModuleHandleW(L"NativeFirstPerson.asi") != nullptr) return 1;
-    return 0;
+    const int base_extra = GetModuleHandleW(L"NativeFirstPerson.asi") != nullptr ? 1 : 0;
+    return std::clamp(base_extra + waypoint_row, -1, 4);
 }
 
 bool find_icon(const vise_gameui_atlas& a, std::string_view name, AtlasRect& out) {
@@ -334,13 +338,16 @@ void VISE_CALL tick(void* /*user*/, double dt) {
     PromptPlace place = hud_prompt_place();
     if (!(place.vw > 0.0f && place.vh > 0.0f)) place.vw = 1920.0f, place.vh = 1080.0f;
 
-    // Dynamically shift above extra prompts registered on prompt_mgr (e.g. NativeFirstPerson's
-    // 0x5596A781), falling back to module presence only if the observer has not fired yet.
+    // Dynamically shift above extra prompts registered on prompt_mgr (CAMERA, FIRST PERSON,
+    // CINEMATIC) plus REMOVE DESTINATION (MAP::IS_WAYPOINT_ACTIVE). Freeze the latched row
+    // offset while fading out after releasing DOWN so the prompt never jumps mid-fade.
     constexpr float kDefaultPromptY = 86.4f;
     if (std::fabs(place.y_pct - kDefaultPromptY) < 0.05f) {
-        const int extra_rows = observed_extra_prompt_rows(now_ms(), s.live_log.load(kRelaxed));
-        if (extra_rows != 0) {
-            place.y_pct -= static_cast<float>(extra_rows) * (kPromptPitch / 1080.0f) * 100.0f;
+        if (want) {
+            g_latched_extra_rows = observed_extra_prompt_rows(now_ms(), s.live_log.load(kRelaxed));
+        }
+        if (g_latched_extra_rows != 0) {
+            place.y_pct -= static_cast<float>(g_latched_extra_rows) * (kPromptPitch / 1080.0f) * 100.0f;
         }
     }
     const PromptRow row = prompt_row(place.vw, place.vh, place.x_pct, place.y_pct);
