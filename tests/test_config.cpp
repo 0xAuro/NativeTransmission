@@ -171,3 +171,36 @@ TEST_CASE("shift_throttle_cut_ms defaults to 120 and validates 20..500") {
     CHECK(bad.warnings.size() == 2);
     CHECK(bad.config.shift_throttle_cut_ms == 120u);
 }
+
+TEST_CASE("default_ini_text parses cleanly and is already up to date") {
+    const std::string ini = default_ini_text();
+    const auto parsed = parse_config(ini);
+    CHECK(parsed.warnings.empty());
+    CHECK_FALSE(append_missing_ini_keys(ini).has_value());
+}
+
+TEST_CASE("append_missing_ini_keys preserves existing values, comments, BOM, and CRLF") {
+    const std::string old =
+        "\xEF\xBB\xBF"
+        "; custom user header\r\n"
+        "[NativeTransmission]\r\n"
+        "Start_Manual = true\r\n"
+        "Check_Updates = false\r\n"
+        "speed_unit = kmh\r\n"
+        "\r\n";
+    const auto updated = append_missing_ini_keys(old);
+    REQUIRE(updated.has_value());
+    CHECK(updated->text.starts_with(old));
+    CHECK(updated->text.find("\r\n\r\n\r\n") == std::string::npos);
+    CHECK(updated->text.find("warn_outdated_vise = true\r\n") != std::string::npos);
+
+    const auto parsed = parse_config(updated->text);
+    CHECK(parsed.warnings.empty());
+    CHECK(parsed.config.start_manual);
+    CHECK_FALSE(parsed.config.check_updates);
+    CHECK(parsed.config.speed_unit == SpeedUnit::Kmh);
+    CHECK(parsed.config.warn_outdated_vise);
+
+    // Second pass is a no-op.
+    CHECK_FALSE(append_missing_ini_keys(updated->text).has_value());
+}
