@@ -32,6 +32,9 @@ inline constexpr float kStoppedSpeedMs = 0.5f;
 // in reverse, use a gentler floor (kReverseLightBrakeLt) so brakes hold decisively.
 inline constexpr std::int16_t kReverseLightLt = 2048;
 inline constexpr std::int16_t kReverseLightBrakeLt = 1024;
+// Tiny RT nudge (~4.6%) sent while holding clutch off the brakes/gas so the game
+// releases its built-in standstill auto-brake and lets the car roll freely down slopes.
+inline constexpr std::int16_t kClutchCoastRt = 1500;
 inline constexpr std::int16_t kBrakeCancelRawLt = 200;
 inline constexpr float kBrakeCancelNorm = static_cast<float>(kBrakeCancelRawLt) / 32767.0f;
 
@@ -124,13 +127,14 @@ struct TriggerOut {
 
 inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt, bool in_reverse,
                                         float road_speed_ms, std::int16_t creep_trigger = 0,
-                                        bool parked = false) {
+                                        bool parked = false, bool clutch = false) {
     const bool stopped = road_speed_ms <= kStoppedSpeedMs;
     const bool braking = raw_lt > kBrakeCancelRawLt;
     if (parked) {
-        // In Park: suppress LT so the game never reverses; pass RT so the engine revs freely
-        // while gearbox_hook decouples the drivetrain and vehicle_probe holds the parking brake.
-        return {0, braking ? std::int16_t{0} : raw_rt};
+        // In Park: suppress LT so the game never reverses; always pass RT so the engine
+        // revs freely even while pressing the brake pedal, while gearbox_hook decouples
+        // the drivetrain and native handbrake holds the car in place.
+        return {0, raw_rt};
     }
     if (in_reverse) {
         const std::int16_t light_floor = braking ? kReverseLightBrakeLt : kReverseLightLt;
@@ -139,7 +143,9 @@ inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt
         if (stopped) return {rev_lt, 0};
         return {raw_lt > 0 ? std::int16_t{0} : rev_lt, raw_lt};
     }
-    const std::int16_t fwd_rt = braking ? raw_rt : (raw_rt > creep_trigger ? raw_rt : creep_trigger);
+    const std::int16_t coast_floor = (clutch && !braking) ? kClutchCoastRt : std::int16_t{0};
+    const std::int16_t floor_rt = creep_trigger > coast_floor ? creep_trigger : coast_floor;
+    const std::int16_t fwd_rt = braking ? raw_rt : (raw_rt > floor_rt ? raw_rt : floor_rt);
     return {stopped ? std::int16_t{0} : raw_lt, fwd_rt};
 }
 
@@ -228,10 +234,14 @@ struct SharedState {
 
     // Script tick → everyone.
     std::atomic<std::int8_t> in_vehicle{static_cast<std::int8_t>(InVehicle::Unknown)};
+    std::atomic<std::uint64_t> probe_seen_ms{0};  // last script tick timestamp (pauses when game is paused)
     AtomicFloat road_speed;  // the player's speed in m/s (GET_ENTITY_SPEED), 0 when unknown
     std::atomic<bool> screen_hidden{false};  // a loading screen is up or the screen is faded out
     std::atomic<bool> ped_armed{false};      // driver holds a firearm/projectile in vehicle (for LB drive-by)
-    std::atomic<bool> stalled{false};        // engine stalled in manual mode (opt-in stall_engine)
+    std::atomic<bool> engine_running{true};      // current vehicle's engine is running (true when unknown)
+    std::atomic<bool> veh_engine_was_on{false};  // engine has run at least once since entering this vehicle
+    std::atomic<bool> stalled{false};            // engine stalled in manual mode (opt-in stall_engine)
+    std::atomic<std::uint32_t> player_reset_seq{0};  // bumped on vehicle exit/switch to reset PlayerDetect
 
     // Live hot-reloaded gameplay & diagnostic settings (written by ini_watch, read lock-free).
     std::atomic<bool> live_pause_menu{false};
@@ -270,13 +280,28 @@ struct SharedState {
                           player_seen_ms.load(std::memory_order_relaxed), now_ms);
     }
 
-    // The switch was pressed: flip manual and start from the gear in.
+    // Script tick pauses whenever the Pause Menu is open; stale probe_seen_ms means paused.
+    // 200 ms tolerates ~100 ms single-frame hitches from other plugins while still hiding
+    // the HUD and releasing Pause Menu buttons immediately on pause.
+    bool probe_fresh(std::uint64_t now_ms) const {
+        const std::uint64_t seen = probe_seen_ms.load(std::memory_order_relaxed);
+        return seen != 0 && now_ms >= seen && (now_ms - seen) < 200;
+    }
+
+    // The switch was pressed: flip manual and start from the gear in (or Park if
+    // sitting in a car whose engine hasn't been turned on yet since entering).
     void toggle() {
-        manual.store(!manual.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        const bool next_manual = !manual.load(std::memory_order_relaxed);
+        const bool park_off_engine = next_manual && vehicle() == InVehicle::Yes &&
+                                     !engine_running.load(std::memory_order_relaxed) &&
+                                     !veh_engine_was_on.load(std::memory_order_relaxed) &&
+                                     !stalled.load(std::memory_order_relaxed);
+        manual.store(next_manual, std::memory_order_relaxed);
         held.store(-1, std::memory_order_relaxed);
         clutch.store(false, std::memory_order_relaxed);
         in_reverse.store(false, std::memory_order_relaxed);
-        parked.store(false, std::memory_order_relaxed);
+        parked.store(park_off_engine, std::memory_order_relaxed);
+        if (park_off_engine) gear.store(-2, std::memory_order_relaxed);
         park_req.store(false, std::memory_order_relaxed);
         stalled.store(false, std::memory_order_relaxed);
         pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
@@ -284,17 +309,39 @@ struct SharedState {
         toggles.fetch_add(1, std::memory_order_relaxed);
     }
 
-    // A different gearbox became the player's: start from its gear in.
+    // A different gearbox became the player's: start from its gear in, preserving
+    // Park if manual mode already put the car in Park (e.g. on exit or engine off).
     void new_player(std::uint64_t gearbox) {
         player.store(gearbox, std::memory_order_relaxed);
         held.store(-1, std::memory_order_relaxed);
         in_reverse.store(false, std::memory_order_relaxed);
-        parked.store(false, std::memory_order_relaxed);
+        if (!manual.load(std::memory_order_relaxed)) {
+            parked.store(false, std::memory_order_relaxed);
+        }
         park_req.store(false, std::memory_order_relaxed);
         stalled.store(false, std::memory_order_relaxed);
         pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
         pending.store(0, std::memory_order_relaxed);
         players_found.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // Player exited their vehicle: clear stale gear/reverse/clutch/player state, and if in
+    // manual mode shift into Park (P) so re-entering requires shifting into gear before moving.
+    void on_exit_vehicle() {
+        const bool is_manual = manual.load(std::memory_order_relaxed);
+        player.store(0, std::memory_order_relaxed);
+        player_seen_ms.store(0, std::memory_order_relaxed);
+        player_reset_seq.fetch_add(1, std::memory_order_relaxed);
+        held.store(-1, std::memory_order_relaxed);
+        in_reverse.store(false, std::memory_order_relaxed);
+        parked.store(is_manual, std::memory_order_relaxed);
+        gear.store(is_manual ? -2 : 0, std::memory_order_relaxed);
+        rpm.store(0.0f);
+        park_req.store(false, std::memory_order_relaxed);
+        clutch.store(false, std::memory_order_relaxed);
+        veh_engine_was_on.store(false, std::memory_order_relaxed);
+        stalled.store(false, std::memory_order_relaxed);
+        pending.store(0, std::memory_order_relaxed);
     }
 };
 

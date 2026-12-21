@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <span>
 
@@ -41,11 +42,16 @@ constexpr std::int32_t kMaxGears = 16;  // ratio table entries we read at most
 // just compares against the player found so far.
 PlayerDetect g_detect;
 std::atomic_flag g_detect_busy = ATOMIC_FLAG_INIT;
+std::atomic<std::uint32_t> g_seen_reset_seq{0};
+std::atomic<bool> g_player_confirmed{false};
+std::atomic<std::uint32_t> g_confirm_hits{0};
+std::atomic<bool> g_was_paused{false};
 
 // The clutch: the drive state it replaced after the player's last update, put
 // back at that gearbox's next entry so the gearbox's own logic never sees ours.
 std::atomic<std::uintptr_t> g_saved_gearbox{0};
 std::atomic<std::int32_t> g_saved_drive{0};
+std::atomic_flag g_saved_busy = ATOMIC_FLAG_INIT;
 std::atomic<std::uint64_t> g_throttle_cut_until_ms{0};
 
 // The player's gearbox as last updated, for the log (relaxed: a line may mix two steps).
@@ -85,6 +91,14 @@ bool observe(std::uintptr_t key, float throttle, float rt, bool cut, std::uint64
     return player;
 }
 
+void reset_player_detect() {
+    if (g_detect_busy.test_and_set(std::memory_order_acquire)) return;
+    g_detect.reset();
+    g_player_confirmed.store(false, kRelaxed);
+    g_confirm_hits.store(0, kRelaxed);
+    g_detect_busy.clear(std::memory_order_release);
+}
+
 void keep_player_alive(std::uintptr_t key, std::uint64_t now) {
     if (g_detect_busy.test_and_set(std::memory_order_acquire)) return;
     g_detect.keep_alive(key, now);
@@ -98,9 +112,11 @@ void clutch_after(void* gearbox, std::uintptr_t key, bool disengage) {
     if (!disengage || s.player.load(kRelaxed) != key) return;
     const auto own = field<std::int32_t>(gearbox, gb::kDriveState);
     if (!clutch_may_replace(own)) return;
+    if (g_saved_busy.test_and_set(std::memory_order_acquire)) return;
     g_saved_drive.store(own, kRelaxed);
     g_saved_gearbox.store(key, std::memory_order_release);
     set_field<std::int32_t>(gearbox, gb::kDriveState, gb::kDriveStateNone);
+    g_saved_busy.clear(std::memory_order_release);
 }
 
 // Physics thread, every geared car, every step: no locks, no logging.
@@ -114,10 +130,14 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     note_thread();
 
     // The game's own drive state back first, if the clutch replaced it last step.
-    if (g_saved_gearbox.load(kRelaxed) == key) {
-        std::uintptr_t expected = key;
-        if (g_saved_gearbox.compare_exchange_strong(expected, 0, std::memory_order_acquire))
-            set_field<std::int32_t>(gearbox, gb::kDriveState, g_saved_drive.load(kRelaxed));
+    if (g_saved_gearbox.load(std::memory_order_acquire) == key) {
+        if (!g_saved_busy.test_and_set(std::memory_order_acquire)) {
+            if (g_saved_gearbox.load(kRelaxed) == key) {
+                set_field<std::int32_t>(gearbox, gb::kDriveState, g_saved_drive.load(kRelaxed));
+                g_saved_gearbox.store(0, std::memory_order_release);
+            }
+            g_saved_busy.clear(std::memory_order_release);
+        }
     }
 
     const GearboxView b{field<std::int32_t>(gearbox, gb::kEngaged), field<std::int32_t>(gearbox, gb::kWanted),
@@ -128,20 +148,79 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     SharedState& s = shared();
     const std::uint64_t now = now_ms();
 
+    // Reset PlayerDetect whenever the player exits or switches vehicles, and never
+    // run throttle matching against NPC cars while on foot or while the player's
+    // vehicle engine is off (which otherwise locks onto an idle NPC car).
+    const std::uint32_t reset_seq = s.player_reset_seq.load(kRelaxed);
+    if (reset_seq != g_seen_reset_seq.load(kRelaxed)) {
+        if (!g_detect_busy.test_and_set(std::memory_order_acquire)) {
+            g_detect.reset();
+            g_player_confirmed.store(false, kRelaxed);
+            g_confirm_hits.store(0, kRelaxed);
+            g_seen_reset_seq.store(reset_seq, kRelaxed);
+            g_detect_busy.clear(std::memory_order_release);
+        }
+        s.player.store(0, kRelaxed);
+        s.player_seen_ms.store(0, kRelaxed);
+    }
+    // While the game is paused (natives live, script tick stale), don't run PlayerDetect
+    // expiry. On resume, refresh candidate timestamps so pause duration never drops the car.
+    // Skip this gate when probe_seen_ms == 0 (natives not live) to preserve fallback mode.
+    const std::uint64_t probe_seen = s.probe_seen_ms.load(kRelaxed);
+    if (probe_seen != 0 && !s.probe_fresh(now)) {
+        g_was_paused.store(true, kRelaxed);
+        g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+        return;
+    }
+    if (g_was_paused.load(kRelaxed)) {
+        if (!g_detect_busy.test_and_set(std::memory_order_acquire)) {
+            g_detect.refresh_all(now);
+            g_was_paused.store(false, kRelaxed);
+            g_detect_busy.clear(std::memory_order_release);
+        }
+        if (s.player.load(kRelaxed) != 0) {
+            s.player_seen_ms.store(now, kRelaxed);
+        }
+    }
+
+    const InVehicle in_veh = s.vehicle();
     const bool is_current_player = s.player.load(kRelaxed) == key;
+    const bool confirmed = in_veh == InVehicle::Yes && g_player_confirmed.load(kRelaxed);
+    if (in_veh == InVehicle::No) {
+        if (s.player.load(kRelaxed) != 0) {
+            reset_player_detect();
+            s.player.store(0, kRelaxed);
+            s.player_seen_ms.store(0, kRelaxed);
+        }
+        g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+        return;
+    }
+    // While sitting in a turned-off car before it has been confirmed, skip observe() so
+    // PlayerDetect never locks onto a nearby idle NPC car. Once confirmed, keep running
+    // for the player's own gearbox even if the engine stalls or is turned off so shifting
+    // gears and restarting from a stall continue to work normally.
+    if (in_veh == InVehicle::Yes && !s.engine_running.load(kRelaxed) && !(is_current_player && confirmed)) {
+        g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+        return;
+    }
+
     const bool manual_active = s.input_ready.load(kRelaxed) && s.manual.load(kRelaxed) &&
-                               s.vehicle() != InVehicle::No;
+                               in_veh != InVehicle::No;
     const bool raw_brake_only = s.lt.load() > kBrakeCancelNorm && s.rt.load() < 0.05f;
     const bool creep_active = manual_active && s.live_idle_creep.load(kRelaxed) && !s.clutch.load(kRelaxed) &&
                               !s.parked.load(kRelaxed) &&
                               s.lt.load() <= kBrakeCancelNorm && s.rt.load() < 0.05f &&
                               s.creep_target_ms.load() > 0.0f &&
                               s.road_speed.load() < s.creep_target_ms.load();
-    // Keep the player's car locked and fresh while LT is driving reverse (in auto) or
-    // while manual trigger routing / Park / idle creep is active, so PlayerDetect never drops it.
-    const bool hold_player = is_current_player && s.vehicle() != InVehicle::No &&
-                             (raw_brake_only || creep_active ||
-                              (manual_active && (s.in_reverse.load(kRelaxed) || s.parked.load(kRelaxed))));
+    // Keep the player's car locked once confirmed for the current vehicle (vehicle_probe
+    // resets PlayerDetect on every vehicle exit/switch, so rapid throttle blipping, stalls,
+    // or engine-off while seated can never drop the car). Also hold while LT is driving
+    // reverse, during idle creep, or while manual reverse remaps RT -> LT.
+    const bool hold_player = is_current_player && in_veh != InVehicle::No &&
+                             (confirmed ||
+                              (s.engine_running.load(kRelaxed) &&
+                               (raw_brake_only || creep_active ||
+                                (manual_active && s.in_reverse.load(kRelaxed)))));
     bool player = false;
     if (hold_player) {
         keep_player_alive(key, now);
@@ -150,7 +229,26 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         player = observe(key, throttle, s.rt.load(), throttle_may_be_cut(b, e), now);
     }
     if (player) {
-        if (s.player.load(kRelaxed) != key) s.new_player(key);
+        if (s.player.load(kRelaxed) != key) {
+            s.new_player(key);
+            g_player_confirmed.store(false, kRelaxed);
+            g_confirm_hits.store(0, kRelaxed);
+        }
+        // Confirm once this gearbox's throttle consecutively matches a pressed RT while
+        // seated in a verified vehicle (prevents confirming an idle or stray NPC car).
+        if (in_veh == InVehicle::Yes && !g_player_confirmed.load(kRelaxed)) {
+            const float rt_now = s.rt.load();
+            if (rt_now > 0.1f) {
+                if (throttle > 0.1f && std::fabs(throttle - rt_now) < 0.15f) {
+                    const std::uint32_t add = rt_now < 0.95f ? 3u : 1u;
+                    if (g_confirm_hits.fetch_add(add, kRelaxed) + add >= 6u) {
+                        g_player_confirmed.store(true, kRelaxed);
+                    }
+                } else if (std::fabs(throttle - rt_now) >= 0.25f) {
+                    g_confirm_hits.store(0, kRelaxed);
+                }
+            }
+        }
         s.player_seen_ms.store(now, kRelaxed);
         g_reading.engaged.store(b.engaged, kRelaxed);
         g_reading.wanted.store(b.wanted, kRelaxed);
@@ -176,7 +274,25 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             s.park_req.store(false, kRelaxed);
         }
         g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
-        if (s.manual.load(kRelaxed)) clutch_after(gearbox, key, s.clutch.load(kRelaxed));
+        if (s.manual.load(kRelaxed)) {
+            const bool provisional_park =
+                !player && !g_player_confirmed.load(kRelaxed) && in_veh == InVehicle::Yes &&
+                s.parked.load(kRelaxed) && s.rt.load() > 0.05f && throttle > 0.05f &&
+                std::fabs(throttle - s.rt.load()) < 0.2f;
+            if (provisional_park) {
+                const auto own = field<std::int32_t>(gearbox, gb::kDriveState);
+                if (clutch_may_replace(own) && !g_saved_busy.test_and_set(std::memory_order_acquire)) {
+                    if (g_saved_gearbox.load(kRelaxed) == 0) {
+                        g_saved_drive.store(own, kRelaxed);
+                        g_saved_gearbox.store(key, std::memory_order_release);
+                        set_field<std::int32_t>(gearbox, gb::kDriveState, gb::kDriveStateNone);
+                    }
+                    g_saved_busy.clear(std::memory_order_release);
+                }
+            } else {
+                clutch_after(gearbox, key, s.clutch.load(kRelaxed) || s.parked.load(kRelaxed));
+            }
+        }
         return;
     }
 
@@ -267,13 +383,17 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     s.creep_torque_scale.store(torque_scale);
 
     // Suppress engine revving while only the brake pedal (LT) is held, during brief upshift
-    // throttle cut, or while stopped/idle in reverse when not creeping.
+    // throttle cut, during the tiny clutch-coast nudge (so engine idles while rolling in neutral),
+    // or while stopped/idle in reverse when not creeping.
     const bool shift_cut = now < g_throttle_cut_until_ms.load(kRelaxed);
+    const bool clutch_coast_nudge = s.clutch.load(kRelaxed) && s.rt.load() < 0.05f;
     const bool rev_creep_now = in_rev && s.live_idle_creep.load(kRelaxed) && !s.stalled.load(kRelaxed) &&
                                !s.clutch.load(kRelaxed) && s.lt.load() <= kBrakeCancelNorm &&
                                s.road_speed.load() < kCreepReverseMs;
     const float effective_throttle =
-        (raw_brake_only || shift_cut || (in_rev && s.rt.load() < 0.05f && !rev_creep_now)) ? 0.0f : throttle;
+        (raw_brake_only || shift_cut || clutch_coast_nudge || (in_rev && s.rt.load() < 0.05f && !rev_creep_now))
+            ? 0.0f
+            : throttle;
 
     const GearLimits limits = limits_for(b, c.gear);
     set_field<std::int32_t>(gearbox, gb::kHighest, limits.highest);

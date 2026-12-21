@@ -108,3 +108,12 @@ TEST_CASE("keep_alive keeps the player fresh past kForgetMs") {
     CHECK(f.observe(0x1000, 0.5f, 0.5f, false, 5100));
     CHECK(f.player() == 0x1000);
 }
+
+TEST_CASE("reset forgets the current player and all candidates") {
+    PlayerDetect f;
+    for (std::uint64_t i = 0; i < kNeeded; ++i) f.observe(0x1000, 0.5f, 0.5f, false, i);
+    REQUIRE(f.player() == 0x1000);
+    f.reset();
+    CHECK(f.player() == 0);
+    CHECK_FALSE(f.observe(0x1000, 0.0f, 0.0f, false, 100));
+}

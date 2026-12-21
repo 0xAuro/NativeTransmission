@@ -54,15 +54,77 @@ TEST_CASE("the switch flips manual and forgets the held gear and pending shifts"
     CHECK_FALSE(s.manual);
 }
 
-TEST_CASE("a new player car starts from its own gear") {
+TEST_CASE("a new player car starts from its own gear and preserves Park in manual mode") {
     SharedState s;
     s.held = 4;
     s.pending = -1;
+    s.manual = true;
+    s.parked = true;
     s.new_player(0x2000);
     CHECK(s.player == 0x2000u);
     CHECK(s.held == -1);
     CHECK(s.pending == 0);
+    CHECK(s.parked);
     CHECK(s.players_found == 1u);
+
+    // In automatic mode, new_player clears Park.
+    s.manual = false;
+    s.new_player(0x3000);
+    CHECK_FALSE(s.parked);
+}
+
+TEST_CASE("toggling into manual while seated with engine off engages Park only before engine has run") {
+    SharedState s;
+    s.in_vehicle = static_cast<std::int8_t>(InVehicle::Yes);
+    s.engine_running = false;
+    s.veh_engine_was_on = false;
+    s.manual = false;
+    s.toggle();
+    CHECK(s.manual);
+    CHECK(s.parked);
+    CHECK(s.gear == -2);
+
+    // Toggling back to auto clears Park.
+    s.toggle();
+    CHECK_FALSE(s.manual);
+    CHECK_FALSE(s.parked);
+
+    // If the engine already ran in this car (e.g. user manually turned it off while seated),
+    // toggling to manual does not force Park.
+    s.veh_engine_was_on = true;
+    s.gear = 2;
+    s.toggle();
+    CHECK(s.manual);
+    CHECK_FALSE(s.parked);
+    CHECK(s.gear == 2);
+}
+
+TEST_CASE("exiting a vehicle in manual mode shifts into Park and clears stale reverse/shift/player state") {
+    SharedState s;
+    s.manual = true;
+    s.player = 0x1000;
+    s.held = 0;
+    s.in_reverse = true;
+    s.clutch = true;
+    s.stalled = true;
+    s.pending = -2;
+    const auto seq_before = s.player_reset_seq.load();
+    s.on_exit_vehicle();
+    CHECK(s.parked);
+    CHECK(s.player == 0u);
+    CHECK(s.player_reset_seq.load() == seq_before + 1u);
+    CHECK_FALSE(s.in_reverse);
+    CHECK_FALSE(s.clutch);
+    CHECK_FALSE(s.stalled);
+    CHECK(s.held == -1);
+    CHECK(s.pending == 0);
+
+    // In automatic mode, exiting does not engage Park.
+    s.manual = false;
+    s.in_reverse = true;
+    s.on_exit_vehicle();
+    CHECK_FALSE(s.parked);
+    CHECK_FALSE(s.in_reverse);
 }
 
 TEST_CASE("AtomicFloat round-trips") {
@@ -137,6 +199,12 @@ TEST_CASE("idle creep tapers with speed, scales by torque, and cancels on brake 
     CHECK(route_manual_triggers(0, 0, false, 0.0f, full, true) == TriggerOut{0, 0});
     CHECK(route_manual_triggers(0, 22000, false, 0.0f, 0, true) == TriggerOut{0, 22000});
     CHECK(route_manual_triggers(32767, 0, false, 0.0f, 0, true) == TriggerOut{0, 0});
+    CHECK(route_manual_triggers(32767, 22000, false, 0.0f, 0, true) == TriggerOut{0, 22000});
+
+    // Clutch coast nudge: releases standstill auto-brake on slopes when off brakes, cancels on LT.
+    CHECK(route_manual_triggers(0, 0, false, 0.0f, 0, false, true) == TriggerOut{0, kClutchCoastRt});
+    CHECK(route_manual_triggers(0, 18000, false, 0.0f, 0, false, true) == TriggerOut{0, 18000});
+    CHECK(route_manual_triggers(32767, 0, false, 0.0f, 0, false, true) == TriggerOut{0, 0});
 }
 
 TEST_CASE("engine damage respects redline grace period, smooth cooldown, reverse slam, and safe floor") {

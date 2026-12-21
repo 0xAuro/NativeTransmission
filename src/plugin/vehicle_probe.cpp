@@ -21,11 +21,14 @@ bool g_natives_live = false;
 InVehicle g_last = InVehicle::Unknown;
 bool g_last_hidden = false;
 bool g_brake_hold_active = false;
+bool g_handbrake_active = false;
 std::uint64_t g_brake_veh_lo = 0;
 std::uint64_t g_brake_veh_hi = 0;
 std::uint64_t g_cached_veh_lo = 0;
 std::uint64_t g_cached_veh_hi = 0;
 bool g_cached_veh_is_land = true;
+std::uint64_t g_last_veh_lo = 0;
+std::uint64_t g_last_veh_hi = 0;
 float g_redline_sec = 0.0f;
 float g_accum_damage_hp = 0.0f;
 float g_stall_sec = 0.0f;
@@ -164,6 +167,16 @@ void set_vehicle_engine_health(std::uint64_t veh_lo, std::uint64_t veh_hi, float
     call(native::kSetVehicleEngineHealth, c);
 }
 
+bool get_vehicle_engine_running(std::uint64_t veh_lo, std::uint64_t veh_hi) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 2;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    // Default to true if the native call fails so we never block driving on a missing native.
+    if (!call(native::kGetIsVehicleEngineRunning, c) || c.return_count < 1) return true;
+    return static_cast<std::uint32_t>(c.returns[0]) != 0;
+}
+
 void set_vehicle_engine_on(std::uint64_t veh_lo, std::uint64_t veh_hi, bool on, bool instantly, bool no_auto_start) {
     vise_native_ctx_v1 c{};
     c.arg_count = 5;
@@ -186,12 +199,18 @@ bool is_ped_armed(std::uint64_t ped_lo, std::uint64_t ped_hi) {
 }
 
 void release_brake_hold() {
-    if (!g_brake_hold_active) return;
+    if (!g_brake_hold_active && !g_handbrake_active) return;
     if (g_brake_veh_lo != 0 || g_brake_veh_hi != 0) {
-        set_vehicle_brake_amount(g_brake_veh_lo, g_brake_veh_hi, 0.0f);
+        if (g_brake_hold_active) {
+            set_vehicle_brake_amount(g_brake_veh_lo, g_brake_veh_hi, 0.0f);
+        }
         set_vehicle_flag(native::kSetVehicleBrakeLights, g_brake_veh_lo, g_brake_veh_hi, false);
+        if (g_handbrake_active) {
+            set_vehicle_flag(native::kSetVehicleHandbrake, g_brake_veh_lo, g_brake_veh_hi, false);
+        }
     }
     g_brake_hold_active = false;
+    g_handbrake_active = false;
     g_brake_veh_lo = 0;
     g_brake_veh_hi = 0;
 }
@@ -251,13 +270,48 @@ InVehicle probe(double dt) {
     // game does not enter reverse mode. Hold the brakes natively; light brake lights only when LT
     // is actually pressed. Use speed hysteresis on stopped brake-hold so it never flickers at 0.5 m/s.
     SharedState& s = shared();
-    const bool manual_driving =
+    bool engine_on = true;
+    if (in_veh == InVehicle::Yes && has_veh) {
+        if ((g_last_veh_lo != 0 || g_last_veh_hi != 0) &&
+            (veh_lo != g_last_veh_lo || veh_hi != g_last_veh_hi)) {
+            s.player.store(0, std::memory_order_relaxed);
+            s.player_seen_ms.store(0, std::memory_order_relaxed);
+            s.veh_engine_was_on.store(false, std::memory_order_relaxed);
+            s.player_reset_seq.fetch_add(1, std::memory_order_relaxed);
+        }
+        g_last_veh_lo = veh_lo;
+        g_last_veh_hi = veh_hi;
+        engine_on = get_vehicle_engine_running(veh_lo, veh_hi);
+        s.engine_running.store(engine_on, std::memory_order_relaxed);
+        if (engine_on) {
+            s.veh_engine_was_on.store(true, std::memory_order_relaxed);
+        } else if (!s.veh_engine_was_on.load(std::memory_order_relaxed) &&
+                   s.manual.load(std::memory_order_relaxed) &&
+                   !s.stalled.load(std::memory_order_relaxed)) {
+            // Only auto-park when entering a turned-off car (before the engine has run
+            // in this vehicle). Stalls or manually turning the engine off while seated
+            // keep the current gear until the player exits the vehicle.
+            s.parked.store(true, std::memory_order_relaxed);
+            s.gear.store(-2, std::memory_order_relaxed);
+            s.rpm.store(0.0f);
+        }
+    } else if (in_veh == InVehicle::No) {
+        g_last_veh_lo = 0;
+        g_last_veh_hi = 0;
+        engine_on = false;
+        s.engine_running.store(false, std::memory_order_relaxed);
+        s.veh_engine_was_on.store(false, std::memory_order_relaxed);
+    }
+
+    const bool manual_in_car =
         in_veh == InVehicle::Yes && s.input_ready.load(std::memory_order_relaxed) &&
-        s.manual.load(std::memory_order_relaxed) && s.driving(now_ms());
+        s.manual.load(std::memory_order_relaxed);
+    const bool manual_driving = manual_in_car && s.driving(now_ms());
     s.ped_armed.store(in_veh == InVehicle::Yes && is_ped_armed(lo, hi), std::memory_order_relaxed);
-    const bool parked = manual_driving && s.parked.load(std::memory_order_relaxed);
+    const bool parked = manual_in_car && s.parked.load(std::memory_order_relaxed);
     const bool lt_held = s.lt.load() > kBrakeCancelNorm;
-    const bool brake_only = lt_held && s.rt.load() < 0.05f;
+    const bool rt_held = s.rt.load() >= 0.05f;
+    const bool brake_only = lt_held && !rt_held;
     const float stop_thresh = g_brake_hold_active ? 1.5f : (kStoppedSpeedMs + 0.1f);
     const bool want_stopped_brake = manual_driving && brake_only && speed <= stop_thresh;
 
@@ -265,12 +319,30 @@ InVehicle probe(double dt) {
     const bool stall_enabled = s.live_stall_engine.load(std::memory_order_relaxed);
     has_veh = has_veh && (in_veh == InVehicle::Yes || s.stalled.load(std::memory_order_relaxed));
 
+    // In Park, use SET_VEHICLE_HANDBRAKE only (never foot brake) so revving never triggers
+    // the game's burnout controller and residual torque never creeps the car forward.
     if ((parked || want_stopped_brake) && has_veh) {
+        if ((g_brake_hold_active || g_handbrake_active) &&
+            (g_brake_veh_lo != veh_lo || g_brake_veh_hi != veh_hi)) {
+            release_brake_hold();
+        }
         g_brake_veh_lo = veh_lo;
         g_brake_veh_hi = veh_hi;
-        g_brake_hold_active = true;
-        set_vehicle_brake_amount(veh_lo, veh_hi, 1.0f);
+        if (want_stopped_brake && !parked) {
+            g_brake_hold_active = true;
+            set_vehicle_brake_amount(veh_lo, veh_hi, 1.0f);
+        } else if (g_brake_hold_active) {
+            g_brake_hold_active = false;
+            set_vehicle_brake_amount(veh_lo, veh_hi, 0.0f);
+        }
         set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, lt_held);
+        if (parked) {
+            g_handbrake_active = true;
+            set_vehicle_flag(native::kSetVehicleHandbrake, veh_lo, veh_hi, true);
+        } else if (g_handbrake_active) {
+            g_handbrake_active = false;
+            set_vehicle_flag(native::kSetVehicleHandbrake, veh_lo, veh_hi, false);
+        }
     } else {
         release_brake_hold();
     }
@@ -304,8 +376,12 @@ InVehicle probe(double dt) {
         g_accum_damage_hp = 0.0f;
     }
 
-    // Opt-in engine stall & restart in manual mode.
-    if (manual_driving && stall_enabled && has_veh) {
+    // Opt-in engine stall & restart in manual mode. Keep the stall branch active via
+    // manual_in_car while stalled so a stopped engine (stale player_seen_ms) never
+    // falls into the else branch and auto-restarts the engine behind the player's back.
+    const bool stall_active = manual_in_car && stall_enabled && has_veh &&
+                              (manual_driving || s.stalled.load(std::memory_order_relaxed));
+    if (stall_active) {
         const float dt_f = dt > 0.0 && dt < 0.5 ? static_cast<float>(dt) : 0.0f;
         const bool clutch = s.clutch.load(std::memory_order_relaxed);
         const std::int32_t gear = s.gear.load(std::memory_order_relaxed);
@@ -320,7 +396,7 @@ InVehicle probe(double dt) {
             } else {
                 set_vehicle_engine_on(veh_lo, veh_hi, false, true, true);
             }
-        } else {
+        } else if (engine_on && manual_driving) {
             const bool lugging = !parked && !clutch && speed <= kStoppedSpeedMs &&
                                  ((gear >= 2 && rt < 0.15f) || (gear >= 3 && rt > 0.25f));
             if (lugging) {
@@ -334,6 +410,8 @@ InVehicle probe(double dt) {
             } else {
                 g_stall_sec = 0.0f;
             }
+        } else {
+            g_stall_sec = 0.0f;
         }
     } else {
         g_stall_sec = 0.0f;
@@ -353,6 +431,7 @@ void VISE_CALL tick(void* /*user*/, double dt) {
         g_natives_live = true;
         MT_INFO("vehicle probe: natives live");
     }
+    shared().probe_seen_ms.store(now_ms(), std::memory_order_relaxed);
     const bool hidden = screen_hidden();
     shared().screen_hidden.store(hidden, std::memory_order_relaxed);
     if (hidden != g_last_hidden) {
@@ -362,6 +441,9 @@ void VISE_CALL tick(void* /*user*/, double dt) {
     const InVehicle now = probe(dt);
     shared().in_vehicle.store(static_cast<std::int8_t>(now), std::memory_order_relaxed);
     if (now != g_last) {
+        if (g_last == InVehicle::Yes && now == InVehicle::No) {
+            shared().on_exit_vehicle();
+        }
         if (shared().live_log.load(std::memory_order_relaxed))
             MT_INFO("in a vehicle: %s", now == InVehicle::Yes ? "yes" : now == InVehicle::No ? "no" : "unknown");
         g_last = now;

@@ -59,6 +59,26 @@ bool is_player_pad(void* pad, std::uint64_t now) {
 bool button_detour(void* gamepad, int sdl_button) {
     const bool down = g_button_original(gamepad, sdl_button);
     const std::uint32_t bit = sdl_button_bit(sdl_button);
+    // While parked in manual mode (unpaused, seated, camera menu closed), hold the game's
+    // native handbrake button (A / Cross) directly so revving never creeps forward.
+    if (bit == button::kA && (g_watched & button::kA) == 0) {
+        const std::uint64_t now = now_ms();
+        if (is_player_pad(gamepad, now)) {
+            const SharedState& s = shared();
+            const bool hands_off_held =
+                config().hands_off != 0 && (g_raw.load(std::memory_order_relaxed) & config().hands_off) != 0;
+            if (s.input_ready.load(std::memory_order_relaxed) &&
+                s.manual.load(std::memory_order_relaxed) &&
+                s.parked.load(std::memory_order_relaxed) &&
+                s.vehicle() == InVehicle::Yes &&
+                s.probe_fresh(now) &&
+                !s.screen_hidden.load(std::memory_order_relaxed) &&
+                !hands_off_held) {
+                return true;
+            }
+        }
+        return down;
+    }
     if ((bit & g_watched) == 0) return down;
     const std::uint64_t now = now_ms();
     if (!is_player_pad(gamepad, now)) return down;
@@ -69,10 +89,15 @@ bool button_detour(void* gamepad, int sdl_button) {
     if (!g_busy.test_and_set(std::memory_order_acquire)) {
         SharedState& s = shared();
         const bool driving = s.driving(now);
+        const bool live_in_car = s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
         const bool clutch_bypass = s.live_auto_clutch_when_armed.load(std::memory_order_relaxed) &&
                                    s.ped_armed.load(std::memory_order_relaxed);
-        const ShiftContext ctx{driving, is_in_car(s.vehicle(), driving), s.manual.load(std::memory_order_relaxed),
-                               s.gauge_ready.load(std::memory_order_relaxed), clutch_bypass};
+        // Allow manual/auto toggle (X+B) and shift/Park inputs while seated in a car
+        // even when the engine is off, but stop suppressing X/B/LB whenever the game is paused.
+        const ShiftContext ctx{driving || live_in_car,
+                               is_in_car(s.vehicle(), driving) && (driving || live_in_car),
+                               s.manual.load(std::memory_order_relaxed), s.gauge_ready.load(std::memory_order_relaxed),
+                               clutch_bypass};
         const ShiftOutput o = g_shift.update(raw, now, ctx);
         if (o.toggled) s.toggle();
         if (o.gauge_toggled) {
@@ -114,7 +139,7 @@ std::int16_t axis_detour(void* gamepad, int axis) {
 
     const bool remap = s.input_ready.load(std::memory_order_relaxed) &&
                        s.manual.load(std::memory_order_relaxed) &&
-                       s.driving(now) &&
+                       (s.driving(now) || (s.vehicle() == InVehicle::Yes && s.probe_fresh(now))) &&
                        s.vehicle() != InVehicle::No;
     if (!remap) return v;
 
@@ -126,11 +151,12 @@ std::int16_t axis_detour(void* gamepad, int axis) {
     const std::int16_t raw_rt =
         axis == kSdlAxisRightTrigger ? v : g_axis_original(gamepad, kSdlAxisRightTrigger);
     const float speed = s.road_speed.load();
+    const bool clutch_held = s.clutch.load(std::memory_order_relaxed);
     const std::int16_t creep = compute_creep_trigger(
-        s.live_idle_creep.load(std::memory_order_relaxed) && !stalled, s.clutch.load(std::memory_order_relaxed),
+        s.live_idle_creep.load(std::memory_order_relaxed) && !stalled, clutch_held,
         raw_lt, speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked,
         s.live_creep_strength.load());
-    const TriggerOut out = route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked);
+    const TriggerOut out = route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_held);
     return axis == kSdlAxisLeftTrigger ? out.lt : out.rt;
 }
 
