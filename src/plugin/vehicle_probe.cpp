@@ -100,25 +100,46 @@ bool ask_model_flag(std::uint64_t hash, std::uint32_t model_hash) {
     return static_cast<std::uint32_t>(c.returns[0]) != 0;
 }
 
-bool is_land_vehicle(std::uint64_t veh_lo, std::uint64_t veh_hi) {
+bool is_land_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t veh_lo, std::uint64_t veh_hi) {
     if (veh_lo == g_cached_veh_lo && veh_hi == g_cached_veh_hi) {
         return g_cached_veh_is_land;
     }
-    bool land = true;
-    vise_native_ctx_v1 c{};
-    c.arg_count = 2;
-    c.args[0] = veh_lo;
-    c.args[1] = veh_hi;
-    if (call(native::kGetEntityModel, c) && c.return_count >= 1) {
-        const auto model = static_cast<std::uint32_t>(c.returns[0]);
-        if (model != 0) {
-            const bool excluded = ask_model_flag(native::kIsThisModelABoat, model) ||
-                                  ask_model_flag(native::kIsThisModelAHeli, model) ||
-                                  ask_model_flag(native::kIsThisModelAPlane, model) ||
-                                  ask_model_flag(native::kIsThisModelATrain, model);
-            land = !excluded;
+    bool in_boat = false;
+    ask_about_ped(native::kIsPedInAnyBoat, ped_lo, ped_hi, in_boat);
+
+    bool land = !in_boat;
+    bool is_boat = false, is_jetski = false, is_heli = false, is_plane = false, is_train = false;
+    std::uint32_t model = 0;
+    std::int32_t vclass = -1;
+    if (land) {
+        vise_native_ctx_v1 c{};
+        c.arg_count = 2;
+        c.args[0] = veh_lo;
+        c.args[1] = veh_hi;
+        if (call(native::kGetEntityModel, c) && c.return_count >= 1) {
+            model = static_cast<std::uint32_t>(c.returns[0]);
+            if (model != 0) {
+                is_boat = ask_model_flag(native::kIsThisModelABoat, model);
+                is_jetski = ask_model_flag(native::kIsThisModelAJetski, model);
+                is_heli = ask_model_flag(native::kIsThisModelAHeli, model);
+                is_plane = ask_model_flag(native::kIsThisModelAPlane, model);
+                is_train = ask_model_flag(native::kIsThisModelATrain, model);
+                if (is_boat || is_jetski || is_heli || is_plane || is_train) land = false;
+            }
+        }
+        vise_native_ctx_v1 cc{};
+        cc.arg_count = 2;
+        cc.args[0] = veh_lo;
+        cc.args[1] = veh_hi;
+        if (call(native::kGetVehicleClass, cc) && cc.return_count >= 1) {
+            vclass = static_cast<std::int32_t>(static_cast<std::uint32_t>(cc.returns[0]));
+            // GTA vehicle classes: 14 Boats, 15 Helicopters, 16 Planes, 21 Trains.
+            if (vclass == 14 || vclass == 15 || vclass == 16 || vclass == 21) land = false;
         }
     }
+    MT_INFO("vehicle probe: model=0x%08X class=%d land=%d (in_boat=%d boat=%d jetski=%d heli=%d plane=%d train=%d)",
+            model, vclass, land ? 1 : 0, in_boat ? 1 : 0, is_boat ? 1 : 0, is_jetski ? 1 : 0, is_heli ? 1 : 0,
+            is_plane ? 1 : 0, is_train ? 1 : 0);
     g_cached_veh_lo = veh_lo;
     g_cached_veh_hi = veh_hi;
     g_cached_veh_is_land = land;
@@ -257,7 +278,7 @@ InVehicle probe(double dt) {
     bool has_veh = false;
     if (in_veh == InVehicle::Yes && get_ped_vehicle(lo, hi, veh_lo, veh_hi)) {
         has_veh = true;
-        if (!is_land_vehicle(veh_lo, veh_hi)) {
+        if (!is_land_vehicle(lo, hi, veh_lo, veh_hi)) {
             in_veh = InVehicle::No;
         }
     } else if (in_veh == InVehicle::No) {
