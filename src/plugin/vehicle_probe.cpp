@@ -407,35 +407,21 @@ InVehicle probe(double dt) {
                               (manual_driving || s.stalled.load(std::memory_order_relaxed));
     if (stall_active) {
         const float dt_f = dt > 0.0 && dt < 0.5 ? static_cast<float>(dt) : 0.0f;
-        const bool clutch = s.clutch.load(std::memory_order_relaxed);
+        const bool was_stalled = s.stalled.load(std::memory_order_relaxed);
         const std::int32_t gear = s.gear.load(std::memory_order_relaxed);
-        const float rt = s.rt.load();
-        if (s.stalled.load(std::memory_order_relaxed)) {
-            const bool want_restart = rt > 0.15f && (clutch || parked || gear <= 1);
-            if (want_restart) {
-                s.stalled.store(false, std::memory_order_relaxed);
-                g_stall_sec = 0.0f;
-                set_vehicle_engine_on(veh_lo, veh_hi, true, false, false);
-                if (s.live_log.load(std::memory_order_relaxed)) MT_INFO("engine restarted");
-            } else {
-                set_vehicle_engine_on(veh_lo, veh_hi, false, true, true);
+        const StallStep step = step_stall_state(was_stalled, g_stall_sec, engine_on, manual_driving,
+                                                parked, s.clutch.load(std::memory_order_relaxed), gear,
+                                                speed, s.rt.load(), dt_f);
+        s.stalled.store(step.stalled, std::memory_order_relaxed);
+        g_stall_sec = step.stall_sec;
+        if (step.cmd == EngineCmd::Restart) {
+            set_vehicle_engine_on(veh_lo, veh_hi, true, false, false);
+            if (s.live_log.load(std::memory_order_relaxed)) MT_INFO("engine restarted");
+        } else if (step.cmd == EngineCmd::KeepOff) {
+            set_vehicle_engine_on(veh_lo, veh_hi, false, true, true);
+            if (!was_stalled && step.stalled && s.live_log.load(std::memory_order_relaxed)) {
+                MT_INFO("engine stalled in gear %d", gear);
             }
-        } else if (engine_on && manual_driving) {
-            const bool lugging = !parked && !clutch && speed <= kStoppedSpeedMs &&
-                                 ((gear >= 2 && rt < 0.15f) || (gear >= 3 && rt > 0.25f));
-            if (lugging) {
-                g_stall_sec += dt_f;
-                if (g_stall_sec >= kStallHoldSec) {
-                    s.stalled.store(true, std::memory_order_relaxed);
-                    g_stall_sec = 0.0f;
-                    set_vehicle_engine_on(veh_lo, veh_hi, false, true, true);
-                    if (s.live_log.load(std::memory_order_relaxed)) MT_INFO("engine stalled in gear %d", gear);
-                }
-            } else {
-                g_stall_sec = 0.0f;
-            }
-        } else {
-            g_stall_sec = 0.0f;
         }
     } else {
         g_stall_sec = 0.0f;

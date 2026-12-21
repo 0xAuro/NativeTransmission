@@ -249,3 +249,95 @@ TEST_CASE("creep_strength scales creep trigger and clamps safely") {
     CHECK(half == base / 2);
     CHECK(strong == kCreepAbsMaxTrigger);
 }
+
+TEST_CASE("Park cannot be engaged while in motion, engages when stopped, and shifts cleanly out into 1st or R") {
+    // Moving faster than kStoppedSpeedMs: Park request is refused and pending shifts stay intact.
+    CHECK(step_park_state(false, 2, 0, true, 5.0f, 1, 0) == ParkStep{false, 2, 0});
+    CHECK(step_park_state(false, 1, -1, true, kStoppedSpeedMs + 0.05f, 1, 0) == ParkStep{false, 1, -1});
+
+    // Stopped (<= kStoppedSpeedMs): Park engages and clears pending shifts.
+    CHECK(step_park_state(false, 1, -1, true, 0.0f, 1, 0) == ParkStep{true, 1, 0});
+    CHECK(step_park_state(false, 2, 0, true, kStoppedSpeedMs, 1, 0) == ParkStep{true, 2, 0});
+
+    // Already parked with no shift: stays parked.
+    CHECK(step_park_state(true, 1, 0, false, 0.0f, 1, 0) == ParkStep{true, 1, 0});
+
+    // Shifting up out of Park enters 1st gear.
+    CHECK(step_park_state(true, 3, +1, false, 0.0f, 1, 0) == ParkStep{false, 1, 0});
+
+    // Shifting down out of Park enters Reverse when available, or 1st if the gearbox has no reverse.
+    CHECK(step_park_state(true, 1, -1, false, 0.0f, 1, 0) == ParkStep{false, 0, 0});
+    CHECK(step_park_state(true, 1, -1, false, 0.0f, 1, -1) == ParkStep{false, 1, 0});
+}
+
+TEST_CASE("moving forward 1st -> Reverse triggers reverse-slam damage detection, stopped or parked does not") {
+    // Moving forward > kReverseShiftDamageSpeedMs and downshifting from 1st (1) to Reverse (0): slam!
+    CHECK(is_moving_reverse_slam(false, -1, 1, 0, 1, 0, 6.0f));
+    CHECK(is_moving_reverse_slam(false, -1, 2, 0, 1, 0, kReverseShiftDamageSpeedMs + 0.1f));
+
+    // Stopped or crawling (<= kReverseShiftDamageSpeedMs): safe, no slam.
+    CHECK_FALSE(is_moving_reverse_slam(false, -1, 1, 0, 1, 0, 0.0f));
+    CHECK_FALSE(is_moving_reverse_slam(false, -1, 1, 0, 1, 0, kReverseShiftDamageSpeedMs));
+
+    // Shifting out of Park into Reverse, or upshifting, or staying in Reverse, or downshifting 2->1: not a slam.
+    CHECK_FALSE(is_moving_reverse_slam(true, -1, 1, 0, 1, 0, 10.0f));
+    CHECK_FALSE(is_moving_reverse_slam(false, +1, 1, 0, 1, 0, 10.0f));
+    CHECK_FALSE(is_moving_reverse_slam(false, -1, 0, 0, 1, 0, 10.0f));
+    CHECK_FALSE(is_moving_reverse_slam(false, -1, 2, 1, 1, 0, 10.0f));
+}
+
+TEST_CASE("effective throttle zeroes during clutch slope-roll coast, brake-only, shift cut, and idle reverse") {
+    // Clutch held with physical RT released (rolling down a slope in neutral): suppress coast-nudge revving.
+    CHECK(compute_effective_throttle(0.05f, 0.0f, false, false, true, false, false) == 0.0f);
+    // Clutch held with physical RT pressed (rev-matching / free-revving): allow full throttle!
+    CHECK(compute_effective_throttle(0.8f, 0.8f, false, false, true, false, false) == doctest::Approx(0.8f));
+    // Normal forward driving: throttle passes through.
+    CHECK(compute_effective_throttle(0.6f, 0.6f, false, false, false, false, false) == doctest::Approx(0.6f));
+    // Brake-only or upshift throttle cut: suppressed.
+    CHECK(compute_effective_throttle(0.4f, 0.0f, true, false, false, false, false) == 0.0f);
+    CHECK(compute_effective_throttle(0.9f, 0.9f, false, true, false, false, false) == 0.0f);
+    // Reverse idle (not creeping): suppressed; reverse creeping or gas pressed: passes through.
+    CHECK(compute_effective_throttle(0.1f, 0.0f, false, false, false, true, false) == 0.0f);
+    CHECK(compute_effective_throttle(0.1f, 0.0f, false, false, false, true, true) == doctest::Approx(0.1f));
+    CHECK(compute_effective_throttle(0.7f, 0.7f, false, false, false, true, false) == doctest::Approx(0.7f));
+}
+
+TEST_CASE("manual stall triggers when lugging at rest in 2nd+ without clutch and restarts cleanly") {
+    // Lugging to a stop in 2nd gear without clutch accumulates toward kStallHoldSec, then stalls.
+    StallStep st = step_stall_state(false, 0.0f, true, true, false, false, 2, 0.0f, 0.0f, kStallHoldSec * 0.5f);
+    CHECK_FALSE(st.stalled);
+    CHECK(st.cmd == EngineCmd::None);
+    CHECK(st.stall_sec == doctest::Approx(kStallHoldSec * 0.5f));
+
+    st = step_stall_state(st.stalled, st.stall_sec, true, true, false, false, 2, 0.0f, 0.0f, kStallHoldSec * 0.6f);
+    CHECK(st.stalled);
+    CHECK(st.cmd == EngineCmd::KeepOff);
+
+    // Holding clutch or being in 1st gear or Park never stalls.
+    CHECK_FALSE(step_stall_state(false, 0.0f, true, true, false, true, 2, 0.0f, 0.0f, 2.0f).stalled);
+    CHECK_FALSE(step_stall_state(false, 0.0f, true, true, false, false, 1, 0.0f, 0.0f, 2.0f).stalled);
+    CHECK_FALSE(step_stall_state(false, 0.0f, true, true, true, false, 2, 0.0f, 0.0f, 2.0f).stalled);
+
+    // While stalled in 2nd without clutch, pressing RT does NOT restart (keeps engine off).
+    st = step_stall_state(true, 0.0f, false, true, false, false, 2, 0.0f, 0.5f, 0.016f);
+    CHECK(st.stalled);
+    CHECK(st.cmd == EngineCmd::KeepOff);
+
+    // Pressing RT (> 0.15) with clutch, or in 1st gear, or in Park restarts the engine.
+    CHECK(step_stall_state(true, 0.0f, false, true, false, true, 2, 0.0f, 0.3f, 0.016f) ==
+          StallStep{false, 0.0f, EngineCmd::Restart});
+    CHECK(step_stall_state(true, 0.0f, false, true, false, false, 1, 0.0f, 0.3f, 0.016f) ==
+          StallStep{false, 0.0f, EngineCmd::Restart});
+    CHECK(step_stall_state(true, 0.0f, false, true, true, false, -2, 0.0f, 0.3f, 0.016f) ==
+          StallStep{false, 0.0f, EngineCmd::Restart});
+}
+
+TEST_CASE("probe_fresh vs hud_probe_fresh tolerates brief hitches for HUD without delaying pause release") {
+    SharedState s;
+    s.probe_seen_ms = 1000;
+    CHECK(s.probe_fresh(1199));
+    CHECK_FALSE(s.probe_fresh(1200));
+    CHECK(s.hud_probe_fresh(1200));
+    CHECK(s.hud_probe_fresh(1599));
+    CHECK_FALSE(s.hud_probe_fresh(1600));
+}
