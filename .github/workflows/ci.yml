@@ -93,3 +93,43 @@ jobs:
 
       - name: Run unit tests
         run: ctest --test-dir build -C Release --output-on-failure
+
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install gcovr
+        run: sudo apt-get update && sudo apt-get install -y gcovr
+
+      - name: Configure CMake (coverage)
+        run: |
+          cmake -B build-cov \
+            -DMT_BUILD_TESTS=ON \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="--coverage -O0 -g"
+
+      - name: Build core unit tests
+        run: cmake --build build-cov --target mt_tests --parallel
+
+      - name: Run unit tests
+        run: ctest --test-dir build-cov --output-on-failure
+
+      - name: Enforce core line coverage
+        shell: bash
+        run: |
+          set +e
+          OUT=$(gcovr --root . --filter 'src/core/' --exclude-unreachable-branches --txt-metric line --fail-under-line 70)
+          CODE=$?
+          set -e
+          printf '%s\n' "$OUT"
+          {
+            echo "### C++ Core Line Coverage (\`src/core/\`)"
+            echo ""
+            echo '```text'
+            printf '%s\n' "$OUT"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$CODE"
