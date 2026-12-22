@@ -48,11 +48,10 @@ std::atomic<std::uint32_t> g_confirm_hits{0};
 std::atomic<std::uint32_t> g_confirm_mismatches{0};
 std::atomic<bool> g_was_paused{false};
 
-// The clutch: the drive state it replaced after the player's last update, put
-// back at that gearbox's next entry so the gearbox's own logic never sees ours.
-std::atomic<std::uintptr_t> g_saved_gearbox{0};
-std::atomic<std::int32_t> g_saved_drive{0};
-std::atomic_flag g_saved_busy = ATOMIC_FLAG_INIT;
+// The clutch: per-gearbox table of drive states replaced with kDriveStateNone,
+// put back at that gearbox's next entry so the gearbox's own logic never sees
+// ours and switching vehicles or pausing can never orphan a car in None.
+DriveStateTable<16> g_saved_states;
 std::atomic<std::uint64_t> g_throttle_cut_until_ms{0};
 
 // The player's gearbox as last updated, for the log (relaxed: a line may mix two steps).
@@ -114,11 +113,8 @@ void clutch_after(void* gearbox, std::uintptr_t key, bool disengage) {
     if (!disengage || s.player.load(kRelaxed) != key) return;
     const auto own = field<std::int32_t>(gearbox, gb::kDriveState);
     if (!clutch_may_replace(own)) return;
-    if (g_saved_busy.test_and_set(std::memory_order_acquire)) return;
-    g_saved_drive.store(own, kRelaxed);
-    g_saved_gearbox.store(key, std::memory_order_release);
+    if (!g_saved_states.save(key, own)) return;
     set_field<std::int32_t>(gearbox, gb::kDriveState, gb::kDriveStateNone);
-    g_saved_busy.clear(std::memory_order_release);
 }
 
 // Physics thread, every geared car, every step: no locks, no logging.
@@ -132,14 +128,8 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     note_thread();
 
     // The game's own drive state back first, if the clutch replaced it last step.
-    if (g_saved_gearbox.load(std::memory_order_acquire) == key) {
-        if (!g_saved_busy.test_and_set(std::memory_order_acquire)) {
-            if (g_saved_gearbox.load(kRelaxed) == key) {
-                set_field<std::int32_t>(gearbox, gb::kDriveState, g_saved_drive.load(kRelaxed));
-                g_saved_gearbox.store(0, std::memory_order_release);
-            }
-            g_saved_busy.clear(std::memory_order_release);
-        }
+    if (const auto restored = g_saved_states.take(key)) {
+        set_field<std::int32_t>(gearbox, gb::kDriveState, *restored);
     }
 
     const GearboxView b{field<std::int32_t>(gearbox, gb::kEngaged), field<std::int32_t>(gearbox, gb::kWanted),
@@ -311,13 +301,8 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                 std::fabs(throttle - s.rt.load()) < 0.2f;
             if (provisional_park) {
                 const auto own = field<std::int32_t>(gearbox, gb::kDriveState);
-                if (clutch_may_replace(own) && !g_saved_busy.test_and_set(std::memory_order_acquire)) {
-                    if (g_saved_gearbox.load(kRelaxed) == 0) {
-                        g_saved_drive.store(own, kRelaxed);
-                        g_saved_gearbox.store(key, std::memory_order_release);
-                        set_field<std::int32_t>(gearbox, gb::kDriveState, gb::kDriveStateNone);
-                    }
-                    g_saved_busy.clear(std::memory_order_release);
+                if (clutch_may_replace(own) && g_saved_states.save(key, own)) {
+                    set_field<std::int32_t>(gearbox, gb::kDriveState, gb::kDriveStateNone);
                 }
             } else {
                 clutch_after(gearbox, key, s.clutch.load(kRelaxed) || s.parked.load(kRelaxed));
@@ -521,9 +506,12 @@ void gearbox_shutdown(const vise_host_api_v1* host) {
     // A drive state the clutch replaced and the game hasn't had back yet: put it
     // back, but only if that car was updated a moment ago (so it still exists).
     SharedState& s = shared();
-    const std::uintptr_t saved = g_saved_gearbox.exchange(0, std::memory_order_acquire);
-    if (saved != 0 && s.player.load(kRelaxed) == saved && now_ms() - s.player_seen_ms.load(kRelaxed) < 1000)
-        set_field<std::int32_t>(reinterpret_cast<void*>(saved), gb::kDriveState, g_saved_drive.load(kRelaxed));
+    const std::uintptr_t player_key = s.player.load(kRelaxed);
+    if (player_key != 0 && now_ms() - s.player_seen_ms.load(kRelaxed) < 1000) {
+        if (const auto restored = g_saved_states.take(player_key)) {
+            set_field<std::int32_t>(reinterpret_cast<void*>(player_key), gb::kDriveState, *restored);
+        }
+    }
 }
 
 }  // namespace mt::plugin

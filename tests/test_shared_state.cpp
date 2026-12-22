@@ -41,6 +41,35 @@ TEST_CASE("the clutch only replaces drive states the game uses") {
     CHECK_FALSE(clutch_may_replace(5));
 }
 
+TEST_CASE("DriveStateTable restores multiple cars independently and refuses invalid writes or overflow") {
+    DriveStateTable<2> t;
+    CHECK(t.empty());
+    CHECK_FALSE(t.save(0, 1));      // null gearbox pointer ignored
+    CHECK_FALSE(t.save(0x1000, 5)); // kDriveStateNone never saved over real state
+    CHECK_FALSE(t.save(0x1000, -1));
+    CHECK(t.empty());
+
+    // Saving Car A and then Car B never overwrites or orphans Car A.
+    CHECK(t.save(0x1000, 2));
+    CHECK(t.save(0x2000, 3));
+    CHECK(t.size() == 2);
+
+    // Table full: third distinct gearbox is refused instead of evicting Car A or Car B.
+    CHECK_FALSE(t.save(0x3000, 1));
+    CHECK(t.size() == 2);
+
+    // Re-saving an existing gearbox updates it in place.
+    CHECK(t.save(0x1000, 4));
+    CHECK(t.size() == 2);
+
+    // Returning to Car A and Car B restores each car's own state exactly once.
+    CHECK(t.take(0x1000) == 4);
+    CHECK_FALSE(t.take(0x1000).has_value());
+    CHECK(t.take(0x2000) == 3);
+    CHECK(t.empty());
+    CHECK_FALSE(t.take(0x3000).has_value());
+}
+
 TEST_CASE("the switch flips manual and forgets the held gear and pending shifts") {
     SharedState s;
     s.held = 3;

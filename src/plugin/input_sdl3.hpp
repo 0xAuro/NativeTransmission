@@ -12,6 +12,9 @@ public:
     InstallResult install() override;
     void uninstall() override;
     const char* name() const override { return "SDL3"; }
+
+private:
+    int not_ready_ticks_ = 0;
 };
 
 }  // namespace mt::plugin
