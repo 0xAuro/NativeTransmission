@@ -53,7 +53,174 @@ int g_latched_extra_rows = 0;
 std::int32_t g_last_frame = -1;
 int g_skipped = 0;  // prompt frames VISE ticked past (logged once at 30)
 
-constexpr std::string_view kWord = "CAR GAUGE";
+constexpr const char* kWordZ = "CAR GAUGE";
+constexpr std::string_view kWord = kWordZ;
+
+// ---- Native UI prompt builder (zero hardcoded screen coordinates) ------------
+// Registers "CAR GAUGE" directly with the game's prompt manager using the same
+// _UI_PROMPT_* + plain-string builder path VISE uses in game_ui.cpp. The game
+// itself lays out the row, stacks it dynamically alongside CAMERA / FIRST PERSON
+// / CINEMATIC / MARKERS, and renders its own font and controller/KB icon.
+using HudLockFn = void (*)(void*);
+using PromptLookupFn = void* (*)(std::int32_t);
+using PromptSetTextFn = void (*)(void*, std::uint32_t, const char*);
+
+struct NativePromptSymbols {
+    void* lock_obj = nullptr;
+    HudLockFn lock = nullptr;
+    HudLockFn unlock = nullptr;
+    PromptLookupFn lookup = nullptr;
+    PromptSetTextFn set_text = nullptr;
+    bool ready = false;
+};
+
+NativePromptSymbols g_native{};
+std::int32_t g_native_handle = 0;
+std::uint32_t g_native_action = 0;
+bool g_native_failed = false;
+bool g_native_logged = false;
+bool g_has_game_atlas_api = false;
+
+std::uint32_t control_action_for_button(std::uint32_t btn) {
+    switch (btn) {
+        case button::kA: return game::kInputContextA;
+        case button::kB: return game::kInputContextB;
+        case button::kX: return game::kInputContextX;
+        case button::kY: return game::kInputContextY;
+        default: return 0u;
+    }
+}
+
+bool match_bytes_safe(std::uintptr_t addr, const std::uint8_t* expected, std::size_t len) {
+    __try {
+        const auto* p = reinterpret_cast<const std::uint8_t*>(addr);
+        for (std::size_t i = 0; i < len; ++i) {
+            if (p[i] != expected[i]) return false;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool init_native_prompt_symbols(const vise_host_api_v1* host) {
+    g_native = {};
+    if (host == nullptr || host->target_image == nullptr) return false;
+    vise_target_image_info_v1 img{};
+    img.size = sizeof(img);
+    if (host->target_image(host->ctx, &img) != VISE_OK || img.base_address == 0 || img.image_size == 0) {
+        return false;
+    }
+    const std::uintptr_t base = static_cast<std::uintptr_t>(img.base_address);
+    const auto in_image = [&](std::uint64_t rva, std::size_t len) {
+        return rva + len <= img.image_size;
+    };
+    static constexpr std::uint8_t kLockSig[] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53,
+                                                0x48, 0x83, 0xEC, 0x28, 0x8B, 0x69, 0x1C};
+    static constexpr std::uint8_t kUnlockSig[] = {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A,
+                                                  0x49, 0xB8, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF};
+    static constexpr std::uint8_t kLookupSig[] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8};
+    static constexpr std::uint8_t kSetTextSig[] = {0x48, 0x85, 0xC9, 0x74, 0x12, 0x4D,
+                                                   0x85, 0xC0, 0x75, 0x05, 0xE9};
+
+    if (!in_image(game::kHudLockObjectRva, sizeof(void*)) ||
+        !in_image(game::kHudLockRva, sizeof(kLockSig)) ||
+        !in_image(game::kHudUnlockRva, sizeof(kUnlockSig)) ||
+        !in_image(game::kPromptLookupRva, sizeof(kLookupSig)) ||
+        !in_image(game::kPromptSetTextRva, sizeof(kSetTextSig))) {
+        return false;
+    }
+    if (!match_bytes_safe(base + game::kHudLockRva, kLockSig, sizeof(kLockSig)) ||
+        !match_bytes_safe(base + game::kHudUnlockRva, kUnlockSig, sizeof(kUnlockSig)) ||
+        !match_bytes_safe(base + game::kPromptLookupRva, kLookupSig, sizeof(kLookupSig)) ||
+        !match_bytes_safe(base + game::kPromptSetTextRva, kSetTextSig, sizeof(kSetTextSig))) {
+        return false;
+    }
+    g_native.lock_obj = reinterpret_cast<void*>(base + game::kHudLockObjectRva);
+    g_native.lock = reinterpret_cast<HudLockFn>(base + game::kHudLockRva);
+    g_native.unlock = reinterpret_cast<HudLockFn>(base + game::kHudUnlockRva);
+    g_native.lookup = reinterpret_cast<PromptLookupFn>(base + game::kPromptLookupRva);
+    g_native.set_text = reinterpret_cast<PromptSetTextFn>(base + game::kPromptSetTextRva);
+    g_native.ready = true;
+    return true;
+}
+
+bool set_native_prompt_text_safe(std::int32_t handle, const char* text) {
+    if (!g_native.ready || handle == 0 || text == nullptr) return false;
+    bool locked = false;
+    bool ok = false;
+    __try {
+        g_native.lock(g_native.lock_obj);
+        locked = true;
+        void* const prompt = g_native.lookup(handle);
+        if (prompt != nullptr) {
+            g_native.set_text(prompt, 0u, text);
+            ok = true;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ok = false;
+    }
+    if (locked) {
+        __try {
+            g_native.unlock(g_native.lock_obj);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+bool call_prompt_i32(std::uint64_t hash, std::int32_t handle) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 1;
+    c.args[0] = static_cast<std::uint32_t>(handle);
+    return call_native(g_host, hash, c);
+}
+
+bool call_prompt_i32_i32(std::uint64_t hash, std::int32_t handle, std::int32_t value) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 2;
+    c.args[0] = static_cast<std::uint32_t>(handle);
+    c.args[1] = static_cast<std::uint32_t>(value);
+    return call_native(g_host, hash, c);
+}
+
+void native_prompt_delete(std::int32_t& handle) {
+    if (handle == 0) return;
+    (void)call_prompt_i32(game::native::kUiPromptDelete, handle);
+    handle = 0;
+}
+
+bool native_prompt_is_valid(std::int32_t handle) {
+    if (handle == 0) return false;
+    vise_native_ctx_v1 c{};
+    c.arg_count = 1;
+    c.args[0] = static_cast<std::uint32_t>(handle);
+    return call_native(g_host, game::native::kUiPromptIsValid, c) && c.return_count >= 1 &&
+           static_cast<std::uint32_t>(c.returns[0]) != 0;
+}
+
+std::int32_t native_prompt_create(std::uint32_t control_action, const char* text) {
+    vise_native_ctx_v1 begin{};
+    if (!call_native(g_host, game::native::kUiPromptRegisterBegin, begin) || begin.return_count < 1) {
+        return 0;
+    }
+    std::int32_t handle = static_cast<std::int32_t>(static_cast<std::uint32_t>(begin.returns[0]));
+    if (handle == 0) return 0;
+
+    // Types 7 and 17 waive the world-context input test and global hold (same as VISE's prompt bridge).
+    if (!call_prompt_i32_i32(game::native::kUiPromptSetType, handle, 7) ||
+        !call_prompt_i32_i32(game::native::kUiPromptSetType, handle, 17) ||
+        !call_prompt_i32_i32(game::native::kUiPromptSetControlAction, handle,
+                             static_cast<std::int32_t>(control_action)) ||
+        !call_prompt_i32_i32(game::native::kUiPromptSetStandardMode, handle, 0) ||
+        !set_native_prompt_text_safe(handle, text) ||
+        !call_prompt_i32(game::native::kUiPromptEndRegistration, handle)) {
+        native_prompt_delete(handle);
+        return 0;
+    }
+    return handle;
+}
 
 // ---- Read-only observer on prompt_mgr::register_prompt (dynamic row offset) --
 // Tracks unique prompt hashes registered on the live prompt manager while the
@@ -314,12 +481,50 @@ bool draw(const Sprite& s, float vw, float vh) {
 }
 
 void VISE_CALL tick(void* /*user*/, double dt) {
-    if (g_state == Atlas::Asking) ask_for_atlas(dt);
-    if (g_state != Atlas::Ready) return;
-
     const SharedState& s = shared();
     const bool want = s.gauge_prompt.load(kRelaxed) && s.vehicle() == InVehicle::Yes &&
                       !s.screen_hidden.load(kRelaxed);
+
+    // Primary path: register a real native UI prompt on the game's prompt manager.
+    // The game dynamically stacks it with CAMERA / FIRST PERSON / CINEMATIC / MARKERS
+    // and renders its own font and controller/keyboard icon with zero hardcoded layout.
+    const std::uint32_t action = control_action_for_button(config().gauge_toggle);
+    if (g_native.ready && !g_native_failed && action != 0) {
+        if (!want) {
+            native_prompt_delete(g_native_handle);
+            g_native_action = 0;
+            return;
+        }
+        if (g_native_handle != 0 &&
+            (g_native_action != action || !native_prompt_is_valid(g_native_handle))) {
+            native_prompt_delete(g_native_handle);
+            g_native_action = 0;
+        }
+        if (g_native_handle == 0) {
+            g_native_handle = native_prompt_create(action, kWordZ);
+            if (g_native_handle != 0) {
+                g_native_action = action;
+                if (!g_native_logged) {
+                    g_native_logged = true;
+                    MT_INFO("hud: registered native UI prompt for gauge toggle (%s)",
+                            std::string(button_name(config().gauge_toggle)).c_str());
+                }
+                return;
+            }
+            g_native_failed = true;
+            MT_WARN("hud: native UI prompt registration failed; falling back to game atlas");
+        } else {
+            return;
+        }
+    } else if (g_native_handle != 0) {
+        native_prompt_delete(g_native_handle);
+        g_native_action = 0;
+    }
+
+    if (!g_has_game_atlas_api) return;
+    if (g_state == Atlas::Asking) ask_for_atlas(dt);
+    if (g_state != Atlas::Ready) return;
+
     const double step = std::min(std::max(dt, 0.0), 0.1);
     // Match native camera-menu rows measured frame-by-frame at 60fps:
     // snap to 1.0 ~33ms after opening, hold at 1.0 for ~115ms after releasing DOWN, then snap off.
@@ -342,19 +547,6 @@ void VISE_CALL tick(void* /*user*/, double dt) {
         return;
     }
 
-    // A sprite lasts one game frame: once per frame (VISE may tick twice in
-    // one). VISE ticks at most tick_hz times a second (vise.ini), so above that
-    // frame rate some frames get no prompt: it flickers. Say so once.
-    vise_native_ctx_v1 fc{};
-    if (call(game::native::kGetFrameCount, fc) && fc.return_count >= 1) {
-        const auto frame = static_cast<std::int32_t>(static_cast<std::uint32_t>(fc.returns[0]));
-        if (frame == g_last_frame) return;
-        if (g_last_frame >= 0 && frame - g_last_frame > 1 && ++g_skipped == 30)
-            MT_INFO("hud: VISE's script ticks skip game frames, so the gauge button's prompt flickers; "
-                    "tick_hz = 240 in vise.ini (the game's frame rate or more) draws it every frame");
-        g_last_frame = frame;
-    }
-
     PromptPlace place = hud_prompt_place();
     if (!(place.vw > 0.0f && place.vh > 0.0f)) place.vw = 1920.0f, place.vh = 1080.0f;
 
@@ -369,13 +561,26 @@ void VISE_CALL tick(void* /*user*/, double dt) {
             place.y_pct -= static_cast<float>(g_latched_extra_rows) * (kPromptPitch / 1080.0f) * 100.0f;
         }
     }
+
+    // A sprite lasts one game frame: once per frame (VISE may tick twice in
+    // one). VISE ticks at most tick_hz times a second (vise.ini), so above that
+    // frame rate some frames get no prompt: it flickers. Say so once.
+    vise_native_ctx_v1 fc{};
+    if (call(game::native::kGetFrameCount, fc) && fc.return_count >= 1) {
+        const auto frame = static_cast<std::int32_t>(static_cast<std::uint32_t>(fc.returns[0]));
+        if (frame == g_last_frame) return;
+        if (g_last_frame >= 0 && frame - g_last_frame > 1 && ++g_skipped == 30)
+            MT_INFO("hud: VISE's script ticks skip game frames, so the gauge button's prompt flickers; "
+                    "tick_hz = 240 in vise.ini (the game's frame rate or more) draws it every frame");
+        g_last_frame = frame;
+    }
+
     const PromptRow row = prompt_row(place.vw, place.vh, place.x_pct, place.y_pct);
     const auto sprites = prompt_sprites(g_font, g_button, g_button_a, g_atlas_w, g_atlas_h, row, kWord, g_alpha);
     for (const Sprite& sp : sprites) {
         if (!draw(sp, place.vw, place.vh)) {
-            // The game refused the call: no prompt for this session.
             g_state = Atlas::Never;
-            MT_WARN("hud: the game's sprite call failed; no gauge button prompt from now on");
+            MT_WARN("hud: the game's sprite call failed; gauge button prompt off");
             return;
         }
     }
@@ -385,20 +590,33 @@ void VISE_CALL tick(void* /*user*/, double dt) {
 
 void game_prompt_install(const vise_host_api_v1* host) {
     if (vise_handle_valid(g_tick) || !shared().gauge_ready.load(kRelaxed) || config().gauge_toggle == 0) return;
+
+    const bool native_ok = init_native_prompt_symbols(host);
+    g_native_handle = 0;
+    g_native_action = 0;
+    g_native_failed = false;
+    g_native_logged = false;
+
     const HMODULE core = GetModuleHandleW(L"vise_core.dll");
     const auto get = core ? reinterpret_cast<GetGameUiFn>(GetProcAddress(core, "vise_core_get_gameui_api")) : nullptr;
     alignas(void*) std::uint8_t ui_buf[sizeof(vise_gameui_api_v1) + sizeof(void*)]{};
     constexpr std::size_t kNeeded = offsetof(vise_gameui_api_v1, game_atlas) + sizeof(vise_gameui_api_v1::game_atlas);
-    if (get == nullptr || get(ui_buf, sizeof(ui_buf)) == 0) {
-        MT_INFO("hud: VISE has no game UI table with the game atlas; no gauge button prompt");
-        return;
-    }
     vise_gameui_api_v1 ui{};
-    std::memcpy(&ui, ui_buf, sizeof(ui));
-    if (ui.size < kNeeded || ui.version != VISE_GAMEUI_API_VERSION || ui.game_atlas == nullptr) {
-        MT_INFO("hud: VISE has no game UI table with the game atlas; no gauge button prompt");
+    g_has_game_atlas_api = false;
+    if (get != nullptr && get(ui_buf, sizeof(ui_buf)) != 0) {
+        std::memcpy(&ui, ui_buf, sizeof(ui));
+        if (ui.size >= kNeeded && ui.version == VISE_GAMEUI_API_VERSION && ui.game_atlas != nullptr) {
+            g_has_game_atlas_api = true;
+        }
+    }
+    if (!native_ok && !g_has_game_atlas_api) {
+        MT_INFO("hud: neither native UI prompt nor VISE game atlas is available; no gauge button prompt");
         return;
     }
+    if (native_ok) {
+        MT_INFO("hud: native UI prompt builder verified (dynamic prompt stack)");
+    }
+
     g_host = host;
     g_ui = ui;
     g_state = Atlas::Asking;
@@ -415,6 +633,8 @@ void game_prompt_install(const vise_host_api_v1* host) {
         MT_WARN("hud: register_tick failed; no gauge button prompt");
         return;
     }
+
+    if (!g_has_game_atlas_api) return;
 
     constexpr std::size_t kPromptStackNeeded =
         offsetof(vise_gameui_api_v1, prompt_stack_snapshot) + sizeof(vise_gameui_api_v1::prompt_stack_snapshot);
@@ -469,6 +689,12 @@ void game_prompt_shutdown(const vise_host_api_v1* host) {
     }
     if (vise_handle_valid(g_tick)) host->unregister_tick(host->ctx, g_tick);
     g_tick = {};
+    native_prompt_delete(g_native_handle);
+    g_native = {};
+    g_native_action = 0;
+    g_native_failed = false;
+    g_native_logged = false;
+    g_has_game_atlas_api = false;
     g_show_delay = 0.0;
     g_hide_hold = 0.0;
     g_shown = false;

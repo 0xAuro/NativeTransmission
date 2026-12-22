@@ -1,8 +1,8 @@
 // The gauge button's row in the game's hold-DOWN view ("CAR GAUGE" and the
-// button), drawn in the game's own look: its font and controller picture from
-// VISE's game atlas (docs/VISE-UI.md), as script sprites from a script tick
-// every frame while the view is up. Without the atlas there is no prompt (the
-// button still works). Script thread only; never on the gearbox hook.
+// button), registered directly with the game's native UI prompt manager so the
+// game itself lays it out, stacks it dynamically, and renders its font/icon.
+// Falls back to VISE's game atlas only for non-ABXY bindings or when the native
+// prompt builder is unavailable. Script thread only; never on the gearbox hook.
 #pragma once
 
 #include <vise.h>
