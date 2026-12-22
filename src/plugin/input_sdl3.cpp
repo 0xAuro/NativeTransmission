@@ -174,10 +174,18 @@ std::int16_t axis_detour(void* gamepad, int axis) {
 
 }  // namespace
 
+constexpr int kMaxSdlNotReadyTicks = 300;  // ~5 s at 60 Hz before giving up on SDL3.dll
+
 InstallResult Sdl3InputSource::install() {
     if (g_hooked) return InstallResult::Installed;
     HMODULE sdl = GetModuleHandleW(L"SDL3.dll");
-    if (sdl == nullptr) return InstallResult::NotYet;  // the runner has not loaded it yet
+    if (sdl == nullptr) {
+        if (++not_ready_ticks_ >= kMaxSdlNotReadyTicks) {
+            MT_WARN("input: SDL3.dll not loaded after %d ticks; giving up on SDL3 input", not_ready_ticks_);
+            return InstallResult::Failed;
+        }
+        return InstallResult::NotYet;  // the runner has not loaded it yet
+    }
     g_button_target = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GetGamepadButton"));
     g_axis_target = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GetGamepadAxis"));
     if (g_button_target == nullptr || g_axis_target == nullptr) {

@@ -4,9 +4,12 @@
 // What "driving" and "in a car" mean, as pure functions so they are tested.
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace mt {
 
@@ -266,6 +269,74 @@ inline bool is_in_car(InVehicle in, bool driving) {
 inline bool clutch_may_replace(std::int32_t drive_state) {
     return drive_state >= 0 && drive_state <= 4;
 }
+
+// Per-gearbox table for restoring drive states replaced with kDriveStateNone.
+// Prevents a car from being permanently orphaned in kDriveStateNone when the
+// player exits, pauses, or switches vehicles before that car's next physics step.
+template <std::size_t Capacity = 16>
+class DriveStateTable {
+public:
+    bool empty() const noexcept { return count_.load(std::memory_order_acquire) == 0; }
+    std::size_t size() const noexcept { return count_.load(std::memory_order_acquire); }
+
+    bool save(std::uintptr_t key, std::int32_t drive_state) noexcept {
+        if (key == 0 || !clutch_may_replace(drive_state)) return false;
+        lock();
+        std::size_t free_idx = Capacity;
+        for (std::size_t i = 0; i < Capacity; ++i) {
+            if (slots_[i].key == key) {
+                slots_[i].drive_state = drive_state;
+                unlock();
+                return true;
+            }
+            if (slots_[i].key == 0 && free_idx == Capacity) {
+                free_idx = i;
+            }
+        }
+        if (free_idx == Capacity) {
+            unlock();
+            return false;
+        }
+        slots_[free_idx].key = key;
+        slots_[free_idx].drive_state = drive_state;
+        count_.fetch_add(1, std::memory_order_release);
+        unlock();
+        return true;
+    }
+
+    std::optional<std::int32_t> take(std::uintptr_t key) noexcept {
+        if (key == 0 || count_.load(std::memory_order_acquire) == 0) return std::nullopt;
+        lock();
+        for (std::size_t i = 0; i < Capacity; ++i) {
+            if (slots_[i].key == key) {
+                const std::int32_t state = slots_[i].drive_state;
+                slots_[i].key = 0;
+                slots_[i].drive_state = 0;
+                count_.fetch_sub(1, std::memory_order_release);
+                unlock();
+                return state;
+            }
+        }
+        unlock();
+        return std::nullopt;
+    }
+
+private:
+    struct Slot {
+        std::uintptr_t key = 0;
+        std::int32_t drive_state = 0;
+    };
+
+    void lock() noexcept {
+        while (busy_.test_and_set(std::memory_order_acquire)) {
+        }
+    }
+    void unlock() noexcept { busy_.clear(std::memory_order_release); }
+
+    std::array<Slot, Capacity> slots_{};
+    std::atomic<std::size_t> count_{0};
+    std::atomic_flag busy_ = ATOMIC_FLAG_INIT;
+};
 
 // A float in an atomic word (std::atomic<float> is fine too, but this keeps
 // every field lock-free on every compiler).
