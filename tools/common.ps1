@@ -34,7 +34,6 @@ function Find-Runners {
             $rel = Join-Path $src.FullName 'target\release'
             if (-not (Test-Path $rel)) { continue }
             $exe = Get-ChildItem $rel -Filter *.exe -File |
-                Where-Object { $_.BaseName -match '^(vodka|larp|victory|revictory|darner)' } |
                 Select-Object -First 1
             if (-not $exe) { continue }
             $name = $src.Name
