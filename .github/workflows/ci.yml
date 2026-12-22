@@ -94,6 +94,9 @@ jobs:
       - name: Run unit tests
         run: ctest --test-dir build -C Release --output-on-failure
 
+      - name: Test release scripts
+        run: python -m unittest discover -s .github/scripts -p "test_*.py"
+
   coverage:
     name: Coverage
     runs-on: ubuntu-latest
