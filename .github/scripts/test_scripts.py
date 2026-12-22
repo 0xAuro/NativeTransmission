@@ -23,8 +23,8 @@ class IssueTemplateSyncTests(unittest.TestCase):
         "  - type: input\n"
         "    id: port_and_vise\n"
         "    attributes:\n"
-        "      label: Port / host and VISE version\n"
-        "      placeholder: e.g. Vodka (latest), VISE v0.9.1\n"
+        "      label: Host runtime and VISE version\n"
+        "      placeholder: e.g. VISE v0.9.1\n"
     )
 
     def test_updates_mod_and_vise_placeholders_from_compat_file(self) -> None:
@@ -44,7 +44,7 @@ class IssueTemplateSyncTests(unittest.TestCase):
                 sys.argv = old_argv
             result = tpl.read_text(encoding="utf-8")
             self.assertIn("placeholder: e.g. v0.3.1", result)
-            self.assertIn("placeholder: e.g. Vodka (latest), VISE v0.9.7", result)
+            self.assertIn("placeholder: e.g. VISE v0.9.7", result)
 
     def test_falls_back_to_min_vise_version_when_recommended_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
