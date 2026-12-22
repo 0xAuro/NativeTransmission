@@ -212,3 +212,33 @@ TEST_CASE("append_missing_ini_keys preserves order, values, comments, BOM, and C
     // Second pass is a no-op.
     CHECK_FALSE(append_missing_ini_keys(updated->text).has_value());
 }
+
+TEST_CASE("append_missing_ini_keys prunes explicitly deprecated keys without touching section headers or custom lines") {
+    std::string old = default_ini_text();
+    old +=
+        "\n; --- Legacy Section ---\n"
+        "; Optional: camera-menu button column position\n"
+        "prompt_x = 98\n"
+        "prompt_y = 86.4\n\n"
+        "; Master toggle: false loads without hooks.\n"
+        "enabled = true\n\n"
+        "; Keep custom user notes untouched.\n"
+        "my_custom_note = keep_me\n";
+
+    const auto synced = append_missing_ini_keys(old);
+    REQUIRE(synced.has_value());
+    CHECK(synced->added_keys.empty());
+    CHECK(synced->removed_keys.size() == 3u);
+    CHECK(synced->text.find("enabled = true") == std::string::npos);
+    CHECK(synced->text.find("prompt_x = 98") == std::string::npos);
+    CHECK(synced->text.find("prompt_y = 86.4") == std::string::npos);
+    CHECK(synced->text.find("Master toggle") == std::string::npos);
+    CHECK(synced->text.find("camera-menu button column") == std::string::npos);
+    // Section divider, file header, and unknown custom key are preserved.
+    CHECK(synced->text.find("; --- Legacy Section ---") != std::string::npos);
+    CHECK(synced->text.find("my_custom_note = keep_me") != std::string::npos);
+    CHECK(synced->text.find("\n\n\n") == std::string::npos);
+
+    // Second pass is a no-op.
+    CHECK_FALSE(append_missing_ini_keys(synced->text).has_value());
+}

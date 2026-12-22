@@ -292,6 +292,31 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "log = false"},
 };
 
+// Explicitly retired keys pruned automatically from outdated NativeTransmission.ini files.
+// Unknown/custom user keys not listed here are never removed.
+constexpr std::string_view kDeprecatedIniKeys[] = {
+    "enabled",
+    "prompt_x",
+    "prompt_y",
+};
+
+bool is_section_divider_comment(std::string_view trimmed) {
+    return trimmed.starts_with("; ---") || trimmed.starts_with("# ---");
+}
+
+void collapse_duplicate_blank_lines(std::vector<std::string>& lines) {
+    std::vector<std::string> out;
+    out.reserve(lines.size());
+    bool prev_blank = false;
+    for (auto& line : lines) {
+        const bool blank = trim(line).empty();
+        if (blank && prev_blank) continue;
+        out.push_back(std::move(line));
+        prev_blank = blank;
+    }
+    lines = std::move(out);
+}
+
 std::optional<std::string> key_on_line(std::string_view raw) {
     if (const auto c = raw.find_first_of(";#"); c != std::string_view::npos) raw = raw.substr(0, c);
     raw = trim(raw);
@@ -349,10 +374,44 @@ std::optional<IniAppendResult> append_missing_ini_keys(std::string_view existing
             break;
         }
     }
-    if (!any_missing) return std::nullopt;
+    bool any_deprecated = false;
+    for (const auto dep : kDeprecatedIniKeys) {
+        if (find_key(dep)) {
+            any_deprecated = true;
+            break;
+        }
+    }
+    if (!any_missing && !any_deprecated) return std::nullopt;
+
+    IniAppendResult res;
+    for (const auto dep : kDeprecatedIniKeys) {
+        bool removed_this = false;
+        while (auto pos = find_key(dep)) {
+            std::size_t start = *pos;
+            while (start > 0) {
+                const auto prev = trim(lines[start - 1]);
+                if (!prev.empty() && (prev.front() == ';' || prev.front() == '#') &&
+                    !is_section_divider_comment(prev)) {
+                    --start;
+                } else {
+                    break;
+                }
+            }
+            // Never strip a file-header comment block anchored at line 0.
+            if (start == 0 && start < *pos) {
+                start = *pos;
+            }
+            lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(start),
+                        lines.begin() + static_cast<std::ptrdiff_t>(*pos + 1));
+            removed_this = true;
+        }
+        if (removed_this) res.removed_keys.push_back(dep);
+    }
+    if (!res.removed_keys.empty()) {
+        collapse_duplicate_blank_lines(lines);
+    }
 
     constexpr std::size_t kCount = std::size(kIniTemplate);
-    IniAppendResult res;
     for (std::size_t idx = 0; idx < kCount; ++idx) {
         const auto& entry = kIniTemplate[idx];
         if (find_key(entry.key)) continue;

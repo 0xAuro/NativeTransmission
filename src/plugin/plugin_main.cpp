@@ -77,16 +77,26 @@ void load_config() {
         }
         return;
     }
-    if (auto appended = append_missing_ini_keys(*text)) {
+    if (auto synced = append_missing_ini_keys(*text)) {
         std::ofstream out(path, std::ios::binary | std::ios::trunc);
-        if (out.is_open() && (out << appended->text)) {
-            std::string keys;
-            for (std::size_t i = 0; i < appended->added_keys.size(); ++i) {
-                if (i > 0) keys += ", ";
-                keys.append(appended->added_keys[i]);
+        if (out.is_open() && (out << synced->text)) {
+            auto join_keys = [](const std::vector<std::string_view>& list) {
+                std::string keys;
+                for (std::size_t i = 0; i < list.size(); ++i) {
+                    if (i > 0) keys += ", ";
+                    keys.append(list[i]);
+                }
+                return keys;
+            };
+            if (!synced->added_keys.empty()) {
+                MT_INFO("appended missing NativeTransmission.ini setting(s): %s",
+                        join_keys(synced->added_keys).c_str());
             }
-            MT_INFO("appended missing NativeTransmission.ini setting(s): %s", keys.c_str());
-            text = std::move(appended->text);
+            if (!synced->removed_keys.empty()) {
+                MT_INFO("pruned deprecated NativeTransmission.ini setting(s): %s",
+                        join_keys(synced->removed_keys).c_str());
+            }
+            text = std::move(synced->text);
         }
     }
     MT_INFO("settings from %s", narrow(path).c_str());
