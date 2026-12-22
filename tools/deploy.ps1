@@ -1,5 +1,5 @@
 # Copies the built plugin into a runner's VISE plugins folder.
-# Usage: .\tools\deploy.ps1 [-RunnerDir <folder with vodka.exe>] [-Config Debug|RelWithDebInfo] [-OverwriteIni]
+# Usage: .\tools\deploy.ps1 [-RunnerDir <folder with host exe>] [-Config Debug|RelWithDebInfo] [-OverwriteIni]
 # With enable_plugin_watch = true in the runner's vise.ini this also works while the game runs:
 # VISE loads plugins from a shadow copy and swaps in the new build (VISE hot reload).
 param(
@@ -12,7 +12,7 @@ param(
 if (-not $RunnerDir) {
     $runners = @(Find-Runners)
     $pick = $runners | Where-Object Selected | Select-Object -First 1
-    if (-not $pick) { $pick = $runners | Where-Object { $_.Id -eq 'vodka' } | Select-Object -First 1 }
+    if (-not $pick) { $pick = $runners | Where-Object HasVise | Select-Object -First 1 }
     if (-not $pick) { throw 'No runner found. Pass -RunnerDir <folder with the runner exe>.' }
     $RunnerDir = $pick.Dir
     Write-Host "Runner: $($pick.Name) ($RunnerDir)"

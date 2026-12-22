@@ -36,7 +36,7 @@ foreach ($r in $runners) {
             foreach ($h in $hits) { Write-Host "         vise.log: $($h.Line.Trim())" }
         }
     } else {
-        Write-Warn2 'VISE not installed here (VODKA: Mods -> VISE, or Install-VISE.cmd from the VISE release)'
+        Write-Warn2 'VISE not installed here (run Install-VISE.cmd from the VISE release)'
     }
 }
 
