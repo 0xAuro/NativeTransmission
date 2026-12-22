@@ -74,7 +74,27 @@ inline constexpr std::uint64_t kGetIsLoadingScreenActive = 0x6F9A64F38E2B40A7ull
 inline constexpr std::uint64_t kDrawScriptSpriteWithUv = 0x9F47B86CD5A28148ull;
 inline constexpr std::uint64_t kGetFrameCount = 0x030EFF3E882056A7ull;  // MISC::GET_FRAME_COUNT () -> int
 inline constexpr std::uint64_t kIsWaypointActive = 0x3954A11BDFD4E440ull;  // MAP::IS_WAYPOINT_ACTIVE () -> bool
+// Native HUD UI prompt manager commands (same path as VISE's game_ui prompt bridge).
+inline constexpr std::uint64_t kUiPromptRegisterBegin = 0xA5AE6BE6FB06821Bull;     // () -> i32
+inline constexpr std::uint64_t kUiPromptSetType = 0x6406DC4E0B5A3BAFull;           // (i32, i32) -> void
+inline constexpr std::uint64_t kUiPromptSetControlAction = 0x6B5F7DA74ACAD48Bull;  // (i32, u32) -> i32
+inline constexpr std::uint64_t kUiPromptSetStandardMode = 0x66888BE43399A986ull;   // (i32, i32) -> void
+inline constexpr std::uint64_t kUiPromptEndRegistration = 0x5DD527460855D969ull;   // (i32) -> void
+inline constexpr std::uint64_t kUiPromptIsValid = 0x22EA7656CB8B9604ull;           // (i32) -> bool
+inline constexpr std::uint64_t kUiPromptDelete = 0xB2EC30A6FF121772ull;            // (i32) -> void
 }  // namespace native
+
+// ---- Native UI prompt builder & control action hashes (1.0.2.1) --------------
+inline constexpr std::uint64_t kHudLockObjectRva = 0xAAD44E0;
+inline constexpr std::uint64_t kHudLockRva = 0x4B40;
+inline constexpr std::uint64_t kHudUnlockRva = 0x4D9DAB0;
+inline constexpr std::uint64_t kPromptLookupRva = 0x29E8D30;
+inline constexpr std::uint64_t kPromptSetTextRva = 0x508D30;
+
+inline constexpr std::uint32_t kInputContextA = 0x5181713Du;
+inline constexpr std::uint32_t kInputContextB = 0x3B24C470u;
+inline constexpr std::uint32_t kInputContextX = 0xE3BF959Bu;
+inline constexpr std::uint32_t kInputContextY = 0xD51B784Fu;
 
 // ---- Camera-menu prompt manager (from NativeFirstPerson / larp 55d0a172) -----
 inline constexpr std::uint64_t kPromptMgrGlobalRva = 0xA9B3E18;  // ptr to prompt manager

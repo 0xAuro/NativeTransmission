@@ -205,17 +205,13 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
 
     const GaugeMode mode = s.current_gauge_mode();
     // Require confirmed InVehicle::Yes so the gauge never appears at startup, on title screens,
-    // or on foot; small grace window prevents flicker during brief frame stalls while driving.
+    // or on foot. Show immediately on entering a car (without waiting for gearbox_hook to lock
+    // on after engine crank) with a small grace window to prevent flicker during brief hitches.
     static std::uint64_t last_shown_ms = 0;
     const std::uint64_t now_t = now_ms();
     const bool in_car_confirmed = s.vehicle() == InVehicle::Yes;
     const bool probe_fresh = s.hud_probe_fresh(now_t);
-    const bool manual_off_engine =
-        in_car_confirmed && probe_fresh && !s.engine_running.load(kRelaxed) &&
-        s.input_ready.load(kRelaxed) && s.manual.load(kRelaxed) &&
-        (s.parked.load(kRelaxed) || s.stalled.load(kRelaxed) || s.veh_engine_was_on.load(kRelaxed));
-    const bool live_show = in_car_confirmed && probe_fresh &&
-                           gauge_shown(s.driving(now_t) || manual_off_engine, hidden, mode != GaugeMode::Off);
+    const bool live_show = in_car_confirmed && probe_fresh && !hidden && mode != GaugeMode::Off;
     if (!in_car_confirmed || !probe_fresh || hidden || mode == GaugeMode::Off) {
         last_shown_ms = 0;
     } else if (live_show) {
@@ -238,6 +234,10 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     g_speed_shown = ease_toward(g_speed_shown, speed, dt, 10.0f);
 
     const bool manual = s.input_ready.load(kRelaxed) && s.manual.load(kRelaxed);
+    std::int32_t display_gear = s.gear.load(kRelaxed);
+    if (!manual && !s.driving(now_t) && display_gear == 0) {
+        display_gear = 1;
+    }
     const Rgba ring = !manual ? kWhite
                               : (s.parked.load(kRelaxed) || s.stalled.load(kRelaxed)) ? kRed
                               : s.clutch.load(kRelaxed) ? kYellow
@@ -250,9 +250,9 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
 
     const bool font = g_font != 0 && g_bridge.push_font(g_bridge.ctx, g_font) != 0;
     if (mode == GaugeMode::GearOnly) {
-        draw_gear_only(p, gear_label(s.gear.load(kRelaxed)), ring);
+        draw_gear_only(p, gear_label(display_gear), ring);
     } else {
-        draw_dial(p, dial, g_rpm_shown, gear_label(s.gear.load(kRelaxed)), ring, g_speed_shown, units);
+        draw_dial(p, dial, g_rpm_shown, gear_label(display_gear), ring, g_speed_shown, units);
     }
     if (font) g_bridge.pop_font(g_bridge.ctx);
 }
