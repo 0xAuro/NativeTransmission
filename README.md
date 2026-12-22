@@ -31,13 +31,17 @@
 
 GPL-3.0-or-later. Not affiliated with the game's rights holder. This repo ships no game files, assets, saves, or proprietary SDK binaries. You supply your own copy.
 
-`.asi` plugins run native code inside the host. Only use mods from sources you trust.
+> [!WARNING]
+> `.asi` plugins run native code inside the host. Only use mods from sources you trust.
 
 ## Compatibility & Requirements
 
 - Windows 10 or 11 x64
 - Supported title build `1.0.2.1` on any VISE-compatible port/runtime (such as [vodka](https://github.com/skuza-oss/vodka) and other compatible hosts)
-- [VISE loader](https://github.com/letilav0/VISE) (`v0.9.1+` recommended) installed with a working `plugins/` folder
+- [VISE loader](https://github.com/letilav0/VISE) (`v0.9.7+` recommended) installed with a working `plugins/` folder
+
+> [!IMPORTANT]
+> Requires supported title build `1.0.2.1` and a VISE host with **ABI 1.10** (`v0.9.7+` recommended). Older ABI 1.7 hosts will reject `NativeTransmission.asi` at load time.
 
 ## Quick start
 
@@ -83,7 +87,8 @@ Copy `build\Release\NativeTransmission.asi` and `NativeTransmission.ini.example`
 | Accelerate (fwd & reverse) | `RT` | `R2` | `R2` / `ZR` | -- |
 | Brake (all gears) | `LT` | `L2` | `L2` / `ZL` | -- |
 
-*Buttons are mapped by physical position (SDL3 standard layout). Steam Deck uses Xbox labels (`A/B/X/Y`, `L1/R1`, `L2/R2`). All controls can be rebound in `NativeTransmission.ini`.*
+> [!TIP]
+> Buttons are mapped by physical position (SDL3 standard layout). Steam Deck uses Xbox labels (`A/B/X/Y`, `L1/R1`, `L2/R2`). All controls can be rebound in `NativeTransmission.ini`.
 
 ### Key options (`NativeTransmission.ini`)
 
@@ -99,6 +104,7 @@ Copy `build\Release\NativeTransmission.asi` and `NativeTransmission.ini.example`
 - **`check_updates = true`** (default): one-shot startup check against `https://github.com/0xAuro/NativeTransmission/releases/latest`.
 - **`warn_outdated_vise = true`** (default): startup warning when installed VISE is below this release's `vise-compat.json` pins (deduplicated with [NativeFirstPerson](https://github.com/0xAuro/NativeFirstPerson) and [NativeQuit](https://github.com/0xAuro/NativeQuit)).
 
+> [!NOTE]
 > Diagnostic output is written to `vise.log` under the `[NativeTransmission]` prefix (`log = true` for verbose telemetry).
 
 ## Releases
