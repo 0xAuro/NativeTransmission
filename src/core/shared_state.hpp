@@ -321,6 +321,24 @@ public:
         return std::nullopt;
     }
 
+    template <typename Fn>
+    void drain(Fn&& fn) noexcept {
+        std::array<Slot, Capacity> snapshot{};
+        std::size_t n = 0;
+        lock();
+        for (auto& slot : slots_) {
+            if (slot.key != 0) {
+                snapshot[n++] = slot;
+                slot = {};
+            }
+        }
+        count_.store(0, std::memory_order_release);
+        unlock();
+        for (std::size_t i = 0; i < n; ++i) {
+            fn(snapshot[i].key, snapshot[i].drive_state);
+        }
+    }
+
 private:
     struct Slot {
         std::uintptr_t key = 0;
@@ -357,7 +375,9 @@ struct SharedState {
     std::atomic<bool> manual{false};
     std::atomic<std::int32_t> pending{0};  // shifts asked for and not yet applied: + up, - down
     std::atomic<bool> park_req{false};     // hold shift-down requested Park (P)
-    std::atomic<bool> clutch{false};       // the clutch button is held (manual, in a car)
+    std::atomic<bool> clutch{false};       // combined clutch state (pad_clutch || kb_clutch)
+    std::atomic<bool> pad_clutch{false};   // gamepad clutch button is held
+    std::atomic<bool> kb_clutch{false};    // keyboard clutch key is held
     AtomicFloat lt;                        // left trigger 0..1 (raw physical)
     AtomicFloat rt;                        // right trigger 0..1 (raw physical), for finding the player's car
 
@@ -440,6 +460,28 @@ struct SharedState {
         return seen != 0 && now_ms >= seen && (now_ms - seen) < 200;
     }
 
+    // True once natives are live and the script tick has paused (Pause Menu open).
+    // Preserves fallback mode (false) when probe_seen_ms == 0.
+    bool is_paused(std::uint64_t now_ms) const {
+        return probe_seen_ms.load(std::memory_order_relaxed) != 0 && !probe_fresh(now_ms);
+    }
+
+    void set_pad_clutch(bool held_now) {
+        pad_clutch.store(held_now, std::memory_order_relaxed);
+        clutch.store(held_now || kb_clutch.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    }
+
+    void set_kb_clutch(bool held_now) {
+        kb_clutch.store(held_now, std::memory_order_relaxed);
+        clutch.store(held_now || pad_clutch.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    }
+
+    void clear_clutch() {
+        pad_clutch.store(false, std::memory_order_relaxed);
+        kb_clutch.store(false, std::memory_order_relaxed);
+        clutch.store(false, std::memory_order_relaxed);
+    }
+
     // Wider staleness window for HUD visibility so brief streaming/shader hitches
     // (>200 ms) do not blink the gauge off and back on, while Pause Menu still hides it.
     bool hud_probe_fresh(std::uint64_t now_ms) const {
@@ -457,10 +499,14 @@ struct SharedState {
                                      !stalled.load(std::memory_order_relaxed);
         manual.store(next_manual, std::memory_order_relaxed);
         held.store(-1, std::memory_order_relaxed);
-        clutch.store(false, std::memory_order_relaxed);
+        clear_clutch();
         in_reverse.store(false, std::memory_order_relaxed);
         parked.store(park_off_engine, std::memory_order_relaxed);
-        if (park_off_engine) gear.store(-2, std::memory_order_relaxed);
+        if (park_off_engine) {
+            gear.store(-2, std::memory_order_relaxed);
+        } else if (next_manual && vehicle() == InVehicle::Yes && gear.load(std::memory_order_relaxed) == 0) {
+            gear.store(1, std::memory_order_relaxed);
+        }
         park_req.store(false, std::memory_order_relaxed);
         stalled.store(false, std::memory_order_relaxed);
         pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
@@ -484,49 +530,83 @@ struct SharedState {
         players_found.fetch_add(1, std::memory_order_relaxed);
     }
 
-    // Handles Park / 1st / Reverse shifts while seated in manual mode with the engine
-    // running before PlayerDetect has locked onto the gearbox pointer (no RT press yet).
+    // Handles Park / 1st / Reverse / downshift recovery while seated in manual mode
+    // before PlayerDetect has locked onto the gearbox pointer (no RT press yet) or while
+    // the engine is stalled (so players stalled in 2nd+ gear can shift to 1st/P to restart).
     void step_pre_drive_shift(float road_speed_ms) {
         const bool req_park = park_req.exchange(false, std::memory_order_relaxed);
         const std::int32_t p = pending.exchange(0, std::memory_order_relaxed);
         if (req_park && road_speed_ms <= kStoppedSpeedMs) {
             parked.store(true, std::memory_order_relaxed);
             in_reverse.store(false, std::memory_order_relaxed);
+            held.store(-1, std::memory_order_relaxed);
             gear.store(-2, std::memory_order_relaxed);
             creep_target_ms.store(0.0f);
             creep_torque_scale.store(0.0f);
             return;
         }
+        bool is_parked = parked.load(std::memory_order_relaxed);
+        bool is_rev = in_reverse.load(std::memory_order_relaxed);
+        std::int32_t cur_gear = gear.load(std::memory_order_relaxed);
+        if (!is_parked && !is_rev && cur_gear <= 0) {
+            cur_gear = 1;
+            gear.store(1, std::memory_order_relaxed);
+        }
         if (p != 0) {
-            if (parked.load(std::memory_order_relaxed)) {
+            if (is_parked) {
+                is_parked = false;
                 parked.store(false, std::memory_order_relaxed);
+                held.store(-1, std::memory_order_relaxed);
                 if (p < 0) {
-                    in_reverse.store(true, std::memory_order_relaxed);
-                    gear.store(-1, std::memory_order_relaxed);
+                    is_rev = true;
+                    cur_gear = -1;
                 } else {
-                    in_reverse.store(false, std::memory_order_relaxed);
-                    gear.store(1, std::memory_order_relaxed);
+                    is_rev = false;
+                    cur_gear = 1;
                 }
-            } else if (p < 0 && !in_reverse.load(std::memory_order_relaxed)) {
-                in_reverse.store(true, std::memory_order_relaxed);
-                gear.store(-1, std::memory_order_relaxed);
-            } else if (p > 0 && in_reverse.load(std::memory_order_relaxed)) {
+                in_reverse.store(is_rev, std::memory_order_relaxed);
+                gear.store(cur_gear, std::memory_order_relaxed);
+            } else if (p < 0) {
+                for (std::int32_t k = p; k < 0; ++k) {
+                    if (is_rev) break;
+                    if (cur_gear > 1) {
+                        --cur_gear;
+                        const std::int32_t h = held.load(std::memory_order_relaxed);
+                        if (h > 0) held.store(h - 1, std::memory_order_relaxed);
+                    } else {
+                        is_rev = true;
+                        cur_gear = -1;
+                        held.store(-1, std::memory_order_relaxed);
+                    }
+                }
+                in_reverse.store(is_rev, std::memory_order_relaxed);
+                gear.store(cur_gear, std::memory_order_relaxed);
+            } else if (is_rev) {
+                is_rev = false;
+                cur_gear = 1;
+                held.store(-1, std::memory_order_relaxed);
                 in_reverse.store(false, std::memory_order_relaxed);
                 gear.store(1, std::memory_order_relaxed);
             }
         }
-        // Keep idle creep targets live in 1st / Reverse even before PlayerDetect locks on.
-        const bool is_parked = parked.load(std::memory_order_relaxed);
+        // Keep idle creep targets live in 1st / 2nd / Reverse even before PlayerDetect locks on.
         if (is_parked || stalled.load(std::memory_order_relaxed) ||
+            !engine_running.load(std::memory_order_relaxed) ||
             lt.load() > kBrakeCancelNorm || clutch.load(std::memory_order_relaxed)) {
             creep_target_ms.store(0.0f);
             creep_torque_scale.store(0.0f);
-        } else if (in_reverse.load(std::memory_order_relaxed)) {
+        } else if (is_rev) {
             creep_target_ms.store(kCreepReverseMs);
             creep_torque_scale.store(0.75f);
-        } else {
+        } else if (cur_gear == 1) {
             creep_target_ms.store(kCreepFirstMs);
             creep_torque_scale.store(1.0f);
+        } else if (cur_gear == 2) {
+            creep_target_ms.store(kCreepSecondMs);
+            creep_torque_scale.store(0.72f);
+        } else {
+            creep_target_ms.store(0.0f);
+            creep_torque_scale.store(0.0f);
         }
     }
 
@@ -542,9 +622,12 @@ struct SharedState {
         parked.store(is_manual, std::memory_order_relaxed);
         gear.store(is_manual ? -2 : 0, std::memory_order_relaxed);
         rpm.store(0.0f);
+        creep_target_ms.store(0.0f);
+        creep_torque_scale.store(0.0f);
+        pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
         park_req.store(false, std::memory_order_relaxed);
         gauge_prompt.store(false, std::memory_order_relaxed);
-        clutch.store(false, std::memory_order_relaxed);
+        clear_clutch();
         phone_open.store(false, std::memory_order_relaxed);
         veh_engine_was_on.store(false, std::memory_order_relaxed);
         stalled.store(false, std::memory_order_relaxed);

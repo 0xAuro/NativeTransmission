@@ -262,24 +262,31 @@ void release_brake_hold() {
 }
 
 InVehicle probe(double dt) {
-    vise_native_ctx_v1 c{};
-    if (!call(native::kPlayerPedId, c) || c.return_count < 2) {
+    auto clear_vehicle_probe_state = [] {
         release_brake_hold();
-    g_cached_veh_lo = 0;
-    g_cached_veh_hi = 0;
-    g_cached_veh_is_land = true;
+        g_cached_veh_lo = 0;
+        g_cached_veh_hi = 0;
+        g_cached_veh_is_land = true;
         g_redline_sec = 0.0f;
         g_accum_damage_hp = 0.0f;
+    };
+    auto absorb_transient_exit = []() -> bool {
+        if (g_last == InVehicle::Yes && ++g_exit_ticks < 3) {
+            return true;
+        }
+        return false;
+    };
+
+    vise_native_ctx_v1 c{};
+    if (!call(native::kPlayerPedId, c) || c.return_count < 2) {
+        if (absorb_transient_exit()) return InVehicle::Yes;
+        clear_vehicle_probe_state();
         return InVehicle::Unknown;
     }
     const std::uint64_t lo = c.returns[0], hi = c.returns[1];
     if (lo == 0 && hi == 0) {
-        release_brake_hold();
-    g_cached_veh_lo = 0;
-    g_cached_veh_hi = 0;
-    g_cached_veh_is_land = true;
-        g_redline_sec = 0.0f;
-        g_accum_damage_hp = 0.0f;
+        if (absorb_transient_exit()) return InVehicle::Yes;
+        clear_vehicle_probe_state();
         return InVehicle::Unknown;
     }
     const float speed = ped_speed(lo, hi);
@@ -287,12 +294,8 @@ InVehicle probe(double dt) {
     bool sitting = false, on_foot = false;
     if (!ask_about_ped(native::kIsPedSittingInAnyVehicle, lo, hi, sitting) ||
         !ask_about_ped(native::kIsPedOnFoot, lo, hi, on_foot)) {
-        release_brake_hold();
-    g_cached_veh_lo = 0;
-    g_cached_veh_hi = 0;
-    g_cached_veh_is_land = true;
-        g_redline_sec = 0.0f;
-        g_accum_damage_hp = 0.0f;
+        if (absorb_transient_exit()) return InVehicle::Yes;
+        clear_vehicle_probe_state();
         return InVehicle::Unknown;
     }
     InVehicle in_veh = in_vehicle_from(sitting, on_foot);
@@ -305,7 +308,17 @@ InVehicle probe(double dt) {
         has_veh = true;
         if (!is_land_vehicle(lo, hi, veh_lo, veh_hi)) {
             in_veh = InVehicle::No;
+            has_veh = false;
         }
+    }
+
+    // Debounce Yes -> No (and 1-2 tick missing-vehicle glitches) BEFORE mutating any
+    // vehicle/stall/engine/brake-hold state so transient native hiccups never clear stalls,
+    // release hill brake-hold, reset veh_engine_was_on, or drop queued shift wear.
+    if (in_veh == InVehicle::Yes && has_veh) {
+        g_exit_ticks = 0;
+    } else if (absorb_transient_exit()) {
+        return InVehicle::Yes;
     } else if (in_veh == InVehicle::No) {
         g_cached_veh_lo = 0;
         g_cached_veh_hi = 0;
@@ -353,7 +366,7 @@ InVehicle probe(double dt) {
         in_veh == InVehicle::Yes && s.input_ready.load(std::memory_order_relaxed) &&
         s.manual.load(std::memory_order_relaxed);
     const bool manual_driving = manual_in_car && s.driving(now_ms());
-    if (manual_in_car && !manual_driving && engine_on) {
+    if (manual_in_car && !manual_driving && (engine_on || s.stalled.load(std::memory_order_relaxed))) {
         s.step_pre_drive_shift(speed);
     }
     s.ped_armed.store(in_veh == InVehicle::Yes && is_ped_armed(lo, hi), std::memory_order_relaxed);
@@ -406,8 +419,8 @@ InVehicle probe(double dt) {
 
     // Light engine wear from sustained redlining and bad downshifts (manual mode only).
     // Title build 1.0.2.1 GET/SET_VEHICLE_ENGINE_HEALTH uses normalized [0.0..1.0].
-    const std::uint32_t shift_u = s.pending_shift_damage_mhp.exchange(0, std::memory_order_relaxed);
     if (manual_driving && dmg_enabled && has_veh) {
+        const std::uint32_t shift_u = s.pending_shift_damage_mhp.exchange(0, std::memory_order_relaxed);
         const float dt_f = dt > 0.0 && dt < 0.5 ? static_cast<float>(dt) : 0.0f;
         g_accum_damage_hp += compute_redline_damage_hp(true, s.live_engine_damage_scale.load(), s.rpm.load(),
                                                        s.top_rpm.load(), dt_f, g_redline_sec);
@@ -429,6 +442,9 @@ InVehicle probe(double dt) {
             g_accum_damage_hp = 0.0f;
         }
     } else {
+        if (!manual_in_car || !dmg_enabled) {
+            s.pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
+        }
         g_redline_sec = 0.0f;
         g_accum_damage_hp = 0.0f;
     }
@@ -481,16 +497,7 @@ void VISE_CALL tick(void* /*user*/, double dt) {
         if (shared().live_log.load(std::memory_order_relaxed)) MT_INFO("screen hidden (loading or faded out): %s", hidden ? "yes" : "no");
         g_last_hidden = hidden;
     }
-    InVehicle now = probe(dt);
-    // Debounce Yes -> No over 3 consecutive ticks so a single-frame native glitch
-    // never drops the locked vehicle or flickers the HUD.
-    if (g_last == InVehicle::Yes && now == InVehicle::No) {
-        if (++g_exit_ticks < 3) {
-            now = InVehicle::Yes;
-        }
-    } else {
-        g_exit_ticks = 0;
-    }
+    const InVehicle now = probe(dt);
     shared().in_vehicle.store(static_cast<std::int8_t>(now), std::memory_order_relaxed);
     if (now != g_last) {
         if (g_last == InVehicle::Yes && now == InVehicle::No) {
@@ -530,6 +537,9 @@ void vehicle_probe_shutdown(const vise_host_api_v1* host) {
     g_cached_veh_lo = 0;
     g_cached_veh_hi = 0;
     g_cached_veh_is_land = true;
+    g_last_veh_lo = 0;
+    g_last_veh_hi = 0;
+    g_exit_ticks = 0;
     if (vise_handle_valid(g_tick)) host->unregister_tick(host->ctx, g_tick);
     g_tick = {};
     g_host = nullptr;
