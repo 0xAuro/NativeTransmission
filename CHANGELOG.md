@@ -5,6 +5,13 @@ All notable changes to NativeTransmission will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2](https://github.com/0xAuro/NativeTransmission/compare/v0.4.1...v0.4.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **ci:** include Co-authored-by contributors in release thank-you line ([#45](https://github.com/0xAuro/NativeTransmission/issues/45)) ([75f85ce](https://github.com/0xAuro/NativeTransmission/commit/75f85ce9ef0faaa5100d9e5f781e8814941ffdc6))
+
 ## [0.4.1](https://github.com/0xAuro/NativeTransmission/compare/v0.4.0...v0.4.1) (2026-12-23)
 
 
