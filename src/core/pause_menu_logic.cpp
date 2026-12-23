@@ -514,11 +514,15 @@ std::string update_ini_from_pause_state(std::string_view ini_text, const PauseMe
         {"pause_menu", st.pause_menu ? "true" : "false"},
     }};
 
+    const bool has_bom = ini_text.starts_with("\xEF\xBB\xBF");
+    if (has_bom) ini_text.remove_prefix(3);
+
     const bool has_crlf = ini_text.find("\r\n") != std::string_view::npos;
     const std::string_view eol = has_crlf ? "\r\n" : "\n";
 
     std::string out;
-    out.reserve(ini_text.size() + 256);
+    out.reserve(ini_text.size() + 259);
+    if (has_bom) out.append("\xEF\xBB\xBF");
 
     std::size_t pos = 0;
     while (pos < ini_text.size()) {

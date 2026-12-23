@@ -242,3 +242,25 @@ TEST_CASE("append_missing_ini_keys prunes explicitly deprecated keys without tou
     // Second pass is a no-op.
     CHECK_FALSE(append_missing_ini_keys(synced->text).has_value());
 }
+
+TEST_CASE("append_missing_ini_keys keeps section divider comments above inserted section keys") {
+    const std::string sectioned =
+        "[NativeTransmission]\n"
+        "start_manual = false\n"
+        "\n"
+        "; --- HUD & Gauge ---\n"
+        "; Initial gauge phase\n"
+        "hud_start_mode = verbose\n";
+
+    const auto synced = append_missing_ini_keys(sectioned);
+    REQUIRE(synced.has_value());
+    const auto pos_divider = synced->text.find("; --- HUD & Gauge ---");
+    const auto pos_hud = synced->text.find("hud = true");
+    const auto pos_start_mode = synced->text.find("hud_start_mode = verbose");
+    REQUIRE(pos_divider != std::string::npos);
+    REQUIRE(pos_hud != std::string::npos);
+    REQUIRE(pos_start_mode != std::string::npos);
+    // `hud = true` belongs inside the HUD & Gauge section (after the divider, before hud_start_mode).
+    CHECK(pos_divider < pos_hud);
+    CHECK(pos_hud < pos_start_mode);
+}
