@@ -45,6 +45,61 @@ struct WinHttpHandle {
     explicit WinHttpHandle(HINTERNET handle) : h(handle) {}
 };
 
+// Tracks an in-flight WinHTTP request handle so update_check_shutdown() can
+// abort a blocking WinHttpSendRequest/ReceiveResponse/ReadData call immediately
+// via WinHttpCloseHandle and join the worker thread before DLL unload.
+struct HttpCancelToken {
+    std::mutex mu;
+    HINTERNET active_req = nullptr;
+    bool cancelled = false;
+
+    bool adopt_request(HINTERNET req) {
+        std::lock_guard lock(mu);
+        if (cancelled) {
+            if (req != nullptr) WinHttpCloseHandle(req);
+            return false;
+        }
+        active_req = req;
+        return req != nullptr;
+    }
+
+    void close_request() {
+        HINTERNET r = nullptr;
+        {
+            std::lock_guard lock(mu);
+            r = std::exchange(active_req, nullptr);
+        }
+        if (r != nullptr) WinHttpCloseHandle(r);
+    }
+
+    void cancel() {
+        HINTERNET r = nullptr;
+        {
+            std::lock_guard lock(mu);
+            cancelled = true;
+            r = std::exchange(active_req, nullptr);
+        }
+        if (r != nullptr) WinHttpCloseHandle(r);
+    }
+
+    void reset() {
+        std::lock_guard lock(mu);
+        cancelled = false;
+        active_req = nullptr;
+    }
+};
+
+struct ScopedTokenRequest {
+    HttpCancelToken& token;
+    ~ScopedTokenRequest() { token.close_request(); }
+};
+
+HttpCancelToken g_mod_http_cancel;
+HttpCancelToken g_vise_http_cancel;
+std::mutex g_worker_mu;
+std::thread g_mod_worker;
+std::thread g_vise_worker;
+
 std::wstring wide_from_ascii(std::string_view s) {
     std::wstring out;
     out.reserve(s.size());
@@ -64,25 +119,26 @@ HINTERNET open_winhttp_session() {
     return session;
 }
 
-std::optional<std::string> fetch_latest_redirect_location() {
+std::optional<std::string> fetch_latest_redirect_location(HttpCancelToken& cancel) {
     WinHttpHandle session(open_winhttp_session());
     if (!session.h) return std::nullopt;
     WinHttpHandle conn(WinHttpConnect(session.h, kRepoHost, INTERNET_DEFAULT_HTTPS_PORT, 0));
     if (!conn.h) return std::nullopt;
-    WinHttpHandle req(WinHttpOpenRequest(conn.h, L"HEAD", kLatestReleasePath, nullptr, WINHTTP_NO_REFERER,
-                                         WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
-    if (!req.h) return std::nullopt;
+    HINTERNET req = WinHttpOpenRequest(conn.h, L"HEAD", kLatestReleasePath, nullptr, WINHTTP_NO_REFERER,
+                                       WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+    if (!cancel.adopt_request(req)) return std::nullopt;
+    ScopedTokenRequest req_guard{cancel};
 
     DWORD disable_redirects = WINHTTP_DISABLE_REDIRECTS;
-    if (!WinHttpSetOption(req.h, WINHTTP_OPTION_DISABLE_FEATURE, &disable_redirects, sizeof(disable_redirects)))
+    if (!WinHttpSetOption(req, WINHTTP_OPTION_DISABLE_FEATURE, &disable_redirects, sizeof(disable_redirects)))
         return std::nullopt;
-    if (!WinHttpSendRequest(req.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0))
+    if (!WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0))
         return std::nullopt;
-    if (!WinHttpReceiveResponse(req.h, nullptr)) return std::nullopt;
+    if (!WinHttpReceiveResponse(req, nullptr)) return std::nullopt;
 
     wchar_t buf[512]{};
     DWORD bytes = sizeof(buf);
-    if (!WinHttpQueryHeaders(req.h, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, buf, &bytes,
+    if (!WinHttpQueryHeaders(req, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, buf, &bytes,
                              WINHTTP_NO_HEADER_INDEX))
         return std::nullopt;
     const std::size_t chars = std::min<std::size_t>(bytes / sizeof(wchar_t), std::size(buf));
@@ -95,22 +151,23 @@ std::optional<std::string> fetch_latest_redirect_location() {
     return out;
 }
 
-std::optional<std::pair<std::string, std::string>> fetch_remote_vise_compat() {
+std::optional<std::pair<std::string, std::string>> fetch_remote_vise_compat(HttpCancelToken& cancel) {
     WinHttpHandle session(open_winhttp_session());
     if (!session.h) return std::nullopt;
     WinHttpHandle conn(WinHttpConnect(session.h, kRawHost, INTERNET_DEFAULT_HTTPS_PORT, 0));
     if (!conn.h) return std::nullopt;
-    WinHttpHandle req(WinHttpOpenRequest(conn.h, L"GET", kViseCompatPath, nullptr, WINHTTP_NO_REFERER,
-                                         WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
-    if (!req.h) return std::nullopt;
+    HINTERNET req = WinHttpOpenRequest(conn.h, L"GET", kViseCompatPath, nullptr, WINHTTP_NO_REFERER,
+                                       WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+    if (!cancel.adopt_request(req)) return std::nullopt;
+    ScopedTokenRequest req_guard{cancel};
 
-    if (!WinHttpSendRequest(req.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0))
+    if (!WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0))
         return std::nullopt;
-    if (!WinHttpReceiveResponse(req.h, nullptr)) return std::nullopt;
+    if (!WinHttpReceiveResponse(req, nullptr)) return std::nullopt;
 
     DWORD status_code = 0;
     DWORD status_len = sizeof(status_code);
-    if (!WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+    if (!WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                              WINHTTP_HEADER_NAME_BY_INDEX, &status_code, &status_len, WINHTTP_NO_HEADER_INDEX) ||
         status_code != 200)
         return std::nullopt;
@@ -120,7 +177,7 @@ std::optional<std::pair<std::string, std::string>> fetch_remote_vise_compat() {
     while (body.size() < kMaxCompatBytes) {
         const DWORD to_read = static_cast<DWORD>(std::min(sizeof(chunk), kMaxCompatBytes - body.size()));
         DWORD read = 0;
-        if (!WinHttpReadData(req.h, chunk, to_read, &read) || read == 0) break;
+        if (!WinHttpReadData(req, chunk, to_read, &read) || read == 0) break;
         body.append(chunk, read);
     }
     return parse_vise_compat_json(body);
@@ -579,8 +636,29 @@ void VISE_CALL draw_toasts(void* /*user*/, const vise_draw_api_v1* d) {
 
 }  // namespace
 
+void join_update_workers() {
+    g_mod_http_cancel.cancel();
+    g_vise_http_cancel.cancel();
+    std::thread mod_t;
+    std::thread vise_t;
+    {
+        std::lock_guard lock(g_worker_mu);
+        mod_t = std::move(g_mod_worker);
+        vise_t = std::move(g_vise_worker);
+    }
+    if (mod_t.joinable()) mod_t.join();
+    if (vise_t.joinable()) vise_t.join();
+}
+
 void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const std::wstring& ini_path) {
+    join_update_workers();
+    g_mod_http_cancel.reset();
+    g_vise_http_cancel.reset();
     g_shutdown.store(false, std::memory_order_release);
+    {
+        std::lock_guard lock(g_toast_mu);
+        g_hud_first_seen.reset();
+    }
     if (overlay_draw && host->register_hud != nullptr && !vise_handle_valid(g_toast_hud)) {
         if (host->register_hud(host->ctx, &draw_toasts, nullptr, &g_toast_hud) != VISE_OK) g_toast_hud = {};
     }
@@ -603,10 +681,11 @@ void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const s
         }
     }
 
-    const Config& c = config();
+    const Config c = config();
     if (c.check_updates) {
-        std::thread([] {
-            const auto loc = fetch_latest_redirect_location();
+        std::lock_guard lock(g_worker_mu);
+        g_mod_worker = std::thread([] {
+            const auto loc = fetch_latest_redirect_location(g_mod_http_cancel);
             if (g_shutdown.load(std::memory_order_acquire)) return;
             if (!loc) {
                 MT_INFO("update check skipped (offline or unavailable)");
@@ -619,13 +698,13 @@ void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const s
             }
             if (is_newer_version(*latest, MT_VERSION)) {
                 MT_INFO("update available: v%s (installed: v%s)", latest->c_str(), MT_VERSION);
-                std::lock_guard lock(g_notice_mu);
+                std::lock_guard notice_lock(g_notice_mu);
                 g_pending_mod = UpdateNotice{NoticeKind::ModUpdate, MT_VERSION, *latest};
                 g_has_mod.store(true, std::memory_order_release);
             } else {
                 MT_INFO("up to date (v%s, latest v%s)", MT_VERSION, latest->c_str());
             }
-        }).detach();
+        });
     } else {
         MT_INFO("update check disabled (check_updates = false)");
     }
@@ -644,11 +723,12 @@ void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const s
             MT_INFO("vise-bundle.json not found; skipping VISE version check");
             return;
         }
-        std::thread([installed = std::move(*installed)] {
+        std::lock_guard lock(g_worker_mu);
+        g_vise_worker = std::thread([installed = std::move(*installed)] {
             std::string min_v(kFallbackMinViseVersion);
             std::string rec_v(kFallbackRecViseVersion);
             const char* source = "fallback";
-            if (auto remote = fetch_remote_vise_compat()) {
+            if (auto remote = fetch_remote_vise_compat(g_vise_http_cancel)) {
                 min_v = std::move(remote->first);
                 rec_v = std::move(remote->second);
                 source = "remote";
@@ -661,7 +741,7 @@ void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const s
                             installed.c_str(),
                             notice->kind == NoticeKind::ViseRequired ? "minimum" : "recommended",
                             notice->target.c_str(), source, min_v.c_str(), rec_v.c_str());
-                    std::lock_guard lock(g_notice_mu);
+                    std::lock_guard notice_lock(g_notice_mu);
                     g_pending_vise = std::move(*notice);
                     g_has_vise.store(true, std::memory_order_release);
                 } else {
@@ -671,7 +751,7 @@ void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const s
                 MT_INFO("installed VISE v%s meets %s pins (min v%s, rec v%s)",
                         installed.c_str(), source, min_v.c_str(), rec_v.c_str());
             }
-        }).detach();
+        });
     } else {
         MT_INFO("VISE version warning disabled (warn_outdated_vise = false)");
     }
@@ -679,6 +759,7 @@ void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const s
 
 void update_check_shutdown(const vise_host_api_v1* host) {
     g_shutdown.store(true, std::memory_order_release);
+    join_update_workers();
     if (vise_handle_valid(g_toast_hud) && host != nullptr && host->unregister_hud != nullptr) {
         host->unregister_hud(host->ctx, g_toast_hud);
     }
