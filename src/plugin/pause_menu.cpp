@@ -219,23 +219,6 @@ std::uint16_t poll_xinput_mask(bool& any_connected) {
     return mask;
 }
 
-bool any_gamepad_connected() {
-    bool connected = false;
-    (void)poll_sdl3_mask(connected);
-    if (connected) return true;
-    const auto [sony_mask, sony_connected] = sony_hid::buttons();
-    (void)sony_mask;
-    if (sony_connected) {
-        g_gamepad_kind.store(1, std::memory_order_relaxed);
-        return true;
-    }
-    (void)poll_xinput_mask(connected);
-    if (connected) {
-        g_gamepad_kind.store(0, std::memory_order_relaxed);
-    }
-    return connected;
-}
-
 bool is_back_input_held() {
     bool connected = false;
     const auto [sony_mask, sony_connected] = sony_hid::buttons();
@@ -366,13 +349,16 @@ struct KeyPoller {
     }
 
     bool accept_from_vise(std::uint32_t vk) {
+        const auto now = Clock::now();
         for (std::size_t i = 0; i < kPolledVks.size(); ++i) {
             if (kPolledVks[i] == vk) {
                 prev_mask |= static_cast<std::uint16_t>(1u << i);
-                if (has_polled[i] && Clock::now() - last_polled[i] < std::chrono::milliseconds(80)) return false;
+                if (ignoring && now < ignore_until) return false;
+                if (has_polled[i] && now - last_polled[i] < std::chrono::milliseconds(80)) return false;
                 return true;
             }
         }
+        if (ignoring && now < ignore_until) return false;
         return true;
     }
 
@@ -419,15 +405,20 @@ struct MouseTracker {
     };
 
     std::optional<Sample> query(float vw, float vh) {
+        auto reset_lost_focus = [&]() -> std::optional<Sample> {
+            prev_down = false;
+            dragging_row = -1;
+            return std::nullopt;
+        };
         HWND fg = GetForegroundWindow();
-        if (!fg) return std::nullopt;
+        if (!fg) return reset_lost_focus();
         DWORD pid = 0;
         GetWindowThreadProcessId(fg, &pid);
-        if (pid != GetCurrentProcessId()) return std::nullopt;
+        if (pid != GetCurrentProcessId()) return reset_lost_focus();
         POINT pt{};
-        if (!GetCursorPos(&pt) || !ScreenToClient(fg, &pt)) return std::nullopt;
+        if (!GetCursorPos(&pt) || !ScreenToClient(fg, &pt)) return reset_lost_focus();
         RECT rc{};
-        if (!GetClientRect(fg, &rc)) return std::nullopt;
+        if (!GetClientRect(fg, &rc)) return reset_lost_focus();
         const float cw = static_cast<float>(rc.right - rc.left);
         const float ch = static_cast<float>(rc.bottom - rc.top);
         if (!(cw > 0.0f && ch > 0.0f)) return std::nullopt;
@@ -462,10 +453,26 @@ void flush_state_to_live_and_ini(PauseMenuState& st) {
     if (g_ini_path.empty()) return;
     const auto existing = read_text_file(g_ini_path);
     const std::string next = update_ini_from_pause_state(existing ? std::string_view(*existing) : std::string_view{}, st);
-    std::ofstream out(g_ini_path, std::ios::binary | std::ios::trunc);
-    if (out) {
-        out.write(next.data(), static_cast<std::streamsize>(next.size()));
-        out.close();
+    const std::wstring tmp_path = g_ini_path + L".tmp." + std::to_wstring(GetCurrentThreadId());
+    bool wrote = false;
+    {
+        std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
+        if (out) {
+            out.write(next.data(), static_cast<std::streamsize>(next.size()));
+            out.flush();
+            wrote = out.good();
+        }
+    }
+    if (wrote && MoveFileExW(tmp_path.c_str(), g_ini_path.c_str(),
+                             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0) {
+        hud_mark_ini_synced();
+        return;
+    }
+    DeleteFileW(tmp_path.c_str());
+    std::ofstream direct(g_ini_path, std::ios::binary | std::ios::trunc);
+    if (direct) {
+        direct.write(next.data(), static_cast<std::streamsize>(next.size()));
+        direct.close();
         hud_mark_ini_synced();
     }
 }
@@ -644,6 +651,17 @@ void draw_badge_glyph(const vise_draw_api_v1* d, float cx, float cy, float cap_h
             d->draw_line(d->ctx, cx + arm, cy - arm, cx - arm, cy + arm, kr, kg, kb, alpha, lw);
             return;
         }
+        if (keycap == "TRI" && d->draw_line) {
+            const float r = std::round(cap_h * 0.27f);
+            const float lw = std::max(1.5f, 2.0f * s);
+            const float top_y = cy - r;
+            const float bot_y = cy + r * 0.82f;
+            const float half_w = r * 0.96f;
+            d->draw_line(d->ctx, cx, top_y, cx + half_w, bot_y, kr, kg, kb, alpha, lw);
+            d->draw_line(d->ctx, cx + half_w, bot_y, cx - half_w, bot_y, kr, kg, kb, alpha, lw);
+            d->draw_line(d->ctx, cx - half_w, bot_y, cx, top_y, kr, kg, kb, alpha, lw);
+            return;
+        }
     }
     const std::string_view display =
         (keycap == "DPAD_LR") ? "L/R" : (keycap == "DPAD_DOWN" ? "D-Down" : keycap);
@@ -750,12 +768,34 @@ float draw_inline_badge(const vise_draw_api_v1* d, float x, float line_y, float 
 }
 
 struct InlineToken {
-    std::string_view keycap;
+    std::string keycap;
     bool circle;
     bool ps;
 };
 
-InlineToken resolve_inline_token(std::string_view tok, bool is_pad, std::uint8_t gk) {
+InlineToken pad_badge_for_button(std::uint32_t bit, std::uint8_t gk) {
+    const bool is_ps = gk == 1;
+    const bool is_nin = gk == 2;
+    switch (bit) {
+        case button::kA: return {is_ps ? "X" : (is_nin ? "B" : "A"), true, is_ps};
+        case button::kB: return {is_ps ? "O" : (is_nin ? "A" : "B"), true, is_ps};
+        case button::kX: return {is_ps ? "SQ" : (is_nin ? "Y" : "X"), true, is_ps};
+        case button::kY: return {is_ps ? "TRI" : (is_nin ? "X" : "Y"), true, is_ps};
+        case button::kLB: return {is_ps ? "L1" : (is_nin ? "L" : "LB"), false, false};
+        case button::kRB: return {is_ps ? "R1" : (is_nin ? "R" : "RB"), false, false};
+        case button::kLS: return {"L3", true, false};
+        case button::kRS: return {"R3", true, false};
+        case button::kDown: return {"DPAD_DOWN", false, false};
+        case button::kUp: return {"D-Up", false, false};
+        case button::kLeft: return {"D-Left", false, false};
+        case button::kRight: return {"D-Right", false, false};
+        case button::kView: return {is_ps ? "Share" : (is_nin ? "-" : "View"), false, false};
+        case button::kMenu: return {is_ps ? "Options" : (is_nin ? "+" : "Menu"), false, false};
+        default: return {bit != 0 ? std::string(button_name(bit)) : "Off", false, false};
+    }
+}
+
+InlineToken resolve_inline_token(std::string_view tok, bool is_pad, std::uint8_t gk, const Config& cfg) {
     const bool is_ps = is_pad && gk == 1;
     const bool is_nin = is_pad && gk == 2;
     if (tok == "accept") {
@@ -766,17 +806,34 @@ InlineToken resolve_inline_token(std::string_view tok, bool is_pad, std::uint8_t
         if (!is_pad) return {"Esc", false, false};
         return {is_ps ? "O" : (is_nin ? "A" : "B"), true, is_ps};
     }
-    if (tok == "mode_a") {
-        if (!is_pad) return {"=", false, false};
-        return {is_ps ? "SQ" : (is_nin ? "Y" : "X"), true, is_ps};
+    if (tok == "shift_up") {
+        return pad_badge_for_button(cfg.shift_up, gk);
+    }
+    if (tok == "shift_down") {
+        return pad_badge_for_button(cfg.shift_down, gk);
+    }
+    if (tok == "key_toggle") {
+        return {cfg.keys.toggle != 0 ? key_name(cfg.keys.toggle) : "Off", false, false};
+    }
+    if (tok == "pad_clutch") {
+        return pad_badge_for_button(cfg.clutch, gk);
     }
     if (tok == "clutch") {
-        if (!is_pad) return {"Shift", false, false};
-        return {is_ps ? "L1" : (is_nin ? "L" : "LB"), false, false};
+        if (!is_pad) return {cfg.keys.clutch != 0 ? key_name(cfg.keys.clutch) : "Off", false, false};
+        return pad_badge_for_button(cfg.clutch, gk);
     }
     if (tok == "throttle") {
         if (!is_pad) return {"W", false, false};
         return {is_ps ? "R2" : (is_nin ? "ZR" : "RT"), false, false};
+    }
+    if (tok == "hands_off") {
+        return pad_badge_for_button(cfg.hands_off, gk);
+    }
+    if (tok == "gauge_pad") {
+        return pad_badge_for_button(cfg.gauge_toggle, gk);
+    }
+    if (tok == "key_gauge") {
+        return {cfg.keys.gauge != 0 ? key_name(cfg.keys.gauge) : "Off", false, false};
     }
     if (tok == "dpad_down") {
         return {"DPAD_DOWN", false, false};
@@ -788,16 +845,13 @@ InlineToken resolve_inline_token(std::string_view tok, bool is_pad, std::uint8_t
         if (!is_pad) return {"Shift", false, false};
         return {is_ps ? "L1 / R1" : (is_nin ? "L / R" : "LB / RB"), false, false};
     }
-    if (tok == "gauge_key") {
-        if (!is_pad) return {"0", false, false};
-        return {is_ps ? "O" : (is_nin ? "A" : "B"), true, is_ps};
-    }
-    return {tok, false, false};
+    return {std::string(tok), false, false};
 }
 
 // Draws a single description line, rendering any `{token}` markers as crisp inline button icons.
 void draw_rich_desc_line(const vise_draw_api_v1* d, float start_x, float y, std::string_view text, float size_px,
-                         float r, float g, float b, float a, bool is_pad, std::uint8_t gk, float s) {
+                         float r, float g, float b, float a, bool is_pad, std::uint8_t gk, const Config& cfg,
+                         float s) {
     float cx = start_x;
     std::size_t pos = 0;
     while (pos < text.size()) {
@@ -817,7 +871,7 @@ void draw_rich_desc_line(const vise_draw_api_v1* d, float start_x, float y, std:
             break;
         }
         const std::string_view tok = text.substr(open + 1, close - open - 1);
-        const InlineToken badge = resolve_inline_token(tok, is_pad, gk);
+        const InlineToken badge = resolve_inline_token(tok, is_pad, gk, cfg);
         cx += 2.0f * s;
         cx += draw_inline_badge(d, cx, y, size_px, badge.keycap, badge.circle, badge.ps, is_pad, gk, s, a);
         cx += 2.0f * s;
@@ -884,7 +938,7 @@ float draw_footer_prompt(const vise_draw_api_v1* d, float right_x, float y, floa
     const float kb = dark_glyph ? 0.14f : 0.99f;
     draw_badge_glyph(d, cap_x + cap_w * 0.5f, cap_y + cap_h * 0.5f, cap_h, keycap, is_circle_badge, ps_symbols, kr,
                      kg, kb, s, alpha);
-    return label_x - static_cast<float>(label.size()) * label_size * 0.55f;
+    return label_x - measure_crisp_text_w(d, label, label_size, kWeightBold);
 }
 
 std::string_view section_header_before(std::size_t row_idx) {
@@ -939,8 +993,26 @@ int32_t VISE_CALL on_pause_select(void* /*user*/, vise_handle_t entry) {
         g_anim.started = Clock::now();
         g_anim.back_released = false;
     }
-    if (!g_input_device_init.exchange(true, std::memory_order_acq_rel)) {
-        g_input_is_gamepad.store(any_gamepad_connected(), std::memory_order_release);
+    bool sdl_conn = false;
+    bool xi_conn = false;
+    const auto [sony_mask, sony_conn] = sony_hid::buttons();
+    const std::uint16_t open_pad_mask = poll_sdl3_mask(sdl_conn) | poll_xinput_mask(xi_conn) | sony_mask;
+    if (sony_mask != 0 || (sony_conn && !sdl_conn && !xi_conn)) {
+        g_gamepad_kind.store(1, std::memory_order_relaxed);
+    } else if (xi_conn && !sdl_conn) {
+        g_gamepad_kind.store(0, std::memory_order_relaxed);
+    }
+    const bool open_kb_mouse = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0 ||
+                               (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0 ||
+                               (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+    if (open_pad_mask != 0) {
+        g_input_device_init.store(true, std::memory_order_release);
+        g_input_is_gamepad.store(true, std::memory_order_release);
+    } else if (open_kb_mouse) {
+        g_input_device_init.store(true, std::memory_order_release);
+        g_input_is_gamepad.store(false, std::memory_order_release);
+    } else if (!g_input_device_init.exchange(true, std::memory_order_acq_rel)) {
+        g_input_is_gamepad.store(sdl_conn || xi_conn || sony_conn, std::memory_order_release);
     }
     g_visible.store(true, std::memory_order_release);
     g_open.store(true, std::memory_order_release);
@@ -956,9 +1028,9 @@ int32_t VISE_CALL on_pause_command(void* /*user*/, vise_handle_t /*entry*/, cons
 
 void VISE_CALL on_key(void* /*user*/, uint32_t vk_code, int32_t down, uint32_t modifiers) {
     if (down == 0 || !g_open.load(std::memory_order_acquire)) return;
-    g_input_is_gamepad.store(false, std::memory_order_release);
     std::lock_guard<std::mutex> lock(g_mu);
     if (!g_key_poller.accept_from_vise(vk_code)) return;
+    g_input_is_gamepad.store(false, std::memory_order_release);
     if (auto act = action_from_vk(vk_code, modifiers)) {
         g_state.apply(*act);
         flush_state_to_live_and_ini(g_state);
@@ -1322,20 +1394,25 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
     draw_fading_rule(d, right_x, desc_top + 34.0f * s, std::min(right_w, 520.0f * s), 1.5f * s, 0.94f, 0.46f, 0.66f,
                      0.85f * alpha);
 
-    // Substitute input-dependent phrasing so keyboard users don't see gamepad combos and vice versa.
+    // Substitute input-dependent phrasing and configured bindings so players always see their active controls.
+    const Config cfg = config();
     std::string_view desc1 = cur_meta.desc1;
     std::string_view desc2 = cur_meta.desc2;
     switch (static_cast<PauseRow>(st.selected)) {
         case PauseRow::StartManual:
-            desc2 = is_pad ? "Switch anytime with {mode_a} + {back}."
-                           : "Switch anytime with {mode_a} on keyboard.";
+            desc2 = is_pad ? "Switch anytime with {shift_up} + {shift_down}."
+                           : (cfg.keys.toggle != 0 ? "Switch anytime with {key_toggle} on keyboard."
+                                                   : "Keyboard toggle key is set to Off in INI.");
             break;
         case PauseRow::SpeedUnit:
             desc2 = "Use {dpad_lr} to choose. Applies live and saves to INI.";
             break;
         case PauseRow::HudStartMode:
-            desc2 = is_pad ? "Use {dpad_lr} here. In-game: hold {dpad_down} + {gauge_key}."
-                           : "Use {dpad_lr} here. In-game: press {gauge_key} to cycle.";
+            desc2 = is_pad ? ((cfg.hands_off != 0 && cfg.gauge_toggle != 0)
+                                  ? "Use {dpad_lr} here. In-game: hold {hands_off} + {gauge_pad}."
+                                  : "Use {dpad_lr} here. Gamepad gauge toggle is Off in INI.")
+                           : (cfg.keys.gauge != 0 ? "Use {dpad_lr} here. In-game: press {key_gauge} to cycle."
+                                                  : "Use {dpad_lr} here. Keyboard gauge key is Off in INI.");
             break;
         case PauseRow::CreepStrength:
             desc2 = "Range 0.2x-2.0x (default 1.0x). Use {dpad_lr} or {fast_step} for fast step.";
@@ -1344,11 +1421,15 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
             desc2 = "Default 120 ms. Use {dpad_lr} or {fast_step} for fast step.";
             break;
         case PauseRow::AutoClutchArmed:
-            desc1 = "Returns the clutch button ({clutch}) to the game when armed.";
+            desc1 = cfg.clutch != 0 ? "Returns the gamepad clutch button ({pad_clutch}) to the game when armed."
+                                    : "Gamepad clutch button is currently set to Off in INI.";
             break;
-        case PauseRow::StallEngine:
-            desc2 = "Press {throttle} with {clutch} (or in P/1st) to restart.";
+        case PauseRow::StallEngine: {
+            const bool has_clutch = is_pad ? (cfg.clutch != 0) : (cfg.keys.clutch != 0);
+            desc2 = has_clutch ? "Press {throttle} with {clutch} (or in P/1st) to restart."
+                               : "Shift to P or 1st and press {throttle} to restart.";
             break;
+        }
         case PauseRow::EngineDamageScale:
             desc2 = "Range 0.1x-5.0x (default 1.0x). Use {dpad_lr} or {fast_step} for fast step.";
             break;
@@ -1367,9 +1448,9 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
     }
 
     draw_rich_desc_line(d, right_x, desc_top + 56.0f * s, desc1, 17.5f * s, 0.96f, 0.94f, 0.98f, 0.94f * alpha, is_pad,
-                        gk, s);
+                        gk, cfg, s);
     draw_rich_desc_line(d, right_x, desc_top + 98.0f * s, desc2, 16.5f * s, 0.90f, 0.86f, 0.94f, 0.88f * alpha, is_pad,
-                        gk, s);
+                        gk, cfg, s);
 
     // 5. Bottom-right adaptive native prompt bar (auto-detects Xbox / PlayStation / Nintendo / Keyboard)
     const bool on_adjust_row = cur_meta.is_slider || cur_meta.is_selector;

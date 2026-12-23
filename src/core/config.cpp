@@ -430,7 +430,8 @@ std::optional<IniAppendResult> append_missing_ini_keys(std::string_view existing
             std::size_t insert_at = *anchor;
             while (insert_at > 0) {
                 const auto prev = trim(lines[insert_at - 1]);
-                if (!prev.empty() && (prev.front() == ';' || prev.front() == '#')) {
+                if (!prev.empty() && (prev.front() == ';' || prev.front() == '#') &&
+                    !is_section_divider_comment(prev)) {
                     --insert_at;
                 } else {
                     break;
