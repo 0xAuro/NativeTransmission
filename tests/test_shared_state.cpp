@@ -370,3 +370,43 @@ TEST_CASE("probe_fresh vs hud_probe_fresh tolerates brief hitches for HUD withou
     CHECK(s.hud_probe_fresh(1599));
     CHECK_FALSE(s.hud_probe_fresh(1600));
 }
+
+TEST_CASE("step_pre_drive_shift leaves Park into 1st or Reverse without revving first") {
+    SharedState s;
+    s.manual = true;
+    s.parked = true;
+    s.gear = -2;
+
+    // Shift up from Park -> 1st gear immediately.
+    s.pending = 1;
+    s.step_pre_drive_shift(0.0f);
+    CHECK_FALSE(s.parked);
+    CHECK_FALSE(s.in_reverse);
+    CHECK(s.gear == 1);
+    CHECK(s.pending == 0);
+
+    // Shift down from 1st -> Reverse, then back up -> 1st.
+    s.pending = -1;
+    s.step_pre_drive_shift(0.0f);
+    CHECK_FALSE(s.parked);
+    CHECK(s.in_reverse);
+    CHECK(s.gear == -1);
+
+    // new_player preserves Reverse in manual mode so gearbox lock-on keeps Reverse.
+    s.new_player(0x4000);
+    CHECK(s.in_reverse);
+
+    // Re-engaging Park while stopped returns to Park.
+    s.park_req = true;
+    s.step_pre_drive_shift(0.0f);
+    CHECK(s.parked);
+    CHECK_FALSE(s.in_reverse);
+    CHECK(s.gear == -2);
+
+    // Shift down from Park -> Reverse directly.
+    s.pending = -1;
+    s.step_pre_drive_shift(0.0f);
+    CHECK_FALSE(s.parked);
+    CHECK(s.in_reverse);
+    CHECK(s.gear == -1);
+}

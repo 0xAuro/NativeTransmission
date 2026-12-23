@@ -286,3 +286,27 @@ TEST_CASE("clutch_bypass returns LB and shift buttons to the game when driver is
     CHECK(step(s, kX, 600, armed) == Out{kX, 0, false});
     CHECK(step(s, 0, 700, armed) == Out{0, 0, false});
 }
+
+TEST_CASE("phone_open returns X, B, and LB immediately and resumes manual shifting after closing") {
+    ShiftInput s(kKeys);
+    const ShiftContext phone{true, true, true, false, false, true};
+    // While phone is open in manual mode: B, X, and LB pass straight to the game with zero delay.
+    CHECK(step(s, kX, 100, phone) == Out{kX, 0, false});
+    CHECK(step(s, 0, 140, phone) == Out{0, 0, false});
+    CHECK(step(s, kB | kX, 200, phone) == Out{kB | kX, 0, false});
+    CHECK(step(s, 0, 240, phone) == Out{0, 0, false});
+    const auto lb = s.update(kLB, 260, phone);
+    CHECK_FALSE(lb.clutch);
+    CHECK(lb.buttons == kLB);
+    // Backing out of the phone with B: if B is still held when phone_open clears, it stays the game's
+    // without shifting or triggering Park until released.
+    CHECK(step(s, kB, 300, phone) == Out{kB, 0, false});
+    CHECK(step(s, kB, 340, kManual) == Out{kB, 0, false});
+    CHECK_FALSE(s.update(kB, 340 + shift_timing::kParkHoldMs + 100, kManual).park);
+    CHECK(step(s, 0, 2000, kManual) == Out{0, 0, false});
+    // Next tap after closing the phone shifts manually as usual.
+    CHECK(step(s, kB, 2100, kManual) == Out{0, 0, false});
+    CHECK(step(s, 0, 2160, kManual) == Out{0, 1, false});
+    CHECK(step(s, kX, 2200, kManual) == Out{0, 0, false});
+    CHECK(step(s, 0, 2260, kManual) == Out{0, -1, false});
+}

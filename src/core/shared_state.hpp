@@ -389,6 +389,7 @@ struct SharedState {
     AtomicFloat road_speed;  // the player's speed in m/s (GET_ENTITY_SPEED), 0 when unknown
     std::atomic<bool> screen_hidden{false};  // a loading screen is up or the screen is faded out
     std::atomic<bool> ped_armed{false};      // driver holds a firearm/projectile in vehicle (for LB drive-by)
+    std::atomic<bool> phone_open{false};     // in-game phone or cell camera is active (return shift/clutch buttons)
     std::atomic<bool> engine_running{true};      // current vehicle's engine is running (true when unknown)
     std::atomic<bool> veh_engine_was_on{false};  // engine has run at least once since entering this vehicle
     std::atomic<bool> stalled{false};            // engine stalled in manual mode (opt-in stall_engine)
@@ -468,12 +469,12 @@ struct SharedState {
     }
 
     // A different gearbox became the player's: start from its gear in, preserving
-    // Park if manual mode already put the car in Park (e.g. on exit or engine off).
+    // Park and Reverse if manual mode already selected them before PlayerDetect locked.
     void new_player(std::uint64_t gearbox) {
         player.store(gearbox, std::memory_order_relaxed);
         held.store(-1, std::memory_order_relaxed);
-        in_reverse.store(false, std::memory_order_relaxed);
         if (!manual.load(std::memory_order_relaxed)) {
+            in_reverse.store(false, std::memory_order_relaxed);
             parked.store(false, std::memory_order_relaxed);
         }
         park_req.store(false, std::memory_order_relaxed);
@@ -481,6 +482,36 @@ struct SharedState {
         pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
         pending.store(0, std::memory_order_relaxed);
         players_found.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // Handles Park / 1st / Reverse shifts while seated in manual mode with the engine
+    // running before PlayerDetect has locked onto the gearbox pointer (no RT press yet).
+    void step_pre_drive_shift(float road_speed_ms) {
+        const bool req_park = park_req.exchange(false, std::memory_order_relaxed);
+        const std::int32_t p = pending.exchange(0, std::memory_order_relaxed);
+        if (req_park && road_speed_ms <= kStoppedSpeedMs) {
+            parked.store(true, std::memory_order_relaxed);
+            in_reverse.store(false, std::memory_order_relaxed);
+            gear.store(-2, std::memory_order_relaxed);
+            return;
+        }
+        if (p == 0) return;
+        if (parked.load(std::memory_order_relaxed)) {
+            parked.store(false, std::memory_order_relaxed);
+            if (p < 0) {
+                in_reverse.store(true, std::memory_order_relaxed);
+                gear.store(-1, std::memory_order_relaxed);
+            } else {
+                in_reverse.store(false, std::memory_order_relaxed);
+                gear.store(1, std::memory_order_relaxed);
+            }
+        } else if (p < 0 && !in_reverse.load(std::memory_order_relaxed)) {
+            in_reverse.store(true, std::memory_order_relaxed);
+            gear.store(-1, std::memory_order_relaxed);
+        } else if (p > 0 && in_reverse.load(std::memory_order_relaxed)) {
+            in_reverse.store(false, std::memory_order_relaxed);
+            gear.store(1, std::memory_order_relaxed);
+        }
     }
 
     // Player exited their vehicle: clear stale gear/reverse/clutch/player state, and if in
@@ -498,6 +529,7 @@ struct SharedState {
         park_req.store(false, std::memory_order_relaxed);
         gauge_prompt.store(false, std::memory_order_relaxed);
         clutch.store(false, std::memory_order_relaxed);
+        phone_open.store(false, std::memory_order_relaxed);
         veh_engine_was_on.store(false, std::memory_order_relaxed);
         stalled.store(false, std::memory_order_relaxed);
         pending.store(0, std::memory_order_relaxed);

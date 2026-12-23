@@ -195,7 +195,7 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
             const ShiftContext ctx{driving || live_in_car,
                                    is_in_car(s.vehicle(), driving) && (driving || live_in_car),
                                    s.manual.load(std::memory_order_relaxed), s.gauge_ready.load(std::memory_order_relaxed),
-                                   clutch_bypass};
+                                   clutch_bypass, s.phone_open.load(std::memory_order_relaxed)};
             const ShiftOutput o = g_shift.update(raw_watched, now, ctx);
             if (o.toggled) s.toggle();
             if (o.gauge_toggled) {
@@ -233,6 +233,7 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
             s.vehicle() == InVehicle::Yes &&
             s.probe_fresh(now) &&
             !s.screen_hidden.load(std::memory_order_relaxed) &&
+            !s.phone_open.load(std::memory_order_relaxed) &&
             !hands_off_held) {
             out->buttons |= gameinput_button::kA;
         }

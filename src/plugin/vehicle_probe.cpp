@@ -21,6 +21,7 @@ bool g_natives_live = false;
 InVehicle g_last = InVehicle::Unknown;
 int g_exit_ticks = 0;
 bool g_last_hidden = false;
+bool g_last_phone_open = false;
 bool g_brake_hold_active = false;
 bool g_handbrake_active = false;
 std::uint64_t g_brake_veh_lo = 0;
@@ -222,6 +223,27 @@ bool is_ped_armed(std::uint64_t ped_lo, std::uint64_t ped_hi) {
     return static_cast<std::uint32_t>(c.returns[0]) != 0;
 }
 
+bool is_ped_using_phone(std::uint64_t ped_lo, std::uint64_t ped_hi) {
+    bool active = false;
+    if (ask_about_ped(native::kIsPedMobilePhoneActive, ped_lo, ped_hi, active) && active) {
+        return true;
+    }
+    bool cell_cam = false;
+    if (ask_about_ped(native::kIsCellCamActiveForPed, ped_lo, ped_hi, cell_cam) && cell_cam) {
+        return true;
+    }
+    vise_native_ctx_v1 c{};
+    c.arg_count = 3;
+    c.args[0] = ped_lo;
+    c.args[1] = ped_hi;
+    c.args[2] = 0u;
+    if (call(native::kIsPedRunningMobilePhoneTask, c) && c.return_count >= 1 &&
+        static_cast<std::uint32_t>(c.returns[0]) != 0) {
+        return true;
+    }
+    return false;
+}
+
 void release_brake_hold() {
     if (!g_brake_hold_active && !g_handbrake_active) return;
     if (g_brake_veh_lo != 0 || g_brake_veh_hi != 0) {
@@ -331,7 +353,18 @@ InVehicle probe(double dt) {
         in_veh == InVehicle::Yes && s.input_ready.load(std::memory_order_relaxed) &&
         s.manual.load(std::memory_order_relaxed);
     const bool manual_driving = manual_in_car && s.driving(now_ms());
+    if (manual_in_car && !manual_driving && engine_on) {
+        s.step_pre_drive_shift(speed);
+    }
     s.ped_armed.store(in_veh == InVehicle::Yes && is_ped_armed(lo, hi), std::memory_order_relaxed);
+    const bool phone_open = in_veh == InVehicle::Yes && is_ped_using_phone(lo, hi);
+    s.phone_open.store(phone_open, std::memory_order_relaxed);
+    if (phone_open != g_last_phone_open) {
+        if (s.live_log.load(std::memory_order_relaxed)) {
+            MT_INFO("vehicle probe: phone open: %s", phone_open ? "yes" : "no");
+        }
+        g_last_phone_open = phone_open;
+    }
     const bool parked = manual_in_car && s.parked.load(std::memory_order_relaxed);
     const bool lt_held = s.lt.load() > kBrakeCancelNorm;
     const bool rt_held = s.rt.load() >= 0.05f;
@@ -502,6 +535,8 @@ void vehicle_probe_shutdown(const vise_host_api_v1* host) {
     g_host = nullptr;
     shared().in_vehicle.store(static_cast<std::int8_t>(InVehicle::Unknown), std::memory_order_relaxed);
     shared().screen_hidden.store(false, std::memory_order_relaxed);
+    shared().phone_open.store(false, std::memory_order_relaxed);
+    g_last_phone_open = false;
 }
 
 }  // namespace mt::plugin
