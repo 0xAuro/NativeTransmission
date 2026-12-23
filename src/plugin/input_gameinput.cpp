@@ -185,11 +185,12 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
     const std::uint32_t raw_pad = gameinput_to_pad_buttons(out->buttons);
     const std::uint32_t raw_watched = raw_pad & g_watched;
 
+    const bool paused = s.is_paused(now);
+    const bool driving = !paused && s.driving(now);
+    const bool live_in_car = s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
     std::uint32_t out_pad = raw_watched;
     if (g_watched != 0) {
         if (!g_busy.test_and_set(std::memory_order_acquire)) {
-            const bool driving = s.driving(now);
-            const bool live_in_car = s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
             const bool clutch_bypass = s.live_auto_clutch_when_armed.load(std::memory_order_relaxed) &&
                                        s.ped_armed.load(std::memory_order_relaxed);
             const ShiftContext ctx{driving || live_in_car,
@@ -212,7 +213,7 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
             s.gauge_prompt.store(o.gauge_prompt, std::memory_order_relaxed);
             if (o.park) s.park_req.store(true, std::memory_order_relaxed);
             if (o.shift != 0) s.pending.fetch_add(o.shift, std::memory_order_relaxed);
-            if (g_pad_shifts) s.clutch.store(o.clutch, std::memory_order_relaxed);
+            if (g_pad_shifts) s.set_pad_clutch(o.clutch);
             out_pad = o.buttons;
             g_out.store(out_pad, std::memory_order_relaxed);
             g_busy.clear(std::memory_order_release);
@@ -241,7 +242,8 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
 
     const bool remap = s.input_ready.load(std::memory_order_relaxed) &&
                        s.manual.load(std::memory_order_relaxed) &&
-                       (s.driving(now) || (s.vehicle() == InVehicle::Yes && s.probe_fresh(now))) &&
+                       !paused &&
+                       (driving || live_in_car) &&
                        s.vehicle() != InVehicle::No;
     if (remap) {
         const auto raw_lt = static_cast<std::int16_t>(raw_lt_f * 32767.0f + 0.5f);
@@ -325,6 +327,7 @@ void GameInputInputSource::uninstall() {
     if (!g_hooked) return;
     if (g_target != nullptr) MH_DisableHook(g_target);
     g_hooked = false;
+    shared().set_pad_clutch(false);
 }
 
 }  // namespace mt::plugin

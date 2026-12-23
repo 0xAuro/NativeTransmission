@@ -414,3 +414,96 @@ TEST_CASE("step_pre_drive_shift leaves Park into 1st or Reverse without revving 
     CHECK(s.in_reverse);
     CHECK(s.gear == -1);
 }
+
+TEST_CASE("gamepad and keyboard clutch states combine independently without stomping each other") {
+    SharedState s;
+    CHECK_FALSE(s.clutch.load());
+
+    // Keyboard clutch held while gamepad polls false (default input = auto scenario).
+    s.set_kb_clutch(true);
+    CHECK(s.clutch.load());
+    s.set_pad_clutch(false);
+    CHECK(s.clutch.load());
+
+    // Gamepad clutch also pressed, then keyboard released: clutch remains engaged via gamepad.
+    s.set_pad_clutch(true);
+    s.set_kb_clutch(false);
+    CHECK(s.clutch.load());
+
+    // Gamepad released: clutch disengages cleanly.
+    s.set_pad_clutch(false);
+    CHECK_FALSE(s.clutch.load());
+
+    // Toggle and vehicle exit clear both clutch sources.
+    s.set_kb_clutch(true);
+    s.set_pad_clutch(true);
+    s.toggle();
+    CHECK_FALSE(s.clutch.load());
+    CHECK_FALSE(s.kb_clutch.load());
+    CHECK_FALSE(s.pad_clutch.load());
+}
+
+TEST_CASE("is_paused detects stale script probe only after natives have gone live") {
+    SharedState s;
+    // Fallback mode (natives not live yet): never considered paused.
+    CHECK_FALSE(s.is_paused(5000));
+
+    s.probe_seen_ms = 1000;
+    CHECK_FALSE(s.is_paused(1150));
+    CHECK(s.is_paused(1200));
+    CHECK(s.is_paused(2000));
+}
+
+TEST_CASE("DriveStateTable::drain visits all saved entries once and empties the table") {
+    DriveStateTable<4> t;
+    CHECK(t.save(0x1000, 1));
+    CHECK(t.save(0x2000, 4));
+    int count = 0;
+    std::int32_t sum = 0;
+    t.drain([&](std::uintptr_t key, std::int32_t state) {
+        CHECK((key == 0x1000u || key == 0x2000u));
+        ++count;
+        sum += state;
+    });
+    CHECK(count == 2);
+    CHECK(sum == 5);
+    CHECK(t.empty());
+}
+
+TEST_CASE("step_pre_drive_shift allows downshifting and parking out of a 3rd-gear stall and normalizes neutral") {
+    SharedState s;
+    s.manual = true;
+    s.gear = 0;
+    // Spawning in a running car with start_manual = true normalizes displayed gear 0 -> 1.
+    s.step_pre_drive_shift(0.0f);
+    CHECK(s.gear == 1);
+    CHECK(s.creep_target_ms.load() == doctest::Approx(kCreepFirstMs));
+
+    // Simulate stalling in 3rd gear (gear = 3, held = 3, engine stopped).
+    s.gear = 3;
+    s.held = 3;
+    s.stalled = true;
+    s.engine_running = false;
+    s.step_pre_drive_shift(0.0f);
+    CHECK(s.creep_target_ms.load() == 0.0f);
+
+    // Downshift twice while stalled: 3 -> 2 -> 1 so engine can restart on RT without a clutch button.
+    s.pending = -1;
+    s.step_pre_drive_shift(0.0f);
+    CHECK(s.gear == 2);
+    CHECK(s.held == 2);
+
+    s.pending = -1;
+    s.step_pre_drive_shift(0.0f);
+    CHECK(s.gear == 1);
+    CHECK(s.held == 1);
+
+    // Holding shift-down while stalled in 3rd engages Park (P) directly.
+    s.gear = 3;
+    s.held = 3;
+    s.park_req = true;
+    s.step_pre_drive_shift(0.0f);
+    CHECK(s.parked);
+    CHECK(s.gear == -2);
+    CHECK(s.held == -1);
+}

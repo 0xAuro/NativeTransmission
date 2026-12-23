@@ -55,6 +55,11 @@ ShiftOutput KeyboardInput::update(const KeysDown& keys, const ShiftContext& ctx,
     const bool toggle = keys.toggle && !last_.toggle;
     const bool gauge = keys.gauge && !last_.gauge;
     last_ = keys;
+    if (ctx.phone_open) {
+        down_hold_active_ = false;
+        down_park_fired_ = false;
+        return out;
+    }
     out.gauge_toggled = gauge && ctx.in_car && ctx.gauge;
 
     if (ctx.driving && ctx.manual) {

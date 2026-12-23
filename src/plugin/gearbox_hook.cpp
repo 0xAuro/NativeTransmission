@@ -278,7 +278,9 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             g_reading.throttle.store(throttle);
             g_reading.top.store(top);
             g_reading.speed.store(speed);
-            s.gear.store(driver_gear(b), kRelaxed);
+            if (!manual_active) {
+                s.gear.store(driver_gear(b), kRelaxed);
+            }
             s.rpm.store(speed * kRadPerSecToRpm);
             s.top_rpm.store(top * kRadPerSecToRpm);
         }
@@ -288,10 +290,19 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                      s.manual.load(kRelaxed) && s.vehicle() != InVehicle::No && is_sane(b) && b.count <= kMaxGears;
     const auto* table = act ? field<const float*>(gearbox, gb::kRatios) : nullptr;
     if (table == nullptr || !pointer_ok(reinterpret_cast<std::uintptr_t>(table) & ~std::uintptr_t{7})) {
-        if (player && !s.manual.load(kRelaxed)) {
-            s.in_reverse.store(false, kRelaxed);
-            s.parked.store(false, kRelaxed);
-            s.park_req.store(false, kRelaxed);
+        if (player) {
+            if (!s.manual.load(kRelaxed)) {
+                s.in_reverse.store(false, kRelaxed);
+                s.parked.store(false, kRelaxed);
+                s.park_req.store(false, kRelaxed);
+                s.gear.store(driver_gear(b), kRelaxed);
+            } else if (s.parked.load(kRelaxed)) {
+                s.gear.store(kDriverGearPark, kRelaxed);
+            } else if (s.in_reverse.load(kRelaxed)) {
+                s.gear.store(-1, kRelaxed);
+            } else {
+                s.gear.store(driver_gear(b), kRelaxed);
+            }
         }
         g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
         if (s.manual.load(kRelaxed)) {
@@ -415,6 +426,11 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         set_field<std::int32_t>(gearbox, gb::kEngaged, b.reverse);
         set_field<std::int32_t>(gearbox, gb::kWanted, b.reverse);
         s.gear.store(-1, kRelaxed);
+    } else {
+        const GearboxView after{field<std::int32_t>(gearbox, gb::kEngaged),
+                                field<std::int32_t>(gearbox, gb::kWanted),
+                                b.count, b.highest, b.lowest, b.reverse, b.first};
+        s.gear.store(driver_gear(after), kRelaxed);
     }
     set_field<std::int32_t>(gearbox, gb::kHighest, b.highest);
     set_field<std::int32_t>(gearbox, gb::kLowest, b.lowest);
@@ -506,17 +522,28 @@ bool gearbox_install(const vise_host_api_v1* host) {
 }
 
 void gearbox_shutdown(const vise_host_api_v1* host) {
-    if (vise_handle_valid(g_tick)) host->unregister_tick(host->ctx, g_tick);
-    g_tick = {};
-    // A drive state the clutch replaced and the game hasn't had back yet: put it
-    // back, but only if that car was updated a moment ago (so it still exists).
-    SharedState& s = shared();
-    const std::uintptr_t player_key = s.player.load(kRelaxed);
-    if (player_key != 0 && now_ms() - s.player_seen_ms.load(kRelaxed) < 1000) {
-        if (const auto restored = g_saved_states.take(player_key)) {
-            set_field<std::int32_t>(reinterpret_cast<void*>(player_key), gb::kDriveState, *restored);
-        }
+    if (vise_handle_valid(g_tick) && host != nullptr && host->unregister_tick != nullptr) {
+        host->unregister_tick(host->ctx, g_tick);
     }
+    g_tick = {};
+    if (vise_handle_valid(g_hook) && host != nullptr && host->unregister_hook != nullptr) {
+        host->unregister_hook(host->ctx, g_hook);
+    }
+    g_hook = {};
+    g_original = nullptr;
+
+    // Put back any drive state replaced with kDriveStateNone that hasn't run its next
+    // physics step yet, provided the player's car was updated recently.
+    SharedState& s = shared();
+    const bool recent = now_ms() - s.player_seen_ms.load(kRelaxed) < 1000;
+    g_saved_states.drain([&](std::uintptr_t key, std::int32_t state) {
+        if (recent && pointer_ok(key)) {
+            set_field<std::int32_t>(reinterpret_cast<void*>(key), gb::kDriveState, state);
+        }
+    });
+    reset_player_detect();
+    g_was_paused.store(false, kRelaxed);
+    g_throttle_cut_until_ms.store(0, kRelaxed);
 }
 
 }  // namespace mt::plugin

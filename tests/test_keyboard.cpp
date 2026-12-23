@@ -143,3 +143,24 @@ TEST_CASE("the gauge key shows/hides the gauge once per press, whenever the play
     CHECK_FALSE(k.update({}, kNoGauge).gauge_toggled);
     CHECK_FALSE(k.update(gauge(), kNoGauge).gauge_toggled);
 }
+
+TEST_CASE("holding key_down in manual mode engages Park once per hold and phone_open pauses keyboard bindings") {
+    KeyboardInput k;
+    CHECK_FALSE(k.update(down(), kManual, 1000).park);
+    CHECK_FALSE(k.update(down(), kManual, 1000 + shift_timing::kParkHoldMs - 1).park);
+    CHECK(k.update(down(), kManual, 1000 + shift_timing::kParkHoldMs).park);
+    CHECK_FALSE(k.update(down(), kManual, 1000 + shift_timing::kParkHoldMs + 200).park);
+    CHECK_FALSE(k.update({}, kManual, 3000).park);
+
+    // While the in-game phone is open, keyboard bindings do not shift, clutch, toggle, or cycle HUD.
+    const ShiftContext phone{true, true, true, true, false, true};
+    const auto o = k.update({true, false, true, true, true}, phone, 4000);
+    CHECK(o.shift == 0);
+    CHECK_FALSE(o.clutch);
+    CHECK_FALSE(o.toggled);
+    CHECK_FALSE(o.gauge_toggled);
+    // Keys still held when phone closes do not fire phantom edges until released and pressed again.
+    CHECK(k.update({true, false, false, true, true}, kManual, 4100).shift == 0);
+    CHECK(k.update({}, kManual, 4200).shift == 0);
+    CHECK(k.update(up(), kManual, 4300).shift == 1);
+}

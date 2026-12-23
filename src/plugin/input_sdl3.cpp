@@ -96,12 +96,13 @@ bool button_detour(void* gamepad, int sdl_button) {
     std::uint32_t out;
     if (!g_busy.test_and_set(std::memory_order_acquire)) {
         SharedState& s = shared();
-        const bool driving = s.driving(now);
+        const bool paused = s.is_paused(now);
+        const bool driving = !paused && s.driving(now);
         const bool live_in_car = s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
         const bool clutch_bypass = s.live_auto_clutch_when_armed.load(std::memory_order_relaxed) &&
                                    s.ped_armed.load(std::memory_order_relaxed);
         // Allow manual/auto toggle (X+B) and shift/Park inputs while seated in a car
-        // even when the engine is off, but stop suppressing X/B/LB whenever the game is paused.
+        // even when the engine is off, and release X/B/LB immediately whenever paused.
         const ShiftContext ctx{driving || live_in_car,
                                is_in_car(s.vehicle(), driving) && (driving || live_in_car),
                                s.manual.load(std::memory_order_relaxed), s.gauge_ready.load(std::memory_order_relaxed),
@@ -122,7 +123,7 @@ bool button_detour(void* gamepad, int sdl_button) {
         s.gauge_prompt.store(o.gauge_prompt, std::memory_order_relaxed);
         if (o.park) s.park_req.store(true, std::memory_order_relaxed);
         if (o.shift != 0) s.pending.fetch_add(o.shift, std::memory_order_relaxed);
-        if (g_pad_shifts) s.clutch.store(o.clutch, std::memory_order_relaxed);
+        if (g_pad_shifts) s.set_pad_clutch(o.clutch);
         out = o.buttons;
         g_out.store(out, std::memory_order_relaxed);
         g_busy.clear(std::memory_order_release);
@@ -150,8 +151,10 @@ std::int16_t axis_detour(void* gamepad, int axis) {
         s.rt.store(norm);
     }
 
+    const bool paused = s.is_paused(now);
     const bool remap = s.input_ready.load(std::memory_order_relaxed) &&
                        s.manual.load(std::memory_order_relaxed) &&
+                       !paused &&
                        (s.driving(now) || (s.vehicle() == InVehicle::Yes && s.probe_fresh(now))) &&
                        s.vehicle() != InVehicle::No;
     if (!remap) return v;
@@ -239,6 +242,7 @@ void Sdl3InputSource::uninstall() {
     // trampoline, and VISE keeps this module (and so our detours) loaded.
     MH_DisableHook(MH_ALL_HOOKS);
     g_hooked = false;
+    shared().set_pad_clutch(false);
 }
 
 }  // namespace mt::plugin
