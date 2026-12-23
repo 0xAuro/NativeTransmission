@@ -54,6 +54,20 @@ bool g_font_ready = false;      // the bridge is there and the font file is in p
 bool g_font_asked = false;      // overlay thread only
 std::uint32_t g_font = 0;       // overlay thread only
 AtomicFloat g_view_w, g_view_h;  // the screen, as the overlay last saw it
+HANDLE g_nq_closing_event = nullptr;
+std::uint64_t g_nq_probe_ms = 0;
+
+// True while NativeQuit is showing its saving/quitting black screen (shared named event
+// `Local\AuroNativeQuitClosing_<pid>`). Returns false immediately if NativeQuit isn't present.
+bool native_quit_closing(std::uint64_t now_t) {
+    if (g_nq_closing_event == nullptr && (g_nq_probe_ms == 0 || now_t >= g_nq_probe_ms)) {
+        g_nq_probe_ms = now_t + 500;
+        wchar_t name[64]{};
+        std::swprintf(name, std::size(name), L"Local\\AuroNativeQuitClosing_%lu", GetCurrentProcessId());
+        g_nq_closing_event = OpenEventW(SYNCHRONIZE, FALSE, name);
+    }
+    return g_nq_closing_event != nullptr && WaitForSingleObject(g_nq_closing_event, 0) == WAIT_OBJECT_0;
+}
 
 // What the needle and the speed show, eased toward the readings (overlay thread only).
 float g_rpm_shown = std::numeric_limits<float>::quiet_NaN();
@@ -201,14 +215,14 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     }
 
     const SharedState& s = shared();
-    const bool hidden = s.screen_hidden.load(kRelaxed);
+    const std::uint64_t now_t = now_ms();
+    const bool hidden = s.screen_hidden.load(kRelaxed) || native_quit_closing(now_t);
 
     const GaugeMode mode = s.current_gauge_mode();
     // Require confirmed InVehicle::Yes so the gauge never appears at startup, on title screens,
     // or on foot. Show immediately on entering a car (without waiting for gearbox_hook to lock
     // on after engine crank) with a small grace window to prevent flicker during brief hitches.
     static std::uint64_t last_shown_ms = 0;
-    const std::uint64_t now_t = now_ms();
     const bool in_car_confirmed = s.vehicle() == InVehicle::Yes;
     const bool probe_fresh = s.hud_probe_fresh(now_t);
     const bool live_show = in_car_confirmed && probe_fresh && !hidden && mode != GaugeMode::Off;
@@ -387,6 +401,11 @@ PromptPlace hud_prompt_place() {
 }
 
 void hud_shutdown(const vise_host_api_v1* host) {
+    if (g_nq_closing_event != nullptr) {
+        CloseHandle(g_nq_closing_event);
+        g_nq_closing_event = nullptr;
+    }
+    g_nq_probe_ms = 0;
     shared().gauge_ready.store(false, kRelaxed);
     shared().gauge_prompt.store(false, kRelaxed);
     if (vise_handle_valid(g_watch)) host->unregister_tick(host->ctx, g_watch);
