@@ -493,24 +493,40 @@ struct SharedState {
             parked.store(true, std::memory_order_relaxed);
             in_reverse.store(false, std::memory_order_relaxed);
             gear.store(-2, std::memory_order_relaxed);
+            creep_target_ms.store(0.0f);
+            creep_torque_scale.store(0.0f);
             return;
         }
-        if (p == 0) return;
-        if (parked.load(std::memory_order_relaxed)) {
-            parked.store(false, std::memory_order_relaxed);
-            if (p < 0) {
+        if (p != 0) {
+            if (parked.load(std::memory_order_relaxed)) {
+                parked.store(false, std::memory_order_relaxed);
+                if (p < 0) {
+                    in_reverse.store(true, std::memory_order_relaxed);
+                    gear.store(-1, std::memory_order_relaxed);
+                } else {
+                    in_reverse.store(false, std::memory_order_relaxed);
+                    gear.store(1, std::memory_order_relaxed);
+                }
+            } else if (p < 0 && !in_reverse.load(std::memory_order_relaxed)) {
                 in_reverse.store(true, std::memory_order_relaxed);
                 gear.store(-1, std::memory_order_relaxed);
-            } else {
+            } else if (p > 0 && in_reverse.load(std::memory_order_relaxed)) {
                 in_reverse.store(false, std::memory_order_relaxed);
                 gear.store(1, std::memory_order_relaxed);
             }
-        } else if (p < 0 && !in_reverse.load(std::memory_order_relaxed)) {
-            in_reverse.store(true, std::memory_order_relaxed);
-            gear.store(-1, std::memory_order_relaxed);
-        } else if (p > 0 && in_reverse.load(std::memory_order_relaxed)) {
-            in_reverse.store(false, std::memory_order_relaxed);
-            gear.store(1, std::memory_order_relaxed);
+        }
+        // Keep idle creep targets live in 1st / Reverse even before PlayerDetect locks on.
+        const bool is_parked = parked.load(std::memory_order_relaxed);
+        if (is_parked || stalled.load(std::memory_order_relaxed) ||
+            lt.load() > kBrakeCancelNorm || clutch.load(std::memory_order_relaxed)) {
+            creep_target_ms.store(0.0f);
+            creep_torque_scale.store(0.0f);
+        } else if (in_reverse.load(std::memory_order_relaxed)) {
+            creep_target_ms.store(kCreepReverseMs);
+            creep_torque_scale.store(0.75f);
+        } else {
+            creep_target_ms.store(kCreepFirstMs);
+            creep_torque_scale.store(1.0f);
         }
     }
 
