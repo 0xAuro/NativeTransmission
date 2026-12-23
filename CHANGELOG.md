@@ -5,6 +5,14 @@ All notable changes to NativeTransmission will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1](https://github.com/0xAuro/NativeTransmission/compare/v0.4.0...v0.4.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **input:** hand off manual controls while phone is open and allow shifting out of Park before revving ([#43](https://github.com/0xAuro/NativeTransmission/issues/43)) ([f0c0bbc](https://github.com/0xAuro/NativeTransmission/commit/f0c0bbcaf18d97b3b84baa38becde6a79d6d63de))
+* **ui:** use cleaner rectangular Enter keycap icon ([#42](https://github.com/0xAuro/NativeTransmission/issues/42)) ([66d10d3](https://github.com/0xAuro/NativeTransmission/commit/66d10d3ccd0ec06c0f406a9fc0779c1b2759270b))
+
 ## [0.4.0](https://github.com/0xAuro/NativeTransmission/compare/v0.3.0...v0.4.0) (2026-12-22)
 
 
