@@ -45,6 +45,7 @@ struct ShiftContext {
     bool manual = false;   // manual mode on, before this reading's switch is applied
     bool gauge = false;    // there is a gauge to show/hide
     bool clutch_bypass = false;  // return clutch button to game (e.g. driver is armed for drive-by)
+    bool phone_open = false;     // return shift/clutch buttons to game while the in-game phone is open
 };
 
 struct ShiftOutput {

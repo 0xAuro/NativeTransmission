@@ -314,7 +314,12 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     std::array<float, kMaxGears> ratios{};
     std::copy_n(table, b.count, ratios.begin());
     const bool req_park = s.park_req.exchange(false, kRelaxed);
-    const ParkStep park_step = step_park_state(s.parked.load(kRelaxed), s.held.load(kRelaxed),
+    std::int32_t init_held = s.held.load(kRelaxed);
+    if (init_held < 0 && !s.parked.load(kRelaxed) && s.in_reverse.load(kRelaxed) &&
+        b.reverse >= 0 && b.reverse < b.first) {
+        init_held = b.reverse;
+    }
+    const ParkStep park_step = step_park_state(s.parked.load(kRelaxed), init_held,
                                                s.pending.exchange(0, kRelaxed), req_park, s.road_speed.load(),
                                                b.first, b.reverse);
     const bool is_parked = park_step.parked;

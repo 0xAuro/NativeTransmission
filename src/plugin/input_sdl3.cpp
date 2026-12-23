@@ -80,6 +80,7 @@ bool button_detour(void* gamepad, int sdl_button) {
                 s.vehicle() == InVehicle::Yes &&
                 s.probe_fresh(now) &&
                 !s.screen_hidden.load(std::memory_order_relaxed) &&
+                !s.phone_open.load(std::memory_order_relaxed) &&
                 !hands_off_held) {
                 return true;
             }
@@ -104,7 +105,7 @@ bool button_detour(void* gamepad, int sdl_button) {
         const ShiftContext ctx{driving || live_in_car,
                                is_in_car(s.vehicle(), driving) && (driving || live_in_car),
                                s.manual.load(std::memory_order_relaxed), s.gauge_ready.load(std::memory_order_relaxed),
-                               clutch_bypass};
+                               clutch_bypass, s.phone_open.load(std::memory_order_relaxed)};
         const ShiftOutput o = g_shift.update(raw, now, ctx);
         if (o.toggled) s.toggle();
         if (o.gauge_toggled) {
