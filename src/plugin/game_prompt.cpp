@@ -243,6 +243,7 @@ std::array<SeenPrompt, kMaxSeenPrompts> g_seen_prompts{};
 std::atomic<std::uint32_t> g_last_logged_mask{0};
 std::atomic<std::uint64_t> g_fp_prompt_seen_ms{0};
 bool g_has_prompt_stack_api = false;
+bool g_observer_initialized = false;
 
 bool ptr_ok(std::uintptr_t at) { return at >= 0x10000 && (at >> 47) == 0; }
 
@@ -297,6 +298,43 @@ std::uint64_t register_prompt_detour(void* mgr, std::uint32_t hash, void* ctx) {
         }
     }
     return ret;
+}
+
+void ensure_atlas_prompt_observer() {
+    if (g_observer_initialized || !g_has_game_atlas_api || g_host == nullptr) return;
+    g_observer_initialized = true;
+
+    constexpr std::size_t kPromptStackNeeded =
+        offsetof(vise_gameui_api_v1, prompt_stack_snapshot) + sizeof(vise_gameui_api_v1::prompt_stack_snapshot);
+    g_has_prompt_stack_api = g_ui.size >= kPromptStackNeeded && g_ui.prompt_stack_snapshot != nullptr;
+    if (g_has_prompt_stack_api) {
+        vise_gameui_prompt_stack_v1 probe{};
+        probe.size = sizeof(probe);
+        const vise_status_t st =
+            g_ui.prompt_stack_snapshot(g_ui.ctx, static_cast<std::uint32_t>(kPromptWindowMs), &probe);
+        if (st == VISE_OK) {
+            MT_INFO("hud: using VISE v0.9.5+ prompt_stack_snapshot() for camera-menu prompts");
+            return;
+        }
+        g_has_prompt_stack_api = false;
+        MT_INFO("hud: prompt_stack_snapshot() unavailable (%s); installing register_prompt observer fallback",
+                vise_status_name(st));
+    }
+
+    vise_target_image_info_v1 img{};
+    img.size = sizeof(img);
+    if (g_host->target_image != nullptr && g_host->target_image(g_host->ctx, &img) == VISE_OK &&
+        img.base_address != 0) {
+        g_prompt_mgr_global.store(static_cast<std::uintptr_t>(img.base_address + game::kPromptMgrGlobalRva), kRelaxed);
+        const vise::Host api(g_host);
+        if (api.register_hook<RegisterPromptFn>(game::kRegisterPromptRva, &register_prompt_detour,
+                                                &g_reg_prompt_orig, &g_reg_prompt_hook) == VISE_OK) {
+            MT_INFO("hud: dynamic camera-menu prompt observer installed (prompt_mgr + register_prompt)");
+        } else {
+            g_reg_prompt_hook = {};
+            MT_INFO("hud: register_prompt observer unavailable; using module-presence fallback");
+        }
+    }
 }
 
 bool is_waypoint_active() {
@@ -522,6 +560,7 @@ void VISE_CALL tick(void* /*user*/, double dt) {
     }
 
     if (!g_has_game_atlas_api) return;
+    ensure_atlas_prompt_observer();
     if (g_state == Atlas::Asking) ask_for_atlas(dt);
     if (g_state != Atlas::Ready) return;
 
@@ -628,47 +667,18 @@ void game_prompt_install(const vise_host_api_v1* host) {
     g_latched_extra_rows = 0;
     g_last_frame = -1;
     g_skipped = 0;
+    g_observer_initialized = false;
     if (host->register_tick(host->ctx, &tick, nullptr, &g_tick) != VISE_OK) {
         g_tick = {};
         MT_WARN("hud: register_tick failed; no gauge button prompt");
         return;
     }
 
-    if (!g_has_game_atlas_api) return;
-
-    constexpr std::size_t kPromptStackNeeded =
-        offsetof(vise_gameui_api_v1, prompt_stack_snapshot) + sizeof(vise_gameui_api_v1::prompt_stack_snapshot);
-    g_has_prompt_stack_api = ui.size >= kPromptStackNeeded && ui.prompt_stack_snapshot != nullptr;
-    if (g_has_prompt_stack_api) {
-        // Probe once: if VISE actually serves live prompt data, skip installing our own hook.
-        // In VISE v0.9.5 the export exists but returns VISE_ERR_NOT_SUPPORTED until wired up,
-        // so fall through to the read-only register_prompt observer in that case.
-        vise_gameui_prompt_stack_v1 probe{};
-        probe.size = sizeof(probe);
-        const vise_status_t st =
-            ui.prompt_stack_snapshot(ui.ctx, static_cast<std::uint32_t>(kPromptWindowMs), &probe);
-        if (st == VISE_OK) {
-            MT_INFO("hud: using VISE v0.9.5+ prompt_stack_snapshot() for camera-menu prompts");
-            return;
-        }
-        g_has_prompt_stack_api = false;
-        MT_INFO("hud: prompt_stack_snapshot() unavailable (%s); installing register_prompt observer fallback",
-                vise_status_name(st));
-    }
-
-    // Read-only observer on prompt_mgr::register_prompt.
-    vise_target_image_info_v1 img{};
-    img.size = sizeof(img);
-    if (host->target_image != nullptr && host->target_image(host->ctx, &img) == VISE_OK && img.base_address != 0) {
-        g_prompt_mgr_global.store(static_cast<std::uintptr_t>(img.base_address + game::kPromptMgrGlobalRva), kRelaxed);
-        const vise::Host api(host);
-        if (api.register_hook<RegisterPromptFn>(game::kRegisterPromptRva, &register_prompt_detour,
-                                                &g_reg_prompt_orig, &g_reg_prompt_hook) == VISE_OK) {
-            MT_INFO("hud: dynamic camera-menu prompt observer installed (prompt_mgr + register_prompt)");
-        } else {
-            g_reg_prompt_hook = {};
-            MT_INFO("hud: register_prompt observer unavailable; using module-presence fallback");
-        }
+    // Only install the fallback prompt observer at startup when the primary native UI
+    // prompt builder cannot handle the configured gauge_toggle button; otherwise defer
+    // hooking register_prompt unless native prompt creation ever fails at runtime.
+    if (!native_ok || control_action_for_button(config().gauge_toggle) == 0) {
+        ensure_atlas_prompt_observer();
     }
 }
 
@@ -679,6 +689,7 @@ void game_prompt_shutdown(const vise_host_api_v1* host) {
     g_reg_prompt_hook = {};
     g_reg_prompt_orig = nullptr;
     g_has_prompt_stack_api = false;
+    g_observer_initialized = false;
     g_prompt_mgr_global.store(0, kRelaxed);
     g_fp_prompt_seen_ms.store(0, kRelaxed);
     g_last_logged_mask.store(0, kRelaxed);

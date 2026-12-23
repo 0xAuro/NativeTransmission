@@ -5,7 +5,6 @@
 #include <windows.h>
 
 #include <cstring>
-#include <fstream>
 #include <string>
 #include <string_view>
 
@@ -69,8 +68,7 @@ void load_config() {
     auto text = plugin::read_text_file(path);
     if (!text) {
         const std::string defaults = default_ini_text();
-        std::ofstream out(path, std::ios::binary | std::ios::trunc);
-        if (out.is_open() && (out << defaults)) {
+        if (plugin::write_text_file_atomic(path, defaults)) {
             MT_INFO("created default %s", narrow(path).c_str());
         } else {
             MT_INFO("no %s, using defaults", narrow(path).c_str());
@@ -78,8 +76,7 @@ void load_config() {
         return;
     }
     if (auto synced = append_missing_ini_keys(*text)) {
-        std::ofstream out(path, std::ios::binary | std::ios::trunc);
-        if (out.is_open() && (out << synced->text)) {
+        if (plugin::write_text_file_atomic(path, synced->text)) {
             auto join_keys = [](const std::vector<std::string_view>& list) {
                 std::string keys;
                 for (std::size_t i = 0; i < list.size(); ++i) {

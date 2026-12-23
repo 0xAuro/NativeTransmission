@@ -234,6 +234,7 @@ struct State {
     std::atomic<bool> stop_flag{false};
     std::mutex mu;
     bool has_wanted = false;
+    bool active_shutdown = false;
     Clock::time_point last_wanted{};
     std::thread worker;
 };
@@ -298,7 +299,8 @@ inline std::pair<std::uint16_t, bool> buttons() {
         std::lock_guard<std::mutex> lock(s.mu);
         s.has_wanted = true;
         s.last_wanted = detail::Clock::now();
-        if (!s.worker.joinable() && !s.stop_flag.load(std::memory_order_acquire)) {
+        if (!s.active_shutdown && !s.worker.joinable()) {
+            s.stop_flag.store(false, std::memory_order_release);
             s.worker = std::thread(detail::worker_loop);
         }
     }
@@ -307,13 +309,18 @@ inline std::pair<std::uint16_t, bool> buttons() {
 
 inline void stop() {
     auto& s = detail::state();
-    s.stop_flag.store(true, std::memory_order_release);
     std::thread to_join;
     {
         std::lock_guard<std::mutex> lock(s.mu);
+        s.active_shutdown = true;
+        s.stop_flag.store(true, std::memory_order_release);
         to_join = std::move(s.worker);
     }
     if (to_join.joinable()) to_join.join();
+    {
+        std::lock_guard<std::mutex> lock(s.mu);
+        s.active_shutdown = false;
+    }
 }
 
 }  // namespace mt::plugin::sony_hid

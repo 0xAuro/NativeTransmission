@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <limits>
+#include <mutex>
 #include <string_view>
 
 #include "core/hud.hpp"
@@ -38,8 +39,9 @@ struct Live {
     }
 } g_live;
 
-// The ini watch (script tick only).
+// The ini watch (script tick + synchronized Pause Menu saves).
 std::wstring g_ini;
+std::mutex g_ini_mu;
 FILETIME g_ini_written{};
 double g_since_check = 0;
 
@@ -291,26 +293,22 @@ void VISE_CALL ini_watch(void* /*user*/, double dt) {
     if (g_since_check < 0.5) return;
     g_since_check = 0;
     FILETIME written{};
-    if (!ini_written(written) || CompareFileTime(&written, &g_ini_written) == 0) return;
+    if (!ini_written(written)) return;
+    {
+        std::lock_guard<std::mutex> lock(g_ini_mu);
+        if (CompareFileTime(&written, &g_ini_written) == 0) return;
+    }
     const auto text = read_text_file(g_ini);
     if (!text || text->empty()) return;  // being saved: try again next time
-    g_ini_written = written;
+    {
+        std::lock_guard<std::mutex> lock(g_ini_mu);
+        if (CompareFileTime(&written, &g_ini_written) == 0) return;
+        g_ini_written = written;
+    }
     const ConfigResult r = parse_config(*text);
     for (const auto& w : r.warnings) MT_WARN("ini: %s", w.c_str());
     g_live.set(r.config);
     set_config(r.config);
-    SharedState& s = shared();
-    s.live_pause_menu.store(r.config.pause_menu, kRelaxed);
-    s.live_idle_creep.store(r.config.idle_creep, kRelaxed);
-    s.live_creep_strength.store(r.config.creep_strength);
-    s.live_shift_throttle_cut.store(r.config.shift_throttle_cut, kRelaxed);
-    s.live_shift_throttle_cut_ms.store(r.config.shift_throttle_cut_ms, kRelaxed);
-    s.live_auto_clutch_when_armed.store(r.config.auto_clutch_when_armed, kRelaxed);
-    s.live_stall_engine.store(r.config.stall_engine, kRelaxed);
-    s.live_engine_damage.store(r.config.engine_damage, kRelaxed);
-    s.live_engine_damage_scale.store(r.config.engine_damage_scale);
-    s.live_over_rev_limit.store(r.config.over_rev_limit);
-    s.live_log.store(r.config.log, kRelaxed);
     MT_INFO("hud: ini reloaded: size %.0f, x %.1f%%, y %.1f%%, %s, creep=%d(%.2fx), cut=%d(%ums), armed_clutch=%d, "
             "stall=%d, dmg=%d(%.2fx), over_rev=%.2f, log=%d",
             static_cast<double>(r.config.hud_size), static_cast<double>(r.config.hud_x),
@@ -388,7 +386,12 @@ void hud_install(const vise_host_api_v1* host, bool overlay_draw, const std::wst
     }
     g_ini = ini_path;
     g_since_check = 0;
-    if (!ini_written(g_ini_written)) g_ini_written = {};
+    {
+        FILETIME written{};
+        const bool ok = ini_written(written);
+        std::lock_guard<std::mutex> lock(g_ini_mu);
+        g_ini_written = ok ? written : FILETIME{};
+    }
     if (host->register_tick(host->ctx, &ini_watch, nullptr, &g_watch) != VISE_OK) g_watch = {};
     shared().gauge_ready.store(true, kRelaxed);
     MT_INFO("hud: gauge registered (size %.0f px at 1080p, at x %.1f%% y %.1f%%; saving the ini moves it)",
@@ -400,7 +403,10 @@ void hud_apply_live_config(const Config& c) { g_live.set(c); }
 
 void hud_mark_ini_synced() {
     FILETIME written{};
-    if (ini_written(written)) g_ini_written = written;
+    if (ini_written(written)) {
+        std::lock_guard<std::mutex> lock(g_ini_mu);
+        g_ini_written = written;
+    }
 }
 
 PromptPlace hud_prompt_place() {
