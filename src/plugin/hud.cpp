@@ -56,11 +56,14 @@ std::uint32_t g_font = 0;       // overlay thread only
 AtomicFloat g_view_w, g_view_h;  // the screen, as the overlay last saw it
 HANDLE g_nq_closing_event = nullptr;
 std::uint64_t g_nq_probe_ms = 0;
+bool g_prev_screen_hidden = false;  // overlay thread only
 
 // True while NativeQuit is showing its saving/quitting black screen (shared named event
 // `Local\AuroNativeQuitClosing_<pid>`). Returns false immediately if NativeQuit isn't present.
-bool native_quit_closing(std::uint64_t now_t) {
-    if (g_nq_closing_event == nullptr && (g_nq_probe_ms == 0 || now_t >= g_nq_probe_ms)) {
+// `force_probe` bypasses the 500 ms backoff when `screen_hidden` transitions true -> false so a
+// lazily created closing event is caught on frame 0 without a brief gauge flash.
+bool native_quit_closing(std::uint64_t now_t, bool force_probe) {
+    if (g_nq_closing_event == nullptr && (force_probe || g_nq_probe_ms == 0 || now_t >= g_nq_probe_ms)) {
         g_nq_probe_ms = now_t + 500;
         wchar_t name[64]{};
         std::swprintf(name, std::size(name), L"Local\\AuroNativeQuitClosing_%lu", GetCurrentProcessId());
@@ -216,7 +219,10 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
 
     const SharedState& s = shared();
     const std::uint64_t now_t = now_ms();
-    const bool hidden = s.screen_hidden.load(kRelaxed) || native_quit_closing(now_t);
+    const bool screen_hidden = s.screen_hidden.load(kRelaxed);
+    const bool screen_unhid = g_prev_screen_hidden && !screen_hidden;
+    g_prev_screen_hidden = screen_hidden;
+    const bool hidden = screen_hidden || native_quit_closing(now_t, screen_unhid);
 
     const GaugeMode mode = s.current_gauge_mode();
     // Require confirmed InVehicle::Yes so the gauge never appears at startup, on title screens,
@@ -373,6 +379,7 @@ void hud_install(const vise_host_api_v1* host, bool overlay_draw, const std::wst
     g_live.set(config());
     g_font_asked = false;
     g_font = 0;
+    g_prev_screen_hidden = false;
     g_last_frame = std::chrono::steady_clock::now();
     if (const vise_status_t st = host->register_hud(host->ctx, &draw, nullptr, &g_hud); st != VISE_OK) {
         MT_WARN("hud: register_hud failed (%s); no gauge", vise_status_name(st));
@@ -401,17 +408,18 @@ PromptPlace hud_prompt_place() {
 }
 
 void hud_shutdown(const vise_host_api_v1* host) {
-    if (g_nq_closing_event != nullptr) {
-        CloseHandle(g_nq_closing_event);
-        g_nq_closing_event = nullptr;
-    }
-    g_nq_probe_ms = 0;
     shared().gauge_ready.store(false, kRelaxed);
     shared().gauge_prompt.store(false, kRelaxed);
     if (vise_handle_valid(g_watch)) host->unregister_tick(host->ctx, g_watch);
     g_watch = {};
     if (vise_handle_valid(g_hud) && host->unregister_hud != nullptr) host->unregister_hud(host->ctx, g_hud);
     g_hud = {};
+    if (g_nq_closing_event != nullptr) {
+        CloseHandle(g_nq_closing_event);
+        g_nq_closing_event = nullptr;
+    }
+    g_nq_probe_ms = 0;
+    g_prev_screen_hidden = false;
     g_font_ready = false;
 }
 
