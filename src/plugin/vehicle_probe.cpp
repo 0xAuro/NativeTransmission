@@ -736,12 +736,18 @@ InVehicle probe(double dt) {
                 s.live_exhaust_pop_interval_ms.load(std::memory_order_relaxed),
                 s.live_exhaust_flame_chance.load(),
                 s.live_burble_max_pops.load(std::memory_order_relaxed));
-            if (ex.trigger_lift) {
-                ecs_trigger_exhaust_pop(ecs.ecs_id, true, burble_int);
-            } else if (ex.trigger_pop) {
+            bool played_bang = false;
+            if (ex.trigger_pop) {
                 ecs_trigger_exhaust_pop(ecs.ecs_id, false, std::max(0.65f, burble_int));
+                played_bang = true;
+            } else if (ex.trigger_lift && !ex.trigger_flame) {
+                ecs_trigger_exhaust_pop(ecs.ecs_id, true, burble_int);
             }
             if (ex.trigger_flame) {
+                if (!played_bang) {
+                    const float bang_int = (flame_mode == ExhaustFlameMode::Quickshift) ? 0.55f : 0.95f;
+                    ecs_trigger_exhaust_pop(ecs.ecs_id, false, bang_int);
+                }
                 exhaust_fx_trigger_flame(g_host, veh_lo, veh_hi, flame_mode, s.live_exhaust_flame_scale.load());
             }
             if (ex.trigger_smoke) {

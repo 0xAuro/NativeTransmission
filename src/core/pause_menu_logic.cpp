@@ -376,9 +376,9 @@ PauseRowMeta pause_row_meta(PauseRow row) {
                     "Minimum road speed (MPH) required before overrun burble activates (0 to 80).",
                     "Set to 0 to allow stationary rev-lift burbles.", "", true, false, false, true};
         case PauseRow::ExhaustFlames:
-            return {"Exhaust Flames", "TAILPIPE EXHAUST FLAMES (VISUAL)",
-                    "Adds supplemental stock tailpipe flames on Exhaust Pops & Bangs and Overrun Burbles.",
-                    "Quickshift: subtle blip | Backfire: big flame. Does not replace or recolor a car's own built-in flames.", "", false, false, true};
+            return {"Exhaust Flames", "TAILPIPE EXHAUST FLAMES",
+                    "Enables exhaust flames + pop sound on cars that don't come with them natively.",
+                    "Quickshift: lighter blip | Backfire: loud bang & big flame. Flame Chance % tunes frequency.", "", false, false, true};
         case PauseRow::ExhaustFlameChance:
             return {"Flame Chance", "EXHAUST FLAME CHANCE",
                     "Percentage of pops & burbles that emit a visible flame (5% to 100%, default 20%).",
@@ -851,8 +851,7 @@ std::vector<PauseRow> PauseMenuState::visible_rows() const {
             }
             rows.push_back(PauseRow::ExhaustFlames);
             if (cfg.exhaust_flames != ExhaustFlameMode::Off) {
-                // Hidden from UI until native backfire VFX suppression is implemented:
-                // rows.push_back(PauseRow::ExhaustFlameChance);
+                rows.push_back(PauseRow::ExhaustFlameChance);
                 rows.push_back(PauseRow::ExhaustFlameScale);
                 rows.push_back(PauseRow::ExhaustFlameIntervalMs);
             }
@@ -1909,8 +1908,7 @@ std::string update_ini_from_pause_state(std::string_view ini_text, const PauseMe
         {"burble_min_rpm_pct", fmt_fixed2(c.burble_min_rpm_pct)},
         {"burble_min_speed_mph", fmt_fixed1(c.burble_min_speed_mph)},
         {"exhaust_flames", c.exhaust_flames == ExhaustFlameMode::Off ? "off" : (c.exhaust_flames == ExhaustFlameMode::Quickshift ? "quickshift" : "backfire")},
-        // Hidden from INI until native backfire VFX suppression is implemented:
-        // {"exhaust_flame_chance", fmt_fixed2(c.exhaust_flame_chance)},
+        {"exhaust_flame_chance", fmt_fixed2(c.exhaust_flame_chance)},
         {"exhaust_flame_scale", fmt_fixed2(c.exhaust_flame_scale)},
         {"exhaust_flame_interval_ms", std::to_string(c.exhaust_flame_interval_ms)},
         {"exhaust_smoke", c.exhaust_smoke == ExhaustSmokeMode::Off ? "off" : (c.exhaust_smoke == ExhaustSmokeMode::FreeRev ? "free_rev" : "under_load")},

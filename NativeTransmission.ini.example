@@ -95,8 +95,9 @@ burble_duration_ms = 1200
 burble_min_rpm_pct = 0.45
 burble_min_speed_mph = 15.0
 
-; Supplemental stock exhaust flame effects: off, quickshift, or backfire.
+; Enables exhaust flames + pop sound on cars that don't come with them natively: off, quickshift, or backfire.
 exhaust_flames = off
+exhaust_flame_chance = 0.20
 exhaust_flame_scale = 1.0
 exhaust_flame_interval_ms = 320
 

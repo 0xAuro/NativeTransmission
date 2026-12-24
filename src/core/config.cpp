@@ -242,11 +242,10 @@ ConfigResult parse_config(std::string_view text) {
             else if (v == "backfire") r.config.exhaust_flames = ExhaustFlameMode::Backfire;
             else bad();
         }
-        // Hidden from INI until native backfire VFX suppression is implemented:
-        // else if (key == "exhaust_flame_chance") {
-        //     if (auto f = parse_float(value); f && *f >= 0.05f && *f <= 1.0f) r.config.exhaust_flame_chance = *f;
-        //     else bad();
-        // }
+        else if (key == "exhaust_flame_chance") {
+            if (auto f = parse_float(value); f && *f >= 0.05f && *f <= 1.0f) r.config.exhaust_flame_chance = *f;
+            else bad();
+        }
         else if (key == "exhaust_flame_scale") {
             if (auto f = parse_float(value); f && *f >= 0.25f && *f <= 2.0f) r.config.exhaust_flame_scale = *f;
             else bad();
@@ -555,10 +554,9 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"exhaust_flames",
      "; Native exhaust flame effects: off, quickshift, or backfire.\n"
      "exhaust_flames = off"},
-    // Hidden from INI until native backfire VFX suppression is implemented:
-    // {"exhaust_flame_chance",
-    //  "; Probability that an exhaust pop or burble also emits a visible flame (0.05 to 1.00).\n"
-    //  "exhaust_flame_chance = 0.20"},
+    {"exhaust_flame_chance",
+     "; Probability that an exhaust pop or burble also emits a visible flame + pop sound (0.05 to 1.00).\n"
+     "exhaust_flame_chance = 0.20"},
     {"exhaust_flame_scale",
      "; Exhaust flame particle scale (0.25 to 2.00).\n"
      "exhaust_flame_scale = 1.0"},
@@ -796,7 +794,6 @@ constexpr std::string_view kDeprecatedIniKeys[] = {
     "hud_widgets_y",
     "hud_perf_x",
     "hud_perf_y",
-    "exhaust_flame_chance",
 };
 
 bool is_section_divider_comment(std::string_view trimmed) {

@@ -70,8 +70,7 @@ struct Config {
     float burble_min_rpm_pct = 0.45f;       // 0.20..0.85 minimum RPM share for burble
     float burble_min_speed_mph = 15.0f;     // 0..80 mph minimum speed for burble
     ExhaustFlameMode exhaust_flames = ExhaustFlameMode::Off;  // off, quickshift, backfire
-    // Reserved for future native backfire VFX interception; hidden from UI/INI for now (always 1.0).
-    float exhaust_flame_chance = 1.0f;      // 0.05..1.00 probability that a pop/burble emits a visual flame
+    float exhaust_flame_chance = 0.20f;     // 0.05..1.00 probability that a pop/burble emits a visual flame + bang
     float exhaust_flame_scale = 1.0f;       // 0.25..2.00 PTFX scale
     std::uint32_t exhaust_flame_interval_ms = 320;  // 100..1200 ms between flame pulses
     ExhaustSmokeMode exhaust_smoke = ExhaustSmokeMode::Off;  // off, free_rev, under_load

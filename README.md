@@ -101,7 +101,7 @@ Most settings can be tuned live from the 5-tab in-game **Pause Menu -> Native Tr
   - Opt-in Automatic Upgrades: `auto_fast_shifts`, `auto_temp_manual`, `auto_hold_gear` (all `false` by default).
 - **Performance, Exhaust & Sound (all `off`/`false` by default):**
   - `launch_control` (`off`/`classic`/`sport`/`aggressive`), `launch_rpm_pct`, `launch_turbo_spool`, `burnout_mode` (`off`/`two_pedal`/`line_lock`), `rev_limiter` (`stock`/`soft`/`hard`), `free_rev_audio`.
-  - `exhaust_pops` (with min/max burst range, interval, min RPM, frequency), `overrun_burble`, `exhaust_flames` (`off`/`quickshift`/`backfire`), `exhaust_smoke`.
+  - `exhaust_pops` (with min/max burst range, interval, min RPM, frequency), `overrun_burble`, `exhaust_flames` (`off`/`quickshift`/`backfire` + `exhaust_flame_chance`), `exhaust_smoke`.
 - **Assists, Realism & Heavy Trucks:**
   - `tcs_mode`, `esc_mode` (`off`/`sport`/`full`), `power_slide_protection = false`.
   - `auto_clutch_when_armed = true`, `stall_engine = false`, `engine_damage = true`, `engine_damage_scale = 1.0`, `over_rev_limit = 1.15`.
