@@ -41,6 +41,7 @@ struct Config {
     float hud_y = 96.5f;                    // the gauge's bottom edge, % of the screen's height
     std::uint32_t gauge_toggle = button::kB;  // in the hold-hands-off view, in a car: shows/hides the gauge; 0 = off
     SpeedUnit speed_unit = SpeedUnit::Mph;  // not in Manual-6
+    bool auto_brake_lights = true;          // keep brake lights lit while fully stopped in automatic mode
     bool idle_creep = true;                 // gentle idle creep in 1st, 2nd, and Reverse when off brakes/clutch
     float creep_strength = 1.0f;            // multiplier (0.2..2.0) for idle creep pull
     bool shift_throttle_cut = true;         // brief throttle cut on upshifts for crisp rev drop

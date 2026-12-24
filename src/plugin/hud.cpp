@@ -228,21 +228,11 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
 
     const GaugeMode mode = s.current_gauge_mode();
     // Require confirmed InVehicle::Yes so the gauge never appears at startup, on title screens,
-    // or on foot. Show immediately on entering a car (without waiting for gearbox_hook to lock
-    // on after engine crank) with a small grace window to prevent flicker during brief hitches.
-    static std::uint64_t last_shown_ms = 0;
+    // or on foot. Hide promptly when paused (probe stale) or hidden.
     const bool in_car_confirmed = s.vehicle() == InVehicle::Yes;
     const bool probe_fresh = s.hud_probe_fresh(now_t);
-    const bool live_show = in_car_confirmed && probe_fresh && !hidden && mode != GaugeMode::Off;
-    if (!in_car_confirmed || !probe_fresh || hidden || mode == GaugeMode::Off) {
-        last_shown_ms = 0;
-    } else if (live_show) {
-        last_shown_ms = now_t;
-    }
-    const bool show_with_grace =
-        live_show || (in_car_confirmed && mode != GaugeMode::Off && !hidden &&
-                      last_shown_ms != 0 && now_t >= last_shown_ms && (now_t - last_shown_ms) < 400);
-    if (!show_with_grace) {
+    const bool show = in_car_confirmed && probe_fresh && !hidden && mode != GaugeMode::Off;
+    if (!show) {
         g_rpm_shown = g_speed_shown = std::numeric_limits<float>::quiet_NaN();
         return;
     }
@@ -256,10 +246,9 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     g_speed_shown = ease_toward(g_speed_shown, speed, dt, 10.0f);
 
     const bool manual = s.input_ready.load(kRelaxed) && s.manual.load(kRelaxed);
-    std::int32_t display_gear = s.gear.load(kRelaxed);
-    if (!manual && !s.driving(now_t) && display_gear == 0) {
-        display_gear = 1;
-    }
+    const std::int32_t display_gear = resolve_display_gear(
+        manual, s.driving(now_t), s.parked.load(kRelaxed), s.in_reverse.load(kRelaxed),
+        s.gear.load(kRelaxed));
     const Rgba ring = !manual ? kWhite
                               : (s.parked.load(kRelaxed) || s.stalled.load(kRelaxed)) ? kRed
                               : s.clutch.load(kRelaxed) ? kYellow

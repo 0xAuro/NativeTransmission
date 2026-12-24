@@ -361,14 +361,13 @@ TEST_CASE("manual stall triggers when lugging at rest in 2nd+ without clutch and
           StallStep{false, 0.0f, EngineCmd::Restart});
 }
 
-TEST_CASE("probe_fresh vs hud_probe_fresh tolerates brief hitches for HUD without delaying pause release") {
+TEST_CASE("probe_fresh vs hud_probe_fresh hides HUD promptly on pause") {
     SharedState s;
     s.probe_seen_ms = 1000;
     CHECK(s.probe_fresh(1199));
     CHECK_FALSE(s.probe_fresh(1200));
-    CHECK(s.hud_probe_fresh(1200));
-    CHECK(s.hud_probe_fresh(1599));
-    CHECK_FALSE(s.hud_probe_fresh(1600));
+    CHECK(s.hud_probe_fresh(1149));
+    CHECK_FALSE(s.hud_probe_fresh(1150));
 }
 
 TEST_CASE("step_pre_drive_shift leaves Park into 1st or Reverse without revving first") {
@@ -506,4 +505,49 @@ TEST_CASE("step_pre_drive_shift allows downshifting and parking out of a 3rd-gea
     CHECK(s.parked);
     CHECK(s.gear == -2);
     CHECK(s.held == -1);
+}
+
+TEST_CASE("should_hold_auto_brake_lights illuminates when stopped in automatic mode with hysteresis") {
+    // Engages when fully stopped in automatic mode with engine running (both after forward and reverse stops).
+    CHECK(should_hold_auto_brake_lights(true, true, false, true, false, 0.0f, 0.0f, 0.0f, 0.0f));
+    CHECK(should_hold_auto_brake_lights(true, true, false, true, false, kAutoBrakeLightEnterSpeedMs, 0.0f, 0.0f, 0.0f));
+
+    // Does not engage while still rolling above enter threshold.
+    CHECK_FALSE(should_hold_auto_brake_lights(true, true, false, true, false, kAutoBrakeLightEnterSpeedMs + 0.05f,
+                                              0.0f, 0.0f, 0.0f));
+
+    // Once active, hysteresis holds until rolling past exit threshold.
+    CHECK(should_hold_auto_brake_lights(true, true, false, true, true, 0.25f, 0.0f, 0.0f, 0.0f));
+    CHECK(should_hold_auto_brake_lights(true, true, false, true, true, kAutoBrakeLightExitSpeedMs, 0.0f, 0.0f, 0.0f));
+    CHECK_FALSE(should_hold_auto_brake_lights(true, true, false, true, true, kAutoBrakeLightExitSpeedMs + 0.05f,
+                                              0.0f, 0.0f, 0.0f));
+
+    // Releases immediately when pressing gas (RT), brake/reverse (LT), or gearbox throttle.
+    CHECK_FALSE(should_hold_auto_brake_lights(true, true, false, true, true, 0.0f, 0.1f, 0.0f, 0.0f));
+    CHECK_FALSE(should_hold_auto_brake_lights(true, true, false, true, true, 0.0f, 0.0f, 0.1f, 0.0f));
+    CHECK_FALSE(should_hold_auto_brake_lights(true, true, false, true, true, 0.0f, 0.0f, 0.0f, 0.1f));
+
+    // Releases when disabled, out of vehicle, in manual mode, or engine off.
+    CHECK_FALSE(should_hold_auto_brake_lights(false, true, false, true, true, 0.0f, 0.0f, 0.0f, 0.0f));
+    CHECK_FALSE(should_hold_auto_brake_lights(true, false, false, true, true, 0.0f, 0.0f, 0.0f, 0.0f));
+    CHECK_FALSE(should_hold_auto_brake_lights(true, true, true, true, true, 0.0f, 0.0f, 0.0f, 0.0f));
+    CHECK_FALSE(should_hold_auto_brake_lights(true, true, false, false, true, 0.0f, 0.0f, 0.0f, 0.0f));
+}
+
+TEST_CASE("resolve_display_gear avoids Neutral and stale Park in automatic mode and before lock-on") {
+    // Automatic mode maps Neutral (0) and stale Park (-2) to 1st even when driving is true.
+    CHECK(resolve_display_gear(false, false, false, false, 0) == 1);
+    CHECK(resolve_display_gear(false, true, false, false, 0) == 1);
+    CHECK(resolve_display_gear(false, true, false, false, -2) == 1);
+    CHECK(resolve_display_gear(false, true, false, false, -1) == -1);
+    CHECK(resolve_display_gear(false, true, false, false, 3) == 3);
+
+    // Manual mode shows Park when parked, 1st/Reverse instead of Neutral before lock-on,
+    // and preserves live gears once driving.
+    CHECK(resolve_display_gear(true, false, true, false, 0) == -2);
+    CHECK(resolve_display_gear(true, true, true, false, 1) == -2);
+    CHECK(resolve_display_gear(true, false, false, false, 0) == 1);
+    CHECK(resolve_display_gear(true, false, false, true, 0) == -1);
+    CHECK(resolve_display_gear(true, true, false, false, 0) == 0);
+    CHECK(resolve_display_gear(true, true, false, false, 4) == 4);
 }

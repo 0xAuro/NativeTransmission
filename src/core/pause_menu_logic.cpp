@@ -84,6 +84,13 @@ PauseRowMeta pause_row_meta(PauseRow row) {
                     false,
                     false,
                     true};
+        case PauseRow::AutoBrakeLights:
+            return {"Auto Brake Lights",
+                    "AUTO BRAKE LIGHTS",
+                    "Keeps brake lights illuminated while fully stopped in automatic mode.",
+                    "Turns off automatically as you accelerate, reverse, or shut off the engine.",
+                    false,
+                    true};
         case PauseRow::IdleCreep:
             return {"Idle Creep",
                     "IDLE CREEP",
@@ -176,6 +183,7 @@ void PauseMenuState::load_from(const Config& c) {
     start_manual = c.start_manual;
     speed_unit = c.speed_unit;
     hud_start_mode = c.hud_start_mode;
+    auto_brake_lights = c.auto_brake_lights;
     idle_creep = c.idle_creep;
     creep_strength = clampf(c.creep_strength, 0.2f, 2.0f);
     shift_throttle_cut = c.shift_throttle_cut;
@@ -193,6 +201,7 @@ void PauseMenuState::apply_to(Config& c) const {
     c.start_manual = start_manual;
     c.speed_unit = speed_unit;
     c.hud_start_mode = hud_start_mode;
+    c.auto_brake_lights = auto_brake_lights;
     c.idle_creep = idle_creep;
     c.creep_strength = creep_strength;
     c.shift_throttle_cut = shift_throttle_cut;
@@ -265,6 +274,10 @@ void PauseMenuState::apply(PauseAction action) {
                     dirty = true;
                     break;
                 }
+                case PauseRow::AutoBrakeLights:
+                    auto_brake_lights = !auto_brake_lights;
+                    dirty = true;
+                    break;
                 case PauseRow::IdleCreep:
                     idle_creep = !idle_creep;
                     dirty = true;
@@ -416,6 +429,7 @@ bool PauseMenuState::toggle_value(std::size_t row_idx) const {
         case PauseRow::StartManual: return start_manual;
         case PauseRow::SpeedUnit: return speed_unit == SpeedUnit::Mph;
         case PauseRow::HudStartMode: return hud_start_mode != GaugeMode::Off;
+        case PauseRow::AutoBrakeLights: return auto_brake_lights;
         case PauseRow::IdleCreep: return idle_creep;
         case PauseRow::ShiftThrottleCut: return shift_throttle_cut;
         case PauseRow::AutoClutchArmed: return auto_clutch_when_armed;
@@ -455,6 +469,8 @@ std::string PauseMenuState::value_label(std::size_t row_idx, bool is_gamepad) co
                 case GaugeMode::Off: return "Off";
             }
             return "Verbose";
+        case PauseRow::AutoBrakeLights:
+            return auto_brake_lights ? "On" : "Off";
         case PauseRow::IdleCreep:
             return idle_creep ? "On" : "Off";
         case PauseRow::CreepStrength:
@@ -497,10 +513,11 @@ std::string update_ini_from_pause_state(std::string_view ini_text, const PauseMe
         }
         return "verbose";
     };
-    std::array<Entry, 14> entries{{
+    std::array<Entry, 15> entries{{
         {"start_manual", st.start_manual ? "true" : "false"},
         {"speed_unit", st.speed_unit == SpeedUnit::Mph ? "mph" : "kmh"},
         {"hud_start_mode", hud_mode_str(st.hud_start_mode)},
+        {"auto_brake_lights", st.auto_brake_lights ? "true" : "false"},
         {"idle_creep", st.idle_creep ? "true" : "false"},
         {"creep_strength", fmt_fixed2(st.creep_strength)},
         {"shift_throttle_cut", st.shift_throttle_cut ? "true" : "false"},

@@ -113,6 +113,7 @@ ConfigResult parse_config(std::string_view text) {
             else if (v == "mph") r.config.speed_unit = SpeedUnit::Mph;
             else bad();
         }
+        else if (key == "auto_brake_lights") set_bool(r.config.auto_brake_lights);
         else if (key == "idle_creep") set_bool(r.config.idle_creep);
         else if (key == "creep_strength") {
             if (auto f = parse_float(value); f && *f >= 0.2f && *f <= 2.0f) r.config.creep_strength = *f;
@@ -203,6 +204,9 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"speed_unit",
      "; Road speed unit: mph or kmh (hot-reloads live).\n"
      "speed_unit = mph"},
+    {"auto_brake_lights",
+     "; Keep brake lights lit while fully stopped in automatic mode (hot-reloads live).\n"
+     "auto_brake_lights = true"},
     {"idle_creep",
      "; Gentle idle creep in 1st, 2nd (weaker), and Reverse when off brakes/clutch.\n"
      "idle_creep = true"},

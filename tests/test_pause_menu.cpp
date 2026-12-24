@@ -23,6 +23,14 @@ TEST_CASE("PauseMenuState navigates, adjusts sliders/selectors/toggles, and rese
     CHECK(st.start_manual);
     CHECK(st.dirty);
 
+    // Toggle AutoBrakeLights
+    st.selected = static_cast<std::size_t>(PauseRow::AutoBrakeLights);
+    CHECK(st.auto_brake_lights);
+    CHECK(st.value_label(st.selected, false) == "On");
+    st.apply(PauseAction{PauseActionKind::Accept, false});
+    CHECK_FALSE(st.auto_brake_lights);
+    CHECK(st.value_label(st.selected, false) == "Off");
+
     // Select SpeedUnit (chevron selector) with Left/Right
     st.selected = static_cast<std::size_t>(PauseRow::SpeedUnit);
     st.apply(PauseAction{PauseActionKind::Right, false});
@@ -55,6 +63,7 @@ TEST_CASE("PauseMenuState navigates, adjusts sliders/selectors/toggles, and rese
     st.selected = static_cast<std::size_t>(PauseRow::ResetDefaults);
     st.apply(PauseAction{PauseActionKind::Accept, false});
     CHECK_FALSE(st.start_manual);
+    CHECK(st.auto_brake_lights);
     CHECK(st.speed_unit == SpeedUnit::Mph);
     CHECK(st.hud_start_mode == GaugeMode::Full);
     CHECK(st.shift_throttle_cut_ms == 120u);
@@ -73,6 +82,7 @@ TEST_CASE("update_ini_from_pause_state preserves comments and round-trips throug
     PauseMenuState st;
     st.open_with(Config{});
     st.start_manual = true;
+    st.auto_brake_lights = false;
     st.speed_unit = SpeedUnit::Kmh;
     st.hud_start_mode = GaugeMode::Off;
     st.shift_throttle_cut_ms = 90;
@@ -87,6 +97,7 @@ TEST_CASE("update_ini_from_pause_state preserves comments and round-trips throug
     CHECK(parsed.warnings.empty());
     CHECK(parsed.config.pause_menu);
     CHECK(parsed.config.start_manual);
+    CHECK_FALSE(parsed.config.auto_brake_lights);
     CHECK(parsed.config.speed_unit == SpeedUnit::Kmh);
     CHECK(parsed.config.hud_start_mode == GaugeMode::Off);
     CHECK(parsed.config.shift_throttle_cut_ms == 90u);
