@@ -364,7 +364,15 @@ void mid_hooks_install(std::uintptr_t image_base) {
     int ok_ctrl = 0, ok_list = 0;
     auto hash_matches = [](std::uint64_t rva, std::uint64_t expected) -> bool {
         __try {
-            return *reinterpret_cast<const std::uint64_t*>(g_base + rva) == expected;
+            // The documented address is the start of the `mov reg, imm64` instruction
+            // (2-byte REX+opcode prefix before the 8-byte immediate hash). Scan a small
+            // 16-byte window at that instruction so exact build verification still holds.
+            for (std::uint64_t off = 0; off <= 8; ++off) {
+                if (*reinterpret_cast<const std::uint64_t*>(g_base + rva + off) == expected) {
+                    return true;
+                }
+            }
+            return false;
         } __except (EXCEPTION_EXECUTE_HANDLER) {
             return false;
         }
