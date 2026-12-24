@@ -3,6 +3,7 @@
 #include <limits>
 
 #include "core/hud.hpp"
+#include "core/hud_layout.hpp"
 
 using namespace mt;
 
@@ -89,4 +90,31 @@ TEST_CASE("the gauge prompt stays on the screen") {
     CHECK(r.right == doctest::Approx(kPromptCircle));
     CHECK(r.centre == doctest::Approx(kPromptCircle * 0.5f));
     CHECK(prompt_row(0.0f, 1080.0f, 50.0f, 50.0f).px == 0.0f);
+}
+
+TEST_CASE("hud_layout keeps all 12 components inside viewport at large widget scales") {
+    Config cfg;
+    cfg.hud_widget_scale = 2.0f;
+    const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, true, true, true, true, true, true, true);
+    const HudRect all[] = {lay.core, lay.speed, lay.speed_unit, lay.shift_light, lay.pedals,
+                           lay.boost, lay.fuel, lay.preview, lay.sensors, lay.drift, lay.gforce, lay.drag};
+    for (const HudRect& r : all) {
+        CHECK(r.x >= 0.0f);
+        CHECK(r.y >= 0.0f);
+        CHECK(r.x + r.w <= 1920.0f + 0.01f);
+        CHECK(r.y + r.h <= 1080.0f + 0.01f);
+    }
+}
+
+TEST_CASE("hud_layout honors custom per-component placement and clamps out-of-bounds values") {
+    Config cfg;
+    cfg.hud_speed_x = 50.0f;
+    cfg.hud_speed_y = 20.0f;
+    cfg.hud_boost_x = 120.0f;  // intentionally beyond right edge
+    cfg.hud_boost_y = 120.0f;  // intentionally beyond bottom edge
+    const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, true, false, false, false, false, false, false);
+    CHECK(lay.speed.x == doctest::Approx(960.0f));
+    CHECK(lay.speed.y == doctest::Approx(216.0f));
+    CHECK(lay.boost.x + lay.boost.w <= 1920.0f - 15.9f);
+    CHECK(lay.boost.y + lay.boost.h <= 1080.0f - 15.9f);
 }

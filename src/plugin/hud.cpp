@@ -12,6 +12,7 @@
 #include <string_view>
 
 #include "core/hud.hpp"
+#include "core/hud_layout.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/plugin_state.hpp"
 #include "plugin/vise_ui_bridge.hpp"
@@ -87,6 +88,9 @@ constexpr Rgba kWhite{0.96f, 0.96f, 0.96f, 1.0f};
 constexpr Rgba kRed{0.95f, 0.16f, 0.18f, 1.0f};
 constexpr Rgba kGreen{0.16f, 0.86f, 0.50f, 1.0f};
 constexpr Rgba kYellow{1.0f, 0.80f, 0.16f, 1.0f};
+constexpr Rgba kBlue{0.25f, 0.62f, 1.0f, 1.0f};
+constexpr Rgba kPink{0.933f, 0.467f, 0.659f, 1.0f};
+constexpr Rgba kCyan{0.25f, 0.82f, 0.96f, 1.0f};
 constexpr Rgba kBlack{0.0f, 0.0f, 0.0f, 1.0f};
 
 
@@ -124,23 +128,27 @@ struct Painter {
             line(px(s0, radius), py(s0, radius), px(s1, radius), py(s1, radius), c, thickness);
         }
     }
-    // Text `height` dial units tall (the font's line height), placed by its
-    // centre, or by its right edge and top when `right_top` is set.
-    void text(std::string_view s, float u, float v, float height, Rgba c, bool right_top = false) const {
+    // Text `height` pixels tall at explicit screen pixel coordinates `(tx_anchor, ty_anchor)`.
+    void text_px(std::string_view s, float px_x, float px_y, float height_px, Rgba c, bool right_top = false) const {
         float w = 0.0f, h = 0.0f;
         d->measure_text(d->ctx, sv("0"), 1.0f, &w, &h);
         if (!(h > 0.0f) || !std::isfinite(h)) return;
-        const float scale = height * unit / h;
+        const float scale = height_px / h;
         d->measure_text(d->ctx, sv(s), scale, &w, &h);
-        const float tx = right_top ? x(u) - w : x(u) - w * 0.5f;
-        const float ty = right_top ? y(v) : y(v) - h * 0.5f;
+        const float tx = right_top ? (px_x - w) : (px_x - w * 0.5f);
+        const float ty = right_top ? px_y : (px_y - h * 0.5f);
         d->draw_text(d->ctx, tx, ty, sv(s), scale, c.r, c.g, c.b, c.a, VISE_TEXT_ALIGN_LEFT);
+    }
+    // Text `height` dial units tall (the font's line height), placed by its
+    // centre, or by its right edge and top when `right_top` is set.
+    void text(std::string_view s, float u, float v, float height, Rgba c, bool right_top = false) const {
+        text_px(s, x(u), y(v), height * unit, c, right_top);
     }
 };
 
 // The dial, after larp-gauge's gauge.hlsl (sizes in dial units).
-void draw_dial(const Painter& p, const DialScale& dial, float rpm, std::string_view gear, Rgba ring_color,
-               float speed, std::string_view units) {
+void draw_dial(const Painter& p, const HudLayout& lay, const DialScale& dial, float rpm, std::string_view gear,
+               Rgba ring_color, float speed, std::string_view units, bool show_speed) {
     constexpr float R = 0.47f;
     const float top_rpm = static_cast<float>(dial.top_k) * 1000.0f;
 
@@ -183,21 +191,277 @@ void draw_dial(const Painter& p, const DialScale& dial, float rpm, std::string_v
     p.ring(0.072f, ring_color.with(0.95f), 0.012f);
     p.text(gear, 0.5f, 0.5f, 0.10f, ring_color);
 
-    // The speed, large, at the bottom right, with a shadow; the unit above it.
-    char line[16];
-    const int n = std::snprintf(line, sizeof(line), "%d", static_cast<int>(std::lround(speed)));
-    if (n > 0) {
-        const std::string_view s(line, static_cast<std::size_t>(n));
-        p.text(s, 1.17f + 0.006f, 0.77f + 0.008f, 0.28f, kBlack.with(0.45f), true);
-        p.text(s, 1.17f, 0.77f, 0.28f, kWhite, true);
+    // The speed (independently positionable) with a drop shadow, and the unit label (independently positionable).
+    if (show_speed) {
+        char line[16];
+        const int n = std::snprintf(line, sizeof(line), "%d", static_cast<int>(std::lround(speed)));
+        if (n > 0) {
+            const std::string_view s(line, static_cast<std::size_t>(n));
+            const float sr = lay.speed.x + lay.speed.w;
+            p.text_px(s, sr + 0.006f * p.unit, lay.speed.y + 0.008f * p.unit, 0.28f * p.unit, kBlack.with(0.45f), true);
+            p.text_px(s, sr, lay.speed.y, 0.28f * p.unit, kWhite, true);
+        }
+        p.text_px(units, lay.speed_unit.x + lay.speed_unit.w, lay.speed_unit.y, 0.059f * p.unit, kRed.with(0.95f), true);
     }
-    p.text(units, 1.175f, 0.70f, 0.059f, kRed.with(0.95f), true);
 }
 
 void draw_gear_only(const Painter& p, std::string_view gear, Rgba ring_color) {
     p.disc(0.11f, kBlack.with(0.55f));
     p.ring(0.11f, ring_color.with(0.95f), 0.016f);
     p.text(gear, 0.5f, 0.5f, 0.15f, ring_color);
+}
+
+void draw_panel_px(const Painter& p, const HudRect& r, float alpha = 0.58f) {
+    p.d->draw_rect(p.d->ctx, r.x, r.y, r.w, r.h, 0.04f, 0.04f, 0.06f, alpha, 4.0f);
+    if (p.d->draw_rect_outline) {
+        p.d->draw_rect_outline(p.d->ctx, r.x, r.y, r.w, r.h, 1.0f, 1.0f, 1.0f, 0.16f, 4.0f, 1.0f);
+    }
+}
+
+struct WidgetSample {
+    bool show_shift_light = false;
+    bool launch_staged = false;
+    bool launch_ready = false;
+    bool show_pedals = false;
+    float gas = 0.0f;
+    float brake = 0.0f;
+    float clutch = 0.0f;
+    std::string badges;
+    bool show_boost = false;
+    float boost_psi = 0.0f;
+    bool show_fuel = false;
+    float fuel_pct = 0.0f;
+    float fuel_warn_pct = 15.0f;
+    bool show_preview = false;
+    float next_gear_rpm = 0.0f;
+    std::uint32_t last_shift_ms = 0;
+    bool show_sensors = false;
+    bool use_fahrenheit = false;
+    float coolant_c = std::numeric_limits<float>::quiet_NaN();
+    float oil_c = std::numeric_limits<float>::quiet_NaN();
+    float outside_c = std::numeric_limits<float>::quiet_NaN();
+    float battery_v = std::numeric_limits<float>::quiet_NaN();
+    float load_pct = 0.0f;
+    bool show_drift = false;
+    float drift_angle_deg = 0.0f;
+    float drift_timer_sec = 0.0f;
+    bool show_gforce = false;
+    float g_lat = 0.0f;
+    float g_lon = 0.0f;
+    bool show_drag = false;
+    bool drag_armed = false;
+    bool drag_running = false;
+    float drag_0_60 = 0.0f;
+    float drag_0_100 = 0.0f;
+    float drag_qmile = 0.0f;
+    float drag_qmile_trap_ms = 0.0f;
+    float drag_brake_m = 0.0f;
+};
+
+void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const WidgetSample& w, float top_rpm, float rpm,
+                            SpeedUnit unit) {
+    const float ws = lay.ws;
+
+    // 1. Shift Light & Launch Ready LED
+    if (w.show_shift_light && top_rpm > 100.0f) {
+        const float share = std::clamp(rpm / top_rpm, 0.0f, 1.05f);
+        constexpr int kLeds = 8;
+        const float gap_px = 0.02f * p.unit;
+        const float led_w = (lay.shift_light.w - gap_px * (kLeds - 1)) / kLeds;
+        for (int i = 0; i < kLeds; ++i) {
+            const float thresh = 0.55f + (static_cast<float>(i) / static_cast<float>(kLeds - 1)) * 0.42f;
+            const bool lit = w.launch_staged ? w.launch_ready : (share >= thresh);
+            Rgba c = (i < 4) ? kGreen : (i < 6 ? kYellow : kRed);
+            if (w.launch_staged) c = w.launch_ready ? kPink : kYellow;
+            const float a = lit ? 0.95f : 0.18f;
+            p.d->draw_rect(p.d->ctx, lay.shift_light.x + i * (led_w + gap_px), lay.shift_light.y, led_w,
+                           lay.shift_light.h, c.r, c.g, c.b, a, 2.0f);
+        }
+        if (w.launch_staged) {
+            p.text_px(w.launch_ready ? "LAUNCH READY" : "STAGING", lay.shift_light.x + lay.shift_light.w * 0.5f,
+                      lay.shift_light.y - 0.055f * p.unit, 0.055f * p.unit, w.launch_ready ? kPink : kYellow);
+        }
+    }
+
+    // 2. Live Pedal Bars (Clutch BLUE, Brake RED, Gas GREEN)
+    if (w.show_pedals) {
+        const float bw_px = 0.042f * p.unit;
+        const float vals[3] = {std::clamp(w.clutch, 0.0f, 1.0f), std::clamp(w.brake, 0.0f, 1.0f),
+                               std::clamp(w.gas, 0.0f, 1.0f)};
+        const Rgba cols[3] = {kBlue, kRed, kGreen};
+        for (int i = 0; i < 3; ++i) {
+            const float bx = lay.pedals.x + static_cast<float>(i) * 0.056f * p.unit;
+            p.d->draw_rect(p.d->ctx, bx, lay.pedals.y, bw_px, lay.pedals.h, 0.0f, 0.0f, 0.0f, 0.52f, 2.0f);
+            const float fh = lay.pedals.h * vals[i];
+            if (fh > 0.5f) {
+                p.d->draw_rect(p.d->ctx, bx, lay.pedals.y + lay.pedals.h - fh, bw_px, fh, cols[i].r, cols[i].g,
+                               cols[i].b, 0.94f, 2.0f);
+            }
+        }
+    }
+
+    // 3. Active Assist / Burnout / Truck micro-badges (bottom of dial)
+    if (!w.badges.empty()) {
+        p.text(w.badges, 0.5f, 0.98f, 0.056f, kPink);
+    }
+
+    // 4. Boost Gauge (automatically hidden on NA and electric vehicles)
+    if (w.show_boost) {
+        const HudRect& r = lay.boost;
+        const float psi = w.boost_psi;
+        const float frac = std::clamp((psi + 8.0f) / 30.0f, 0.0f, 1.0f);
+        draw_panel_px(p, r, 0.58f);
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "BOOST %+.1f PSI", static_cast<double>(psi));
+        p.text_px(buf, r.x + r.w * 0.5f, r.y + 0.052f * ws * p.unit, 0.062f * ws * p.unit,
+                  psi > 0.5f ? kCyan : kWhite.with(0.92f));
+        const float bar_pad = 0.05f * ws * p.unit;
+        const float bar_w = r.w - 2.0f * bar_pad;
+        const float bar_h = 0.032f * ws * p.unit;
+        const float bar_y = r.y + 0.105f * ws * p.unit;
+        p.d->draw_rect(p.d->ctx, r.x + bar_pad, bar_y, bar_w, bar_h, 1.0f, 1.0f, 1.0f, 0.16f, 2.0f);
+        p.d->draw_rect(p.d->ctx, r.x + bar_pad, bar_y, bar_w * frac, bar_h, kCyan.r, kCyan.g, kCyan.b, 0.94f, 2.0f);
+    }
+
+    // 5. Fuel Gauge
+    if (w.show_fuel) {
+        const HudRect& r = lay.fuel;
+        const float pct = std::clamp(w.fuel_pct, 0.0f, 100.0f);
+        const float fill = pct * 0.01f;
+        const bool low = pct <= w.fuel_warn_pct;
+        const Rgba fc = low ? kRed : kGreen;
+        draw_panel_px(p, r, 0.58f);
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "FUEL  %d%%", static_cast<int>(std::lround(pct)));
+        p.text_px(buf, r.x + r.w * 0.5f, r.y + 0.052f * ws * p.unit, 0.062f * ws * p.unit, low ? kRed : kWhite);
+        const float bar_pad = 0.05f * ws * p.unit;
+        const float bar_w = r.w - 2.0f * bar_pad;
+        const float bar_h = 0.032f * ws * p.unit;
+        const float bar_y = r.y + 0.105f * ws * p.unit;
+        p.d->draw_rect(p.d->ctx, r.x + bar_pad, bar_y, bar_w, bar_h, 1.0f, 1.0f, 1.0f, 0.16f, 2.0f);
+        p.d->draw_rect(p.d->ctx, r.x + bar_pad, bar_y, bar_w * fill, bar_h, fc.r, fc.g, fc.b, 0.94f, 2.0f);
+    }
+
+    // 6. Next-Gear RPM Preview & Shift Latency
+    if (w.show_preview) {
+        const HudRect& r = lay.preview;
+        draw_panel_px(p, r, 0.58f);
+        char buf[40];
+        if (w.next_gear_rpm > 100.0f) {
+            std::snprintf(buf, sizeof(buf), "NXT %.1fk | %ums", static_cast<double>(w.next_gear_rpm / 1000.0f),
+                          static_cast<unsigned>(w.last_shift_ms));
+        } else {
+            std::snprintf(buf, sizeof(buf), "SHIFT  %ums", static_cast<unsigned>(w.last_shift_ms));
+        }
+        p.text_px(buf, r.x + r.w * 0.5f, r.y + r.h * 0.5f, 0.060f * ws * p.unit, kWhite.with(0.94f));
+    }
+
+    // 7. Under-the-Hood Engine & Climate Sensors (°C / °F selectable)
+    if (w.show_sensors) {
+        const HudRect& r = lay.sensors;
+        const bool use_f = w.use_fahrenheit;
+        const char* tu = use_f ? "\xC2\xB0""F" : "\xC2\xB0""C";
+        auto conv_t = [use_f](float c) { return use_f ? (c * 9.0f / 5.0f + 32.0f) : c; };
+        draw_panel_px(p, r, 0.58f);
+        char l1[56], l2[56];
+        if (std::isfinite(w.coolant_c) && std::isfinite(w.oil_c) && w.oil_c > 1.0f) {
+            std::snprintf(l1, sizeof(l1), "CLT %.0f%s  OIL %.0f%s", static_cast<double>(conv_t(w.coolant_c)), tu,
+                          static_cast<double>(conv_t(w.oil_c)), tu);
+        } else if (std::isfinite(w.coolant_c)) {
+            std::snprintf(l1, sizeof(l1), "CLT %.0f%s  LD %.0f%%", static_cast<double>(conv_t(w.coolant_c)), tu,
+                          static_cast<double>(w.load_pct));
+        } else {
+            std::snprintf(l1, sizeof(l1), "LOAD %.0f%%", static_cast<double>(w.load_pct));
+        }
+        if (std::isfinite(w.battery_v) && std::isfinite(w.outside_c)) {
+            std::snprintf(l2, sizeof(l2), "%.1fV   AMB %.0f%s", static_cast<double>(w.battery_v),
+                          static_cast<double>(conv_t(w.outside_c)), tu);
+        } else if (std::isfinite(w.battery_v)) {
+            std::snprintf(l2, sizeof(l2), "BATT %.1fV", static_cast<double>(w.battery_v));
+        } else {
+            std::snprintf(l2, sizeof(l2), "SENSORS LIVE");
+        }
+        p.text_px(l1, r.x + r.w * 0.5f, r.y + 0.078f * ws * p.unit, 0.056f * ws * p.unit, kWhite.with(0.95f));
+        p.text_px(l2, r.x + r.w * 0.5f, r.y + 0.172f * ws * p.unit, 0.053f * ws * p.unit, kWhite.with(0.82f));
+    }
+
+    // 8. Drift Angle & Timer (always visible when enabled; highlights pink while drifting)
+    if (w.show_drift) {
+        const HudRect& r = lay.drift;
+        const float ang = std::fabs(w.drift_angle_deg);
+        const float dsec = w.drift_timer_sec;
+        const bool sliding = ang >= 6.0f || dsec > 0.1f;
+        draw_panel_px(p, r, 0.58f);
+        char buf[40];
+        if (sliding) {
+            std::snprintf(buf, sizeof(buf), "DRIFT %.0f\xC2\xB0  %.1fs", static_cast<double>(ang),
+                          static_cast<double>(dsec));
+        } else {
+            std::snprintf(buf, sizeof(buf), "SLIDE %.0f\xC2\xB0", static_cast<double>(ang));
+        }
+        p.text_px(buf, r.x + r.w * 0.5f, r.y + r.h * 0.5f, 0.058f * ws * p.unit, sliding ? kPink : kWhite.with(0.80f));
+    }
+
+    // 9. 2D G-Force Globe (1.0 G full-scale outer ring / 0.5 G inner ring for crisp vertical & lateral travel)
+    if (w.show_gforce) {
+        const HudRect& r = lay.gforce;
+        const float gx = std::clamp(w.g_lat, -2.0f, 2.0f);
+        const float gy = std::clamp(w.g_lon, -2.0f, 2.0f);
+        const float rpx = 0.17f * ws * p.unit;
+        const float cx = r.x + r.w * 0.5f;
+        const float cy = r.y + rpx + 0.02f * ws * p.unit;
+        p.d->draw_rect(p.d->ctx, cx - rpx, cy - rpx, 2 * rpx, 2 * rpx, 0.04f, 0.04f, 0.06f, 0.58f, rpx);
+        if (p.d->draw_rect_outline) {
+            p.d->draw_rect_outline(p.d->ctx, cx - rpx, cy - rpx, 2 * rpx, 2 * rpx, 1.0f, 1.0f, 1.0f, 0.38f, rpx, 1.0f);
+            p.d->draw_rect_outline(p.d->ctx, cx - rpx * 0.5f, cy - rpx * 0.5f, rpx, rpx, 1.0f, 1.0f, 1.0f, 0.20f,
+                                   rpx * 0.5f, 1.0f);
+        }
+        p.line(cx - rpx, cy, cx + rpx, cy, kWhite.with(0.20f), 0.004f);
+        p.line(cx, cy - rpx, cx, cy + rpx, kWhite.with(0.20f), 0.004f);
+        float dx = gx * (rpx * 0.88f);
+        float dy = -gy * (rpx * 0.88f);
+        const float mag = std::hypot(dx, dy);
+        const float max_r = rpx * 0.88f;
+        if (mag > max_r && mag > 0.0001f) {
+            dx *= max_r / mag;
+            dy *= max_r / mag;
+        }
+        const float dot_r = 0.026f * ws * p.unit;
+        p.d->draw_rect(p.d->ctx, cx + dx - dot_r, cy + dy - dot_r, 2 * dot_r, 2 * dot_r, kPink.r, kPink.g, kPink.b,
+                       0.96f, dot_r);
+        char gbuf[24];
+        std::snprintf(gbuf, sizeof(gbuf), "%.2f G", static_cast<double>(std::hypot(gx, gy)));
+        p.text_px(gbuf, cx, cy + rpx + 0.055f * ws * p.unit, 0.055f * ws * p.unit, kWhite.with(0.92f));
+    }
+
+    // 10. Drag / Sprint / Braking Timers
+    if (w.show_drag) {
+        const HudRect& r = lay.drag;
+        draw_panel_px(p, r, 0.58f);
+        char r1[48], r2[48], r3[48];
+        if (w.drag_armed) {
+            std::snprintf(r1, sizeof(r1), "DRAG: ARMED");
+        } else if (w.drag_running) {
+            std::snprintf(r1, sizeof(r1), "DRAG: RUNNING");
+        } else {
+            std::snprintf(r1, sizeof(r1), "0-60: %.2fs", static_cast<double>(w.drag_0_60));
+        }
+        std::snprintf(r2, sizeof(r2), "0-100: %.2fs  1/4: %.2fs", static_cast<double>(w.drag_0_100),
+                      static_cast<double>(w.drag_qmile));
+        const float trap = speed_in(unit, w.drag_qmile_trap_ms);
+        if (w.drag_brake_m > 0.5f) {
+            std::snprintf(r3, sizeof(r3), "60-0: %.1fm", static_cast<double>(w.drag_brake_m));
+        } else if (trap > 1.0f) {
+            std::snprintf(r3, sizeof(r3), "TRAP: %.0f %.*s", static_cast<double>(trap),
+                          static_cast<int>(speed_unit_name(unit).size()), speed_unit_name(unit).data());
+        } else {
+            std::snprintf(r3, sizeof(r3), "STOP TO ARM");
+        }
+        p.text_px(r1, r.x + r.w * 0.5f, r.y + 0.075f * ws * p.unit, 0.060f * ws * p.unit,
+                  w.drag_armed ? kGreen : kPink);
+        p.text_px(r2, r.x + r.w * 0.5f, r.y + 0.180f * ws * p.unit, 0.054f * ws * p.unit, kWhite.with(0.94f));
+        p.text_px(r3, r.x + r.w * 0.5f, r.y + 0.280f * ws * p.unit, 0.054f * ws * p.unit, kWhite.with(0.82f));
+    }
 }
 
 void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
@@ -228,10 +492,11 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
 
     const GaugeMode mode = s.current_gauge_mode();
     // Require confirmed InVehicle::Yes so the gauge never appears at startup, on title screens,
-    // or on foot. Hide promptly when paused (probe stale) or hidden.
+    // or on foot. Respect Passenger Mode (hide in passenger seat unless enabled). Hide promptly when paused.
     const bool in_car_confirmed = s.vehicle() == InVehicle::Yes;
+    const bool passenger_ok = s.is_driver.load(kRelaxed) || s.live_hud_passenger_mode.load(kRelaxed);
     const bool probe_fresh = s.hud_probe_fresh(now_t);
-    const bool show = in_car_confirmed && probe_fresh && !hidden && mode != GaugeMode::Off;
+    const bool show = in_car_confirmed && passenger_ok && probe_fresh && !hidden && mode != GaugeMode::Off;
     if (!show) {
         g_rpm_shown = g_speed_shown = std::numeric_limits<float>::quiet_NaN();
         return;
@@ -245,25 +510,126 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     if (!std::isfinite(speed) || speed < 0.0f) speed = 0.0f;
     g_speed_shown = ease_toward(g_speed_shown, speed, dt, 10.0f);
 
-    const bool manual = s.input_ready.load(kRelaxed) && s.manual.load(kRelaxed);
-    const std::int32_t display_gear = resolve_display_gear(
-        manual, s.driving(now_t), s.parked.load(kRelaxed), s.in_reverse.load(kRelaxed),
-        s.gear.load(kRelaxed));
-    const Rgba ring = !manual ? kWhite
-                              : (s.parked.load(kRelaxed) || s.stalled.load(kRelaxed)) ? kRed
-                              : s.clutch.load(kRelaxed) ? kYellow
-                                                        : kGreen;
+    const DriveMode dmode = s.input_ready.load(kRelaxed) ? s.current_drive_mode() : DriveMode::Stock;
+    const bool manual = (dmode == DriveMode::Manual);
+    const bool real_auto = (dmode == DriveMode::RealAuto);
+    const std::int32_t raw_g = s.gear.load(kRelaxed);
+    const std::int32_t display_gear =
+        real_auto ? (s.parked.load(kRelaxed) ? -2
+                   : s.neutral_gear.load(kRelaxed) ? 0
+                   : s.in_reverse.load(kRelaxed) ? -1
+                                                 : (raw_g > 0 ? raw_g : 1))
+                  : resolve_display_gear(manual, s.driving(now_t), s.parked.load(kRelaxed),
+                                         s.in_reverse.load(kRelaxed), raw_g);
+    const Rgba ring = real_auto
+                          ? (s.parked.load(kRelaxed) ? kRed : (s.neutral_gear.load(kRelaxed) ? kYellow : kCyan))
+                          : !manual ? kWhite
+                                    : (s.parked.load(kRelaxed) || s.stalled.load(kRelaxed)) ? kRed
+                                    : (s.clutch.load(kRelaxed) || s.neutral_gear.load(kRelaxed)) ? kYellow
+                                                                                                 : kGreen;
+    std::string gear_str(gear_label(display_gear));
+    if (real_auto && display_gear > 0) {
+        gear_str = "D" + std::to_string(display_gear);
+    }
     const std::string_view units = unit_of_speed == SpeedUnit::Mph ? "MPH" : "KM/H";
 
-    const GaugeBox box = gauge_box(vw, vh, g_live.size.load(), g_live.x.load(), g_live.y.load());
-    if (!(box.unit > 0.0f)) return;
-    const Painter p{d, box.left, box.top, box.unit};
+    const bool show_speed = s.live_hud_speedometer.load(kRelaxed);
+    const bool show_boost = s.live_hud_boost_gauge.load(kRelaxed) && s.turbo_fitted.load(kRelaxed);
+    const bool show_fuel = s.live_hud_fuel_gauge.load(kRelaxed) && s.fuel_capacity.load() > 0.0f;
+    const bool show_preview = s.live_hud_shift_preview.load(kRelaxed);
+    const bool show_sensors = s.live_hud_engine_sensors.load(kRelaxed);
+    const bool show_drift = s.live_hud_drift_telemetry.load(kRelaxed);
+    const bool show_gforce = s.live_hud_gforce_globe.load(kRelaxed);
+    const bool show_drag = s.live_hud_drag_timers.load(kRelaxed);
+
+    Config lay_cfg{};
+    lay_cfg.hud_size = g_live.size.load();
+    lay_cfg.hud_x = g_live.x.load();
+    lay_cfg.hud_y = g_live.y.load();
+    lay_cfg.hud_widget_scale = s.live_hud_widget_scale.load();
+    lay_cfg.hud_speed_x = s.live_hud_speed_x.load();
+    lay_cfg.hud_speed_y = s.live_hud_speed_y.load();
+    lay_cfg.hud_speed_unit_x = s.live_hud_speed_unit_x.load();
+    lay_cfg.hud_speed_unit_y = s.live_hud_speed_unit_y.load();
+    lay_cfg.hud_shift_light_x = s.live_hud_shift_light_x.load();
+    lay_cfg.hud_shift_light_y = s.live_hud_shift_light_y.load();
+    lay_cfg.hud_pedals_x = s.live_hud_pedals_x.load();
+    lay_cfg.hud_pedals_y = s.live_hud_pedals_y.load();
+    lay_cfg.hud_boost_x = s.live_hud_boost_x.load();
+    lay_cfg.hud_boost_y = s.live_hud_boost_y.load();
+    lay_cfg.hud_fuel_x = s.live_hud_fuel_x.load();
+    lay_cfg.hud_fuel_y = s.live_hud_fuel_y.load();
+    lay_cfg.hud_preview_x = s.live_hud_preview_x.load();
+    lay_cfg.hud_preview_y = s.live_hud_preview_y.load();
+    lay_cfg.hud_sensors_x = s.live_hud_sensors_x.load();
+    lay_cfg.hud_sensors_y = s.live_hud_sensors_y.load();
+    lay_cfg.hud_drift_x = s.live_hud_drift_x.load();
+    lay_cfg.hud_drift_y = s.live_hud_drift_y.load();
+    lay_cfg.hud_gforce_x = s.live_hud_gforce_x.load();
+    lay_cfg.hud_gforce_y = s.live_hud_gforce_y.load();
+    lay_cfg.hud_drag_x = s.live_hud_drag_x.load();
+    lay_cfg.hud_drag_y = s.live_hud_drag_y.load();
+
+    const HudLayout lay = compute_hud_layout(vw, vh, lay_cfg, show_boost, show_fuel, show_preview, show_sensors,
+                                             show_drift, show_gforce, show_drag);
+    if (!(lay.unit > 0.0f)) return;
+    const Painter p{d, lay.core.x, lay.core.y, lay.unit};
 
     const bool font = g_font != 0 && g_bridge.push_font(g_bridge.ctx, g_font) != 0;
     if (mode == GaugeMode::GearOnly) {
-        draw_gear_only(p, gear_label(display_gear), ring);
+        draw_gear_only(p, gear_str, ring);
     } else {
-        draw_dial(p, dial, g_rpm_shown, gear_label(display_gear), ring, g_speed_shown, units);
+        WidgetSample w{};
+        w.show_shift_light = s.live_hud_shift_light.load(kRelaxed);
+        w.launch_staged = s.launch_staged.load(kRelaxed);
+        w.launch_ready = s.launch_ready.load(kRelaxed);
+        w.show_pedals = s.live_hud_pedal_bars.load(kRelaxed);
+        w.gas = s.rt.load();
+        w.brake = s.lt.load();
+        w.clutch = s.clutch.load(kRelaxed) ? 1.0f : 0.0f;
+        if (s.burnout_active.load(kRelaxed)) w.badges += "LINE-LOCK ";
+        if (s.tcs_active.load(kRelaxed)) w.badges += "TCS ";
+        if (s.esc_active.load(kRelaxed)) w.badges += "ESC ";
+        if (s.jake_active.load(kRelaxed)) w.badges += "JAKE ";
+        if (s.temp_manual_gear.load(kRelaxed) > 0) w.badges += "D-MAN ";
+        const auto tmode = static_cast<TruckMode>(s.live_truck_range_splitter.load(kRelaxed));
+        if (tmode == TruckMode::Always || (tmode == TruckMode::Auto && s.is_heavy_truck.load(kRelaxed))) {
+            w.badges += s.truck_low_range.load(kRelaxed) ? "LO" : "HI";
+            w.badges += s.truck_split_hi.load(kRelaxed) ? "+ " : " ";
+        }
+        w.show_boost = show_boost;
+        w.boost_psi = s.boost_psi.load();
+        w.show_fuel = show_fuel;
+        const float fcap = s.fuel_capacity.load();
+        w.fuel_pct = (fcap > 0.0f) ? (s.fuel_level.load() / fcap * 100.0f) : 0.0f;
+        w.fuel_warn_pct = s.live_hud_fuel_warn_pct.load();
+        w.show_preview = show_preview;
+        w.next_gear_rpm = s.next_gear_rpm.load();
+        w.last_shift_ms = s.last_shift_ms.load(kRelaxed);
+        w.show_sensors = show_sensors;
+        w.use_fahrenheit = s.live_temp_unit.load(kRelaxed) == static_cast<std::uint8_t>(TempUnit::Fahrenheit);
+        w.coolant_c = s.coolant_temp_c.load();
+        w.oil_c = s.oil_temp_c.load();
+        w.outside_c = s.outside_temp_c.load();
+        w.battery_v = s.battery_volts.load();
+        w.load_pct = s.engine_load_pct.load();
+        w.show_drift = show_drift;
+        w.drift_angle_deg = s.drift_angle_deg.load();
+        w.drift_timer_sec = s.drift_timer_sec.load();
+        w.show_gforce = show_gforce;
+        w.g_lat = s.g_lat.load();
+        w.g_lon = s.g_lon.load();
+        w.show_drag = show_drag;
+        w.drag_armed = s.drag_armed.load(kRelaxed);
+        w.drag_running = s.drag_running.load(kRelaxed);
+        w.drag_0_60 = s.drag_0_60_sec.load();
+        w.drag_0_100 = s.drag_0_100_sec.load();
+        w.drag_qmile = s.drag_qmile_sec.load();
+        w.drag_qmile_trap_ms = s.drag_qmile_trap.load();
+        w.drag_brake_m = s.drag_brake_m.load();
+
+        draw_dial(p, lay, dial, g_rpm_shown, gear_str, ring, g_speed_shown, units, show_speed);
+        draw_telemetry_widgets(p, lay, w, top_rpm, g_rpm_shown, unit_of_speed);
     }
     if (font) g_bridge.pop_font(g_bridge.ctx);
 }
@@ -389,6 +755,89 @@ void hud_install(const vise_host_api_v1* host, bool overlay_draw, const std::wst
 }
 
 void hud_apply_live_config(const Config& c) { g_live.set(c); }
+
+void hud_draw_layout_preview(const vise_draw_api_v1* d, const Config& cfg, HudLayoutHighlight highlight, float alpha) {
+    if (d == nullptr || d->draw_rect == nullptr || d->draw_line == nullptr || d->draw_text == nullptr ||
+        d->measure_text == nullptr || alpha <= 0.001f) {
+        return;
+    }
+    const float vw = d->viewport_width, vh = d->viewport_height;
+    if (!(vw > 0.0f && vh > 0.0f && std::isfinite(vw) && std::isfinite(vh))) return;
+
+    // Show ALL 12 real HUD components simultaneously so the user can arrange them around each other.
+    const HudLayout lay = compute_hud_layout(vw, vh, cfg, true, true, true, true, true, true, true);
+    if (!(lay.unit > 0.0f)) return;
+    const Painter p{d, lay.core.x, lay.core.y, lay.unit};
+
+    constexpr float kPreviewTopRpm = 7000.0f;
+    constexpr float kPreviewRpm = 4850.0f;
+    const DialScale dial = dial_scale(kPreviewTopRpm);
+    const SpeedUnit unit_of_speed = cfg.speed_unit;
+    const std::string_view units = unit_of_speed == SpeedUnit::Mph ? "MPH" : "KM/H";
+    const float preview_speed = unit_of_speed == SpeedUnit::Mph ? 64.0f : 103.0f;
+
+    WidgetSample w{};
+    w.show_shift_light = true;
+    w.show_pedals = true;
+    w.gas = 0.72f;
+    w.brake = 0.25f;
+    w.clutch = 0.45f;
+    w.show_boost = true;
+    w.boost_psi = 11.4f;
+    w.show_fuel = true;
+    w.fuel_pct = 68.0f;
+    w.fuel_warn_pct = cfg.hud_fuel_warn_pct;
+    w.show_preview = true;
+    w.next_gear_rpm = 3400.0f;
+    w.last_shift_ms = 142;
+    w.show_sensors = true;
+    w.use_fahrenheit = (cfg.temp_unit == TempUnit::Fahrenheit);
+    w.coolant_c = 92.0f;
+    w.outside_c = 24.0f;
+    w.battery_v = 14.1f;
+    w.load_pct = 58.0f;
+    w.show_drift = true;
+    w.drift_angle_deg = 18.0f;
+    w.drift_timer_sec = 2.4f;
+    w.show_gforce = true;
+    w.g_lat = 0.45f;
+    w.g_lon = 0.30f;
+    w.show_drag = true;
+    w.drag_0_60 = 3.42f;
+    w.drag_0_100 = 7.81f;
+    w.drag_qmile = 11.45f;
+    w.drag_qmile_trap_ms = 55.4f;  // ~124 mph
+
+    const bool font = g_font != 0 && g_bridge.push_font != nullptr && g_bridge.push_font(g_bridge.ctx, g_font) != 0;
+    draw_dial(p, lay, dial, kPreviewRpm, "3", kGreen, preview_speed, units, true);
+    draw_telemetry_widgets(p, lay, w, kPreviewTopRpm, kPreviewRpm, unit_of_speed);
+
+    // Draw a crisp pink selection ring around whichever real element is currently being positioned.
+    if (d->draw_rect_outline != nullptr && highlight != HudLayoutHighlight::None) {
+        HudRect hr{};
+        switch (highlight) {
+            case HudLayoutHighlight::Core: hr = lay.core; break;
+            case HudLayoutHighlight::Speed: hr = lay.speed; break;
+            case HudLayoutHighlight::SpeedUnit: hr = lay.speed_unit; break;
+            case HudLayoutHighlight::ShiftLight: hr = lay.shift_light; break;
+            case HudLayoutHighlight::Pedals: hr = lay.pedals; break;
+            case HudLayoutHighlight::Boost: hr = lay.boost; break;
+            case HudLayoutHighlight::Fuel: hr = lay.fuel; break;
+            case HudLayoutHighlight::Preview: hr = lay.preview; break;
+            case HudLayoutHighlight::Sensors: hr = lay.sensors; break;
+            case HudLayoutHighlight::Drift: hr = lay.drift; break;
+            case HudLayoutHighlight::Gforce: hr = lay.gforce; break;
+            case HudLayoutHighlight::Drag: hr = lay.drag; break;
+            default: break;
+        }
+        if (hr.w > 0.0f && hr.h > 0.0f) {
+            constexpr float kPad = 4.0f;
+            d->draw_rect_outline(d->ctx, hr.x - kPad, hr.y - kPad, hr.w + kPad * 2.0f, hr.h + kPad * 2.0f,
+                                 kPink.r, kPink.g, kPink.b, 0.98f * alpha, 6.0f, 2.5f);
+        }
+    }
+    if (font) g_bridge.pop_font(g_bridge.ctx);
+}
 
 void hud_mark_ini_synced() {
     FILETIME written{};

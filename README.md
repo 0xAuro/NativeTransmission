@@ -5,7 +5,7 @@
 <h1 align="center">NativeTransmission</h1>
 
 <p align="center">
-  Standalone <a href="https://github.com/letilav0/VISE">VISE</a> plugin that adds true manual transmission with dedicated accelerator/brake pedals in forward and reverse gears, ratio-based idle creep, auto-detecting controller and keyboard controls, a 3-phase tachometer/gear HUD, and startup update alerts across any compatible port.
+  Standalone <a href="https://github.com/letilav0/VISE">VISE</a> plugin that adds a full drivetrain &amp; transmission suite: 3-mode shifting (Native Auto, Real Auto PRND, and Manual), ratio-based idle creep, launch control, line-lock burnouts, exhaust pops/burbles/flames, TCS/ESC driving assists, heavy truck range/splitter &amp; Jake brake, 12 independently placeable HUD/telemetry widgets, and a 5-tab native Pause Menu with live controller rebinding.
 </p>
 
 ---
@@ -92,17 +92,26 @@ Copy `build\Release\NativeTransmission.asi` and `NativeTransmission.ini.example`
 
 ### Key options (`NativeTransmission.ini`)
 
-- **`input = auto`** (default), `gamepad`, or `keyboard`.
-- **`pause_menu = true`** (default): adds a native-styled **Native Transmission** settings page to the in-game Pause Menu.
-- **`speed_unit = mph`** (default) or `kmh`.
-- **`idle_creep = true`** (default), **`creep_strength = 1.0`** (`0.2`-`2.0`): gently creeps in 1st, 2nd (weaker), and Reverse when off brakes and clutch (disabled in Park and 3rd+).
-- **`shift_throttle_cut = true`** (default), **`shift_throttle_cut_ms = 120`** (`20`-`500` ms): brief throttle cut on upshifts for crisp rev drops.
-- **`auto_clutch_when_armed = true`** (default): returns `LB` to the game while armed in a vehicle so drive-by aiming/shooting works in manual mode.
-- **`stall_engine = false`** (default): opt-in engine stalling when lugging at a stop in 2nd+ gear without clutch (restart by pressing `RT` with clutch or in `P`/1st).
-- **`engine_damage = true`** (default), **`engine_damage_scale = 1.0`** (`0.1`-`5.0` multiplier): light engine wear in manual mode from sustained redlining (`> 2.5s`), bad downshifts, and moving forward-to-Reverse slams (`> 5 mph`), clamped at a 10% engine health floor so it smokes/struggles without exploding (`engine_damage = false` disables wear, `over_rev_limit = off` allows unrestricted money-shifts).
-- **`hud = true`**, **`hud_start_mode = verbose`** (`verbose`, `minimal`, or `off`), `hud_size = 150`, `hud_x = 18.5`, `hud_y = 96.5`.
-- **`check_updates = true`** (default): one-shot startup check against `https://github.com/0xAuro/NativeTransmission/releases/latest`.
-- **`warn_outdated_vise = true`** (default): startup warning when installed VISE is below this release's `vise-compat.json` pins (deduplicated with [NativeFirstPerson](https://github.com/0xAuro/NativeFirstPerson) and [NativeQuit](https://github.com/0xAuro/NativeQuit)).
+Most settings can be tuned live from the 5-tab in-game **Pause Menu -> Native Transmission** settings page (**Transmission**, **Performance**, **Assists & Safety**, **HUD & Gauges**, **Controls**), including per-setting reset to default (`Y`/`Triangle`/`R`) and interactive live control rebinding.
+
+- **Transmission & Feel:**
+  - `start_mode = native_auto` (`native_auto`, `real_auto`, or `manual`), `real_auto_mode = true` (cycles `Native Auto -> Real Auto (PRND) -> Manual` on `X+B` / `=`).
+  - `start_gear = first` (`first`, `neutral`, `park`), `require_clutch_to_shift = false`, `auto_downshift_first = true`, `reverse_lockout_moving = true`, `clutch_bite = 0.35`, `rev_retention = true`.
+  - `idle_creep = true`, `creep_strength = 1.0`, `shift_throttle_cut = true`, `shift_throttle_cut_ms = 120`, `engine_braking = off`, `auto_brake_lights = true`.
+  - Opt-in Automatic Upgrades: `auto_fast_shifts`, `auto_temp_manual`, `auto_hold_gear` (all `false` by default).
+- **Performance, Exhaust & Sound (all `off`/`false` by default):**
+  - `launch_control` (`off`/`classic`/`sport`/`aggressive`), `launch_rpm_pct`, `launch_turbo_spool`, `burnout_mode` (`off`/`two_pedal`/`line_lock`), `rev_limiter` (`stock`/`soft`/`hard`), `free_rev_audio`.
+  - `exhaust_pops` (loud native bangs + car's own/mod-shop flames with min/max burst range, interval, min RPM, frequency), `overrun_burble` (audio-only lift crackles), `exhaust_flames` (`off`/`quickshift`/`backfire` supplemental stock PTFX flames), `exhaust_smoke`.
+- **Assists, Realism & Heavy Trucks:**
+  - `tcs_mode`, `esc_mode` (`off`/`sport`/`full`), `power_slide_protection = false`.
+  - `auto_clutch_when_armed = true`, `stall_engine = false`, `engine_damage = true`, `engine_damage_scale = 1.0`, `over_rev_limit = 1.15`.
+  - `truck_range_splitter = off` (keyboard `L`/`K`), `jake_brake = false`.
+- **HUD, Telemetry & Layout:**
+  - `hud = true`, `hud_speedometer = true` (toggle off if using another speedometer), `hud_start_mode = verbose`, `hud_size = 150`, `hud_widget_scale = 1.35`, `speed_unit = mph`, `temp_unit = celsius`.
+  - Optional widgets (all `false` by default): `hud_passenger_mode`, `hud_boost_gauge` (auto-hides on NA/EVs), `hud_fuel_gauge`, `hud_engine_sensors`, `hud_shift_light`, `hud_pedal_bars`, `hud_gforce_globe`, `hud_drift_telemetry`, `hud_shift_preview`, `hud_drag_timers`.
+  - All 12 HUD elements can be positioned independently via `hud_*_x/y` or live in-game with a 12-element preview under **HUD & Gauges -> Positions**.
+- **Controls & Updates:**
+  - `input = auto` (default), `gamepad`, or `keyboard`; `pause_menu = true`, `check_updates = true`, `warn_outdated_vise = true`.
 
 > [!NOTE]
 > Diagnostic output is written to `vise.log` under the `[NativeTransmission]` prefix (`log = true` for verbose telemetry).

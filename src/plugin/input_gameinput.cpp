@@ -46,12 +46,25 @@ GetGamepadStateFn g_original = nullptr;
 void* g_target = nullptr;
 bool g_hooked = false;
 
-std::uint32_t g_watched = 0;
+std::atomic<std::uint32_t> g_watched{0};
+std::atomic<std::uint32_t> g_seen_gen{0};
 ShiftInput g_shift{ShiftKeys{}};
 bool g_pad_shifts = false;
 
 std::atomic<std::uint32_t> g_out{0};
 std::atomic_flag g_busy = ATOMIC_FLAG_INIT;
+
+void apply_gi_bindings(const Config& c) {
+    g_pad_shifts = c.input == InputMode::Gamepad || c.input == InputMode::Auto;
+    const std::uint32_t up = g_pad_shifts ? c.shift_up : 0;
+    const std::uint32_t down = g_pad_shifts ? c.shift_down : 0;
+    const std::uint32_t clutch = g_pad_shifts ? c.clutch : 0;
+    const std::uint32_t gauge = c.gauge_toggle;
+    const bool gauge_elsewhere = c.input != InputMode::Gamepad && c.keys.gauge != 0;
+    g_shift = ShiftInput(ShiftKeys{up, down, clutch, c.hands_off, gauge, gauge_elsewhere});
+    g_watched.store(up | down | clutch | c.hands_off | gauge, std::memory_order_relaxed);
+    g_out.store(0, std::memory_order_relaxed);
+}
 
 bool iequals_cstr(const char* a, const char* b) {
     if (a == nullptr || b == nullptr) return false;
@@ -182,21 +195,36 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
     s.lt.store(raw_lt_f);
     s.rt.store(raw_rt_f);
 
+    const std::uint32_t gen = s.config_gen.load(std::memory_order_acquire);
+    if (gen != g_seen_gen.load(std::memory_order_relaxed)) {
+        if (!g_busy.test_and_set(std::memory_order_acquire)) {
+            apply_gi_bindings(config());
+            g_seen_gen.store(gen, std::memory_order_relaxed);
+            g_busy.clear(std::memory_order_release);
+        }
+    }
+    const std::uint32_t watched = g_watched.load(std::memory_order_relaxed);
     const std::uint32_t raw_pad = gameinput_to_pad_buttons(out->buttons);
-    const std::uint32_t raw_watched = raw_pad & g_watched;
+    const std::uint32_t raw_watched = raw_pad & watched;
 
     const bool paused = s.is_paused(now);
     const bool driving = !paused && s.driving(now);
     const bool live_in_car = s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
     std::uint32_t out_pad = raw_watched;
-    if (g_watched != 0) {
+    if (watched != 0) {
         if (!g_busy.test_and_set(std::memory_order_acquire)) {
             const bool clutch_bypass = s.live_auto_clutch_when_armed.load(std::memory_order_relaxed) &&
                                        s.ped_armed.load(std::memory_order_relaxed);
+            const bool suppressed = s.phone_open.load(std::memory_order_relaxed) ||
+                                    s.in_struggle.load(std::memory_order_relaxed) ||
+                                    s.in_service_menu.load(std::memory_order_relaxed);
+            const bool shift_active = s.manual.load(std::memory_order_relaxed) ||
+                                      s.current_drive_mode() == DriveMode::RealAuto ||
+                                      s.live_auto_temp_manual.load(std::memory_order_relaxed);
             const ShiftContext ctx{driving || live_in_car,
                                    is_in_car(s.vehicle(), driving) && (driving || live_in_car),
-                                   s.manual.load(std::memory_order_relaxed), s.gauge_ready.load(std::memory_order_relaxed),
-                                   clutch_bypass, s.phone_open.load(std::memory_order_relaxed)};
+                                   shift_active, s.gauge_ready.load(std::memory_order_relaxed),
+                                   clutch_bypass, suppressed};
             const ShiftOutput o = g_shift.update(raw_watched, now, ctx);
             if (o.toggled) s.toggle();
             if (o.gauge_toggled) {
@@ -220,28 +248,38 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
         } else {
             out_pad = g_out.load(std::memory_order_relaxed);
         }
-        const std::uint32_t watched_gi = pad_to_gameinput_buttons(g_watched);
-        out->buttons = (out->buttons & ~watched_gi) | pad_to_gameinput_buttons(out_pad & g_watched);
+        const std::uint32_t watched_gi = pad_to_gameinput_buttons(watched);
+        out->buttons = (out->buttons & ~watched_gi) | pad_to_gameinput_buttons(out_pad & watched);
     }
 
-    // While parked in manual mode (unpaused, seated, camera menu closed), hold the game's
-    // native handbrake button (A / Cross) directly so revving never creeps forward.
-    if ((g_watched & button::kA) == 0) {
+    // While revving in Park/Neutral at a full stop, or launch-staging, hold native handbrake (A / Cross)
+    // so revving never creeps forward or burns out. When RT is released (or a service menu is open),
+    // leave A completely free so in-game menus (gas stations, shops, prompts) work normally;
+    // vehicle_probe.cpp already holds native SET_VEHICLE_HANDBRAKE while parked.
+    if ((watched & button::kA) == 0) {
+        s.user_handbrake.store((raw_pad & button::kA) != 0, std::memory_order_relaxed);
         const bool hands_off_held = config().hands_off != 0 && (raw_pad & config().hands_off) != 0;
+        const bool hold_hb_pad =
+            s.launch_staged.load(std::memory_order_relaxed) ||
+            ((s.parked.load(std::memory_order_relaxed) ||
+              (s.neutral_gear.load(std::memory_order_relaxed) && s.road_speed.load() <= 0.35f)) &&
+             s.rt.load() >= 0.05f);
         if (s.input_ready.load(std::memory_order_relaxed) &&
-            s.manual.load(std::memory_order_relaxed) &&
-            s.parked.load(std::memory_order_relaxed) &&
+            (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto ||
+             s.launch_staged.load(std::memory_order_relaxed)) &&
+            hold_hb_pad &&
             s.vehicle() == InVehicle::Yes &&
             s.probe_fresh(now) &&
             !s.screen_hidden.load(std::memory_order_relaxed) &&
             !s.phone_open.load(std::memory_order_relaxed) &&
+            !s.in_service_menu.load(std::memory_order_relaxed) &&
             !hands_off_held) {
             out->buttons |= gameinput_button::kA;
         }
     }
 
     const bool remap = s.input_ready.load(std::memory_order_relaxed) &&
-                       s.manual.load(std::memory_order_relaxed) &&
+                       (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto) &&
                        !paused &&
                        (driving || live_in_car) &&
                        s.vehicle() != InVehicle::No;
@@ -252,14 +290,22 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
         const bool parked = s.parked.load(std::memory_order_relaxed);
         const bool stalled = s.stalled.load(std::memory_order_relaxed);
         const float speed = s.road_speed.load();
-        const bool clutch_held = s.clutch.load(std::memory_order_relaxed);
+        const bool clutch_or_neutral = s.clutch.load(std::memory_order_relaxed) ||
+                                       s.neutral_gear.load(std::memory_order_relaxed);
         const std::int16_t creep = compute_creep_trigger(
-            s.live_idle_creep.load(std::memory_order_relaxed) && !stalled, clutch_held,
+            s.live_idle_creep.load(std::memory_order_relaxed) && !stalled, clutch_or_neutral,
             raw_lt, speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked,
             s.live_creep_strength.load());
-        const TriggerOut routed = route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_held);
+        const TriggerOut routed = route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral);
         out->left_trigger = static_cast<float>(routed.lt) / 32767.0f;
         out->right_trigger = static_cast<float>(routed.rt) / 32767.0f;
+    }
+
+    if (s.vehicle() == InVehicle::Yes && !paused && s.input_ready.load(std::memory_order_relaxed)) {
+        const float lim_cut = s.limiter_throttle_cut.load();
+        if (lim_cut > 0.001f) {
+            out->right_trigger *= std::clamp(1.0f - lim_cut, 0.0f, 1.0f);
+        }
     }
 
     return true;
@@ -291,15 +337,8 @@ InstallResult GameInputInputSource::install() {
         return InstallResult::Failed;
     }
 
-    const Config& c = config();
-    g_pad_shifts = c.input == InputMode::Gamepad || c.input == InputMode::Auto;
-    const std::uint32_t up = g_pad_shifts ? c.shift_up : 0;
-    const std::uint32_t down = g_pad_shifts ? c.shift_down : 0;
-    const std::uint32_t clutch = g_pad_shifts ? c.clutch : 0;
-    const std::uint32_t gauge = c.gauge_toggle;
-    const bool gauge_elsewhere = c.input != InputMode::Gamepad && c.keys.gauge != 0;
-    g_shift = ShiftInput(ShiftKeys{up, down, clutch, c.hands_off, gauge, gauge_elsewhere});
-    g_watched = up | down | clutch | c.hands_off | gauge;
+    apply_gi_bindings(config());
+    g_seen_gen.store(shared().config_gen.load(std::memory_order_acquire), std::memory_order_relaxed);
 
     MH_STATUS st = MH_Initialize();
     if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) {

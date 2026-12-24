@@ -92,7 +92,223 @@ ConfigResult parse_config(std::string_view text) {
         else if (key == "key_clutch") set_key(r.config.keys.clutch, true);
         else if (key == "key_toggle") set_key(r.config.keys.toggle, true);
         else if (key == "key_gauge") set_key(r.config.keys.gauge, true);
-        else if (key == "start_manual") set_bool(r.config.start_manual);
+        else if (key == "start_manual") {
+            set_bool(r.config.start_manual);
+            r.config.start_mode = r.config.start_manual ? StartMode::Manual : StartMode::NativeAuto;
+        }
+        else if (key == "start_mode") {
+            const auto v = lower(value);
+            if (v == "native_auto" || v == "native" || v == "stock" || v == "auto") {
+                r.config.start_mode = StartMode::NativeAuto;
+                r.config.start_manual = false;
+            } else if (v == "real_auto" || v == "realauto" || v == "prnd") {
+                r.config.start_mode = StartMode::RealAuto;
+                r.config.start_manual = false;
+            } else if (v == "manual") {
+                r.config.start_mode = StartMode::Manual;
+                r.config.start_manual = true;
+            } else {
+                bad();
+            }
+        }
+        else if (key == "real_auto_mode") set_bool(r.config.real_auto_mode);
+        else if (key == "auto_downshift_first") set_bool(r.config.auto_downshift_first);
+        else if (key == "reverse_lockout_moving") set_bool(r.config.reverse_lockout_moving);
+        else if (key == "auto_park_service_menu") set_bool(r.config.auto_park_service_menu);
+        else if (key == "start_gear") {
+            const auto v = lower(value);
+            if (v == "first" || v == "1" || v == "1st") r.config.start_gear = StartGear::First;
+            else if (v == "neutral" || v == "n") r.config.start_gear = StartGear::Neutral;
+            else if (v == "park" || v == "p") r.config.start_gear = StartGear::Park;
+            else bad();
+        }
+        else if (key == "require_clutch_to_shift") set_bool(r.config.require_clutch_to_shift);
+        else if (key == "clutch_bite") {
+            if (auto f = parse_float(value); f && *f >= 0.1f && *f <= 0.9f) r.config.clutch_bite = *f;
+            else bad();
+        }
+        else if (key == "rev_retention") set_bool(r.config.rev_retention);
+        else if (key == "rev_limiter") {
+            const auto v = lower(value);
+            if (v == "stock" || v == "off") r.config.rev_limiter = RevLimiterMode::Stock;
+            else if (v == "soft") r.config.rev_limiter = RevLimiterMode::Soft;
+            else if (v == "hard") r.config.rev_limiter = RevLimiterMode::Hard;
+            else bad();
+        }
+        else if (key == "engine_braking") {
+            const auto v = lower(value);
+            if (v == "off") r.config.engine_braking = EngineBrakeMode::Off;
+            else if (v == "normal") r.config.engine_braking = EngineBrakeMode::Normal;
+            else if (v == "strong") r.config.engine_braking = EngineBrakeMode::Strong;
+            else bad();
+        }
+        else if (key == "auto_fast_shifts") set_bool(r.config.auto_fast_shifts);
+        else if (key == "auto_temp_manual") set_bool(r.config.auto_temp_manual);
+        else if (key == "auto_hold_gear") set_bool(r.config.auto_hold_gear);
+        else if (key == "launch_control") {
+            const auto v = lower(value);
+            if (v == "off") r.config.launch_control = LaunchMode::Off;
+            else if (v == "classic") r.config.launch_control = LaunchMode::Classic;
+            else if (v == "sport") r.config.launch_control = LaunchMode::Sport;
+            else if (v == "aggressive") r.config.launch_control = LaunchMode::Aggressive;
+            else bad();
+        }
+        else if (key == "launch_rpm_pct") {
+            if (auto f = parse_float(value); f && *f >= 0.30f && *f <= 0.90f) r.config.launch_rpm_pct = *f;
+            else bad();
+        }
+        else if (key == "launch_turbo_spool") set_bool(r.config.launch_turbo_spool);
+        else if (key == "burnout_mode") {
+            const auto v = lower(value);
+            if (v == "off") r.config.burnout_mode = BurnoutMode::Off;
+            else if (v == "two_pedal" || v == "twopedal") r.config.burnout_mode = BurnoutMode::TwoPedal;
+            else if (v == "line_lock" || v == "linelock") r.config.burnout_mode = BurnoutMode::LineLock;
+            else bad();
+        }
+        else if (key == "free_rev_audio") set_bool(r.config.free_rev_audio);
+        else if (key == "exhaust_pops") set_bool(r.config.exhaust_pops);
+        else if (key == "exhaust_pop_count") {
+            std::uint32_t cnt = 0;
+            const auto* end = value.data() + value.size();
+            const auto [ptr, ec] = std::from_chars(value.data(), end, cnt);
+            if (ec == std::errc{} && ptr == end && cnt >= 1u && cnt <= 6u) {
+                r.config.exhaust_pop_min = cnt;
+                r.config.exhaust_pop_max = cnt;
+            } else bad();
+        }
+        else if (key == "exhaust_pop_min") {
+            std::uint32_t cnt = 0;
+            const auto* end = value.data() + value.size();
+            const auto [ptr, ec] = std::from_chars(value.data(), end, cnt);
+            if (ec == std::errc{} && ptr == end && cnt <= 6u) {
+                r.config.exhaust_pop_min = cnt;
+                if (r.config.exhaust_pop_max < cnt) r.config.exhaust_pop_max = cnt;
+            } else bad();
+        }
+        else if (key == "exhaust_pop_max") {
+            std::uint32_t cnt = 0;
+            const auto* end = value.data() + value.size();
+            const auto [ptr, ec] = std::from_chars(value.data(), end, cnt);
+            if (ec == std::errc{} && ptr == end && cnt >= 1u && cnt <= 6u) {
+                r.config.exhaust_pop_max = cnt;
+                if (r.config.exhaust_pop_min > cnt) r.config.exhaust_pop_min = cnt;
+            } else bad();
+        }
+        else if (key == "exhaust_pop_interval_ms") {
+            std::uint32_t ms = 0;
+            const auto* end = value.data() + value.size();
+            const auto [ptr, ec] = std::from_chars(value.data(), end, ms);
+            if (ec == std::errc{} && ptr == end && ms >= 50u && ms <= 300u) r.config.exhaust_pop_interval_ms = ms;
+            else bad();
+        }
+        else if (key == "exhaust_pop_min_rpm_pct") {
+            if (auto f = parse_float(value); f && *f >= 0.30f && *f <= 0.95f) r.config.exhaust_pop_min_rpm_pct = *f;
+            else bad();
+        }
+        else if (key == "exhaust_pop_chance") {
+            if (auto f = parse_float(value); f && *f >= 0.10f && *f <= 1.0f) r.config.exhaust_pop_chance = *f;
+            else bad();
+        }
+        else if (key == "overrun_burble") set_bool(r.config.overrun_burble);
+        else if (key == "burble_max_pops") {
+            std::uint32_t cnt = 0;
+            const auto* end = value.data() + value.size();
+            const auto [ptr, ec] = std::from_chars(value.data(), end, cnt);
+            if (ec == std::errc{} && ptr == end && cnt >= 1u && cnt <= 12u) r.config.burble_max_pops = cnt;
+            else bad();
+        }
+        else if (key == "burble_intensity") {
+            if (auto f = parse_float(value); f && *f >= 0.1f && *f <= 1.0f) r.config.burble_intensity = *f;
+            else bad();
+        }
+        else if (key == "burble_duration_ms") {
+            std::uint32_t ms = 0;
+            const auto* end = value.data() + value.size();
+            const auto [ptr, ec] = std::from_chars(value.data(), end, ms);
+            if (ec == std::errc{} && ptr == end && ms >= 200u && ms <= 3000u) r.config.burble_duration_ms = ms;
+            else bad();
+        }
+        else if (key == "burble_min_rpm_pct") {
+            if (auto f = parse_float(value); f && *f >= 0.20f && *f <= 0.85f) r.config.burble_min_rpm_pct = *f;
+            else bad();
+        }
+        else if (key == "burble_min_speed_mph") {
+            if (auto f = parse_float(value); f && *f >= 0.0f && *f <= 80.0f) r.config.burble_min_speed_mph = *f;
+            else bad();
+        }
+        else if (key == "exhaust_flames") {
+            const auto v = lower(value);
+            if (v == "off") r.config.exhaust_flames = ExhaustFlameMode::Off;
+            else if (v == "quickshift") r.config.exhaust_flames = ExhaustFlameMode::Quickshift;
+            else if (v == "backfire") r.config.exhaust_flames = ExhaustFlameMode::Backfire;
+            else bad();
+        }
+        else if (key == "exhaust_flame_scale") {
+            if (auto f = parse_float(value); f && *f >= 0.25f && *f <= 2.0f) r.config.exhaust_flame_scale = *f;
+            else bad();
+        }
+        else if (key == "exhaust_flame_interval_ms") {
+            std::uint32_t ms = 0;
+            const auto* end = value.data() + value.size();
+            const auto [ptr, ec] = std::from_chars(value.data(), end, ms);
+            if (ec == std::errc{} && ptr == end && ms >= 100u && ms <= 1200u) r.config.exhaust_flame_interval_ms = ms;
+            else bad();
+        }
+        else if (key == "exhaust_smoke") {
+            const auto v = lower(value);
+            if (v == "off") r.config.exhaust_smoke = ExhaustSmokeMode::Off;
+            else if (v == "free_rev" || v == "freerev") r.config.exhaust_smoke = ExhaustSmokeMode::FreeRev;
+            else if (v == "under_load" || v == "underload") r.config.exhaust_smoke = ExhaustSmokeMode::UnderLoad;
+            else bad();
+        }
+        else if (key == "tcs_mode") {
+            const auto v = lower(value);
+            if (v == "off") r.config.tcs_mode = AssistLevel::Off;
+            else if (v == "sport") r.config.tcs_mode = AssistLevel::Sport;
+            else if (v == "full") r.config.tcs_mode = AssistLevel::Full;
+            else bad();
+        }
+        else if (key == "esc_mode") {
+            const auto v = lower(value);
+            if (v == "off") r.config.esc_mode = AssistLevel::Off;
+            else if (v == "sport") r.config.esc_mode = AssistLevel::Sport;
+            else if (v == "full") r.config.esc_mode = AssistLevel::Full;
+            else bad();
+        }
+        else if (key == "power_slide_protection") set_bool(r.config.power_slide_protection);
+        else if (key == "truck_range_splitter") {
+            const auto v = lower(value);
+            if (v == "off") r.config.truck_range_splitter = TruckMode::Off;
+            else if (v == "auto") r.config.truck_range_splitter = TruckMode::Auto;
+            else if (v == "always") r.config.truck_range_splitter = TruckMode::Always;
+            else bad();
+        }
+        else if (key == "jake_brake") set_bool(r.config.jake_brake);
+        else if (key == "hud_speedometer") set_bool(r.config.hud_speedometer);
+        else if (key == "hud_widget_scale") {
+            if (auto f = parse_float(value); f && *f >= 0.75f && *f <= 2.0f) r.config.hud_widget_scale = *f;
+            else bad();
+        }
+        else if (key == "hud_passenger_mode") set_bool(r.config.hud_passenger_mode);
+        else if (key == "hud_boost_gauge") set_bool(r.config.hud_boost_gauge);
+        else if (key == "hud_fuel_gauge") set_bool(r.config.hud_fuel_gauge);
+        else if (key == "hud_fuel_warn_pct") {
+            if (auto f = parse_float(value); f && *f >= 5.0f && *f <= 40.0f) r.config.hud_fuel_warn_pct = *f;
+            else bad();
+        }
+        else if (key == "hud_engine_sensors") set_bool(r.config.hud_engine_sensors);
+        else if (key == "temp_unit") {
+            const auto v = lower(value);
+            if (v == "c" || v == "celsius") r.config.temp_unit = TempUnit::Celsius;
+            else if (v == "f" || v == "fahrenheit") r.config.temp_unit = TempUnit::Fahrenheit;
+            else bad();
+        }
+        else if (key == "hud_shift_light") set_bool(r.config.hud_shift_light);
+        else if (key == "hud_pedal_bars") set_bool(r.config.hud_pedal_bars);
+        else if (key == "hud_gforce_globe") set_bool(r.config.hud_gforce_globe);
+        else if (key == "hud_drift_telemetry") set_bool(r.config.hud_drift_telemetry);
+        else if (key == "hud_shift_preview") set_bool(r.config.hud_shift_preview);
+        else if (key == "hud_drag_timers") set_bool(r.config.hud_drag_timers);
         else if (key == "shift_up") set_button(r.config.shift_up, false);
         else if (key == "shift_down") set_button(r.config.shift_down, false);
         else if (key == "clutch") set_button(r.config.clutch, true);
@@ -146,6 +362,48 @@ ConfigResult parse_config(std::string_view text) {
             if (auto f = parse_float(value); f && *f >= 0.0f && *f <= 100.0f) field = *f;
             else bad();
         }
+        else if (key == "hud_speed_x" || key == "hud_speed_y" ||
+                 key == "hud_speed_unit_x" || key == "hud_speed_unit_y" ||
+                 key == "hud_shift_light_x" || key == "hud_shift_light_y" ||
+                 key == "hud_pedals_x" || key == "hud_pedals_y" ||
+                 key == "hud_boost_x" || key == "hud_boost_y" ||
+                 key == "hud_fuel_x" || key == "hud_fuel_y" ||
+                 key == "hud_preview_x" || key == "hud_preview_y" ||
+                 key == "hud_sensors_x" || key == "hud_sensors_y" ||
+                 key == "hud_drift_x" || key == "hud_drift_y" ||
+                 key == "hud_gforce_x" || key == "hud_gforce_y" ||
+                 key == "hud_drag_x" || key == "hud_drag_y") {
+            float* field = nullptr;
+            if (key == "hud_speed_x") field = &r.config.hud_speed_x;
+            else if (key == "hud_speed_y") field = &r.config.hud_speed_y;
+            else if (key == "hud_speed_unit_x") field = &r.config.hud_speed_unit_x;
+            else if (key == "hud_speed_unit_y") field = &r.config.hud_speed_unit_y;
+            else if (key == "hud_shift_light_x") field = &r.config.hud_shift_light_x;
+            else if (key == "hud_shift_light_y") field = &r.config.hud_shift_light_y;
+            else if (key == "hud_pedals_x") field = &r.config.hud_pedals_x;
+            else if (key == "hud_pedals_y") field = &r.config.hud_pedals_y;
+            else if (key == "hud_boost_x") field = &r.config.hud_boost_x;
+            else if (key == "hud_boost_y") field = &r.config.hud_boost_y;
+            else if (key == "hud_fuel_x") field = &r.config.hud_fuel_x;
+            else if (key == "hud_fuel_y") field = &r.config.hud_fuel_y;
+            else if (key == "hud_preview_x") field = &r.config.hud_preview_x;
+            else if (key == "hud_preview_y") field = &r.config.hud_preview_y;
+            else if (key == "hud_sensors_x") field = &r.config.hud_sensors_x;
+            else if (key == "hud_sensors_y") field = &r.config.hud_sensors_y;
+            else if (key == "hud_drift_x") field = &r.config.hud_drift_x;
+            else if (key == "hud_drift_y") field = &r.config.hud_drift_y;
+            else if (key == "hud_gforce_x") field = &r.config.hud_gforce_x;
+            else if (key == "hud_gforce_y") field = &r.config.hud_gforce_y;
+            else if (key == "hud_drag_x") field = &r.config.hud_drag_x;
+            else if (key == "hud_drag_y") field = &r.config.hud_drag_y;
+            if (lower(value) == "auto") *field = -1.0f;
+            else if (auto f = parse_float(value); f && *f >= -1.0f && *f <= 100.0f) *field = *f;
+            else bad();
+        }
+        else if (key == "hud_widgets_x" || key == "hud_widgets_y" ||
+                 key == "hud_perf_x" || key == "hud_perf_y") {
+            // Deprecated group keys replaced by per-widget coordinates; ignore silently.
+        }
         else if (key == "gauge_toggle") set_button(r.config.gauge_toggle, true);
         else if (key == "over_rev_limit") {
             if (lower(value) == "off" || value == "0") r.config.over_rev_limit = 0.0f;
@@ -197,10 +455,237 @@ constexpr std::string_view kIniHeader =
     "[NativeTransmission]\n";
 
 constexpr IniTemplateEntry kIniTemplate[] = {
+    {"start_mode",
+     "; Startup transmission mode: native_auto, real_auto (PRND), or manual.\n"
+     "start_mode = native_auto"},
     {"start_manual",
-     "; Start every session in manual (otherwise automatic until you switch: key_toggle, or\n"
-     "; shift_up + shift_down together).\n"
+     "; Legacy boolean mirror of start_mode = manual.\n"
      "start_manual = false"},
+    {"real_auto_mode",
+     "; 3-step transmission toggle: Native Auto -> Real Auto (PRND) -> Manual.\n"
+     "real_auto_mode = true"},
+    {"auto_downshift_first",
+     "; Automatically downshift back to 1st gear when braking to a sudden stop in manual.\n"
+     "auto_downshift_first = true"},
+    {"reverse_lockout_moving",
+     "; Prevent accidental downshifting from 1st into Reverse while still moving forward.\n"
+     "reverse_lockout_moving = true"},
+    {"auto_park_service_menu",
+     "; Automatically shift into Park when opening a gas station or service menu while stopped (Real Auto / Manual).\n"
+     "auto_park_service_menu = false"},
+    {"start_gear",
+     "; Gear selected when entering manual mode: first, neutral, or park.\n"
+     "start_gear = first"},
+    {"require_clutch_to_shift",
+     "; Refuse manual gear shifts unless the clutch is held.\n"
+     "require_clutch_to_shift = false"},
+    {"clutch_bite",
+     "; Progressive clutch engagement bite point (0.10 to 0.90).\n"
+     "clutch_bite = 0.35"},
+    {"rev_retention",
+     "; Retain engine RPM momentum across shifts and launches.\n"
+     "rev_retention = true"},
+    {"rev_limiter",
+     "; Rev limiter feel: stock, soft, or hard.\n"
+     "rev_limiter = stock"},
+    {"engine_braking",
+     "; Off-throttle engine braking strength: off, normal, or strong.\n"
+     "engine_braking = off"},
+    {"auto_fast_shifts",
+     "; Snappier shift timing in automatic mode.\n"
+     "auto_fast_shifts = false"},
+    {"auto_temp_manual",
+     "; Temporary manual paddle override in Native Auto (stock) only; does not apply to Real Auto (PRND).\n"
+     "auto_temp_manual = false"},
+    {"auto_hold_gear",
+     "; Hold current gear while coasting in automatic mode.\n"
+     "auto_hold_gear = false"},
+    {"launch_control",
+     "; Launch control mode: off, classic, sport, or aggressive.\n"
+     "launch_control = off"},
+    {"launch_rpm_pct",
+     "; Adaptive launch control target as a share of redline (0.30 to 0.90).\n"
+     "launch_rpm_pct = 0.55"},
+    {"launch_turbo_spool",
+     "; Build turbo spool audio while staging on Launch Control.\n"
+     "launch_turbo_spool = true"},
+    {"burnout_mode",
+     "; Standing burnout mode: off, two_pedal, or line_lock.\n"
+     "burnout_mode = off"},
+    {"free_rev_audio",
+     "; Smooth free-rev engine audio pitch in Neutral or with clutch held.\n"
+     "free_rev_audio = false"},
+    {"exhaust_pops",
+     "; Native exhaust pop/bang audio event on high-RPM shifts and redline.\n"
+     "exhaust_pops = false"},
+    {"exhaust_pop_min",
+     "; Minimum pops per qualifying shift or lift burst (0 to 6).\n"
+     "exhaust_pop_min = 1"},
+    {"exhaust_pop_max",
+     "; Maximum pops per qualifying shift burst (1 to 6; set equal to min for an exact count).\n"
+     "exhaust_pop_max = 2"},
+    {"exhaust_pop_interval_ms",
+     "; Milliseconds between pops inside a multi-pop shift burst (50 to 300).\n"
+     "exhaust_pop_interval_ms = 110"},
+    {"exhaust_pop_min_rpm_pct",
+     "; Minimum redline share required for high-RPM shift pops (0.30 to 0.95).\n"
+     "exhaust_pop_min_rpm_pct = 0.62"},
+    {"exhaust_pop_chance",
+     "; Probability of firing an exhaust pop on qualifying shifts (0.10 to 1.00).\n"
+     "exhaust_pop_chance = 0.80"},
+    {"overrun_burble",
+     "; Overrun exhaust burble crackles on throttle lift.\n"
+     "overrun_burble = false"},
+    {"burble_max_pops",
+     "; Maximum number of burble pops per throttle lift-off (1 to 12).\n"
+     "burble_max_pops = 6"},
+    {"burble_intensity",
+     "; Overrun burble cadence and density (0.10 to 1.00).\n"
+     "burble_intensity = 0.65"},
+    {"burble_duration_ms",
+     "; Overrun burble duration window in milliseconds (200 to 3000).\n"
+     "burble_duration_ms = 1200"},
+    {"burble_min_rpm_pct",
+     "; Minimum redline share required to trigger overrun burble (0.20 to 0.85).\n"
+     "burble_min_rpm_pct = 0.45"},
+    {"burble_min_speed_mph",
+     "; Minimum road speed (mph) required for overrun burble (0 to 80).\n"
+     "burble_min_speed_mph = 15.0"},
+    {"exhaust_flames",
+     "; Supplemental stock tailpipe flames (for cars without native flames): off, quickshift, or backfire.\n"
+     "exhaust_flames = off"},
+    {"exhaust_flame_scale",
+     "; Exhaust flame particle scale (0.25 to 2.00).\n"
+     "exhaust_flame_scale = 1.0"},
+    {"exhaust_flame_interval_ms",
+     "; Minimum milliseconds between exhaust flame pulses (100 to 1200).\n"
+     "exhaust_flame_interval_ms = 320"},
+    {"exhaust_smoke",
+     "; Exhaust smoke mode: off, free_rev, or under_load.\n"
+     "exhaust_smoke = off"},
+    {"tcs_mode",
+     "; Traction control (TCS): off, sport, or full.\n"
+     "tcs_mode = off"},
+    {"esc_mode",
+     "; Electronic stability control (ESC): off, sport, or full.\n"
+     "esc_mode = off"},
+    {"power_slide_protection",
+     "; Yield gear lock and trim torque during uncontrolled power slides.\n"
+     "power_slide_protection = false"},
+    {"truck_range_splitter",
+     "; Heavy truck range & splitter: off, auto, or always.\n"
+     "truck_range_splitter = off"},
+    {"jake_brake",
+     "; Heavy truck engine retarder (Jake brake) when off throttle at speed.\n"
+     "jake_brake = false"},
+    {"hud_speedometer",
+     "; Show road speed and unit on the dial (set false to hide speed when using another speedometer).\n"
+     "hud_speedometer = true"},
+    {"hud_widget_scale",
+     "; Independent scale multiplier (0.75 to 2.00) for telemetry & instrument HUD widgets.\n"
+     "hud_widget_scale = 1.35"},
+    {"hud_speed_x",
+     "; Custom X position (% of screen width, 0..100) for Speedometer digits, or auto.\n"
+     "hud_speed_x = auto"},
+    {"hud_speed_y",
+     "; Custom Y position (% of screen height, 0..100) for Speedometer digits, or auto.\n"
+     "hud_speed_y = auto"},
+    {"hud_speed_unit_x",
+     "; Custom X position (% of screen width, 0..100) for Speed Unit label (MPH/KM/H), or auto.\n"
+     "hud_speed_unit_x = auto"},
+    {"hud_speed_unit_y",
+     "; Custom Y position (% of screen height, 0..100) for Speed Unit label (MPH/KM/H), or auto.\n"
+     "hud_speed_unit_y = auto"},
+    {"hud_shift_light_x",
+     "; Custom X position (% of screen width, 0..100) for Shift Light LED bar, or auto.\n"
+     "hud_shift_light_x = auto"},
+    {"hud_shift_light_y",
+     "; Custom Y position (% of screen height, 0..100) for Shift Light LED bar, or auto.\n"
+     "hud_shift_light_y = auto"},
+    {"hud_pedals_x",
+     "; Custom X position (% of screen width, 0..100) for Pedal Bars, or auto.\n"
+     "hud_pedals_x = auto"},
+    {"hud_pedals_y",
+     "; Custom Y position (% of screen height, 0..100) for Pedal Bars, or auto.\n"
+     "hud_pedals_y = auto"},
+    {"hud_boost_x",
+     "; Custom X position (% of screen width, 0..100) for Boost Gauge, or auto.\n"
+     "hud_boost_x = auto"},
+    {"hud_boost_y",
+     "; Custom Y position (% of screen height, 0..100) for Boost Gauge, or auto.\n"
+     "hud_boost_y = auto"},
+    {"hud_fuel_x",
+     "; Custom X position (% of screen width, 0..100) for Fuel Gauge, or auto.\n"
+     "hud_fuel_x = auto"},
+    {"hud_fuel_y",
+     "; Custom Y position (% of screen height, 0..100) for Fuel Gauge, or auto.\n"
+     "hud_fuel_y = auto"},
+    {"hud_preview_x",
+     "; Custom X position (% of screen width, 0..100) for Next-Gear RPM & Latency card, or auto.\n"
+     "hud_preview_x = auto"},
+    {"hud_preview_y",
+     "; Custom Y position (% of screen height, 0..100) for Next-Gear RPM & Latency card, or auto.\n"
+     "hud_preview_y = auto"},
+    {"hud_sensors_x",
+     "; Custom X position (% of screen width, 0..100) for Engine & Climate Sensors card, or auto.\n"
+     "hud_sensors_x = auto"},
+    {"hud_sensors_y",
+     "; Custom Y position (% of screen height, 0..100) for Engine & Climate Sensors card, or auto.\n"
+     "hud_sensors_y = auto"},
+    {"hud_drift_x",
+     "; Custom X position (% of screen width, 0..100) for Drift Angle & Timer card, or auto.\n"
+     "hud_drift_x = auto"},
+    {"hud_drift_y",
+     "; Custom Y position (% of screen height, 0..100) for Drift Angle & Timer card, or auto.\n"
+     "hud_drift_y = auto"},
+    {"hud_gforce_x",
+     "; Custom X position (% of screen width, 0..100) for G-Force Globe, or auto.\n"
+     "hud_gforce_x = auto"},
+    {"hud_gforce_y",
+     "; Custom Y position (% of screen height, 0..100) for G-Force Globe, or auto.\n"
+     "hud_gforce_y = auto"},
+    {"hud_drag_x",
+     "; Custom X position (% of screen width, 0..100) for Drag & Accel Timers card, or auto.\n"
+     "hud_drag_x = auto"},
+    {"hud_drag_y",
+     "; Custom Y position (% of screen height, 0..100) for Drag & Accel Timers card, or auto.\n"
+     "hud_drag_y = auto"},
+    {"hud_passenger_mode",
+     "; Show the HUD gauge when riding as a passenger (false hides it).\n"
+     "hud_passenger_mode = false"},
+    {"hud_boost_gauge",
+     "; Show turbo boost gauge widget.\n"
+     "hud_boost_gauge = false"},
+    {"hud_fuel_gauge",
+     "; Show vehicle fuel gauge widget.\n"
+     "hud_fuel_gauge = false"},
+    {"hud_fuel_warn_pct",
+     "; Low-fuel warning threshold percentage (5 to 40).\n"
+     "hud_fuel_warn_pct = 15.0"},
+    {"hud_engine_sensors",
+     "; Show under-the-hood engine & climate sensors (coolant, engine load, battery volts, outside temp).\n"
+     "hud_engine_sensors = false"},
+    {"temp_unit",
+     "; Temperature unit for Engine & Climate Sensors: celsius or fahrenheit.\n"
+     "temp_unit = celsius"},
+    {"hud_shift_light",
+     "; Show RPM shift light strip and launch-ready indicator.\n"
+     "hud_shift_light = false"},
+    {"hud_pedal_bars",
+     "; Show live throttle, brake, and clutch pedal bars.\n"
+     "hud_pedal_bars = false"},
+    {"hud_gforce_globe",
+     "; Show 2D lateral/longitudinal G-force globe.\n"
+     "hud_gforce_globe = false"},
+    {"hud_drift_telemetry",
+     "; Show drift slide angle and active drift timer.\n"
+     "hud_drift_telemetry = false"},
+    {"hud_shift_preview",
+     "; Show next-gear projected RPM preview and shift latency feedback.\n"
+     "hud_shift_preview = false"},
+    {"hud_drag_timers",
+     "; Show acceleration, sprint, quarter-mile, and braking timers.\n"
+     "hud_drag_timers = false"},
     {"speed_unit",
      "; Road speed unit: mph or kmh (hot-reloads live).\n"
      "speed_unit = mph"},
@@ -302,6 +787,10 @@ constexpr std::string_view kDeprecatedIniKeys[] = {
     "enabled",
     "prompt_x",
     "prompt_y",
+    "hud_widgets_x",
+    "hud_widgets_y",
+    "hud_perf_x",
+    "hud_perf_y",
 };
 
 bool is_section_divider_comment(std::string_view trimmed) {

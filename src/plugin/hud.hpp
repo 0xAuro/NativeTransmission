@@ -23,6 +23,27 @@ void hud_shutdown(const vise_host_api_v1* host);
 void hud_apply_live_config(const Config& c);
 void hud_mark_ini_synced();
 
+enum class HudLayoutHighlight : std::uint8_t {
+    None = 0,
+    Core,
+    Speed,
+    SpeedUnit,
+    ShiftLight,
+    Pedals,
+    Boost,
+    Fuel,
+    Preview,
+    Sensors,
+    Drift,
+    Gforce,
+    Drag,
+};
+
+// Draws all 12 real HUD elements with realistic placeholder values using the exact
+// gameplay renderer and layout solver, highlighting the currently selected element.
+void hud_draw_layout_preview(const vise_draw_api_v1* d, const Config& cfg, HudLayoutHighlight highlight,
+                             float alpha = 1.0f);
+
 // For the gauge button's prompt (game_prompt.*): the screen as the overlay
 // last saw it and the default prompt anchor constants. Any thread.
 struct PromptPlace {

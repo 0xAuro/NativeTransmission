@@ -45,21 +45,47 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     const bool paused = s.is_paused(now);
     const bool driving = !paused && s.driving(now);
     const bool live_in_car = s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
+    const bool suppressed = s.phone_open.load(std::memory_order_relaxed) ||
+                            s.in_struggle.load(std::memory_order_relaxed) ||
+                            s.in_service_menu.load(std::memory_order_relaxed);
     const ShiftContext ctx{driving || live_in_car,
                            is_in_car(s.vehicle(), driving) && (driving || live_in_car),
                            s.manual.load(std::memory_order_relaxed), s.gauge_ready.load(std::memory_order_relaxed),
-                           false, s.phone_open.load(std::memory_order_relaxed)};
+                           false, suppressed};
     const ShiftOutput o = g_keys.update(down, ctx, now);
     // Ignore edge triggers on the exact focus-regain tick (e.g. returning from Alt+Tab)
     // and never fire keyboard bindings while Alt or Ctrl is held.
-    const bool allow_edges = focused && g_prev_focused && !modifier_held;
+    const bool allow_edges = focused && g_prev_focused && !modifier_held && !suppressed;
     g_prev_focused = focused;
+    static bool prev_n = false, prev_l = false, prev_k = false;
+    const bool n_down = allow_edges && held('N');
+    const bool l_down = allow_edges && held('L');
+    const bool k_down = allow_edges && held('K');
     if (allow_edges) {
         if (o.toggled) s.toggle();
         if (o.gauge_toggled) s.cycle_gauge_mode();
         if (o.park) s.park_req.store(true, std::memory_order_relaxed);
         if (o.shift != 0) s.pending.fetch_add(o.shift, std::memory_order_relaxed);
+        if ((driving || live_in_car) && s.manual.load(std::memory_order_relaxed) && n_down && !prev_n) {
+            const bool next_n = !s.neutral_gear.load(std::memory_order_relaxed);
+            s.neutral_gear.store(next_n, std::memory_order_relaxed);
+            if (next_n) s.parked.store(false, std::memory_order_relaxed);
+        }
+        const auto truck_mode = static_cast<TruckMode>(s.live_truck_range_splitter.load(std::memory_order_relaxed));
+        const bool truck_on = (truck_mode == TruckMode::Always) ||
+                              (truck_mode == TruckMode::Auto && s.is_heavy_truck.load(std::memory_order_relaxed));
+        if ((driving || live_in_car) && truck_on) {
+            if (l_down && !prev_l) {
+                s.truck_low_range.store(!s.truck_low_range.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            }
+            if (k_down && !prev_k) {
+                s.truck_split_hi.store(!s.truck_split_hi.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            }
+        }
     }
+    prev_n = n_down;
+    prev_l = l_down;
+    prev_k = k_down;
     s.set_kb_clutch(o.clutch);
 }
 

@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "core/hud_layout.hpp"
 #include "core/pause_menu_logic.hpp"
 #include "plugin/button_icons.hpp"
 #include "plugin/host_log.hpp"
@@ -92,6 +93,8 @@ constexpr std::uint16_t kPadLB = 0x0100;
 constexpr std::uint16_t kPadRB = 0x0200;
 constexpr std::uint16_t kPadA = 0x1000;
 constexpr std::uint16_t kPadB = 0x2000;
+constexpr std::uint16_t kPadX = 0x4000;
+constexpr std::uint16_t kPadY = 0x8000;
 constexpr std::int16_t kStickDeadzone = 16000;
 
 struct XInputGamepad {
@@ -180,6 +183,8 @@ std::uint16_t poll_sdl3_mask(bool& any_connected) {
         std::uint16_t pad_mask = 0;
         if (api.get_button(pad, 0)) pad_mask |= kPadA;
         if (api.get_button(pad, 1)) pad_mask |= kPadB;
+        if (api.get_button(pad, 2)) pad_mask |= kPadX;
+        if (api.get_button(pad, 3)) pad_mask |= kPadY;
         if (api.get_button(pad, 9)) pad_mask |= kPadLB;
         if (api.get_button(pad, 10)) pad_mask |= kPadRB;
         if (api.get_button(pad, 11)) pad_mask |= kPadUp;
@@ -210,7 +215,7 @@ std::uint16_t poll_xinput_mask(bool& any_connected) {
         XInputState st{};
         if (fn(u, &st) != 0) continue;
         any_connected = true;
-        mask |= st.gamepad.buttons & (kPadUp | kPadDown | kPadLeft | kPadRight | kPadLB | kPadRB | kPadA | kPadB);
+        mask |= st.gamepad.buttons & (kPadUp | kPadDown | kPadLeft | kPadRight | kPadLB | kPadRB | kPadA | kPadB | kPadX | kPadY);
         if (st.gamepad.thumb_ly > kStickDeadzone) mask |= kPadUp;
         else if (st.gamepad.thumb_ly < -kStickDeadzone) mask |= kPadDown;
         if (st.gamepad.thumb_lx < -kStickDeadzone) mask |= kPadLeft;
@@ -270,23 +275,39 @@ struct PadPoller {
             has_repeat = false;
             return PauseAction{PauseActionKind::Back, false};
         }
+        if (pressed & kPadX) return PauseAction{PauseActionKind::HudPositions, false};
+        if (pressed & kPadY) return PauseAction{PauseActionKind::ResetRow, false};
         if (pressed & kPadA) return PauseAction{PauseActionKind::Accept, false};
-        if (pressed & kPadLB) return PauseAction{PauseActionKind::Left, true};
-        if (pressed & kPadRB) return PauseAction{PauseActionKind::Right, true};
-
         const auto now = Clock::now();
+        static TimePoint last_tab_switch{};
+        if ((pressed & (kPadLB | kPadRB)) != 0) {
+            if (now - last_tab_switch >= std::chrono::milliseconds(180)) {
+                last_tab_switch = now;
+                return PauseAction{(pressed & kPadLB) ? PauseActionKind::PrevTab : PauseActionKind::NextTab, false};
+            }
+            return std::nullopt;
+        }
+        const bool a_held = (mask & kPadA) != 0;
         const std::uint16_t dir_bits = mask & (kPadUp | kPadDown | kPadLeft | kPadRight);
         const std::uint16_t dir_pressed = pressed & (kPadUp | kPadDown | kPadLeft | kPadRight);
         if (dir_pressed != 0) {
             repeat_dir = dir_pressed;
             has_repeat = true;
             next_repeat = now + std::chrono::milliseconds(320);
-            return action_from_dir(dir_pressed);
+            auto act = action_from_dir(dir_pressed);
+            if (act && a_held && (act->kind == PauseActionKind::Left || act->kind == PauseActionKind::Right)) {
+                act->fast = true;
+            }
+            return act;
         }
         if (has_repeat && repeat_dir != 0 && (dir_bits & repeat_dir) != 0) {
             if (now >= next_repeat) {
                 next_repeat = now + std::chrono::milliseconds(65);
-                return action_from_dir(repeat_dir);
+                auto act = action_from_dir(repeat_dir);
+                if (act && a_held && (act->kind == PauseActionKind::Left || act->kind == PauseActionKind::Right)) {
+                    act->fast = true;
+                }
+                return act;
             }
         } else {
             repeat_dir = 0;
@@ -307,6 +328,10 @@ std::optional<PauseAction> action_from_vk(std::uint32_t vk, std::uint32_t mods) 
         case 'A': return PauseAction{PauseActionKind::Left, fast};
         case VK_RIGHT:
         case 'D': return PauseAction{PauseActionKind::Right, fast};
+        case 'Q': return PauseAction{PauseActionKind::PrevTab, false};
+        case 'E': return PauseAction{PauseActionKind::NextTab, false};
+        case 'X': return PauseAction{PauseActionKind::HudPositions, false};
+        case 'R': return PauseAction{PauseActionKind::ResetRow, false};
         case VK_RETURN:
         case VK_SPACE: return PauseAction{PauseActionKind::Accept, false};
         case VK_ESCAPE:
@@ -315,15 +340,15 @@ std::optional<PauseAction> action_from_vk(std::uint32_t vk, std::uint32_t mods) 
     }
 }
 
-constexpr std::array<std::uint32_t, 12> kPolledVks = {
-    VK_UP, 'W', VK_DOWN, 'S', VK_LEFT, 'A', VK_RIGHT, 'D', VK_RETURN, VK_SPACE, VK_ESCAPE, VK_BACK};
+constexpr std::array<std::uint32_t, 16> kPolledVks = {
+    VK_UP, 'W', VK_DOWN, 'S', VK_LEFT, 'A', VK_RIGHT, 'D', 'Q', 'E', 'X', 'R', VK_RETURN, VK_SPACE, VK_ESCAPE, VK_BACK};
 
 struct KeyPoller {
     std::uint16_t prev_mask = 0;
     bool ignoring = false;
     TimePoint ignore_until{};
-    std::array<TimePoint, 12> last_polled{};
-    std::array<bool, 12> has_polled{};
+    std::array<TimePoint, 16> last_polled{};
+    std::array<bool, 16> has_polled{};
 
     static std::pair<std::uint16_t, std::uint32_t> sample() {
         HWND fg = GetForegroundWindow();
@@ -725,6 +750,39 @@ std::optional<icons::IconId> icon_for_single(std::string_view keycap, bool is_pa
     return std::nullopt;
 }
 
+// Draws a crisp 4-arm D-Pad cross with the specified arm (0=Up, 1=Down, 2=Left, 3=Right) highlighted.
+void draw_dpad_dir_icon(const vise_draw_api_v1* d, float x, float y, float sz, int dir,
+                        float r, float g, float b, float alpha) {
+    const float arm_w = std::max(3.0f, std::round(sz * 0.30f));
+    const float arm_l = std::max(4.0f, std::round(sz * 0.34f));
+    const float cx = std::round(x + sz * 0.5f);
+    const float cy = std::round(y + sz * 0.5f);
+    const float dim_a = 0.28f * alpha;
+    const float hi_a = 0.98f * alpha;
+    // Center hub
+    d->draw_rect(d->ctx, cx - arm_w * 0.5f, cy - arm_w * 0.5f, arm_w, arm_w, r, g, b, 0.38f * alpha, 1.0f);
+    // Up (0)
+    d->draw_rect(d->ctx, cx - arm_w * 0.5f, cy - arm_w * 0.5f - arm_l, arm_w, arm_l, r, g, b,
+                 dir == 0 ? hi_a : dim_a, 1.5f);
+    // Down (1)
+    d->draw_rect(d->ctx, cx - arm_w * 0.5f, cy + arm_w * 0.5f, arm_w, arm_l, r, g, b,
+                 dir == 1 ? hi_a : dim_a, 1.5f);
+    // Left (2)
+    d->draw_rect(d->ctx, cx - arm_w * 0.5f - arm_l, cy - arm_w * 0.5f, arm_l, arm_w, r, g, b,
+                 dir == 2 ? hi_a : dim_a, 1.5f);
+    // Right (3)
+    d->draw_rect(d->ctx, cx + arm_w * 0.5f, cy - arm_w * 0.5f, arm_l, arm_w, r, g, b,
+                 dir == 3 ? hi_a : dim_a, 1.5f);
+}
+
+int dpad_dir_from_keycap(std::string_view keycap) {
+    if (keycap == "D-Up" || keycap == "UP") return 0;
+    if (keycap == "DPAD_DOWN" || keycap == "D-Down" || keycap == "DOWN") return 1;
+    if (keycap == "D-Left" || keycap == "LEFT") return 2;
+    if (keycap == "D-Right" || keycap == "RIGHT") return 3;
+    return -1;
+}
+
 float draw_inline_badge(const vise_draw_api_v1* d, float x, float line_y, float text_size, std::string_view keycap,
                         bool is_circle_badge, bool ps_symbols, bool is_pad, std::uint8_t gk, float s, float alpha) {
     if (is_pad && (keycap == "LB / RB" || keycap == "L1 / R1" || keycap == "L / R")) {
@@ -737,6 +795,14 @@ float draw_inline_badge(const vise_draw_api_v1* d, float x, float line_y, float 
         if (icons::draw_icon(d, left_ic, x, icon_y, icon_sz, 0.98f, 0.97f, 1.0f, 0.96f * alpha) &&
             icons::draw_icon(d, right_ic, x + icon_sz + gap, icon_y, icon_sz, 0.98f, 0.97f, 1.0f, 0.96f * alpha)) {
             return icon_sz * 2.0f + gap;
+        }
+    }
+    if (is_pad) {
+        if (const int ddir = dpad_dir_from_keycap(keycap); ddir >= 0) {
+            const float icon_sz = std::round(22.0f * s);
+            const float icon_y = std::round(line_y + (text_size - icon_sz) * 0.5f + 0.5f * s);
+            draw_dpad_dir_icon(d, x, icon_y, icon_sz, ddir, 0.98f, 0.97f, 1.0f, alpha);
+            return icon_sz;
         }
     }
     if (auto icon = icon_for_single(keycap, is_pad, gk)) {
@@ -843,7 +909,7 @@ InlineToken resolve_inline_token(std::string_view tok, bool is_pad, std::uint8_t
     }
     if (tok == "fast_step") {
         if (!is_pad) return {"Shift", false, false};
-        return {is_ps ? "L1 / R1" : (is_nin ? "L / R" : "LB / RB"), false, false};
+        return {is_ps ? "X" : (is_nin ? "B" : "A"), true, is_ps};
     }
     return {std::string(tok), false, false};
 }
@@ -884,6 +950,30 @@ float draw_footer_prompt(const vise_draw_api_v1* d, float right_x, float y, floa
                          std::uint8_t gk, bool hovered, float s, float alpha) {
     const float label_size = 15.0f * s;
     const float label_y = y + (h - label_size) * 0.5f - 0.5f * s;
+
+    // Combo prompt: [A/X/B or Shift] + [D-Pad L/R or Arrows L/R] for slider Fast Step.
+    if (keycap == "FAST_STEP_COMBO") {
+        const std::string_view mod_key = !is_pad ? "Shift" : (gk == 1 ? "X" : (gk == 2 ? "B" : "A"));
+        const auto dir_ic = icon_for_single("DPAD_LR", is_pad, gk);
+        const auto mod_ic = icon_for_single(mod_key, is_pad, gk);
+        const float icon_sz = std::round(28.0f * s);
+        const float icon_y = std::round(y + (h - icon_sz) * 0.5f);
+        const float plus_size = 15.0f * s;
+        const float plus_w = std::round(14.0f * s);
+        const float rx = std::round(right_x - icon_sz);
+        const float plus_cx = std::round(rx - plus_w * 0.5f);
+        const float lx = std::round(rx - plus_w - icon_sz);
+        if (dir_ic && mod_ic &&
+            icons::draw_icon(d, *dir_ic, rx, icon_y, icon_sz, 0.98f, 0.97f, 1.0f, 0.96f * alpha) &&
+            icons::draw_icon(d, *mod_ic, lx, icon_y, icon_sz, 0.98f, 0.97f, 1.0f, 0.96f * alpha)) {
+            draw_crisp_text(d, plus_cx, y + (h - plus_size) * 0.5f - 1.0f * s, "+", plus_size, kWeightBold, 0.98f,
+                            0.97f, 1.0f, 0.85f * alpha, VISE_TEXT_ALIGN_CENTER);
+            const float label_x = lx - 8.0f * s;
+            draw_crisp_text(d, label_x, label_y, label, label_size, kWeightBold, 0.98f, 0.97f, 1.0f,
+                            (hovered ? 1.0f : 0.92f) * alpha, VISE_TEXT_ALIGN_RIGHT);
+            return label_x - measure_crisp_text_w(d, label, label_size, kWeightBold);
+        }
+    }
 
     // Pair of bumper icons (LB / RB, L1 / R1, L / R) when on gamepad.
     if (is_pad && (keycap == "LB / RB" || keycap == "L1 / R1" || keycap == "L / R")) {
@@ -941,28 +1031,19 @@ float draw_footer_prompt(const vise_draw_api_v1* d, float right_x, float y, floa
     return label_x - measure_crisp_text_w(d, label, label_size, kWeightBold);
 }
 
-std::string_view section_header_before(std::size_t row_idx) {
-    switch (static_cast<PauseRow>(row_idx)) {
-        case PauseRow::StartManual: return "GENERAL & HUD";
-        case PauseRow::IdleCreep: return "DRIVING FEEL";
-        case PauseRow::StallEngine: return "REALISM & WEAR";
-        case PauseRow::HudSize: return "GAUGE & SYSTEM";
-        default: return {};
-    }
-}
-
 struct RowLayoutEntry {
     float y_rel = 0.0f;  // Offset from top of scrollable list
     float header_y_rel = -1.0f;
     std::string_view header{};
 };
 
-float build_row_layout(std::array<RowLayoutEntry, kPauseRowCount>& out, float s, float row_h) {
+float build_row_layout(const std::vector<PauseRow>& rows, std::vector<RowLayoutEntry>& out, float s, float row_h) {
+    out.resize(rows.size());
     const float header_h = 38.0f * s;
-    const float section_gap = 22.0f * s;
+    const float section_gap = 24.0f * s;  // Gestalt wider spacing between groups
     float y = 0.0f;
-    for (std::size_t i = 0; i < kPauseRowCount; ++i) {
-        const std::string_view hdr = section_header_before(i);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const std::string_view hdr = pause_row_meta(rows[i]).section;
         if (!hdr.empty()) {
             if (i > 0) y += section_gap;
             out[i].header = hdr;
@@ -1059,9 +1140,18 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
     const float list_h = std::max(120.0f * s, list_bottom - list_top);
     const float row_h = 54.0f * s;
 
-    std::array<RowLayoutEntry, kPauseRowCount> layout{};
-    const float content_h = build_row_layout(layout, s, row_h);
-    const float max_scroll = std::max(0.0f, content_h - list_h);
+    const float tab_bar_y = 66.0f * s;
+    const float tab_h = 30.0f * s;
+    const float tab_pad_x = 34.0f * s;  // space for LB / Q badge on left
+    const float tab_gap = 8.0f * s;
+    const float tab_w = std::clamp((left_w - tab_pad_x * 2.0f - tab_gap * 4.0f) / static_cast<float>(kPauseTabCount),
+                                   90.0f * s, 170.0f * s);
+    const float tabs_start_x = left_x + tab_pad_x;
+
+    std::vector<PauseRow> rows;
+    std::vector<RowLayoutEntry> layout;
+    float content_h = 0.0f;
+    float max_scroll = 0.0f;
 
     const float val_col_w = 88.0f * s;
     const float track_w = std::clamp(left_w * 0.21f, 155.0f * s, 200.0f * s);
@@ -1089,6 +1179,10 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
     {
         std::lock_guard<std::mutex> lock(g_mu);
         if (g_open.load(std::memory_order_acquire)) {
+            g_state.view_w = vw;
+            g_state.view_h = vh;
+            const std::size_t prev_tab = g_state.active_tab;
+            const bool prev_layout = g_state.hud_layout_mode;
             if (auto pad_act = g_pad_poller.poll()) {
                 g_input_is_gamepad.store(true, std::memory_order_release);
                 g_state.apply(*pad_act);
@@ -1099,42 +1193,66 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                 g_input_is_gamepad.store(false, std::memory_order_release);
                 for (const auto& act : key_acts) g_state.apply(act);
             }
+            if (g_state.active_tab != prev_tab || g_state.hud_layout_mode != prev_layout) {
+                g_scroll_y = 0.0f;
+                g_mouse.dragging_row = -1;
+            }
+
+            rows = g_state.visible_rows();
+            content_h = build_row_layout(rows, layout, s, row_h);
+            max_scroll = std::max(0.0f, content_h - list_h);
+            if (!rows.empty() && g_state.selected >= rows.size()) g_state.selected = rows.size() - 1;
+
             // Keep selected row smoothly inside the visible scroll window.
-            const float sel_top = layout[g_state.selected].y_rel -
-                                  (!layout[g_state.selected].header.empty() ? 38.0f * s : 0.0f);
-            const float sel_bot = layout[g_state.selected].y_rel + row_h;
-            float target_scroll = g_scroll_y;
-            if (sel_top < target_scroll) target_scroll = sel_top;
-            if (sel_bot > target_scroll + list_h) target_scroll = sel_bot - list_h;
-            target_scroll = std::clamp(target_scroll, 0.0f, max_scroll);
-            g_scroll_y += (target_scroll - g_scroll_y) * 0.35f;
-            if (std::fabs(target_scroll - g_scroll_y) < 0.5f) g_scroll_y = target_scroll;
+            if (!layout.empty()) {
+                const float sel_top = layout[g_state.selected].y_rel -
+                                      (!layout[g_state.selected].header.empty() ? 38.0f * s : 0.0f);
+                const float sel_bot = layout[g_state.selected].y_rel + row_h;
+                float target_scroll = g_scroll_y;
+                if (sel_top < target_scroll) target_scroll = sel_top;
+                if (sel_bot > target_scroll + list_h) target_scroll = sel_bot - list_h;
+                target_scroll = std::clamp(target_scroll, 0.0f, max_scroll);
+                g_scroll_y += (target_scroll - g_scroll_y) * 0.35f;
+                if (std::fabs(target_scroll - g_scroll_y) < 0.5f) g_scroll_y = target_scroll;
+            }
             scroll_y = g_scroll_y;
 
             if (auto m = g_mouse.query(vw, vh)) {
                 if (m->moved || m->just_pressed) g_input_is_gamepad.store(false, std::memory_order_release);
                 back_hovered =
                     m->x >= back_hit_x && m->x <= back_right_x && m->y >= footer_y && m->y <= footer_y + footer_h;
-                if (g_mouse.dragging_row >= 0) {
+                if (g_mouse.dragging_row >= 0 && static_cast<std::size_t>(g_mouse.dragging_row) < rows.size()) {
                     if (m->down) {
                         const float frac = std::clamp((m->x - track_x) / track_w, 0.0f, 1.0f);
                         g_state.selected = static_cast<std::size_t>(g_mouse.dragging_row);
-                        g_state.set_slider_fraction(g_state.selected, frac);
+                        g_state.set_slider_fraction(rows[g_state.selected], frac);
                     }
                 } else if (m->just_pressed && back_hovered) {
                     g_state.apply(PauseAction{PauseActionKind::Back, false});
+                } else if (m->just_pressed && m->y >= tab_bar_y - 4.0f * s && m->y <= tab_bar_y + tab_h + 6.0f * s) {
+                    for (std::size_t t = 0; t < kPauseTabCount; ++t) {
+                        const float tx = tabs_start_x + static_cast<float>(t) * (tab_w + tab_gap);
+                        if (m->x >= tx && m->x <= tx + tab_w) {
+                            g_state.select_tab(t);
+                            g_scroll_y = 0.0f;
+                            rows = g_state.visible_rows();
+                            content_h = build_row_layout(rows, layout, s, row_h);
+                            max_scroll = std::max(0.0f, content_h - list_h);
+                            break;
+                        }
+                    }
                 } else if ((m->moved || m->just_pressed) && m->y >= list_top && m->y <= list_bottom) {
-                    for (std::size_t idx = 0; idx < kPauseRowCount; ++idx) {
+                    for (std::size_t idx = 0; idx < rows.size(); ++idx) {
                         const float ry = list_top + layout[idx].y_rel - scroll_y;
                         if (m->x >= left_x && m->x <= left_x + left_w && m->y >= ry && m->y <= ry + row_h) {
                             g_state.selected = idx;
                             if (m->just_pressed) {
-                                const PauseRowMeta meta = pause_row_meta(static_cast<PauseRow>(idx));
+                                const PauseRowMeta meta = pause_row_meta(rows[idx]);
                                 if (meta.is_slider) {
                                     if (m->x >= track_x - 16.0f * s && m->x <= track_x + track_w + 16.0f * s) {
                                         g_mouse.dragging_row = static_cast<int>(idx);
                                         const float frac = std::clamp((m->x - track_x) / track_w, 0.0f, 1.0f);
-                                        g_state.set_slider_fraction(idx, frac);
+                                        g_state.set_slider_fraction(rows[idx], frac);
                                     }
                                 } else if (meta.is_selector) {
                                     const bool clicked_left = m->x >= chev_left_x - 24.0f * s && m->x < chev_mid_x;
@@ -1143,6 +1261,9 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                                 } else {
                                     g_state.apply(PauseAction{PauseActionKind::Accept, false});
                                 }
+                                rows = g_state.visible_rows();
+                                content_h = build_row_layout(rows, layout, s, row_h);
+                                max_scroll = std::max(0.0f, content_h - list_h);
                             }
                             break;
                         }
@@ -1193,6 +1314,9 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                 alpha = 0.0f;
             } else {
                 st = g_anim.snapshot;
+                rows = st.visible_rows();
+                content_h = build_row_layout(rows, layout, s, row_h);
+                max_scroll = std::max(0.0f, content_h - list_h);
                 const float t = 1.0f - ease_out_cubic(p);
                 alpha = t;
                 y_offset = (1.0f - t) * 6.0f * s;
@@ -1212,32 +1336,83 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
     }
     if (alpha <= 0.001f) return;
 
-    // 1. Full-screen native Settings backdrop + bottom-right palm silhouettes
-    draw_pause_backdrop(d, alpha);
+    // 1. Full-screen native Settings backdrop (translucent during HUD Layout preview so positions are obvious)
+    draw_pause_backdrop(d, st.hud_layout_mode ? (0.72f * alpha) : alpha);
 
-    // 2. Top-left native header & crisp sharp-edged tab bar
-    draw_crisp_text(d, left_x, 24.0f * s + y_offset * 0.4f, "NATIVE TRANSMISSION", 25.0f * s, kWeightBold, 0.98f,
-                    0.97f, 1.0f, alpha, VISE_TEXT_ALIGN_LEFT);
+    // 2. Top-left native header & 5-tab bar (LB / RB on gamepad, Q / E on keyboard)
+    const bool is_pad = g_input_is_gamepad.load(std::memory_order_acquire);
+    const std::uint8_t gk_tab = g_gamepad_kind.load(std::memory_order_relaxed);
+    draw_crisp_text(d, left_x, 24.0f * s + y_offset * 0.4f,
+                    st.hud_layout_mode ? "HUD LAYOUT & POSITIONS" : "NATIVE TRANSMISSION", 25.0f * s, kWeightBold,
+                    0.98f, 0.97f, 1.0f, alpha, VISE_TEXT_ALIGN_LEFT);
+    if (st.hud_layout_mode) {
+        char res_buf[48];
+        std::snprintf(res_buf, sizeof(res_buf), "%d x %d px", static_cast<int>(std::lround(vw)),
+                      static_cast<int>(std::lround(vh)));
+        draw_crisp_text(d, left_x + left_w, 29.0f * s + y_offset * 0.4f, res_buf, 14.5f * s, kWeightRegular, 0.92f,
+                        0.86f, 0.96f, 0.80f * alpha, VISE_TEXT_ALIGN_RIGHT);
+    } else {
+        draw_crisp_text(d, left_x + left_w, 29.0f * s + y_offset * 0.4f, "v" MT_VERSION, 14.5f * s, kWeightRegular,
+                        0.92f, 0.86f, 0.96f, 0.72f * alpha, VISE_TEXT_ALIGN_RIGHT);
+    }
 
-    const float tab_y = std::round(66.0f * s + y_offset * 0.4f);
-    const float tab_w = 100.0f * s;
-    const float tab_h = 28.0f * s;
-    d->draw_rect(d->ctx, std::round(left_x), tab_y, std::round(tab_w), std::round(tab_h), 0.99f, 0.98f, 1.0f,
-                 0.98f * alpha, 0.0f);
-    draw_crisp_text(d, left_x + tab_w * 0.5f, tab_y + (tab_h - 14.5f * s) * 0.5f - 0.5f * s, "SETTINGS", 14.5f * s,
-                    kWeightBold, 0.10f, 0.07f, 0.14f, alpha, VISE_TEXT_ALIGN_CENTER);
-    draw_crisp_text(d, left_x + tab_w + 16.0f * s, tab_y + (tab_h - 14.5f * s) * 0.5f - 0.5f * s, "v" MT_VERSION,
-                    14.5f * s, kWeightRegular, 0.92f, 0.86f, 0.96f, 0.80f * alpha, VISE_TEXT_ALIGN_LEFT);
-    draw_fading_rule(d, left_x, tab_y + tab_h + 1.0f, left_w * 1.1f, 1.0f, 1.0f, 1.0f, 1.0f, 0.18f * alpha);
+    const float tab_y = std::round(tab_bar_y + y_offset * 0.4f);
+    const float bumper_sz = std::round(26.0f * s);
+    const float bumper_y = std::round(tab_y + (tab_h - bumper_sz) * 0.5f);
+    const float next_hint_x = tabs_start_x + static_cast<float>(kPauseTabCount) * (tab_w + tab_gap) + 4.0f * s;
+    if (is_pad) {
+        const auto lb_ic = gk_tab == 1 ? icons::IconId::PsL1 : (gk_tab == 2 ? icons::IconId::SwitchL : icons::IconId::XboxLb);
+        const auto rb_ic = gk_tab == 1 ? icons::IconId::PsR1 : (gk_tab == 2 ? icons::IconId::SwitchR : icons::IconId::XboxRb);
+        if (!icons::draw_icon(d, lb_ic, std::round(left_x + 2.0f * s), bumper_y, bumper_sz, 0.98f, 0.95f, 1.0f, 0.95f * alpha)) {
+            draw_crisp_text(d, left_x + 14.0f * s, tab_y + (tab_h - 13.5f * s) * 0.5f,
+                            gk_tab == 1 ? "L1" : (gk_tab == 2 ? "L" : "LB"), 13.5f * s, kWeightBold, 0.96f, 0.88f,
+                            0.98f, 0.85f * alpha, VISE_TEXT_ALIGN_CENTER);
+        }
+        if (!icons::draw_icon(d, rb_ic, std::round(next_hint_x), bumper_y, bumper_sz, 0.98f, 0.95f, 1.0f, 0.95f * alpha)) {
+            draw_crisp_text(d, next_hint_x + 12.0f * s, tab_y + (tab_h - 13.5f * s) * 0.5f,
+                            gk_tab == 1 ? "R1" : (gk_tab == 2 ? "R" : "RB"), 13.5f * s, kWeightBold, 0.96f, 0.88f,
+                            0.98f, 0.85f * alpha, VISE_TEXT_ALIGN_CENTER);
+        }
+    } else {
+        const float cap_sz = std::round(22.0f * s);
+        const float cap_y = std::round(tab_y + (tab_h - cap_sz) * 0.5f);
+        const float qx = std::round(left_x + 4.0f * s);
+        const float ex = std::round(next_hint_x + 2.0f * s);
+        if (d->draw_rect_outline) {
+            d->draw_rect_outline(d->ctx, qx, cap_y, cap_sz, cap_sz, 0.96f, 0.92f, 0.99f, 0.78f * alpha, 4.0f * s, 1.2f);
+            d->draw_rect_outline(d->ctx, ex, cap_y, cap_sz, cap_sz, 0.96f, 0.92f, 0.99f, 0.78f * alpha, 4.0f * s, 1.2f);
+        }
+        draw_crisp_text(d, qx + cap_sz * 0.5f, cap_y + (cap_sz - 13.0f * s) * 0.5f - 0.5f * s, "Q", 13.0f * s,
+                        kWeightBold, 0.98f, 0.95f, 1.0f, 0.92f * alpha, VISE_TEXT_ALIGN_CENTER);
+        draw_crisp_text(d, ex + cap_sz * 0.5f, cap_y + (cap_sz - 13.0f * s) * 0.5f - 0.5f * s, "E", 13.0f * s,
+                        kWeightBold, 0.98f, 0.95f, 1.0f, 0.92f * alpha, VISE_TEXT_ALIGN_CENTER);
+    }
+    for (std::size_t t = 0; t < kPauseTabCount; ++t) {
+        const float tx = std::round(tabs_start_x + static_cast<float>(t) * (tab_w + tab_gap));
+        const bool active = (t == st.active_tab);
+        if (active) {
+            d->draw_rect(d->ctx, tx, tab_y, std::round(tab_w), std::round(tab_h), 0.99f, 0.98f, 1.0f, 0.98f * alpha,
+                         0.0f);
+            d->draw_rect(d->ctx, tx, tab_y + std::round(tab_h) - std::max(2.0f, std::round(3.0f * s)),
+                         std::round(tab_w), std::max(2.0f, std::round(3.0f * s)), 0.933f, 0.467f, 0.659f, alpha, 0.0f);
+        } else {
+            d->draw_rect(d->ctx, tx, tab_y, std::round(tab_w), std::round(tab_h), 1.0f, 1.0f, 1.0f, 0.08f * alpha,
+                         0.0f);
+        }
+        draw_crisp_text(d, tx + tab_w * 0.5f, tab_y + (tab_h - 13.5f * s) * 0.5f - 0.5f * s,
+                        pause_tab_label(static_cast<PauseTab>(t)), 13.5f * s, active ? kWeightBold : kWeightRegular,
+                        active ? 0.10f : 0.94f, active ? 0.07f : 0.90f, active ? 0.14f : 0.97f,
+                        (active ? 1.0f : 0.78f) * alpha, VISE_TEXT_ALIGN_CENTER);
+    }
+    draw_fading_rule(d, left_x, tab_y + tab_h + 2.0f, left_w * 1.08f, 1.0f, 1.0f, 1.0f, 1.0f, 0.18f * alpha);
 
     // 3. Left column: grouped sections + native rows (clipped & smoothly scrolled)
-    const bool is_pad = g_input_is_gamepad.load(std::memory_order_acquire);
     const bool use_clip = has_abi_110(d) && d->push_clip_rect != nullptr && d->pop_clip_rect != nullptr;
     if (use_clip) {
         d->push_clip_rect(d->ctx, left_x - 4.0f * s, list_top, left_w + 8.0f * s, list_h);
     }
 
-    for (std::size_t idx = 0; idx < kPauseRowCount; ++idx) {
+    for (std::size_t idx = 0; idx < rows.size(); ++idx) {
         if (!layout[idx].header.empty()) {
             const float hy = std::round(list_top + layout[idx].header_y_rel - scroll_y + y_offset);
             if (use_clip || (hy + 34.0f * s >= list_top && hy <= list_bottom)) {
@@ -1250,7 +1425,8 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
         if (!use_clip && (ry + row_h < list_top || ry > list_bottom)) continue;
 
         const bool selected = st.selected == idx;
-        const PauseRowMeta meta = pause_row_meta(static_cast<PauseRow>(idx));
+        const PauseRow row_enum = rows[idx];
+        const PauseRowMeta meta = pause_row_meta(row_enum);
 
         if (selected) draw_selected_row_bar(d, left_x, ry, left_w, row_h, alpha);
 
@@ -1261,14 +1437,24 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
         const float lr = selected ? 0.10f : 0.95f;
         const float lg = selected ? 0.07f : 0.93f;
         const float lb = selected ? 0.14f : 0.98f;
-        const float la = selected ? alpha : 0.90f * alpha;
-        const float label_size = 18.0f * s;
-        draw_crisp_text(d, left_x + 18.0f * s, ry + (row_h - label_size) * 0.5f - 1.0f * s, meta.label, label_size,
+        const float la = selected ? alpha : (meta.is_nested ? 0.82f : 0.90f) * alpha;
+        const float label_size = (meta.is_nested ? 16.8f : 18.0f) * s;
+        float label_x = left_x + 18.0f * s;
+        if (meta.is_nested) {
+            // Subtle vertical pink guide bar indicating a nested progressive-disclosure setting
+            const float bar_x = std::round(left_x + 16.0f * s);
+            const float bar_w = std::max(2.0f, std::round(2.5f * s));
+            d->draw_rect(d->ctx, bar_x, std::round(ry + 8.0f * s), bar_w, std::round(row_h - 16.0f * s),
+                         selected ? 0.16f : 0.933f, selected ? 0.10f : 0.467f, selected ? 0.22f : 0.659f,
+                         (selected ? 0.55f : 0.78f) * alpha, 1.0f);
+            label_x += 16.0f * s;
+        }
+        draw_crisp_text(d, label_x, ry + (row_h - label_size) * 0.5f - 1.0f * s, meta.label, label_size,
                         kWeightRegular, lr, lg, lb, la, VISE_TEXT_ALIGN_LEFT);
 
-        const std::string val_text = st.value_label(idx, is_pad);
+        const std::string val_text = st.value_label(row_enum, is_pad, gk_tab);
         if (meta.is_slider) {
-            const float frac = st.slider_fraction(idx);
+            const float frac = st.slider_fraction(row_enum);
             const float track_h = std::round(8.0f * s);
             const float track_y = std::round(ry + (row_h - track_h) * 0.5f);
             const float tx = std::round(track_x);
@@ -1298,8 +1484,7 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
             draw_crisp_text(d, left_x + left_w - val_col_w * 0.5f, ry + (row_h - val_size) * 0.5f - 1.0f * s, val_text,
                             val_size, kWeightRegular, lr, lg, lb, la, VISE_TEXT_ALIGN_CENTER);
         } else if (meta.is_selector) {
-            const auto [cur_i, total_n] = st.selector_position(idx);
-            const std::string idx_str = std::to_string(cur_i) + " / " + std::to_string(total_n);
+            const auto [cur_i, total_n] = st.selector_position(row_enum);
             const float val_size = 17.5f * s;
             const float chev_size = 18.5f * s;
             const float val_y = ry + (row_h - val_size) * 0.5f - 1.0f * s;
@@ -1310,12 +1495,47 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
             draw_crisp_text(d, chev_right_x, chev_y, ">", chev_size, kWeightRegular, lr, lg, lb,
                             (selected ? 0.90f : 0.72f) * alpha, VISE_TEXT_ALIGN_CENTER);
             const float idx_x = chev_left_x - 24.0f * s;
-            draw_crisp_text(d, idx_x, val_y, idx_str, 16.5f * s, kWeightRegular, lr, lg, lb,
-                            (selected ? 0.78f : 0.62f) * alpha, VISE_TEXT_ALIGN_RIGHT);
-            draw_crisp_text(d, idx_x - 48.0f * s, val_y, val_text, val_size, kWeightRegular, lr, lg, lb, la,
+            float val_right_x = idx_x - 8.0f * s;
+            if (total_n > 0) {
+                const std::string idx_str = std::to_string(cur_i) + " / " + std::to_string(total_n);
+                draw_crisp_text(d, idx_x, val_y, idx_str, 16.5f * s, kWeightRegular, lr, lg, lb,
+                                (selected ? 0.78f : 0.62f) * alpha, VISE_TEXT_ALIGN_RIGHT);
+                val_right_x = idx_x - 48.0f * s;
+            }
+            if (st.is_pad_binding_row(row_enum)) {
+                const std::uint32_t bound_btn = st.pad_binding_button(row_enum);
+                if (bound_btn != 0u) {
+                    const InlineToken tok = pad_badge_for_button(bound_btn, gk_tab);
+                    const auto icon_opt = icon_for_single(tok.keycap, true, gk_tab);
+                    const float icon_sz = std::round(24.0f * s);
+                    const float icon_x = std::round(val_right_x - icon_sz);
+                    const float icon_y = std::round(ry + (row_h - icon_sz) * 0.5f);
+                    const int ddir = dpad_dir_from_keycap(tok.keycap);
+                    if (ddir >= 0) {
+                        draw_dpad_dir_icon(d, icon_x, icon_y, icon_sz, ddir, lr, lg, lb, alpha);
+                        val_right_x = icon_x - 8.0f * s;
+                    } else if (icon_opt && icons::draw_icon(d, *icon_opt, icon_x, icon_y, icon_sz, lr, lg, lb,
+                                                            (selected ? 0.96f : 0.92f) * alpha)) {
+                        val_right_x = icon_x - 8.0f * s;
+                    } else {
+                        const float cap_h = std::round(22.0f * s);
+                        const float cap_w = tok.circle ? cap_h : std::round(36.0f * s);
+                        const float cap_x = std::round(val_right_x - cap_w);
+                        const float cap_y = std::round(ry + (row_h - cap_h) * 0.5f);
+                        const float radius = tok.circle ? cap_h * 0.5f : 5.0f * s;
+                        d->draw_rect(d->ctx, cap_x, cap_y, cap_w, cap_h, selected ? 0.14f : 0.96f,
+                                     selected ? 0.10f : 0.95f, selected ? 0.18f : 0.99f, 0.94f * alpha, radius);
+                        draw_badge_glyph(d, cap_x + cap_w * 0.5f, cap_y + cap_h * 0.5f, cap_h, tok.keycap, tok.circle,
+                                         tok.ps, selected ? 0.98f : 0.10f, selected ? 0.97f : 0.08f,
+                                         selected ? 1.0f : 0.14f, s, alpha);
+                        val_right_x = cap_x - 8.0f * s;
+                    }
+                }
+            }
+            draw_crisp_text(d, val_right_x, val_y, val_text, val_size, kWeightRegular, lr, lg, lb, la,
                             VISE_TEXT_ALIGN_RIGHT);
         } else if (meta.is_toggle) {
-            const bool on = st.toggle_value(idx);
+            const bool on = st.toggle_value(row_enum);
             draw_toggle_pill(d, row_right_x, ry, row_h, on, selected, s, alpha);
             const float val_size = 17.5f * s;
             draw_crisp_text(d, row_right_x - 62.0f * s, ry + (row_h - val_size) * 0.5f - 1.0f * s, val_text, val_size,
@@ -1376,10 +1596,10 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                      sb_w * 0.5f);
     }
 
-    // Bottom-left item index counter (e.g. "1  /  14")
+    // Bottom-left item index counter (e.g. "1  /  12")
     const float counter_y = list_bottom + 24.0f * s;
-    const std::string cur_str = std::to_string(st.selected + 1);
-    const std::string total_str = "/  " + std::to_string(kPauseRowCount);
+    const std::string cur_str = std::to_string(rows.empty() ? 0 : st.selected + 1);
+    const std::string total_str = "/  " + std::to_string(rows.size());
     draw_crisp_text(d, left_x, counter_y, cur_str, 17.5f * s, kWeightRegular, 0.98f, 0.97f, 1.0f, alpha,
                     VISE_TEXT_ALIGN_LEFT);
     draw_crisp_text(d, left_x + (st.selected + 1 >= 10 ? 32.0f : 22.0f) * s, counter_y, total_str, 17.5f * s,
@@ -1387,7 +1607,8 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
 
     // 4. Right column: dynamic native description pane with inline drawn button badges
     const std::uint8_t gk = g_gamepad_kind.load(std::memory_order_relaxed);
-    const PauseRowMeta cur_meta = pause_row_meta(static_cast<PauseRow>(st.selected));
+    const PauseRow active_row = st.current_row();
+    const PauseRowMeta cur_meta = pause_row_meta(active_row);
     const float desc_top = 176.0f * s + y_offset;
     draw_crisp_text(d, right_x, desc_top, cur_meta.title, 21.5f * s, kWeightBold, 0.98f, 0.97f, 1.0f, alpha,
                     VISE_TEXT_ALIGN_LEFT);
@@ -1398,11 +1619,17 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
     const Config cfg = config();
     std::string_view desc1 = cur_meta.desc1;
     std::string_view desc2 = cur_meta.desc2;
-    switch (static_cast<PauseRow>(st.selected)) {
+    switch (active_row) {
         case PauseRow::StartManual:
-            desc2 = is_pad ? "Switch anytime with {shift_up} + {shift_down}."
-                           : (cfg.keys.toggle != 0 ? "Switch anytime with {key_toggle} on keyboard."
+            desc2 = is_pad ? "Switch modes anytime with {shift_up} + {shift_down}."
+                           : (cfg.keys.toggle != 0 ? "Switch modes anytime with {key_toggle} on keyboard."
                                                    : "Keyboard toggle key is set to Off in INI.");
+            break;
+        case PauseRow::RealAutoMode:
+            desc1 = is_pad ? "Press {shift_up} + {shift_down} to cycle: Native Auto -> Real Auto (PRND) -> Manual."
+                           : (cfg.keys.toggle != 0
+                                  ? "Press {key_toggle} to cycle: Native Auto -> Real Auto (PRND) -> Manual."
+                                  : "Cycles Native Auto -> Real Auto (PRND) -> Manual.");
             break;
         case PauseRow::SpeedUnit:
             desc2 = "Use {dpad_lr} to choose. Applies live and saves to INI.";
@@ -1415,14 +1642,38 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                                                   : "Use {dpad_lr} here. Keyboard gauge key is Off in INI.");
             break;
         case PauseRow::CreepStrength:
-            desc2 = "Range 0.2x-2.0x (default 1.0x). Use {dpad_lr} or {fast_step} for fast step.";
+            desc2 = "Range 0.2x-2.0x (default 1.0x). Hold {fast_step} + {dpad_lr} for fast step.";
             break;
         case PauseRow::ShiftThrottleCutMs:
-            desc2 = "Default 120 ms. Use {dpad_lr} or {fast_step} for fast step.";
+            desc2 = "Default 120 ms. Hold {fast_step} + {dpad_lr} for fast step.";
             break;
         case PauseRow::AutoClutchArmed:
             desc1 = cfg.clutch != 0 ? "Returns the gamepad clutch button ({pad_clutch}) to the game when armed."
                                     : "Gamepad clutch button is currently set to Off in INI.";
+            break;
+        case PauseRow::PadShiftUp:
+            desc1 = "Tap {shift_up} to shift up. Press {shift_up} + {shift_down} together to toggle Manual / Auto.";
+            desc2 = "Use {dpad_lr} to rebind live. Saves automatically to NativeTransmission.ini.";
+            break;
+        case PauseRow::PadShiftDown:
+            desc1 = "Tap {shift_down} to shift down. Hold {shift_down} while stopped for Park (P).";
+            desc2 = "Press {shift_up} + {shift_down} together to switch Manual / Auto.";
+            break;
+        case PauseRow::PadClutch:
+            desc1 = cfg.clutch != 0 ? "Hold {pad_clutch} to disengage the clutch in manual mode."
+                                    : "Gamepad clutch is currently Off. Use {dpad_lr} to assign a button.";
+            desc2 = "Applies immediately without restarting the game.";
+            break;
+        case PauseRow::PadHandsOff:
+            desc1 = cfg.hands_off != 0 ? "Hold {hands_off} to pass shift & clutch buttons through to the game."
+                                       : "Hands-Off button is currently Off. Use {dpad_lr} to assign a button.";
+            desc2 = "Also reveals the Gauge Cycle prompt while held in a vehicle.";
+            break;
+        case PauseRow::PadGaugeToggle:
+            desc1 = (cfg.hands_off != 0 && cfg.gauge_toggle != 0)
+                        ? "Hold {hands_off} + press {gauge_pad} in a car to cycle the HUD gauge."
+                        : "Use {dpad_lr} to choose a gamepad gauge cycle button (or Off).";
+            desc2 = "Applies immediately and saves to NativeTransmission.ini.";
             break;
         case PauseRow::StallEngine: {
             const bool has_clutch = is_pad ? (cfg.clutch != 0) : (cfg.keys.clutch != 0);
@@ -1431,13 +1682,13 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
             break;
         }
         case PauseRow::EngineDamageScale:
-            desc2 = "Range 0.1x-5.0x (default 1.0x). Use {dpad_lr} or {fast_step} for fast step.";
+            desc2 = "Range 0.1x-5.0x (default 1.0x). Hold {fast_step} + {dpad_lr} for fast step.";
             break;
         case PauseRow::OverRevLimit:
-            desc2 = "Default 1.15x (Off = unrestricted). Use {dpad_lr} or {fast_step}.";
+            desc2 = "Default 1.15x (Off = unrestricted). Hold {fast_step} + {dpad_lr} for fast step.";
             break;
         case PauseRow::HudSize:
-            desc2 = "Scales with display resolution. Use {dpad_lr} or {fast_step} for fast step.";
+            desc2 = "Scales with display resolution. Hold {fast_step} + {dpad_lr} for fast step.";
             break;
         case PauseRow::ResetDefaults:
             desc2 = is_pad ? "Press {accept} to reset immediately."
@@ -1452,14 +1703,30 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
     draw_rich_desc_line(d, right_x, desc_top + 98.0f * s, desc2, 16.5f * s, 0.90f, 0.86f, 0.94f, 0.88f * alpha, is_pad,
                         gk, cfg, s);
 
+    // Live full-screen preview rendering ALL 12 real HUD elements simultaneously
+    if (st.hud_layout_mode) {
+        HudLayoutHighlight hl = HudLayoutHighlight::None;
+        if (active_row == PauseRow::PosCoreX || active_row == PauseRow::PosCoreY) hl = HudLayoutHighlight::Core;
+        else if (active_row == PauseRow::PosSpeedMode || active_row == PauseRow::PosSpeedX || active_row == PauseRow::PosSpeedY) hl = HudLayoutHighlight::Speed;
+        else if (active_row == PauseRow::PosSpeedUnitMode || active_row == PauseRow::PosSpeedUnitX || active_row == PauseRow::PosSpeedUnitY) hl = HudLayoutHighlight::SpeedUnit;
+        else if (active_row == PauseRow::PosShiftLightMode || active_row == PauseRow::PosShiftLightX || active_row == PauseRow::PosShiftLightY) hl = HudLayoutHighlight::ShiftLight;
+        else if (active_row == PauseRow::PosPedalsMode || active_row == PauseRow::PosPedalsX || active_row == PauseRow::PosPedalsY) hl = HudLayoutHighlight::Pedals;
+        else if (active_row == PauseRow::PosBoostMode || active_row == PauseRow::PosBoostX || active_row == PauseRow::PosBoostY) hl = HudLayoutHighlight::Boost;
+        else if (active_row == PauseRow::PosFuelMode || active_row == PauseRow::PosFuelX || active_row == PauseRow::PosFuelY) hl = HudLayoutHighlight::Fuel;
+        else if (active_row == PauseRow::PosPreviewMode || active_row == PauseRow::PosPreviewX || active_row == PauseRow::PosPreviewY) hl = HudLayoutHighlight::Preview;
+        else if (active_row == PauseRow::PosSensorsMode || active_row == PauseRow::PosSensorsX || active_row == PauseRow::PosSensorsY) hl = HudLayoutHighlight::Sensors;
+        else if (active_row == PauseRow::PosDriftMode || active_row == PauseRow::PosDriftX || active_row == PauseRow::PosDriftY) hl = HudLayoutHighlight::Drift;
+        else if (active_row == PauseRow::PosGforceMode || active_row == PauseRow::PosGforceX || active_row == PauseRow::PosGforceY) hl = HudLayoutHighlight::Gforce;
+        else if (active_row == PauseRow::PosDragMode || active_row == PauseRow::PosDragX || active_row == PauseRow::PosDragY) hl = HudLayoutHighlight::Drag;
+        hud_draw_layout_preview(d, st.cfg, hl, alpha);
+    }
+
     // 5. Bottom-right adaptive native prompt bar (auto-detects Xbox / PlayStation / Nintendo / Keyboard)
     const bool on_adjust_row = cur_meta.is_slider || cur_meta.is_selector;
+    const bool is_pixel_stepper = is_pixel_stepper_row(active_row);
     const std::string_view back_key =
         !is_pad ? "Esc" : (gk == 1 ? "O" : (gk == 2 ? "A" : "B"));
     const float back_w = (is_pad ? 24.0f : 44.0f) * s;
-    const std::string_view fast_key =
-        !is_pad ? "Shift" : (gk == 1 ? "L1 / R1" : (gk == 2 ? "L / R" : "LB / RB"));
-    const float fast_w = (!is_pad ? 52.0f : (gk == 2 ? 56.0f : 68.0f)) * s;
     const std::string_view adj_key =
         on_adjust_row ? "DPAD_LR" : (!is_pad ? "Enter" : (gk == 1 ? "X" : (gk == 2 ? "B" : "A")));
     const float adj_w = (on_adjust_row ? 46.0f : (is_pad ? 24.0f : 50.0f)) * s;
@@ -1468,10 +1735,24 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
 
     const float back_left = draw_footer_prompt(d, back_right_x, footer_y, footer_h, "BACK", back_key, back_w, is_pad,
                                                is_pad && gk == 1, is_pad, gk, back_hovered, s, alpha);
-    const float adj_left = draw_footer_prompt(d, back_left - 22.0f * s, footer_y, footer_h, adj_label, adj_key, adj_w,
-                                              adj_circle, adj_circle && gk == 1, is_pad, gk, false, s, alpha);
-    (void)draw_footer_prompt(d, adj_left - 22.0f * s, footer_y, footer_h, "FAST STEP", fast_key, fast_w, false, false,
-                             is_pad, gk, false, s, alpha);
+    float next_left = draw_footer_prompt(d, back_left - 22.0f * s, footer_y, footer_h, adj_label, adj_key, adj_w,
+                                         adj_circle, adj_circle && gk == 1, is_pad, gk, false, s, alpha);
+    if (cur_meta.is_slider || is_pixel_stepper) {
+        next_left = draw_footer_prompt(d, next_left - 22.0f * s, footer_y, footer_h, "FAST STEP", "FAST_STEP_COMBO",
+                                       78.0f * s, false, false, is_pad, gk, false, s, alpha);
+    }
+    const bool can_reset_row = active_row != PauseRow::ResetDefaults && active_row != PauseRow::HudEditPositions &&
+                               active_row != PauseRow::PosResetAll;
+    if (can_reset_row) {
+        const std::string_view def_key = !is_pad ? "R" : (gk == 1 ? "TRI" : (gk == 2 ? "X" : "Y"));
+        next_left = draw_footer_prompt(d, next_left - 22.0f * s, footer_y, footer_h, "DEFAULT", def_key,
+                                       (is_pad ? 24.0f : 26.0f) * s, is_pad, is_pad && gk == 1, is_pad, gk, false, s, alpha);
+    }
+    if (!st.hud_layout_mode && st.active_tab == static_cast<std::size_t>(PauseTab::HudGauges)) {
+        const std::string_view pos_key = !is_pad ? "X" : (gk == 1 ? "SQ" : (gk == 2 ? "Y" : "X"));
+        (void)draw_footer_prompt(d, next_left - 22.0f * s, footer_y, footer_h, "POSITIONS", pos_key,
+                                 (is_pad ? 24.0f : 26.0f) * s, is_pad, is_pad && gk == 1, is_pad, gk, false, s, alpha);
+    }
 }
 
 void sync_pause_entry() {

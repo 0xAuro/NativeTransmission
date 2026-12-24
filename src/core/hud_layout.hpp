@@ -1,0 +1,158 @@
+// Shared pixel-accurate layout & viewport clamping for all 12 independent HUD components.
+// Used identically by hud.cpp (live rendering), pause_menu.cpp (preview boxes),
+// and pause_menu_logic.cpp (pixel steppers & Auto -> Custom initialization).
+#pragma once
+
+#include <algorithm>
+
+#include "core/config.hpp"
+#include "core/hud.hpp"
+
+namespace mt {
+
+struct HudRect {
+    float x = 0.0f;
+    float y = 0.0f;
+    float w = 0.0f;
+    float h = 0.0f;
+};
+
+struct HudLayout {
+    float unit = 0.0f;
+    float ws = 1.35f;
+    HudRect core{};
+    HudRect speed{};
+    HudRect speed_unit{};
+    HudRect shift_light{};
+    HudRect pedals{};
+    HudRect boost{};
+    HudRect fuel{};
+    HudRect preview{};
+    HudRect sensors{};
+    HudRect drift{};
+    HudRect gforce{};
+    HudRect drag{};
+};
+
+inline HudRect place_hud_rect(float vw, float vh, float custom_x_pct, float custom_y_pct,
+                              float auto_x, float auto_y, float w, float h, float pad) {
+    const bool custom = custom_x_pct >= 0.0f && custom_y_pct >= 0.0f;
+    float x = custom ? (custom_x_pct * 0.01f * vw) : auto_x;
+    float y = custom ? (custom_y_pct * 0.01f * vh) : auto_y;
+    x = std::clamp(x, pad, std::max(pad, vw - w - pad));
+    y = std::clamp(y, pad, std::max(pad, vh - h - pad));
+    return {x, y, w, h};
+}
+
+inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg,
+                                    bool vis_boost, bool vis_fuel, bool vis_preview,
+                                    bool vis_sensors, bool vis_drift,
+                                    bool vis_gforce, bool vis_drag) {
+    HudLayout out{};
+    const float safe_vw = std::max(640.0f, vw);
+    const float safe_vh = std::max(360.0f, vh);
+    const GaugeBox box = gauge_box(safe_vw, safe_vh, cfg.hud_size, cfg.hud_x, cfg.hud_y);
+    const float unit = std::max(1.0f, box.unit);
+    const float ws = std::clamp(cfg.hud_widget_scale, 0.75f, 2.0f);
+    out.unit = unit;
+    out.ws = ws;
+
+    // 1. Core RPM & Gear dial (left edge = hud_x%, bottom edge = hud_y%)
+    const float core_x = std::clamp(box.left, 10.0f, std::max(10.0f, safe_vw - unit - 10.0f));
+    const float core_y = std::clamp(box.top, 10.0f, std::max(10.0f, safe_vh - unit - 10.0f));
+    out.core = {core_x, core_y, unit, unit};
+
+    // 2. Speedometer digits (Auto: bottom-right beside dial, matching original 1.17 right edge)
+    const float spd_w = 0.42f * unit;
+    const float spd_h = 0.28f * unit;
+    out.speed = place_hud_rect(safe_vw, safe_vh, cfg.hud_speed_x, cfg.hud_speed_y,
+                               core_x + 0.75f * unit, core_y + 0.77f * unit, spd_w, spd_h, 10.0f);
+
+    // 3. Speed Unit label (Auto: directly above Speedometer's right edge)
+    const float su_w = 0.22f * unit;
+    const float su_h = 0.07f * unit;
+    out.speed_unit = place_hud_rect(safe_vw, safe_vh, cfg.hud_speed_unit_x, cfg.hud_speed_unit_y,
+                                    out.speed.x + out.speed.w - su_w + 0.005f * unit,
+                                    out.speed.y - 0.07f * unit, su_w, su_h, 10.0f);
+
+    // 4. Shift Light & Launch LED bar (Auto: centered directly above RPM dial)
+    const float sl_w = 0.72f * unit;
+    const float sl_h = 0.042f * unit;
+    out.shift_light = place_hud_rect(safe_vw, safe_vh, cfg.hud_shift_light_x, cfg.hud_shift_light_y,
+                                     core_x + (0.5f - 0.36f) * unit, core_y - 0.11f * unit, sl_w, sl_h, 10.0f);
+
+    // 5. Live Pedal Bars (Auto: right side of dial)
+    const float ped_w = (0.112f + 0.042f) * unit;
+    const float ped_h = 0.42f * unit;
+    out.pedals = place_hud_rect(safe_vw, safe_vh, cfg.hud_pedals_x, cfg.hud_pedals_y,
+                                core_x + 1.04f * unit, core_y + 0.14f * unit, ped_w, ped_h, 12.0f);
+
+    // Column 1 Auto-flow: Boost, Fuel, Next-Gear Preview, Engine Sensors, Drift
+    const float card_w = 0.84f * ws * unit;
+    const float gap_v = 0.035f * ws * unit;
+    const float h_boost = 0.165f * ws * unit;
+    const float h_fuel = 0.165f * ws * unit;
+    const float h_preview = 0.14f * ws * unit;
+    const float h_sensors = 0.25f * ws * unit;
+    const float h_drift = 0.14f * ws * unit;
+
+    const bool auto_boost = vis_boost && (cfg.hud_boost_x < 0.0f || cfg.hud_boost_y < 0.0f);
+    const bool auto_fuel = vis_fuel && (cfg.hud_fuel_x < 0.0f || cfg.hud_fuel_y < 0.0f);
+    const bool auto_preview = vis_preview && (cfg.hud_preview_x < 0.0f || cfg.hud_preview_y < 0.0f);
+    const bool auto_sensors = vis_sensors && (cfg.hud_sensors_x < 0.0f || cfg.hud_sensors_y < 0.0f);
+    const bool auto_drift = vis_drift && (cfg.hud_drift_x < 0.0f || cfg.hud_drift_y < 0.0f);
+
+    float col1_h = 0.0f;
+    auto add1 = [&](float h) { col1_h += (col1_h > 0.0f ? gap_v : 0.0f) + h; };
+    if (auto_boost) add1(h_boost);
+    if (auto_fuel) add1(h_fuel);
+    if (auto_preview) add1(h_preview);
+    if (auto_sensors) add1(h_sensors);
+    if (auto_drift) add1(h_drift);
+
+    const float pad = 16.0f;
+    const float col1_x = std::clamp(core_x + 1.30f * unit, pad, std::max(pad, safe_vw - card_w - pad));
+    float cur_y = std::clamp(core_y + 0.02f * unit, pad, std::max(pad, safe_vh - std::max(col1_h, h_boost) - pad));
+
+    out.boost = place_hud_rect(safe_vw, safe_vh, cfg.hud_boost_x, cfg.hud_boost_y, col1_x, cur_y, card_w, h_boost, pad);
+    if (auto_boost) cur_y += h_boost + gap_v;
+
+    out.fuel = place_hud_rect(safe_vw, safe_vh, cfg.hud_fuel_x, cfg.hud_fuel_y, col1_x, cur_y, card_w, h_fuel, pad);
+    if (auto_fuel) cur_y += h_fuel + gap_v;
+
+    out.preview = place_hud_rect(safe_vw, safe_vh, cfg.hud_preview_x, cfg.hud_preview_y, col1_x, cur_y, card_w, h_preview, pad);
+    if (auto_preview) cur_y += h_preview + gap_v;
+
+    out.sensors = place_hud_rect(safe_vw, safe_vh, cfg.hud_sensors_x, cfg.hud_sensors_y, col1_x, cur_y, card_w, h_sensors, pad);
+    if (auto_sensors) cur_y += h_sensors + gap_v;
+
+    out.drift = place_hud_rect(safe_vw, safe_vh, cfg.hud_drift_x, cfg.hud_drift_y, col1_x, cur_y, card_w, h_drift, pad);
+
+    // Column 2 Auto-flow: G-Force Globe & Drag Timers
+    const float gr = 0.17f * ws * unit;
+    const float gf_w = 2.0f * gr + 0.08f * ws * unit;
+    const float gf_h = 2.0f * gr + 0.12f * ws * unit;
+    const float drag_w = 0.90f * ws * unit;
+    const float drag_h = 0.36f * ws * unit;
+
+    const bool auto_gforce = vis_gforce && (cfg.hud_gforce_x < 0.0f || cfg.hud_gforce_y < 0.0f);
+    const bool auto_drag = vis_drag && (cfg.hud_drag_x < 0.0f || cfg.hud_drag_y < 0.0f);
+
+    float col2_h = 0.0f;
+    if (auto_gforce) col2_h += gf_h;
+    if (auto_drag) col2_h += (col2_h > 0.0f ? gap_v : 0.0f) + drag_h;
+
+    const float col2_w = auto_drag ? drag_w : gf_w;
+    const float col2_auto_x = (col1_h > 0.0f) ? (col1_x + card_w + 0.08f * ws * unit) : (core_x + 1.30f * unit);
+    const float col2_x = std::clamp(col2_auto_x, pad, std::max(pad, safe_vw - col2_w - pad));
+    float col2_y = std::clamp(core_y + 0.02f * unit, pad, std::max(pad, safe_vh - std::max(col2_h, gf_h) - pad));
+
+    out.gforce = place_hud_rect(safe_vw, safe_vh, cfg.hud_gforce_x, cfg.hud_gforce_y, col2_x, col2_y, gf_w, gf_h, pad);
+    if (auto_gforce) col2_y += gf_h + gap_v;
+
+    out.drag = place_hud_rect(safe_vw, safe_vh, cfg.hud_drag_x, cfg.hud_drag_y, col2_x, col2_y, drag_w, drag_h, pad);
+
+    return out;
+}
+
+}  // namespace mt
