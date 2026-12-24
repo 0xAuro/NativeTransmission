@@ -41,6 +41,7 @@ struct Config {
     bool real_auto_mode = true;             // 3-step mode cycle: Native Auto -> Manual -> Real Auto (PRND)
     bool auto_downshift_first = true;       // auto-drop to 1st gear when braking to a sudden stop in manual
     bool reverse_lockout_moving = true;     // prevent downshifting from 1st into Reverse while rolling forward
+    bool auto_park_service_menu = true;     // auto-shift into Park when opening a service menu while stopped in Real Auto or Manual
     StartGear start_gear = StartGear::First;  // gear selected when entering manual mode: first, neutral, park
     bool require_clutch_to_shift = false;   // manual shift without clutch guard
     float clutch_bite = 0.35f;              // 0.10..0.90 progressive clutch engagement bite point

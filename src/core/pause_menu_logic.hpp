@@ -35,6 +35,7 @@ enum class PauseRow : std::size_t {
     RequireClutchToShift,
     AutoDownshiftFirst,
     ReverseLockoutMoving,
+    AutoParkServiceMenu,
     ClutchBite,
     RevRetention,
     OverRevLimit,

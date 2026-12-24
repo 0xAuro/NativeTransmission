@@ -534,6 +534,7 @@ struct SharedState {
     AtomicFloat live_hud_drag_x;
     AtomicFloat live_hud_drag_y;
     std::atomic<std::uint8_t> live_start_gear{0};
+    std::atomic<bool> live_auto_park_service_menu{true};
     std::atomic<bool> live_require_clutch{false};
     AtomicFloat live_clutch_bite;
     std::atomic<bool> live_rev_retention{true};

@@ -253,6 +253,10 @@ PauseRowMeta pause_row_meta(PauseRow row) {
             return {"Prevent Reverse Moving", "REVERSE LOCKOUT WHILE MOVING",
                     "Blocks downshifting from 1st into Reverse while still rolling forward (> 3 mph).",
                     "Prevents panic-braking downshifts from accidentally slamming into Reverse.", "", false, true, false};
+        case PauseRow::AutoParkServiceMenu:
+            return {"Auto-Park in Service Menus", "AUTO-PARK IN SERVICE MENUS",
+                    "Automatically shifts into Park when opening gas station or shop service menus while stopped.",
+                    "Applies to Real Auto (PRND) and Manual mode and stays in Park until you shift back into gear.", "", false, true, false};
         case PauseRow::ClutchBite:
             return {"Clutch Bite Point", "CLUTCH BITE POINT",
                     "Controls how progressively the clutch catches when released (10% to 90%).",
@@ -807,6 +811,7 @@ std::vector<PauseRow> PauseMenuState::visible_rows() const {
             rows.push_back(PauseRow::RequireClutchToShift);
             rows.push_back(PauseRow::AutoDownshiftFirst);
             rows.push_back(PauseRow::ReverseLockoutMoving);
+            rows.push_back(PauseRow::AutoParkServiceMenu);
             rows.push_back(PauseRow::ClutchBite);
             rows.push_back(PauseRow::RevRetention);
             rows.push_back(PauseRow::OverRevLimit);
@@ -982,6 +987,7 @@ void PauseMenuState::apply(PauseAction action) {
             case PauseRow::RequireClutchToShift: cfg.require_clutch_to_shift = def.require_clutch_to_shift; dirty = true; break;
             case PauseRow::AutoDownshiftFirst: cfg.auto_downshift_first = def.auto_downshift_first; dirty = true; break;
             case PauseRow::ReverseLockoutMoving: cfg.reverse_lockout_moving = def.reverse_lockout_moving; dirty = true; break;
+            case PauseRow::AutoParkServiceMenu: cfg.auto_park_service_menu = def.auto_park_service_menu; dirty = true; break;
             case PauseRow::ClutchBite: cfg.clutch_bite = def.clutch_bite; dirty = true; break;
             case PauseRow::RevRetention: cfg.rev_retention = def.rev_retention; dirty = true; break;
             case PauseRow::OverRevLimit: cfg.over_rev_limit = def.over_rev_limit; dirty = true; break;
@@ -1114,6 +1120,7 @@ void PauseMenuState::apply(PauseAction action) {
         case PauseRow::RequireClutchToShift: flip(cfg.require_clutch_to_shift); break;
         case PauseRow::AutoDownshiftFirst: flip(cfg.auto_downshift_first); break;
         case PauseRow::ReverseLockoutMoving: flip(cfg.reverse_lockout_moving); break;
+        case PauseRow::AutoParkServiceMenu: flip(cfg.auto_park_service_menu); break;
         case PauseRow::ClutchBite:
             if (lr) { cfg.clutch_bite = round_step(clampf(cfg.clutch_bite + dir * 0.05f * mult, 0.10f, 0.90f), 0.05f); dirty = true; }
             break;
@@ -1611,6 +1618,7 @@ bool PauseMenuState::toggle_value(PauseRow row) const {
         case PauseRow::RequireClutchToShift: return cfg.require_clutch_to_shift;
         case PauseRow::AutoDownshiftFirst: return cfg.auto_downshift_first;
         case PauseRow::ReverseLockoutMoving: return cfg.reverse_lockout_moving;
+        case PauseRow::AutoParkServiceMenu: return cfg.auto_park_service_menu;
         case PauseRow::RevRetention: return cfg.rev_retention;
         case PauseRow::AutoFastShifts: return cfg.auto_fast_shifts;
         case PauseRow::AutoTempManual: return cfg.auto_temp_manual;
@@ -1869,6 +1877,7 @@ std::string update_ini_from_pause_state(std::string_view ini_text, const PauseMe
         {"real_auto_mode", bstr(c.real_auto_mode)},
         {"auto_downshift_first", bstr(c.auto_downshift_first)},
         {"reverse_lockout_moving", bstr(c.reverse_lockout_moving)},
+        {"auto_park_service_menu", bstr(c.auto_park_service_menu)},
         {"start_gear", c.start_gear == StartGear::First ? "first" : (c.start_gear == StartGear::Neutral ? "neutral" : "park")},
         {"require_clutch_to_shift", bstr(c.require_clutch_to_shift)},
         {"clutch_bite", fmt_fixed2(c.clutch_bite)},

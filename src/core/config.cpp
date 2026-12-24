@@ -114,6 +114,7 @@ ConfigResult parse_config(std::string_view text) {
         else if (key == "real_auto_mode") set_bool(r.config.real_auto_mode);
         else if (key == "auto_downshift_first") set_bool(r.config.auto_downshift_first);
         else if (key == "reverse_lockout_moving") set_bool(r.config.reverse_lockout_moving);
+        else if (key == "auto_park_service_menu") set_bool(r.config.auto_park_service_menu);
         else if (key == "start_gear") {
             const auto v = lower(value);
             if (v == "first" || v == "1" || v == "1st") r.config.start_gear = StartGear::First;
@@ -469,6 +470,9 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"reverse_lockout_moving",
      "; Prevent accidental downshifting from 1st into Reverse while still moving forward.\n"
      "reverse_lockout_moving = true"},
+    {"auto_park_service_menu",
+     "; Automatically shift into Park when opening a gas station or service menu while stopped (Real Auto / Manual).\n"
+     "auto_park_service_menu = true"},
     {"start_gear",
      "; Gear selected when entering manual mode: first, neutral, or park.\n"
      "start_gear = first"},

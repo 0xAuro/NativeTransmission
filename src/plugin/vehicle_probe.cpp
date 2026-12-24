@@ -586,7 +586,7 @@ InVehicle probe(double dt) {
                 accel_disabled ? 1 : 0, list_menu_open ? 1 : 0);
     }
     if (service_menu && !g_last_service_menu) {
-        if (speed <= 0.5f) {
+        if (speed <= 0.5f && s.live_auto_park_service_menu.load(std::memory_order_relaxed)) {
             if (s.current_drive_mode() == DriveMode::RealAuto) {
                 s.prnd_sel.store(static_cast<std::int8_t>(PrndPos::Park), std::memory_order_relaxed);
                 s.parked.store(true, std::memory_order_relaxed);
