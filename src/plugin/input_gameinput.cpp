@@ -30,12 +30,13 @@ struct GameInputGamepadState {
 };
 static_assert(sizeof(GameInputGamepadState) == 28);
 
+constexpr std::uint32_t kGameInputKindKeyboard = 0x00000010u;
 constexpr std::uint32_t kGameInputKindGamepad = 0x00040000u;
 constexpr HRESULT kGameInputReadingNotFound = static_cast<HRESULT>(0x838A0003u);
 constexpr std::size_t kVtblRelease = 2;
 constexpr std::size_t kVtblGetCurrentReading = 4;   // IGameInput::GetCurrentReading (0x20)
 constexpr std::size_t kVtblGetGamepadState = 22;    // IGameInputReading::GetGamepadState (0xB0)
-constexpr int kMaxNotReadyTicks = 300;              // ~5 s at 60 Hz before falling back
+constexpr int kLogWaitTicks = 300;                  // log once after ~5 s if still waiting for a reading
 
 using GameInputCreateFn = HRESULT(WINAPI*)(void** out_input);
 using ReleaseFn = std::uint32_t(WINAPI*)(void* self);
@@ -160,7 +161,14 @@ InstallResult resolve_get_gamepad_state(GameInputCreateFn create_fn, void** out_
         }
         auto get_reading = reinterpret_cast<GetCurrentReadingFn>(input_vtbl[kVtblGetCurrentReading]);
         void* reading = nullptr;
-        const HRESULT rhr = get_reading(input, kGameInputKindGamepad, nullptr, &reading);
+        HRESULT rhr = get_reading(input, kGameInputKindGamepad, nullptr, &reading);
+        if (rhr == kGameInputReadingNotFound || reading == nullptr) {
+            // If no gamepad reading exists yet (e.g. controller still connecting or asleep),
+            // probe a keyboard reading: IGameInputReading shares the same COM vtable, so slot 22
+            // (GetGamepadState) can be hooked immediately before the first pad packet arrives.
+            reading = nullptr;
+            rhr = get_reading(input, kGameInputKindKeyboard, nullptr, &reading);
+        }
         if (input_vtbl[kVtblRelease] != nullptr) {
             reinterpret_cast<ReleaseFn>(input_vtbl[kVtblRelease])(input);
         }
@@ -325,10 +333,8 @@ InstallResult GameInputInputSource::install() {
     void* target = nullptr;
     const InstallResult probe = resolve_get_gamepad_state(create_fn, &target);
     if (probe == InstallResult::NotYet) {
-        if (++not_ready_ticks_ >= kMaxNotReadyTicks) {
-            MT_WARN("input: GameInput has no gamepad reading yet after %d ticks; trying next input source",
-                    not_ready_ticks_);
-            return InstallResult::Failed;
+        if (++not_ready_ticks_ == kLogWaitTicks) {
+            MT_INFO("input: waiting for first GameInput reading (plug in or press a button on your controller)");
         }
         return InstallResult::NotYet;
     }
