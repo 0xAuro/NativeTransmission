@@ -192,6 +192,10 @@ TEST_CASE("manual trigger routing suppresses brake-as-reverse in forward gears a
     CHECK(route_manual_triggers(0, 25000, true, 4.0f) == TriggerOut{25000, 0});
     CHECK(route_manual_triggers(0, 0, true, 4.0f) == TriggerOut{kReverseLightLt, 0});
     CHECK(route_manual_triggers(20000, 0, true, 4.0f) == TriggerOut{0, 20000});
+    // Sub-deadzone LT noise (<= kBrakeCancelRawLt) must never cancel reverse gas or leak into RT.
+    CHECK(route_manual_triggers(1, 25000, true, 4.0f) == TriggerOut{25000, 0});
+    CHECK(route_manual_triggers(kBrakeCancelRawLt, 25000, true, 4.0f) == TriggerOut{25000, 0});
+    CHECK(route_manual_triggers(kBrakeCancelRawLt + 1, 25000, true, 4.0f) == TriggerOut{0, kBrakeCancelRawLt + 1});
 
     // Reverse gear, stopped: reverse lights stay lit (softer floor when braking); LT never fights forward.
     CHECK(route_manual_triggers(0, 25000, true, 0.0f) == TriggerOut{25000, 0});

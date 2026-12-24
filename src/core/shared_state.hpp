@@ -148,7 +148,7 @@ inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt
         const std::int16_t idle_floor = (!braking && creep_trigger > light_floor) ? creep_trigger : light_floor;
         const std::int16_t rev_lt = raw_rt > idle_floor ? raw_rt : idle_floor;
         if (stopped) return {rev_lt, 0};
-        return {raw_lt > 0 ? std::int16_t{0} : rev_lt, raw_lt};
+        return {braking ? std::int16_t{0} : rev_lt, braking ? raw_lt : std::int16_t{0}};
     }
     const std::int16_t coast_floor = (clutch && !braking) ? kClutchCoastRt : std::int16_t{0};
     const std::int16_t floor_rt = creep_trigger > coast_floor ? creep_trigger : coast_floor;
