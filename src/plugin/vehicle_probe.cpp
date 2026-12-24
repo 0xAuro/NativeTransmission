@@ -564,54 +564,22 @@ InVehicle probe(double dt) {
     // 1. !IS_GAMEPLAY_CAM_RENDERING() (scripted shop camera)
     // 2. INPUT_VEH_ACCELERATE disabled by the game script
     // 3. VISE prompt_stack_snapshot() observing 2+ non-camera prompts (e.g. REFUEL + REPAIR + BACK)
+    // Detect full-screen shop/mod-shop/cutscene camera takeovers (gameplay cam stops rendering).
+    // Never trigger on proximity world prompts (e.g. gas station "Services") or forcibly lock Park,
+    // which would trap the car at the pump with shifting and mode-switching suppressed.
     bool gameplay_cam = true;
-    bool accel_disabled = false;
-    bool prompt_menu = false;
     if (in_veh == InVehicle::Yes && has_veh) {
         (void)ask_flag(native::kIsGameplayCamRendering, gameplay_cam);
-        constexpr std::uint32_t kInputVehAccelerate = joaat_model("INPUT_VEH_ACCELERATE");
-        vise_native_ctx_v1 cp{};
-        cp.arg_count = 2;
-        cp.args[0] = 0u;
-        cp.args[1] = kInputVehAccelerate;
-        vise_native_ctx_v1 cr{};
-        cr.arg_count = 2;
-        cr.args[0] = 0u;
-        cr.args[1] = kInputVehAccelerate;
-        if (call(native::kIsControlPressed, cp) && cp.return_count >= 1 &&
-            call(native::kIsControlReleased, cr) && cr.return_count >= 1) {
-            const bool pressed = static_cast<std::uint32_t>(cp.returns[0]) != 0;
-            const bool released = static_cast<std::uint32_t>(cr.returns[0]) != 0;
-            accel_disabled = !pressed && !released;
-        }
-        prompt_menu = game_prompt_service_menu_active();
     }
-    const bool service_menu =
-        (in_veh == InVehicle::Yes && has_veh && speed <= 2.5f && (!gameplay_cam || accel_disabled || prompt_menu));
+    const bool service_menu = (in_veh == InVehicle::Yes && has_veh && speed <= 2.5f && !gameplay_cam);
     s.in_service_menu.store(service_menu, std::memory_order_relaxed);
     if (service_menu != g_last_service_menu && s.live_log.load(std::memory_order_relaxed)) {
-        MT_INFO("vehicle probe: service menu %s (cam=%d accel_disabled=%d prompt_menu=%d)",
-                service_menu ? "open" : "closed", gameplay_cam ? 1 : 0, accel_disabled ? 1 : 0, prompt_menu ? 1 : 0);
+        MT_INFO("vehicle probe: service menu %s (cam=%d)", service_menu ? "open" : "closed", gameplay_cam ? 1 : 0);
     }
     if (service_menu && !g_last_service_menu) {
-        if (s.current_drive_mode() == DriveMode::RealAuto) {
-            s.prnd_sel.store(static_cast<std::int8_t>(PrndPos::Park), std::memory_order_relaxed);
-            s.parked.store(true, std::memory_order_relaxed);
-            s.neutral_gear.store(false, std::memory_order_relaxed);
-            s.in_reverse.store(false, std::memory_order_relaxed);
-            s.gear.store(-2, std::memory_order_relaxed);
-            s.pending.store(0, std::memory_order_relaxed);
-        } else if (s.manual.load(std::memory_order_relaxed)) {
-            s.parked.store(true, std::memory_order_relaxed);
-            s.neutral_gear.store(false, std::memory_order_relaxed);
-            s.in_reverse.store(false, std::memory_order_relaxed);
-            s.gear.store(-2, std::memory_order_relaxed);
-            s.pending.store(0, std::memory_order_relaxed);
-        } else {
-            // Native Auto: leave Park alone, but knock out of Temp Manual in D immediately.
-            s.temp_manual_gear.store(0, std::memory_order_relaxed);
-            s.pending.store(0, std::memory_order_relaxed);
-        }
+        // Knock out of Temp Manual in D immediately when entering a shop/cutscene camera.
+        s.temp_manual_gear.store(0, std::memory_order_relaxed);
+        s.pending.store(0, std::memory_order_relaxed);
     }
     g_last_service_menu = service_menu;
 
