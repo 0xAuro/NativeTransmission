@@ -586,6 +586,22 @@ InVehicle probe(double dt) {
                 accel_disabled ? 1 : 0, list_menu_open ? 1 : 0);
     }
     if (service_menu && !g_last_service_menu) {
+        if (speed <= 0.5f) {
+            if (s.current_drive_mode() == DriveMode::RealAuto) {
+                s.prnd_sel.store(static_cast<std::int8_t>(PrndPos::Park), std::memory_order_relaxed);
+                s.parked.store(true, std::memory_order_relaxed);
+                s.neutral_gear.store(false, std::memory_order_relaxed);
+                s.in_reverse.store(false, std::memory_order_relaxed);
+                s.gear.store(-2, std::memory_order_relaxed);
+                s.pending.store(0, std::memory_order_relaxed);
+            } else if (s.manual.load(std::memory_order_relaxed)) {
+                s.parked.store(true, std::memory_order_relaxed);
+                s.neutral_gear.store(false, std::memory_order_relaxed);
+                s.in_reverse.store(false, std::memory_order_relaxed);
+                s.gear.store(-2, std::memory_order_relaxed);
+                s.pending.store(0, std::memory_order_relaxed);
+            }
+        }
         // Knock out of Temp Manual in D immediately when entering a service/shop menu.
         s.temp_manual_gear.store(0, std::memory_order_relaxed);
         s.pending.store(0, std::memory_order_relaxed);
