@@ -11,17 +11,13 @@ ExhaustOutput ExhaustController::step(bool pops_on, bool burble_on, float burble
                                       float road_speed_ms, bool clutch_or_neutral, std::uint64_t now_ms,
                                       float pop_min_rpm_pct, float pop_chance,
                                       std::uint32_t pop_min, std::uint32_t pop_max,
-                                      std::uint32_t pop_interval_ms, float flame_chance,
-                                      std::uint32_t burble_max_pops,
-                                      std::uint32_t flame_pop_min, std::uint32_t flame_pop_max,
-                                      std::uint32_t flame_pop_interval_ms,
-                                      float flame_min_rpm_pct, float flame_pop_chance) {
+                                      std::uint32_t pop_interval_ms,
+                                      std::uint32_t burble_max_pops) {
     ExhaustOutput out{};
     if (is_electric || !engine_running || top_rpm <= 100.0f) {
         prev_rt = raw_rt;
         prev_gear = gear;
         pending_shift_pops = 0;
-        pending_flame_pops = 0;
         burble_until_ms = 0;
         burble_pops_left = 0;
         return out;
@@ -29,95 +25,61 @@ ExhaustOutput ExhaustController::step(bool pops_on, bool burble_on, float burble
 
     const float rpm_share = std::clamp(rpm / top_rpm, 0.0f, 1.3f);
     const float speed_mph = road_speed_ms * 2.2369363f;
-    const std::uint32_t flame_pct = static_cast<std::uint32_t>(std::clamp(flame_chance, 0.05f, 1.0f) * 100.0f + 0.5f);
     auto maybe_flame = [&]() {
         if (flame_mode == ExhaustFlameMode::Off || now_ms < next_flame_ms) return;
-        if (flame_pct >= 100u || (next_rand() % 100u) < flame_pct) {
-            out.trigger_flame = true;
-            next_flame_ms = now_ms + std::clamp(flame_interval_ms, 100u, 1200u);
-        }
+        out.trigger_flame = true;
+        next_flame_ms = now_ms + std::clamp(flame_interval_ms, 100u, 1200u);
     };
 
-    const float fl_min_rpm = std::clamp(flame_min_rpm_pct, 0.30f, 0.95f);
-    const std::uint32_t fl_pop_pct =
-        static_cast<std::uint32_t>(std::clamp(flame_pop_chance, 0.10f, 1.0f) * 100.0f + 0.5f);
-    const std::uint32_t fl_lo = std::clamp(flame_pop_min, 1u, 6u);
-    const std::uint32_t fl_hi = std::clamp(std::max(fl_lo, flame_pop_max), 1u, 6u);
-    const std::uint32_t fl_gap = std::clamp(flame_pop_interval_ms, 50u, 300u);
-    auto emit_flame_tune_pop = [&]() {
-        // Option B mixed audio:
-        // - Flame Chance % hit: loud native bang (0x5f6b9093 + car's own/mod-shop flame) + optional PTFX.
-        // - Non-flame pop: audio-only crackle (0xd09ae492, zero flames).
-        maybe_flame();
-        if (out.trigger_flame) {
-            out.trigger_pop = true;
-        } else {
-            out.trigger_lift = true;
-        }
-    };
-
-    auto start_flame_pop_burst = [&]() {
-        if (flame_mode == ExhaustFlameMode::Off) return;
-        if (fl_pop_pct < 100u && (next_rand() % 100u) >= fl_pop_pct) return;
-        const std::uint32_t chosen = (fl_hi > fl_lo) ? (fl_lo + (next_rand() % (fl_hi - fl_lo + 1u))) : fl_lo;
-        emit_flame_tune_pop();
-        if (chosen > 1u) {
-            pending_flame_pops = chosen - 1u;
-            next_flame_pop_ms = now_ms + fl_gap;
-        }
-    };
-
-    // 1. High-RPM upshift / downshift pop burst (random count within [pop_min..pop_max])
+    // 1. High-RPM upshift / downshift & lift-off pop burst (0x5f6b9093 = loud bang + native/mod-shop flame)
     const bool shifted = (prev_gear > 0 && gear > 0 && gear != prev_gear);
+    const bool lifted = (prev_rt >= 0.35f && raw_rt <= 0.08f);
     const float min_pop_rpm = std::clamp(pop_min_rpm_pct, 0.30f, 0.95f);
     const std::uint32_t chance_pct = static_cast<std::uint32_t>(std::clamp(pop_chance, 0.10f, 1.0f) * 100.0f + 0.5f);
     const std::uint32_t p_lo = std::clamp(pop_min, 1u, 6u);
     const std::uint32_t p_hi = std::clamp(std::max(p_lo, pop_max), 1u, 6u);
     const std::uint32_t burst_gap = std::clamp(pop_interval_ms, 50u, 300u);
+
+    auto start_pop_burst = [&]() {
+        const bool roll_ok = (chance_pct >= 100u) || ((next_rand() % 100u) < chance_pct);
+        if (!roll_ok) return;
+        const std::uint32_t chosen = (p_hi > p_lo) ? (p_lo + (next_rand() % (p_hi - p_lo + 1u))) : p_lo;
+        out.trigger_pop = true;
+        if (chosen > 1u) {
+            pending_shift_pops = chosen - 1u;
+            next_shift_pop_ms = now_ms + burst_gap;
+        }
+        maybe_flame();
+    };
+
     if (shifted) {
         if (pops_on && rpm_share >= min_pop_rpm) {
-            const bool roll_ok = (chance_pct >= 100u) || ((next_rand() % 100u) < chance_pct);
-            if (roll_ok) {
-                const std::uint32_t chosen = (p_hi > p_lo) ? (p_lo + (next_rand() % (p_hi - p_lo + 1u))) : p_lo;
-                out.trigger_pop = true;
-                if (chosen > 1u) {
-                    pending_shift_pops = chosen - 1u;
-                    next_shift_pop_ms = now_ms + burst_gap;
-                }
-                maybe_flame();
-            }
-        } else if (!pops_on && flame_mode != ExhaustFlameMode::Off && rpm_share >= fl_min_rpm) {
-            start_flame_pop_burst();
+            start_pop_burst();
+        } else if (!pops_on && flame_mode != ExhaustFlameMode::Off && rpm_share >= 0.60f) {
+            maybe_flame();
         }
     }
 
-    // Drain remaining pops in the shift burst or standalone flame-tune burst
+    // Drain remaining pops in the active pop burst
     if (pops_on && pending_shift_pops > 0 && now_ms >= next_shift_pop_ms) {
         out.trigger_pop = true;
         --pending_shift_pops;
         next_shift_pop_ms = now_ms + burst_gap;
         maybe_flame();
     }
-    if (flame_mode != ExhaustFlameMode::Off && pending_flame_pops > 0 && now_ms >= next_flame_pop_ms) {
-        --pending_flame_pops;
-        next_flame_pop_ms = now_ms + fl_gap;
-        emit_flame_tune_pop();
-    }
 
-    // 2. Hard rev limiter pop & standalone limiter flames
+    // 2. Hard rev limiter pop & supplemental limiter flames
     if (limiter_pop) {
         if (pops_on && (chance_pct >= 100u || (next_rand() % 100u) < chance_pct)) {
             out.trigger_pop = true;
             maybe_flame();
-        } else if (!pops_on && flame_mode != ExhaustFlameMode::Off &&
-                   (fl_pop_pct >= 100u || (next_rand() % 100u) < fl_pop_pct)) {
-            emit_flame_tune_pop();
+        } else if (!pops_on && flame_mode != ExhaustFlameMode::Off) {
+            maybe_flame();
         }
     }
 
-    // 3. Overrun burble on throttle lift (uses pure lift-audio event 0xd09ae492),
-    //    plus standalone lift-off pop+flame bursts when Exhaust Flames is enabled without Overrun Burble.
-    const bool lifted = (prev_rt >= 0.35f && raw_rt <= 0.08f);
+    // 3. Overrun burble on throttle lift (audio-only crackle 0xd09ae492, zero flames),
+    //    or lift-off pops when Exhaust Pops & Bangs is enabled without Overrun Burble.
     if (burble_on && lifted && rpm_share >= burble_min_rpm_pct && speed_mph >= burble_min_speed_mph) {
         const std::uint64_t dur = std::clamp(burble_duration_ms, 200u, 3000u);
         burble_until_ms = now_ms + dur;
@@ -126,10 +88,12 @@ ExhaustOutput ExhaustController::step(bool pops_on, bool burble_on, float burble
         out.trigger_lift = true;
         --burble_pops_left;
         maybe_flame();
-    } else if (!burble_on && flame_mode != ExhaustFlameMode::Off && lifted &&
-               rpm_share >= fl_min_rpm &&
+    } else if (!burble_on && pops_on && lifted && rpm_share >= min_pop_rpm &&
                (clutch_or_neutral || speed_mph >= 5.0f)) {
-        start_flame_pop_burst();
+        start_pop_burst();
+    } else if (!burble_on && !pops_on && flame_mode != ExhaustFlameMode::Off && lifted &&
+               rpm_share >= 0.55f && (clutch_or_neutral || speed_mph >= 5.0f)) {
+        maybe_flame();
     }
 
     if (burble_on && now_ms < burble_until_ms && burble_pops_left > 0u) {

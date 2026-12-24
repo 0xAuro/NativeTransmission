@@ -146,15 +146,15 @@ TEST_CASE("ExhaustController handles upshift bursts, hard limiter pops, and dies
     // Upshift burst with pops & flames
     (void)ex.step(true, false, 0.7f, 1000, 0.45f, 15.0f, ExhaustFlameMode::Quickshift, 120,
                   ExhaustSmokeMode::FreeRev, false, true, false, 2, 0.9f, 5800.0f, 7000.0f,
-                  20.0f, false, 1000, 0.50f, 1.0f, 3, 3, 80, 1.0f, 4);
+                  20.0f, false, 1000, 0.50f, 1.0f, 3, 3, 80, 4);
     const auto shift = ex.step(true, false, 0.7f, 1000, 0.45f, 15.0f, ExhaustFlameMode::Quickshift, 120,
                                ExhaustSmokeMode::FreeRev, false, true, true, 3, 0.9f, 5900.0f, 7000.0f,
-                               22.0f, false, 1050, 0.50f, 1.0f, 3, 3, 80, 1.0f, 4);
+                               22.0f, false, 1050, 0.50f, 1.0f, 3, 3, 80, 4);
     CHECK(shift.trigger_pop);
     CHECK(shift.trigger_flame);
     const auto burst2 = ex.step(true, false, 0.7f, 1000, 0.45f, 15.0f, ExhaustFlameMode::Quickshift, 120,
                                 ExhaustSmokeMode::FreeRev, false, true, false, 3, 0.8f, 5700.0f, 7000.0f,
-                                22.0f, true, 1200, 0.50f, 1.0f, 3, 3, 80, 1.0f, 4);
+                                22.0f, true, 1200, 0.50f, 1.0f, 3, 3, 80, 4);
     CHECK(burst2.trigger_pop);
     CHECK(burst2.trigger_smoke);
     // Electric vehicles emit nothing

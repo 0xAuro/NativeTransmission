@@ -767,7 +767,7 @@ InVehicle probe(double dt) {
 
             // 5. Exhaust Pops, Overrun Burble, Native PTFX Flames & Exhaust Smoke
             const auto flame_mode = static_cast<ExhaustFlameMode>(s.live_exhaust_flames.load(std::memory_order_relaxed));
-            if (flame_mode == ExhaustFlameMode::Quickshift || flame_mode == ExhaustFlameMode::Backfire) {
+            if (flame_mode != ExhaustFlameMode::Off) {
                 exhaust_fx_preload(g_host);
             }
             const std::uint32_t pop_seq = s.exhaust_pop_seq.load(std::memory_order_relaxed);
@@ -791,29 +791,13 @@ InVehicle probe(double dt) {
                 s.live_exhaust_pop_min.load(std::memory_order_relaxed),
                 s.live_exhaust_pop_max.load(std::memory_order_relaxed),
                 s.live_exhaust_pop_interval_ms.load(std::memory_order_relaxed),
-                s.live_exhaust_flame_chance.load(),
-                s.live_burble_max_pops.load(std::memory_order_relaxed),
-                s.live_exhaust_flame_pop_min.load(std::memory_order_relaxed),
-                s.live_exhaust_flame_pop_max.load(std::memory_order_relaxed),
-                s.live_exhaust_flame_pop_interval_ms.load(std::memory_order_relaxed),
-                s.live_exhaust_flame_min_rpm_pct.load(),
-                s.live_exhaust_flame_pop_chance.load());
-            bool played_bang = false;
+                s.live_burble_max_pops.load(std::memory_order_relaxed));
             if (ex.trigger_pop) {
-                const float pop_int =
-                    (!s.live_exhaust_pops.load(std::memory_order_relaxed) && flame_mode == ExhaustFlameMode::Quickshift)
-                        ? 0.55f
-                        : std::max(0.65f, burble_int);
-                ecs_trigger_exhaust_pop(ecs.ecs_id, false, pop_int);
-                played_bang = true;
-            } else if (ex.trigger_lift && !ex.trigger_flame) {
+                ecs_trigger_exhaust_pop(ecs.ecs_id, false, std::max(0.65f, burble_int));
+            } else if (ex.trigger_lift) {
                 ecs_trigger_exhaust_pop(ecs.ecs_id, true, burble_int);
             }
             if (ex.trigger_flame) {
-                if (!played_bang) {
-                    const float bang_int = (flame_mode == ExhaustFlameMode::Quickshift) ? 0.55f : 0.95f;
-                    ecs_trigger_exhaust_pop(ecs.ecs_id, false, bang_int);
-                }
                 exhaust_fx_trigger_flame(g_host, veh_lo, veh_hi, flame_mode, s.live_exhaust_flame_scale.load());
             }
             if (ex.trigger_smoke) {

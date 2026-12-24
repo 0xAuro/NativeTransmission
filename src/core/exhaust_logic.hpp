@@ -22,8 +22,6 @@ struct ExhaustController {
     std::int32_t prev_gear = 0;
     std::uint32_t pending_shift_pops = 0;
     std::uint64_t next_shift_pop_ms = 0;
-    std::uint32_t pending_flame_pops = 0;
-    std::uint64_t next_flame_pop_ms = 0;
     std::uint64_t burble_until_ms = 0;
     std::uint64_t next_burble_pop_ms = 0;
     std::uint32_t burble_pops_left = 0;
@@ -47,19 +45,14 @@ struct ExhaustController {
                        float road_speed_ms, bool clutch_or_neutral, std::uint64_t now_ms,
                        float pop_min_rpm_pct = 0.62f, float pop_chance = 0.80f,
                        std::uint32_t pop_min = 1u, std::uint32_t pop_max = 2u,
-                       std::uint32_t pop_interval_ms = 110u, float flame_chance = 0.20f,
-                       std::uint32_t burble_max_pops = 6u,
-                       std::uint32_t flame_pop_min = 1u, std::uint32_t flame_pop_max = 3u,
-                       std::uint32_t flame_pop_interval_ms = 110u,
-                       float flame_min_rpm_pct = 0.50f, float flame_pop_chance = 0.80f);
+                       std::uint32_t pop_interval_ms = 110u,
+                       std::uint32_t burble_max_pops = 6u);
 
     void reset() {
         prev_rt = 0.0f;
         prev_gear = 0;
         pending_shift_pops = 0;
         next_shift_pop_ms = 0;
-        pending_flame_pops = 0;
-        next_flame_pop_ms = 0;
         burble_until_ms = 0;
         next_burble_pop_ms = 0;
         burble_pops_left = 0;

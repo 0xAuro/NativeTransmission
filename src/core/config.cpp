@@ -238,42 +238,8 @@ ConfigResult parse_config(std::string_view text) {
         else if (key == "exhaust_flames") {
             const auto v = lower(value);
             if (v == "off") r.config.exhaust_flames = ExhaustFlameMode::Off;
-            else if (v == "native") r.config.exhaust_flames = ExhaustFlameMode::Native;
             else if (v == "quickshift") r.config.exhaust_flames = ExhaustFlameMode::Quickshift;
             else if (v == "backfire") r.config.exhaust_flames = ExhaustFlameMode::Backfire;
-            else bad();
-        }
-        else if (key == "exhaust_flame_pop_min") {
-            std::uint32_t cnt = 0;
-            const auto* end = value.data() + value.size();
-            auto [ptr, ec] = std::from_chars(value.data(), end, cnt);
-            if (ec == std::errc{} && ptr == end && cnt >= 1u && cnt <= 6u) r.config.exhaust_flame_pop_min = cnt;
-            else bad();
-        }
-        else if (key == "exhaust_flame_pop_max") {
-            std::uint32_t cnt = 0;
-            const auto* end = value.data() + value.size();
-            auto [ptr, ec] = std::from_chars(value.data(), end, cnt);
-            if (ec == std::errc{} && ptr == end && cnt >= 1u && cnt <= 6u) r.config.exhaust_flame_pop_max = cnt;
-            else bad();
-        }
-        else if (key == "exhaust_flame_pop_interval_ms") {
-            std::uint32_t ms = 0;
-            const auto* end = value.data() + value.size();
-            auto [ptr, ec] = std::from_chars(value.data(), end, ms);
-            if (ec == std::errc{} && ptr == end && ms >= 50u && ms <= 300u) r.config.exhaust_flame_pop_interval_ms = ms;
-            else bad();
-        }
-        else if (key == "exhaust_flame_min_rpm_pct") {
-            if (auto f = parse_float(value); f && *f >= 0.30f && *f <= 0.95f) r.config.exhaust_flame_min_rpm_pct = *f;
-            else bad();
-        }
-        else if (key == "exhaust_flame_pop_chance") {
-            if (auto f = parse_float(value); f && *f >= 0.10f && *f <= 1.0f) r.config.exhaust_flame_pop_chance = *f;
-            else bad();
-        }
-        else if (key == "exhaust_flame_chance") {
-            if (auto f = parse_float(value); f && *f >= 0.05f && *f <= 1.0f) r.config.exhaust_flame_chance = *f;
             else bad();
         }
         else if (key == "exhaust_flame_scale") {
@@ -582,26 +548,8 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Minimum road speed (mph) required for overrun burble (0 to 80).\n"
      "burble_min_speed_mph = 15.0"},
     {"exhaust_flames",
-     "; Standalone exhaust flames + pop tune: off, native (uses car's own/mod-shop flame), quickshift, or backfire.\n"
+     "; Supplemental stock tailpipe flames (for cars without native flames): off, quickshift, or backfire.\n"
      "exhaust_flames = off"},
-    {"exhaust_flame_pop_min",
-     "; Minimum pops per standalone flame-tune burst (1 to 6).\n"
-     "exhaust_flame_pop_min = 1"},
-    {"exhaust_flame_pop_max",
-     "; Maximum pops per standalone flame-tune burst (1 to 6; picks a random count in [min..max]).\n"
-     "exhaust_flame_pop_max = 3"},
-    {"exhaust_flame_pop_interval_ms",
-     "; Milliseconds between pops inside a flame-tune burst (50 to 300).\n"
-     "exhaust_flame_pop_interval_ms = 110"},
-    {"exhaust_flame_min_rpm_pct",
-     "; Minimum redline share for standalone flame-tune pops (0.30 to 0.95).\n"
-     "exhaust_flame_min_rpm_pct = 0.50"},
-    {"exhaust_flame_pop_chance",
-     "; Probability that a qualifying lift-off or shift fires a flame-tune pop burst (0.10 to 1.00).\n"
-     "exhaust_flame_pop_chance = 0.80"},
-    {"exhaust_flame_chance",
-     "; Out of each pop that fires, probability it also emits a visible tailpipe flame (0.05 to 1.00).\n"
-     "exhaust_flame_chance = 0.20"},
     {"exhaust_flame_scale",
      "; Exhaust flame particle scale (0.25 to 2.00).\n"
      "exhaust_flame_scale = 1.0"},
