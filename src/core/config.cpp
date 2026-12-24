@@ -496,7 +496,7 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Snappier shift timing in automatic mode.\n"
      "auto_fast_shifts = false"},
     {"auto_temp_manual",
-     "; Temporary manual paddle override while in automatic mode.\n"
+     "; Temporary manual paddle override in Native Auto (stock) only; does not apply to Real Auto (PRND).\n"
      "auto_temp_manual = false"},
     {"auto_hold_gear",
      "; Hold current gear while coasting in automatic mode.\n"

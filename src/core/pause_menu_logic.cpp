@@ -271,8 +271,8 @@ PauseRowMeta pause_row_meta(PauseRow row) {
                     "Eliminates sluggish stock upshift pauses.", "AUTOMATIC UPGRADES", false, true, false};
         case PauseRow::AutoTempManual:
             return {"Temp Manual in D", "TEMPORARY MANUAL IN D",
-                    "Tap shift up/down in automatic mode to temporarily hold a gear.",
-                    "Automatically returns to D after cruising or stopping.", "", false, true, false};
+                    "Native Auto (stock) only: does not apply to Real Auto (PRND).",
+                    "Tap shift up/down to briefly hold a gear; returns to D after cruising or stopping.", "", false, true, false};
         case PauseRow::AutoHoldGear:
             return {"Hold Gear on Coast", "HOLD GEAR ON COAST (D)",
                     "Prevents automatic mode from upshifting early when you lift off the gas.",
