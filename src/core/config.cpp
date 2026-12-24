@@ -472,7 +472,7 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "reverse_lockout_moving = true"},
     {"auto_park_service_menu",
      "; Automatically shift into Park when opening a gas station or service menu while stopped (Real Auto / Manual).\n"
-     "auto_park_service_menu = true"},
+     "auto_park_service_menu = false"},
     {"start_gear",
      "; Gear selected when entering manual mode: first, neutral, or park.\n"
      "start_gear = first"},

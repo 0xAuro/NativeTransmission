@@ -39,7 +39,7 @@ auto_downshift_first = true
 reverse_lockout_moving = true
 
 ; Automatically shift into Park when opening a gas station or service menu while stopped (Real Auto / Manual).
-auto_park_service_menu = true
+auto_park_service_menu = false
 
 ; Progressive clutch engagement bite point (0.10 to 0.90).
 clutch_bite = 0.35
