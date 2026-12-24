@@ -179,7 +179,7 @@ ConfigResult parse_config(std::string_view text) {
             std::uint32_t cnt = 0;
             const auto* end = value.data() + value.size();
             const auto [ptr, ec] = std::from_chars(value.data(), end, cnt);
-            if (ec == std::errc{} && ptr == end && cnt >= 1u && cnt <= 6u) {
+            if (ec == std::errc{} && ptr == end && cnt <= 6u) {
                 r.config.exhaust_pop_min = cnt;
                 if (r.config.exhaust_pop_max < cnt) r.config.exhaust_pop_max = cnt;
             } else bad();
@@ -515,7 +515,7 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Native exhaust pop/bang audio event on high-RPM shifts and redline.\n"
      "exhaust_pops = false"},
     {"exhaust_pop_min",
-     "; Minimum pops per qualifying shift burst (1 to 6).\n"
+     "; Minimum pops per qualifying shift or lift burst (0 to 6).\n"
      "exhaust_pop_min = 1"},
     {"exhaust_pop_max",
      "; Maximum pops per qualifying shift burst (1 to 6; set equal to min for an exact count).\n"

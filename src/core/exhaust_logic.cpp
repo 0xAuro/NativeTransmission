@@ -36,7 +36,7 @@ ExhaustOutput ExhaustController::step(bool pops_on, bool burble_on, float burble
     const bool lifted = (prev_rt >= 0.35f && raw_rt <= 0.08f);
     const float min_pop_rpm = std::clamp(pop_min_rpm_pct, 0.30f, 0.95f);
     const std::uint32_t chance_pct = static_cast<std::uint32_t>(std::clamp(pop_chance, 0.10f, 1.0f) * 100.0f + 0.5f);
-    const std::uint32_t p_lo = std::clamp(pop_min, 1u, 6u);
+    const std::uint32_t p_lo = std::min(pop_min, 6u);
     const std::uint32_t p_hi = std::clamp(std::max(p_lo, pop_max), 1u, 6u);
     const std::uint32_t burst_gap = std::clamp(pop_interval_ms, 50u, 300u);
 
@@ -44,6 +44,7 @@ ExhaustOutput ExhaustController::step(bool pops_on, bool burble_on, float burble
         const bool roll_ok = (chance_pct >= 100u) || ((next_rand() % 100u) < chance_pct);
         if (!roll_ok) return;
         const std::uint32_t chosen = (p_hi > p_lo) ? (p_lo + (next_rand() % (p_hi - p_lo + 1u))) : p_lo;
+        if (chosen == 0u) return;
         out.trigger_pop = true;
         if (chosen > 1u) {
             pending_shift_pops = chosen - 1u;

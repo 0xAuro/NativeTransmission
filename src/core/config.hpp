@@ -58,7 +58,7 @@ struct Config {
     BurnoutMode burnout_mode = BurnoutMode::Off;  // off, two_pedal, line_lock
     bool free_rev_audio = false;            // smooth free-rev audio pitch in Neutral / clutch-in
     bool exhaust_pops = false;              // native exhaust pop/bang audio event on high-RPM shifts
-    std::uint32_t exhaust_pop_min = 1;      // 1..6 minimum pops per shift burst
+    std::uint32_t exhaust_pop_min = 1;      // 0..6 minimum pops per shift/lift burst
     std::uint32_t exhaust_pop_max = 2;      // 1..6 maximum pops per shift burst (random range [min..max])
     std::uint32_t exhaust_pop_interval_ms = 110;  // 50..300 ms spacing between pops in a burst
     float exhaust_pop_min_rpm_pct = 0.62f;  // 0.30..0.95 minimum RPM share for shift pops

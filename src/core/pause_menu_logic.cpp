@@ -332,9 +332,9 @@ PauseRowMeta pause_row_meta(PauseRow row) {
                     "Fires loud native bangs + your car's own/mod-shop flames on shifts, lift-offs & limiter.",
                     "Uses the game's native exhaust event so mod-shop flame colors stay untouched.", "", false, true, false};
         case PauseRow::ExhaustPopMin:
-            return {"Pops Min (Shift)", "MINIMUM POPS PER SHIFT",
-                    "Minimum pops fired per qualifying gear shift (1 to 6).",
-                    "Set Min < Max for organic random variation, or Min = Max for an exact count.", "", true, false, false, true};
+            return {"Pops Min (Shift)", "MINIMUM POPS PER BURST",
+                    "Minimum pops fired per qualifying shift or lift-off (0 to 6).",
+                    "Set 0..Max so some shifts/lifts stay quiet while others fire up to Max pops.", "", true, false, false, true};
         case PauseRow::ExhaustPopMax:
             return {"Pops Max (Shift)", "MAXIMUM POPS PER SHIFT",
                     "Maximum pops fired per qualifying gear shift (1 to 6).",
@@ -1158,7 +1158,7 @@ void PauseMenuState::apply(PauseAction action) {
         case PauseRow::ExhaustPops: flip(cfg.exhaust_pops); break;
         case PauseRow::ExhaustPopMin:
             if (lr) {
-                const int next = std::clamp(static_cast<int>(cfg.exhaust_pop_min) + dir, 1, 6);
+                const int next = std::clamp(static_cast<int>(cfg.exhaust_pop_min) + dir, 0, 6);
                 cfg.exhaust_pop_min = static_cast<std::uint32_t>(next);
                 if (cfg.exhaust_pop_max < cfg.exhaust_pop_min) cfg.exhaust_pop_max = cfg.exhaust_pop_min;
                 dirty = true;
@@ -1538,7 +1538,7 @@ void PauseMenuState::set_slider_fraction(PauseRow row, float frac) {
         case PauseRow::LaunchRpmPct:
             cfg.launch_rpm_pct = round_step(0.30f + f * 0.60f, 0.05f); dirty = true; break;
         case PauseRow::ExhaustPopMin:
-            cfg.exhaust_pop_min = static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::lround(1.0f + f * 5.0f)), 1, 6));
+            cfg.exhaust_pop_min = static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::lround(f * 6.0f)), 0, 6));
             if (cfg.exhaust_pop_max < cfg.exhaust_pop_min) cfg.exhaust_pop_max = cfg.exhaust_pop_min;
             dirty = true; break;
         case PauseRow::ExhaustPopMax:
@@ -1584,7 +1584,7 @@ float PauseMenuState::slider_fraction(PauseRow row) const {
         case PauseRow::CreepStrength: return clampf((cfg.creep_strength - 0.2f) / 1.8f, 0.0f, 1.0f);
         case PauseRow::ShiftThrottleCutMs: return clampf((static_cast<float>(cfg.shift_throttle_cut_ms) - 20.0f) / 480.0f, 0.0f, 1.0f);
         case PauseRow::LaunchRpmPct: return clampf((cfg.launch_rpm_pct - 0.30f) / 0.60f, 0.0f, 1.0f);
-        case PauseRow::ExhaustPopMin: return clampf((static_cast<float>(cfg.exhaust_pop_min) - 1.0f) / 5.0f, 0.0f, 1.0f);
+        case PauseRow::ExhaustPopMin: return clampf(static_cast<float>(cfg.exhaust_pop_min) / 6.0f, 0.0f, 1.0f);
         case PauseRow::ExhaustPopMax: return clampf((static_cast<float>(cfg.exhaust_pop_max) - 1.0f) / 5.0f, 0.0f, 1.0f);
         case PauseRow::ExhaustPopIntervalMs: return clampf((static_cast<float>(cfg.exhaust_pop_interval_ms) - 50.0f) / 250.0f, 0.0f, 1.0f);
         case PauseRow::ExhaustPopMinRpm: return clampf((cfg.exhaust_pop_min_rpm_pct - 0.30f) / 0.65f, 0.0f, 1.0f);
