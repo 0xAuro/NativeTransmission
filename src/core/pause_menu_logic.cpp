@@ -235,8 +235,8 @@ PauseRowMeta pause_row_meta(PauseRow row) {
                     "Switch modes anytime with Shift Up + Shift Down (or keyboard toggle).", "GEARBOX & CLUTCH", false, false, true};
         case PauseRow::RealAutoMode:
             return {"3-Mode Cycle (Real Auto)", "3-MODE CYCLE (PRND REAL AUTO)",
-                    "Cycles through 3 modes: Native Auto -> Real Auto (P/R/N/D) -> Manual.",
-                    "In Real Auto, shift P/R/N/D manually while D shifts forward gears and LT only brakes.", "", false, true, false};
+                    "Cycles through 3 modes: Native Auto -> Real Auto (PRND) -> Manual.",
+                    "In Real Auto, tap shifts R/N/D, hold Shift Down while stopped for Park (P), and LT only brakes.", "", false, true, false};
         case PauseRow::StartGear:
             return {"Start Gear", "START GEAR (1ST / NEUTRAL / PARK)",
                     "Gear selected when entering Manual or Real Auto: 1st, Neutral (N), or Park (P).",

@@ -337,23 +337,11 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             const std::int32_t cur_drv = driver_gear(b);
 
             if (is_real_auto) {
-                // Real Automatic (P / R / N / D) selector!
-                std::int8_t sel = s.prnd_sel.load(kRelaxed);
+                // Real Automatic (R / N / D tap + Hold Shift Down for Park) selector!
                 const float spd = s.road_speed.load();
                 const bool rev_lock = s.live_reverse_lockout_moving.load(kRelaxed) && spd > 1.35f;
-                if (req_park && spd <= kStoppedSpeedMs) {
-                    sel = static_cast<std::int8_t>(PrndPos::Park);
-                } else if (shift_delta != 0) {
-                    const int step = shift_delta > 0 ? 1 : -1;
-                    int next_sel = std::clamp(static_cast<int>(sel) + step, 0, 3);
-                    if (next_sel == static_cast<int>(PrndPos::Park) && spd > kStoppedSpeedMs) {
-                        next_sel = static_cast<int>(PrndPos::Neutral);
-                    }
-                    if (next_sel == static_cast<int>(PrndPos::Reverse) && rev_lock) {
-                        next_sel = static_cast<int>(PrndPos::Neutral);
-                    }
-                    sel = static_cast<std::int8_t>(next_sel);
-                }
+                const std::int8_t sel =
+                    SharedState::step_real_auto_prnd(s.prnd_sel.load(kRelaxed), shift_delta, req_park, spd, rev_lock);
                 s.prnd_sel.store(sel, kRelaxed);
                 const bool ra_park = (sel == static_cast<std::int8_t>(PrndPos::Park));
                 const bool ra_rev = (sel == static_cast<std::int8_t>(PrndPos::Reverse)) && b.reverse >= 0;

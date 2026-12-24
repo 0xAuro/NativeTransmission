@@ -123,6 +123,8 @@ inline constexpr std::uint64_t kGetEntitySpeed = 0x5ACC207E04945AEFull;
 inline constexpr std::uint64_t kIsScreenFadedOut = 0x20D007B80AB8D37Full;         // () -> bool
 inline constexpr std::uint64_t kGetIsLoadingScreenActive = 0x6F9A64F38E2B40A7ull;  // () -> bool
 inline constexpr std::uint64_t kIsGameplayCamRendering = 0xB7CB1BED799F158Eull;    // () -> bool
+inline constexpr std::uint64_t kIsControlPressed = 0x6A8DA5B50C5DE432ull;          // (pad, hash) -> bool
+inline constexpr std::uint64_t kIsControlReleased = 0x0C7788229B711C18ull;         // (pad, hash) -> bool
 // GRAPHICS::_DRAW_SCRIPT_SPRITE_WITH_UV: dict key u64, texture hash u32, centre x, centre y, w, h (screen
 // shares), heading (rad), r, g, b, a (0..255 ints), u1, v1, u2, v2 -> nothing (VISE's UI kit).
 inline constexpr std::uint64_t kDrawScriptSpriteWithUv = 0x9F47B86CD5A28148ull;

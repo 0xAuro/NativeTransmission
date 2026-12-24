@@ -559,14 +559,36 @@ InVehicle probe(double dt) {
     const bool raw_struggle = (in_veh == InVehicle::Yes) && is_ped_in_struggle(lo, hi);
     s.in_struggle.store(g_struggle_grace.update(now_t, raw_struggle, 300u), std::memory_order_relaxed);
 
-    // Detect in-vehicle service/shop/scripted menus (e.g. gas station pump menu, mod shop)
-    // via !IS_GAMEPLAY_CAM_RENDERING() while stopped/slow. Defaults to true if native fails.
+    // Detect in-vehicle service/shop/scripted menus (e.g. gas station pump menu, mod shop):
+    // 1. !IS_GAMEPLAY_CAM_RENDERING() (scripted shop camera)
+    // 2. INPUT_VEH_ACCELERATE disabled by the game script (both IS_CONTROL_PRESSED and
+    //    IS_CONTROL_RELEASED return false while both native calls succeed).
     bool gameplay_cam = true;
+    bool accel_disabled = false;
     if (in_veh == InVehicle::Yes && has_veh) {
         (void)ask_flag(native::kIsGameplayCamRendering, gameplay_cam);
+        constexpr std::uint32_t kInputVehAccelerate = joaat_model("INPUT_VEH_ACCELERATE");
+        vise_native_ctx_v1 cp{};
+        cp.arg_count = 2;
+        cp.args[0] = 0u;
+        cp.args[1] = kInputVehAccelerate;
+        vise_native_ctx_v1 cr{};
+        cr.arg_count = 2;
+        cr.args[0] = 0u;
+        cr.args[1] = kInputVehAccelerate;
+        if (call(native::kIsControlPressed, cp) && cp.return_count >= 1 &&
+            call(native::kIsControlReleased, cr) && cr.return_count >= 1) {
+            const bool pressed = static_cast<std::uint32_t>(cp.returns[0]) != 0;
+            const bool released = static_cast<std::uint32_t>(cr.returns[0]) != 0;
+            accel_disabled = !pressed && !released;
+        }
     }
-    const bool service_menu = (in_veh == InVehicle::Yes && has_veh && !gameplay_cam && speed <= 2.5f);
+    const bool service_menu = (in_veh == InVehicle::Yes && has_veh && speed <= 2.5f && (!gameplay_cam || accel_disabled));
     s.in_service_menu.store(service_menu, std::memory_order_relaxed);
+    if (service_menu != g_last_service_menu && s.live_log.load(std::memory_order_relaxed)) {
+        MT_INFO("vehicle probe: service menu %s (cam=%d accel_disabled=%d)",
+                service_menu ? "open" : "closed", gameplay_cam ? 1 : 0, accel_disabled ? 1 : 0);
+    }
     if (service_menu && !g_last_service_menu) {
         if (s.current_drive_mode() == DriveMode::RealAuto) {
             s.prnd_sel.store(static_cast<std::int8_t>(PrndPos::Park), std::memory_order_relaxed);

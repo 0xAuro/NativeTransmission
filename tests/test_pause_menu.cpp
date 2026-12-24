@@ -219,7 +219,7 @@ TEST_CASE("ExhaustPops reveals nested tunables and 3-mode Real Auto cycles clean
     s.toggle();
     CHECK(s.current_drive_mode() == DriveMode::RealAuto);
     CHECK_FALSE(s.manual.load());
-    // Pre-drive PRND shifting works immediately before accelerating (D -> N -> R -> P)
+    // Pre-drive PRND shifting: taps move D -> N -> R (never dropping into P); hold (park_req) enters P.
     s.pending.store(-1);
     s.step_pre_drive_shift(0.0f);
     CHECK(s.neutral_gear.load());
@@ -230,8 +230,16 @@ TEST_CASE("ExhaustPops reveals nested tunables and 3-mode Real Auto cycles clean
     CHECK(s.gear.load() == -1);
     s.pending.store(-1);
     s.step_pre_drive_shift(0.0f);
+    CHECK(s.in_reverse.load());  // tap down in R stays in R
+    CHECK_FALSE(s.parked.load());
+    s.park_req.store(true);
+    s.step_pre_drive_shift(0.0f);
     CHECK(s.parked.load());
     CHECK(s.gear.load() == -2);
+    s.pending.store(1);
+    s.step_pre_drive_shift(0.0f);
+    CHECK_FALSE(s.parked.load());
+    CHECK(s.gear.load() == 1);  // tap up from P enters Drive
     s.toggle();
     CHECK(s.current_drive_mode() == DriveMode::Manual);
     CHECK(s.manual.load());

@@ -728,6 +728,35 @@ struct SharedState {
         players_found.fetch_add(1, std::memory_order_relaxed);
     }
 
+    // Real Auto (PRND) selector step:
+    // - Normal tap shifts move strictly between R (1) <-> N (2) <-> D (3) (never dropping into Park).
+    // - Holding Shift Down while stopped (req_park) is the only way to enter Park (P).
+    // - From Park, tapping Shift Up enters Drive (D) and tapping Shift Down enters Reverse (R).
+    static std::int8_t step_real_auto_prnd(std::int8_t sel, std::int32_t shift_delta, bool req_park,
+                                           float road_speed_ms, bool rev_lock) {
+        if (req_park && road_speed_ms <= kStoppedSpeedMs) {
+            return static_cast<std::int8_t>(PrndPos::Park);
+        }
+        if (shift_delta == 0) return sel;
+        const int steps = shift_delta > 0 ? shift_delta : -shift_delta;
+        const int dir = shift_delta > 0 ? 1 : -1;
+        for (int k = 0; k < steps; ++k) {
+            if (sel == static_cast<std::int8_t>(PrndPos::Park)) {
+                sel = static_cast<std::int8_t>(
+                    dir > 0 ? PrndPos::Drive : (rev_lock ? PrndPos::Neutral : PrndPos::Reverse));
+                continue;
+            }
+            int next_sel = static_cast<int>(sel) + dir;
+            if (next_sel < static_cast<int>(PrndPos::Reverse)) next_sel = static_cast<int>(PrndPos::Reverse);
+            if (next_sel > static_cast<int>(PrndPos::Drive)) next_sel = static_cast<int>(PrndPos::Drive);
+            if (next_sel == static_cast<int>(PrndPos::Reverse) && rev_lock) {
+                next_sel = static_cast<int>(PrndPos::Neutral);
+            }
+            sel = static_cast<std::int8_t>(next_sel);
+        }
+        return sel;
+    }
+
     // Handles Park / Reverse / Neutral / Drive (Real Auto) and Park / 1st / Reverse /
     // downshift recovery (Manual) while seated before PlayerDetect has locked onto the
     // gearbox pointer (no RT press yet) or while the engine is stalled.
@@ -735,26 +764,9 @@ struct SharedState {
         const bool req_park = park_req.exchange(false, std::memory_order_relaxed);
         const std::int32_t p = pending.exchange(0, std::memory_order_relaxed);
         if (current_drive_mode() == DriveMode::RealAuto) {
-            std::int8_t sel = prnd_sel.load(std::memory_order_relaxed);
             const bool rev_lock = live_reverse_lockout_moving.load(std::memory_order_relaxed) && road_speed_ms > 1.35f;
-            if (req_park && road_speed_ms <= kStoppedSpeedMs) {
-                sel = static_cast<std::int8_t>(PrndPos::Park);
-            } else if (p != 0) {
-                const int steps = p > 0 ? p : -p;
-                const int dir = p > 0 ? 1 : -1;
-                for (int k = 0; k < steps; ++k) {
-                    int next_sel = static_cast<int>(sel) + dir;
-                    if (next_sel < 0) next_sel = 0;
-                    if (next_sel > 3) next_sel = 3;
-                    if (next_sel == static_cast<int>(PrndPos::Park) && road_speed_ms > kStoppedSpeedMs) {
-                        next_sel = static_cast<int>(PrndPos::Neutral);
-                    }
-                    if (next_sel == static_cast<int>(PrndPos::Reverse) && rev_lock) {
-                        next_sel = static_cast<int>(PrndPos::Neutral);
-                    }
-                    sel = static_cast<std::int8_t>(next_sel);
-                }
-            }
+            const std::int8_t sel =
+                step_real_auto_prnd(prnd_sel.load(std::memory_order_relaxed), p, req_park, road_speed_ms, rev_lock);
             prnd_sel.store(sel, std::memory_order_relaxed);
             const bool ra_park = (sel == static_cast<std::int8_t>(PrndPos::Park));
             const bool ra_rev = (sel == static_cast<std::int8_t>(PrndPos::Reverse));
