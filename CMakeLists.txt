@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(NativeTransmission
-    VERSION 0.5.0 # x-release-please-version
+    VERSION 0.6.0 # x-release-please-version
     DESCRIPTION "Manual transmission VISE plugin for supported title build 1.0.2.1, forked from Eq-Transmission-control / Manual-6"
     LANGUAGES CXX)
 

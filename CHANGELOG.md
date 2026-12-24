@@ -5,6 +5,22 @@ All notable changes to NativeTransmission will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0](https://github.com/0xAuro/NativeTransmission/compare/v0.5.0...v0.6.0) (2026-12-24)
+
+
+### Features
+
+* **assists:** add Traction Control (TCS), Electronic Stability Control (ESC), power-slide protection, and heavy truck range/splitter with Jake brake ([d27e3d7](https://github.com/0xAuro/NativeTransmission/commit/d27e3d77922be92ae8c69fecbf6e592d0071d7fd))
+* **hud:** add 12 independently placeable telemetry widgets (Boost, Fuel, Engine & Climate Sensors C/F, G-Force Globe, Drift & Drag Timers, Shift Light, Pedal Bars, Next-Gear Preview), live 12-element layout editor, and speedometer toggle ([d27e3d7](https://github.com/0xAuro/NativeTransmission/commit/d27e3d77922be92ae8c69fecbf6e592d0071d7fd))
+* **performance:** add 2-step launch control, line-lock burnouts, Soft/Hard fuel-cut rev limiters, native exhaust pops & bangs (0-6 burst range), overrun burble on lift, exhaust flames & smoke, and free-rev audio pitch ([d27e3d7](https://github.com/0xAuro/NativeTransmission/commit/d27e3d77922be92ae8c69fecbf6e592d0071d7fd))
+* **transmission:** add 3-mode cycle (Native Auto, Real Auto PRND, Manual), hold-only Park, auto-Park in service menus, auto-downshift to 1st, reverse lockout, clutch bite, and automatic upgrades ([d27e3d7](https://github.com/0xAuro/NativeTransmission/commit/d27e3d77922be92ae8c69fecbf6e592d0071d7fd))
+* **ui:** redesign Pause Menu into 5 tabs with live controller/keyboard rebinding, native button icons, and per-setting reset to default ([d27e3d7](https://github.com/0xAuro/NativeTransmission/commit/d27e3d77922be92ae8c69fecbf6e592d0071d7fd))
+
+
+### Bug Fixes
+
+* **vehicle:** exclude planes, helicopters, boats, bicycles, and scooters from transmission interception and fix RAGE 9 vector packing ([d27e3d7](https://github.com/0xAuro/NativeTransmission/commit/d27e3d77922be92ae8c69fecbf6e592d0071d7fd))
+
 ## [0.5.0](https://github.com/0xAuro/NativeTransmission/compare/v0.4.1...v0.5.0) (2026-12-24)
 
 
