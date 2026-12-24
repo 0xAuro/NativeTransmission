@@ -13,4 +13,9 @@ namespace mt::plugin {
 void game_prompt_install(const vise_host_api_v1* host);
 void game_prompt_shutdown(const vise_host_api_v1* host);
 
+// Returns true when the game's prompt manager is displaying a multi-prompt
+// in-world service/interaction menu (e.g. Xero Gas REFUEL / REPAIR / BACK)
+// while hands_off (D-Pad Down camera menu) is NOT held. Script thread only.
+bool game_prompt_service_menu_active();
+
 }  // namespace mt::plugin

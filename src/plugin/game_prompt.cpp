@@ -682,6 +682,27 @@ void game_prompt_install(const vise_host_api_v1* host) {
     }
 }
 
+bool game_prompt_service_menu_active() {
+    SharedState& s = shared();
+    if (s.hands_off_held.load(kRelaxed)) return false;
+    constexpr std::size_t kPromptStackNeeded =
+        offsetof(vise_gameui_api_v1, prompt_stack_snapshot) + sizeof(vise_gameui_api_v1::prompt_stack_snapshot);
+    if (g_ui.size < kPromptStackNeeded || g_ui.prompt_stack_snapshot == nullptr) return false;
+
+    vise_gameui_prompt_stack_v1 stack{};
+    stack.size = sizeof(stack);
+    if (g_ui.prompt_stack_snapshot(g_ui.ctx, 250u, &stack) != VISE_OK || stack.count == 0) return false;
+
+    const std::uint32_t n = std::min<std::uint32_t>(stack.count, 16u);
+    int active = 0;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        const std::uint32_t h = stack.hashes[i];
+        if (h == 0 || h == game::kNativeFpPromptHash) continue;
+        ++active;
+    }
+    return active >= 2;
+}
+
 void game_prompt_shutdown(const vise_host_api_v1* host) {
     if (vise_handle_valid(g_reg_prompt_hook) && host != nullptr && host->unregister_hook != nullptr) {
         host->unregister_hook(host->ctx, g_reg_prompt_hook);
