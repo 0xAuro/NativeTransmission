@@ -88,4 +88,80 @@ TEST_CASE("KinematicsTracker and DragTimerState compute drift angle, G-forces, a
     CHECK(d.running);
     d.update(27.0f, 1.0f, 0.0f, 0.1f);
     CHECK(d.t_0_60 > 0.0f);
+    d.update(45.0f, 1.0f, 0.0f, 0.5f);
+    d.update(60.0f, 1.0f, 0.0f, 0.5f);
+    // Braking run
+    d.update(27.0f, 0.0f, 1.0f, 0.2f);
+    d.update(0.0f, 0.0f, 1.0f, 0.2f);
+    d.reset();
+    CHECK_FALSE(d.running);
+}
+
+TEST_CASE("RevLimiter, EngineBraking, ClutchBite, AutoTempManual, and BoostTracker cover all branches") {
+    RevLimiter rl;
+    CHECK_FALSE(rl.step(RevLimiterMode::Stock, 6900.0f, 7000.0f, 1.0f, 1000).cutting);
+    const auto soft = rl.step(RevLimiterMode::Soft, 6850.0f, 7000.0f, 1.0f, 1000);
+    CHECK(soft.cutting);
+    CHECK(soft.throttle_mult < 1.0f);
+    const auto hard1 = rl.step(RevLimiterMode::Hard, 6900.0f, 7000.0f, 1.0f, 1000);
+    CHECK(hard1.cutting);
+    const auto hard2 = rl.step(RevLimiterMode::Hard, 6900.0f, 7000.0f, 1.0f, 1100);
+    CHECK(hard2.pop_trigger);
+    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6000.0f, 7000.0f, 1.0f, 1200).cutting);
+
+    const auto jake = evaluate_engine_braking(EngineBrakeMode::Off, true, true, true, false, false, false, false,
+                                              0.0f, 0.0f, 20.0f, 3500.0f, 5000.0f, 130);
+    CHECK(jake.jake_active);
+    CHECK(jake.brake_force > 0.0f);
+    const auto eng_brk = evaluate_engine_braking(EngineBrakeMode::Strong, false, false, true, false, false, false,
+                                                 false, 0.0f, 0.0f, 20.0f, 4500.0f, 7000.0f, 200);
+    CHECK_FALSE(eng_brk.jake_active);
+    CHECK(eng_brk.brake_force > 0.0f);
+
+    ClutchBiteState cb;
+    cb.step(true, false, 0.35f, true, 0.5f, 3500.0f, 7000.0f, 0.05f);
+    CHECK(cb.engagement < 1.0f);
+    CHECK(cb.free_rev_norm > 0.2f);
+    cb.step(false, false, 0.35f, false, 0.5f, 3500.0f, 7000.0f, 0.05f);
+    CHECK(cb.engagement > 0.5f);
+
+    AutoTempManual tm;
+    CHECK(tm.step(true, false, 1, 2, 6, 15.0f, 0.5f, 1000) == 3);
+    CHECK(tm.step(true, false, 0, 3, 6, 15.0f, 0.5f, 7500) == 0);  // timed out back to D
+    CHECK(tm.step(true, false, -1, 4, 6, 15.0f, 0.5f, 8000) == 3);
+    CHECK(tm.step(true, true, 0, 3, 6, 15.0f, 0.5f, 8100) == 0);   // cleared in manual mode
+
+    BoostTracker bt;
+    bt.update(false, 0.5f, 50.0f, 0.05f);
+    CHECK(bt.psi == 0.0f);
+    bt.update(true, 0.8f, 90.0f, 0.05f);
+    CHECK(bt.psi > 0.0f);
+    CHECK(bt.peak_psi >= bt.psi);
+    bt.reset();
+    CHECK(bt.peak_psi == 0.0f);
+}
+
+TEST_CASE("ExhaustController handles upshift bursts, hard limiter pops, and diesel smoke") {
+    ExhaustController ex;
+    // Upshift burst with pops & flames
+    (void)ex.step(true, false, 0.7f, 1000, 0.45f, 15.0f, ExhaustFlameMode::Quickshift, 120,
+                  ExhaustSmokeMode::FreeRev, false, true, false, 2, 0.9f, 5800.0f, 7000.0f,
+                  20.0f, false, 1000, 0.50f, 1.0f, 3, 3, 80, 1.0f, 4);
+    const auto shift = ex.step(true, false, 0.7f, 1000, 0.45f, 15.0f, ExhaustFlameMode::Quickshift, 120,
+                               ExhaustSmokeMode::FreeRev, false, true, true, 3, 0.9f, 5900.0f, 7000.0f,
+                               22.0f, false, 1050, 0.50f, 1.0f, 3, 3, 80, 1.0f, 4);
+    CHECK(shift.trigger_pop);
+    CHECK(shift.trigger_flame);
+    const auto burst2 = ex.step(true, false, 0.7f, 1000, 0.45f, 15.0f, ExhaustFlameMode::Quickshift, 120,
+                                ExhaustSmokeMode::FreeRev, false, true, false, 3, 0.8f, 5700.0f, 7000.0f,
+                                22.0f, true, 1200, 0.50f, 1.0f, 3, 3, 80, 1.0f, 4);
+    CHECK(burst2.trigger_pop);
+    CHECK(burst2.trigger_smoke);
+    // Electric vehicles emit nothing
+    const auto ev = ex.step(true, true, 1.0f, 1000, 0.45f, 15.0f, ExhaustFlameMode::Backfire, 120,
+                            ExhaustSmokeMode::UnderLoad, true, true, true, 1, 1.0f, 6000.0f, 7000.0f,
+                            20.0f, false, 1500);
+    CHECK_FALSE(ev.trigger_pop);
+    CHECK_FALSE(ev.trigger_flame);
+    CHECK_FALSE(ev.trigger_smoke);
 }

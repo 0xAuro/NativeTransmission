@@ -238,3 +238,76 @@ TEST_CASE("ExhaustPops reveals nested tunables and 3-mode Real Auto cycles clean
     s.toggle();
     CHECK(s.current_drive_mode() == DriveMode::Stock);
 }
+
+TEST_CASE("All 5 tabs, dependent sub-rows, metadata, labels, sliders, and resets stay valid") {
+    PauseMenuState st;
+    Config rich;
+    rich.idle_creep = true;
+    rich.shift_throttle_cut = true;
+    rich.launch_control = LaunchMode::Sport;
+    rich.exhaust_pops = true;
+    rich.overrun_burble = true;
+    rich.exhaust_flames = ExhaustFlameMode::Backfire;
+    rich.engine_damage = true;
+    rich.hud_fuel_gauge = true;
+    rich.hud_engine_sensors = true;
+    rich.hud_speed_x = 40.0f;
+    rich.hud_speed_y = 80.0f;
+    rich.hud_boost_x = 50.0f;
+    rich.hud_boost_y = 50.0f;
+    st.open_with(rich);
+
+    for (std::size_t t = 0; t < kPauseTabCount; ++t) {
+        CHECK_FALSE(pause_tab_label(static_cast<PauseTab>(t)).empty());
+        st.select_tab(t);
+        const auto rows = st.visible_rows();
+        REQUIRE_FALSE(rows.empty());
+        for (PauseRow row : rows) {
+            const PauseRowMeta meta = pause_row_meta(row);
+            CHECK_FALSE(meta.label.empty());
+            CHECK_FALSE(st.value_label(row, true, 0).empty());
+            CHECK_FALSE(st.value_label(row, false, 0).empty());
+            if (meta.is_slider || is_pixel_stepper_row(row)) {
+                st.set_slider_fraction(row, 0.5f);
+                const float f = st.slider_fraction(row);
+                CHECK(f >= 0.0f);
+                CHECK(f <= 1.0f);
+            }
+            if (meta.is_toggle) {
+                (void)st.toggle_value(row);
+            }
+            if (meta.is_selector) {
+                const auto ch = st.selector_position(row);
+                CHECK(ch.second <= 64u);
+            }
+            st.selected = static_cast<std::size_t>(
+                std::find(rows.begin(), rows.end(), row) - rows.begin());
+            st.apply(PauseAction{PauseActionKind::Right, false});
+            st.apply(PauseAction{PauseActionKind::Left, false});
+            st.apply(PauseAction{PauseActionKind::ResetRow, false});
+        }
+    }
+
+    // Exercise HUD Layout & Positions submenu rows + pixel steppers + reset all.
+    st.open_with(rich);
+    st.select_tab(static_cast<std::size_t>(PauseTab::HudGauges));
+    REQUIRE(select_row_in_tab(st, PauseTab::HudGauges, PauseRow::HudEditPositions));
+    st.apply(PauseAction{PauseActionKind::Accept, false});
+    const auto pos_rows = st.visible_rows();
+    REQUIRE_FALSE(pos_rows.empty());
+    for (PauseRow row : pos_rows) {
+        CHECK_FALSE(pause_row_meta(row).label.empty());
+        CHECK_FALSE(st.value_label(row, true, 0).empty());
+        if (is_pixel_stepper_row(row)) {
+            st.set_slider_fraction(row, 0.4f);
+            CHECK(st.slider_fraction(row) >= 0.0f);
+        }
+        st.selected = static_cast<std::size_t>(
+            std::find(pos_rows.begin(), pos_rows.end(), row) - pos_rows.begin());
+        st.apply(PauseAction{PauseActionKind::Right, true});
+        st.apply(PauseAction{PauseActionKind::Left, false});
+        st.apply(PauseAction{PauseActionKind::ResetRow, false});
+    }
+    const std::string out_ini = update_ini_from_pause_state("", st);
+    CHECK_FALSE(out_ini.empty());
+}
