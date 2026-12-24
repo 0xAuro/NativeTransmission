@@ -238,6 +238,7 @@ ConfigResult parse_config(std::string_view text) {
         else if (key == "exhaust_flames") {
             const auto v = lower(value);
             if (v == "off") r.config.exhaust_flames = ExhaustFlameMode::Off;
+            else if (v == "native") r.config.exhaust_flames = ExhaustFlameMode::Native;
             else if (v == "quickshift") r.config.exhaust_flames = ExhaustFlameMode::Quickshift;
             else if (v == "backfire") r.config.exhaust_flames = ExhaustFlameMode::Backfire;
             else bad();
@@ -581,7 +582,7 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Minimum road speed (mph) required for overrun burble (0 to 80).\n"
      "burble_min_speed_mph = 15.0"},
     {"exhaust_flames",
-     "; Standalone exhaust flames + pop tune: off, quickshift, or backfire.\n"
+     "; Standalone exhaust flames + pop tune: off, native (uses car's own/mod-shop flame), quickshift, or backfire.\n"
      "exhaust_flames = off"},
     {"exhaust_flame_pop_min",
      "; Minimum pops per standalone flame-tune burst (1 to 6).\n"

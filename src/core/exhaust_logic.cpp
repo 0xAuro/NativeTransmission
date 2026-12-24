@@ -44,16 +44,27 @@ ExhaustOutput ExhaustController::step(bool pops_on, bool burble_on, float burble
     const std::uint32_t fl_lo = std::clamp(flame_pop_min, 1u, 6u);
     const std::uint32_t fl_hi = std::clamp(std::max(fl_lo, flame_pop_max), 1u, 6u);
     const std::uint32_t fl_gap = std::clamp(flame_pop_interval_ms, 50u, 300u);
+    auto emit_flame_tune_pop = [&]() {
+        // Option B mixed audio:
+        // - Flame Chance % hit: loud native bang (0x5f6b9093 + car's own/mod-shop flame) + optional PTFX.
+        // - Non-flame pop: audio-only crackle (0xd09ae492, zero flames).
+        maybe_flame();
+        if (out.trigger_flame) {
+            out.trigger_pop = true;
+        } else {
+            out.trigger_lift = true;
+        }
+    };
+
     auto start_flame_pop_burst = [&]() {
         if (flame_mode == ExhaustFlameMode::Off) return;
         if (fl_pop_pct < 100u && (next_rand() % 100u) >= fl_pop_pct) return;
         const std::uint32_t chosen = (fl_hi > fl_lo) ? (fl_lo + (next_rand() % (fl_hi - fl_lo + 1u))) : fl_lo;
-        out.trigger_pop = true;
+        emit_flame_tune_pop();
         if (chosen > 1u) {
             pending_flame_pops = chosen - 1u;
             next_flame_pop_ms = now_ms + fl_gap;
         }
-        maybe_flame();
     };
 
     // 1. High-RPM upshift / downshift pop burst (random count within [pop_min..pop_max])
@@ -88,10 +99,9 @@ ExhaustOutput ExhaustController::step(bool pops_on, bool burble_on, float burble
         maybe_flame();
     }
     if (flame_mode != ExhaustFlameMode::Off && pending_flame_pops > 0 && now_ms >= next_flame_pop_ms) {
-        out.trigger_pop = true;
         --pending_flame_pops;
         next_flame_pop_ms = now_ms + fl_gap;
-        maybe_flame();
+        emit_flame_tune_pop();
     }
 
     // 2. Hard rev limiter pop & standalone limiter flames
@@ -101,8 +111,7 @@ ExhaustOutput ExhaustController::step(bool pops_on, bool burble_on, float burble
             maybe_flame();
         } else if (!pops_on && flame_mode != ExhaustFlameMode::Off &&
                    (fl_pop_pct >= 100u || (next_rand() % 100u) < fl_pop_pct)) {
-            out.trigger_pop = true;
-            maybe_flame();
+            emit_flame_tune_pop();
         }
     }
 

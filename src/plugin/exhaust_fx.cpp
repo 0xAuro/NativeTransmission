@@ -175,7 +175,7 @@ void exhaust_fx_preload(const vise_host_api_v1* host) {
 
 void exhaust_fx_trigger_flame(const vise_host_api_v1* host, std::uint64_t veh_lo, std::uint64_t veh_hi,
                               ExhaustFlameMode mode, float scale) {
-    if (mode == ExhaustFlameMode::Off) return;
+    if (mode == ExhaustFlameMode::Off || mode == ExhaustFlameMode::Native) return;
     const std::uint32_t fx = (mode == ExhaustFlameMode::Quickshift) ? kFxQuickshift : kFxBackfire;
     spawn_on_outlets(host, veh_lo, veh_hi, fx, scale, 0.08f);
 }

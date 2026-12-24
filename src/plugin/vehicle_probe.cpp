@@ -767,7 +767,7 @@ InVehicle probe(double dt) {
 
             // 5. Exhaust Pops, Overrun Burble, Native PTFX Flames & Exhaust Smoke
             const auto flame_mode = static_cast<ExhaustFlameMode>(s.live_exhaust_flames.load(std::memory_order_relaxed));
-            if (flame_mode != ExhaustFlameMode::Off) {
+            if (flame_mode == ExhaustFlameMode::Quickshift || flame_mode == ExhaustFlameMode::Backfire) {
                 exhaust_fx_preload(g_host);
             }
             const std::uint32_t pop_seq = s.exhaust_pop_seq.load(std::memory_order_relaxed);

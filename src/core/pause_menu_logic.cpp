@@ -377,8 +377,8 @@ PauseRowMeta pause_row_meta(PauseRow row) {
                     "Set to 0 to allow stationary rev-lift burbles.", "", true, false, false, true};
         case PauseRow::ExhaustFlames:
             return {"Exhaust Flames", "TAILPIPE EXHAUST FLAMES & POP TUNE",
-                    "Enables exhaust flames without load on cars without them natively, or extends native flames.",
-                    "Quickshift: crisp blip | Backfire: loud bang & big flame. Tune pop range & Flame Chance % below.", "", false, false, true};
+                    "Native: car's own/mod-shop flame + bang | Quickshift/Backfire: adds stock flames.",
+                    "Non-flame pops play audio-only crackles; Flame Chance % fires loud bangs + flames.", "", false, false, true};
         case PauseRow::ExhaustFlamePopMin:
             return {"Flame Pops Min", "FLAME TUNE MINIMUM POPS",
                     "Minimum number of pops fired per qualifying lift-off or shift burst (1 to 6).",
@@ -877,7 +877,9 @@ std::vector<PauseRow> PauseMenuState::visible_rows() const {
                 rows.push_back(PauseRow::ExhaustFlameMinRpm);
                 rows.push_back(PauseRow::ExhaustFlamePopChance);
                 rows.push_back(PauseRow::ExhaustFlameChance);
-                rows.push_back(PauseRow::ExhaustFlameScale);
+                if (cfg.exhaust_flames != ExhaustFlameMode::Native) {
+                    rows.push_back(PauseRow::ExhaustFlameScale);
+                }
                 rows.push_back(PauseRow::ExhaustFlameIntervalMs);
             }
             rows.push_back(PauseRow::ExhaustSmoke);
@@ -1252,7 +1254,7 @@ void PauseMenuState::apply(PauseAction action) {
             if (lr) { cfg.burble_min_speed_mph = round_step(clampf(cfg.burble_min_speed_mph + dir * 5.0f * mult, 0.0f, 80.0f), 5.0f); dirty = true; }
             break;
         case PauseRow::ExhaustFlames:
-            if (lr || accept) { cfg.exhaust_flames = cycle_enum(cfg.exhaust_flames, dir, 3); dirty = true; }
+            if (lr || accept) { cfg.exhaust_flames = cycle_enum(cfg.exhaust_flames, dir, 4); dirty = true; }
             break;
         case PauseRow::ExhaustFlamePopMin:
             if (lr) {
@@ -1750,7 +1752,7 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
         case PauseRow::LaunchControl: return {static_cast<std::size_t>(cfg.launch_control) + 1, 4};
         case PauseRow::BurnoutMode: return {static_cast<std::size_t>(cfg.burnout_mode) + 1, 3};
         case PauseRow::RevLimiter: return {static_cast<std::size_t>(cfg.rev_limiter) + 1, 3};
-        case PauseRow::ExhaustFlames: return {static_cast<std::size_t>(cfg.exhaust_flames) + 1, 3};
+        case PauseRow::ExhaustFlames: return {static_cast<std::size_t>(cfg.exhaust_flames) + 1, 4};
         case PauseRow::ExhaustSmoke: return {static_cast<std::size_t>(cfg.exhaust_smoke) + 1, 3};
         case PauseRow::TcsMode: return {static_cast<std::size_t>(cfg.tcs_mode) + 1, 3};
         case PauseRow::EscMode: return {static_cast<std::size_t>(cfg.esc_mode) + 1, 3};
@@ -1846,7 +1848,9 @@ std::string PauseMenuState::value_label(PauseRow row, bool is_gamepad, std::uint
         case PauseRow::BurbleMinRpmPct: return fmt_pct(cfg.burble_min_rpm_pct);
         case PauseRow::BurbleMinSpeedMph: return std::to_string(static_cast<int>(std::lround(cfg.burble_min_speed_mph))) + " mph";
         case PauseRow::ExhaustFlames:
-            return cfg.exhaust_flames == ExhaustFlameMode::Off ? "Off" : (cfg.exhaust_flames == ExhaustFlameMode::Quickshift ? "Quickshift" : "Backfire");
+            return cfg.exhaust_flames == ExhaustFlameMode::Off ? "Off"
+                 : (cfg.exhaust_flames == ExhaustFlameMode::Native ? "Native"
+                 : (cfg.exhaust_flames == ExhaustFlameMode::Quickshift ? "Quickshift" : "Backfire"));
         case PauseRow::ExhaustFlamePopMin: return std::to_string(cfg.exhaust_flame_pop_min);
         case PauseRow::ExhaustFlamePopMax: return std::to_string(cfg.exhaust_flame_pop_max);
         case PauseRow::ExhaustFlamePopIntervalMs: return std::to_string(cfg.exhaust_flame_pop_interval_ms) + " ms";
@@ -1996,7 +2000,9 @@ std::string update_ini_from_pause_state(std::string_view ini_text, const PauseMe
         {"burble_duration_ms", std::to_string(c.burble_duration_ms)},
         {"burble_min_rpm_pct", fmt_fixed2(c.burble_min_rpm_pct)},
         {"burble_min_speed_mph", fmt_fixed1(c.burble_min_speed_mph)},
-        {"exhaust_flames", c.exhaust_flames == ExhaustFlameMode::Off ? "off" : (c.exhaust_flames == ExhaustFlameMode::Quickshift ? "quickshift" : "backfire")},
+        {"exhaust_flames", c.exhaust_flames == ExhaustFlameMode::Off ? "off"
+                         : (c.exhaust_flames == ExhaustFlameMode::Native ? "native"
+                         : (c.exhaust_flames == ExhaustFlameMode::Quickshift ? "quickshift" : "backfire"))},
         {"exhaust_flame_pop_min", std::to_string(c.exhaust_flame_pop_min)},
         {"exhaust_flame_pop_max", std::to_string(c.exhaust_flame_pop_max)},
         {"exhaust_flame_pop_interval_ms", std::to_string(c.exhaust_flame_pop_interval_ms)},

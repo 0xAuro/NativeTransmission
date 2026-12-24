@@ -25,7 +25,7 @@ enum class RevLimiterMode : std::uint8_t { Stock = 0, Soft = 1, Hard = 2 };
 enum class EngineBrakeMode : std::uint8_t { Off = 0, Normal = 1, Strong = 2 };
 enum class LaunchMode : std::uint8_t { Off = 0, Classic = 1, Sport = 2, Aggressive = 3 };
 enum class BurnoutMode : std::uint8_t { Off = 0, TwoPedal = 1, LineLock = 2 };
-enum class ExhaustFlameMode : std::uint8_t { Off = 0, Quickshift = 1, Backfire = 2 };
+enum class ExhaustFlameMode : std::uint8_t { Off = 0, Native = 1, Quickshift = 2, Backfire = 3 };
 enum class ExhaustSmokeMode : std::uint8_t { Off = 0, FreeRev = 1, UnderLoad = 2 };
 enum class AssistLevel : std::uint8_t { Off = 0, Sport = 1, Full = 2 };
 enum class TruckMode : std::uint8_t { Off = 0, Auto = 1, Always = 2 };
