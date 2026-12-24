@@ -54,4 +54,9 @@ bool mid_hooks_exhaust_router_ready();
 void mid_hooks_arm_exhaust_router(std::uint32_t route_mask, bool lift_mode);
 void mid_hooks_disarm_exhaust_router();
 
+// Service/interaction menu detection via read-only PAD::DISABLE_CONTROL_ACTION
+// and HUD::_OPEN_LIST_MENU_AT_COORDS / _CLOSE_LIST_MENU observers.
+bool mid_hooks_veh_accel_disabled();
+bool mid_hooks_list_menu_open();
+
 }  // namespace mt::plugin

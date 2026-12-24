@@ -70,6 +70,12 @@ inline constexpr std::uint64_t kAudioMixMidRva = 0x0500604C;      // vehicle aud
 inline constexpr std::uint64_t kWheelReadMidRva = 0x05198ABF;     // per-wheel speed telemetry
 inline constexpr std::uint64_t kWheelBrakeMidRva = 0x051911F8;    // per-wheel brake / line-lock / ESC
 inline constexpr std::uint64_t kDashboardMidRva = 0x03D3D80E;     // 51-float dashboard publish
+inline constexpr std::uint64_t kDisableCtrlImplRva = 0x04BED290;  // PAD::DISABLE_CONTROL_ACTION impl
+inline constexpr std::uint64_t kDisableCtrlHashRva = 0x04BC9534;  // embedded hash 0xF863094301664992
+inline constexpr std::uint64_t kOpenListMenuImplRva = 0x044F2E80; // HUD::_OPEN_LIST_MENU_AT_COORDS impl
+inline constexpr std::uint64_t kOpenListMenuHashRva = 0x044C136B; // embedded hash 0x99E3B31A96BBCDB7
+inline constexpr std::uint64_t kCloseListMenuImplRva = 0x044F71F0; // HUD::_CLOSE_LIST_MENU impl
+inline constexpr std::uint64_t kCloseListMenuHashRva = 0x044BD91F; // embedded hash 0x147BAA06E0592E15
 
 inline constexpr std::uint64_t kPedalGasAction = 0xEA0151DC00000000ull;
 inline constexpr std::uint64_t kPedalBrakeAction = 0x0E83633C00000000ull;

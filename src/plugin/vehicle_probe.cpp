@@ -564,20 +564,29 @@ InVehicle probe(double dt) {
     // 1. !IS_GAMEPLAY_CAM_RENDERING() (scripted shop camera)
     // 2. INPUT_VEH_ACCELERATE disabled by the game script
     // 3. VISE prompt_stack_snapshot() observing 2+ non-camera prompts (e.g. REFUEL + REPAIR + BACK)
-    // Detect full-screen shop/mod-shop/cutscene camera takeovers (gameplay cam stops rendering).
-    // Never trigger on proximity world prompts (e.g. gas station "Services") or forcibly lock Park,
-    // which would trap the car at the pump with shifting and mode-switching suppressed.
+    // Detect shop/service/cutscene menus cleanly:
+    // - !IS_GAMEPLAY_CAM_RENDERING() for full-screen shops & cutscenes
+    // - PAD::DISABLE_CONTROL_ACTION(0, INPUT_VEH_ACCELERATE/BRAKE) observer (fires every frame while
+    //   Xero Gas Services or any vehicle service menu blocks driving)
+    // - HUD::_OPEN_LIST_MENU_AT_COORDS / _CLOSE_LIST_MENU observer
+    // Never forcibly lock Park here so transient scripts can never freeze the car at a pump.
     bool gameplay_cam = true;
     if (in_veh == InVehicle::Yes && has_veh) {
         (void)ask_flag(native::kIsGameplayCamRendering, gameplay_cam);
     }
-    const bool service_menu = (in_veh == InVehicle::Yes && has_veh && speed <= 2.5f && !gameplay_cam);
+    const bool accel_disabled = mid_hooks_veh_accel_disabled();
+    const bool list_menu_open = mid_hooks_list_menu_open();
+    const bool service_menu =
+        (in_veh == InVehicle::Yes && has_veh && speed <= 2.5f &&
+         (!gameplay_cam || accel_disabled || list_menu_open));
     s.in_service_menu.store(service_menu, std::memory_order_relaxed);
     if (service_menu != g_last_service_menu && s.live_log.load(std::memory_order_relaxed)) {
-        MT_INFO("vehicle probe: service menu %s (cam=%d)", service_menu ? "open" : "closed", gameplay_cam ? 1 : 0);
+        MT_INFO("vehicle probe: service menu %s (cam=%d accel_dis=%d list_menu=%d)",
+                service_menu ? "open" : "closed", gameplay_cam ? 1 : 0,
+                accel_disabled ? 1 : 0, list_menu_open ? 1 : 0);
     }
     if (service_menu && !g_last_service_menu) {
-        // Knock out of Temp Manual in D immediately when entering a shop/cutscene camera.
+        // Knock out of Temp Manual in D immediately when entering a service/shop menu.
         s.temp_manual_gear.store(0, std::memory_order_relaxed);
         s.pending.store(0, std::memory_order_relaxed);
     }

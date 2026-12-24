@@ -24,6 +24,30 @@ SafetyHookMid g_rpm_hook;
 SafetyHookMid g_turbo_hook;
 SafetyHookMid g_dash_hook;
 SafetyHookMid g_mix_hook;
+SafetyHookMid g_disable_ctrl_hook;
+SafetyHookMid g_open_list_hook;
+SafetyHookMid g_close_list_hook;
+
+// Read-only service-menu observers (PAD::DISABLE_CONTROL_ACTION + HUD list menu)
+std::atomic<std::uint64_t> g_veh_accel_disabled_ms{0};
+std::atomic<bool> g_list_menu_open{false};
+
+constexpr std::uint32_t joaat_ascii(const char* s) {
+    std::uint32_t h = 0;
+    for (std::size_t i = 0; s[i] != '\0'; ++i) {
+        char c = s[i];
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+        h += static_cast<std::uint8_t>(c);
+        h += (h << 10);
+        h ^= (h >> 6);
+    }
+    h += (h << 3);
+    h ^= (h >> 11);
+    h += (h << 15);
+    return h;
+}
+constexpr std::uint32_t kInputVehAccelerate = joaat_ascii("INPUT_VEH_ACCELERATE");
+constexpr std::uint32_t kInputVehBrake = joaat_ascii("INPUT_VEH_BRAKE");
 
 // Clean exhaust-only voice router state (0x500604c)
 std::atomic<DWORD> g_mix_thread{0};
@@ -337,8 +361,47 @@ void mid_hooks_install(std::uintptr_t image_base) {
         ok_mix = static_cast<bool>(g_mix_hook) ? 1 : 0;
         g_mix_ready.store(ok_mix != 0, std::memory_order_release);
     }
-    MT_INFO("mid_hooks: wheel=%d brake=%d rpm=%d turbo=%d dash=%d mix=%d",
-            ok_wheel, ok_brake, ok_rpm, ok_turbo, ok_dash, ok_mix);
+    int ok_ctrl = 0, ok_list = 0;
+    auto hash_matches = [](std::uint64_t rva, std::uint64_t expected) -> bool {
+        __try {
+            return *reinterpret_cast<const std::uint64_t*>(g_base + rva) == expected;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            return false;
+        }
+    };
+    if (hash_matches(game::ecs::kDisableCtrlHashRva, 0xF863094301664992ull)) {
+        g_disable_ctrl_hook = safetyhook::create_mid(
+            reinterpret_cast<void*>(g_base + game::ecs::kDisableCtrlImplRva),
+            [](SafetyHookContext& ctx) {
+                if (g_stopping.load(std::memory_order_relaxed)) return;
+                if (static_cast<std::uint32_t>(ctx.rcx) != 0u) return;
+                const std::uint32_t act = static_cast<std::uint32_t>(ctx.rdx);
+                if (act == kInputVehAccelerate || act == kInputVehBrake) {
+                    g_veh_accel_disabled_ms.store(GetTickCount64(), std::memory_order_relaxed);
+                }
+            });
+        ok_ctrl = static_cast<bool>(g_disable_ctrl_hook) ? 1 : 0;
+    }
+    if (hash_matches(game::ecs::kOpenListMenuHashRva, 0x99E3B31A96BBCDB7ull) &&
+        hash_matches(game::ecs::kCloseListMenuHashRva, 0x147BAA06E0592E15ull)) {
+        g_open_list_hook = safetyhook::create_mid(
+            reinterpret_cast<void*>(g_base + game::ecs::kOpenListMenuImplRva),
+            [](SafetyHookContext&) {
+                if (!g_stopping.load(std::memory_order_relaxed)) {
+                    g_list_menu_open.store(true, std::memory_order_relaxed);
+                }
+            });
+        g_close_list_hook = safetyhook::create_mid(
+            reinterpret_cast<void*>(g_base + game::ecs::kCloseListMenuImplRva),
+            [](SafetyHookContext&) {
+                if (!g_stopping.load(std::memory_order_relaxed)) {
+                    g_list_menu_open.store(false, std::memory_order_relaxed);
+                }
+            });
+        ok_list = (static_cast<bool>(g_open_list_hook) && static_cast<bool>(g_close_list_hook)) ? 1 : 0;
+    }
+    MT_INFO("mid_hooks: wheel=%d brake=%d rpm=%d turbo=%d dash=%d mix=%d ctrl=%d list=%d",
+            ok_wheel, ok_brake, ok_rpm, ok_turbo, ok_dash, ok_mix, ok_ctrl, ok_list);
 }
 
 void mid_hooks_remove() {
@@ -348,12 +411,17 @@ void mid_hooks_remove() {
     g_brake_active.store(false, std::memory_order_relaxed);
     g_free_rev_packed.store(0, std::memory_order_relaxed);
     g_launch_spool.store(false, std::memory_order_relaxed);
+    g_veh_accel_disabled_ms.store(0, std::memory_order_relaxed);
+    g_list_menu_open.store(false, std::memory_order_relaxed);
     g_wheel_hook.reset();
     g_brake_hook.reset();
     g_rpm_hook.reset();
     g_turbo_hook.reset();
     g_dash_hook.reset();
     g_mix_hook.reset();
+    g_disable_ctrl_hook.reset();
+    g_open_list_hook.reset();
+    g_close_list_hook.reset();
 }
 
 void mid_hooks_set_target(std::uint32_t ecs_id, std::uintptr_t gearbox, std::uintptr_t engine,
@@ -424,5 +492,14 @@ void mid_hooks_disarm_exhaust_router() {
     g_mix_lift.store(false, std::memory_order_relaxed);
     g_mix_mask.store(0, std::memory_order_relaxed);
 }
+
+bool mid_hooks_veh_accel_disabled() {
+    const std::uint64_t stamp = g_veh_accel_disabled_ms.load(std::memory_order_relaxed);
+    if (stamp == 0) return false;
+    const std::uint64_t now = GetTickCount64();
+    return now >= stamp && (now - stamp) <= 200u;
+}
+
+bool mid_hooks_list_menu_open() { return g_list_menu_open.load(std::memory_order_relaxed); }
 
 }  // namespace mt::plugin
