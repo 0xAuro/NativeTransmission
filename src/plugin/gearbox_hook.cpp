@@ -424,6 +424,17 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                                        s.live_rev_retention.load(kRelaxed), s.rt.load(),
                                        speed * kRadPerSecToRpm, top * kRadPerSecToRpm, dt_s);
                     s.free_rev_norm.store(g_clutch_bite.free_rev_norm);
+                    const bool ra_lim_ok = ra_park || ra_neu || (b.engaged >= b.count - 1);
+                    if (ra_lim_ok) {
+                        const RevLimiterOutput rl = g_limiter.step(
+                            static_cast<RevLimiterMode>(s.live_rev_limiter.load(kRelaxed)),
+                            speed * kRadPerSecToRpm, top * kRadPerSecToRpm, s.rt.load(), now);
+                        s.limiter_throttle_cut.store(rl.cutting ? std::clamp(1.0f - rl.throttle_mult, 0.0f, 1.0f) : 0.0f);
+                        if (rl.cutting) auto_throttle *= rl.throttle_mult;
+                        if (rl.pop_trigger) s.exhaust_pop_seq.fetch_add(1, kRelaxed);
+                    } else {
+                        s.limiter_throttle_cut.store(0.0f);
+                    }
                     g_ctrl_busy.clear(std::memory_order_release);
                 }
 
@@ -475,8 +486,11 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                         const RevLimiterOutput rl = g_limiter.step(
                             static_cast<RevLimiterMode>(s.live_rev_limiter.load(kRelaxed)),
                             speed * kRadPerSecToRpm, top * kRadPerSecToRpm, s.rt.load(), now);
+                        s.limiter_throttle_cut.store(rl.cutting ? std::clamp(1.0f - rl.throttle_mult, 0.0f, 1.0f) : 0.0f);
                         if (rl.cutting) auto_throttle *= rl.throttle_mult;
                         if (rl.pop_trigger) s.exhaust_pop_seq.fetch_add(1, kRelaxed);
+                    } else {
+                        s.limiter_throttle_cut.store(0.0f);
                     }
                     g_ctrl_busy.clear(std::memory_order_release);
                 }
@@ -714,6 +728,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         const RevLimiterOutput rl = g_limiter.step(
             static_cast<RevLimiterMode>(s.live_rev_limiter.load(kRelaxed)),
             speed * kRadPerSecToRpm, top * kRadPerSecToRpm, s.rt.load(), now);
+        s.limiter_throttle_cut.store(rl.cutting ? std::clamp(1.0f - rl.throttle_mult, 0.0f, 1.0f) : 0.0f);
         if (rl.cutting) effective_throttle *= rl.throttle_mult;
         if (rl.pop_trigger) s.exhaust_pop_seq.fetch_add(1, kRelaxed);
 

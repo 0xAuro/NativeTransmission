@@ -84,23 +84,25 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
     }
     const float share = rpm / top_rpm;
     if (mode == RevLimiterMode::Soft) {
-        if (share >= 0.96f) {
+        // Progressive smooth taper below redline (91%..94%) so revs hold steadily without
+        // harsh bouncing and stay safely below the 94% redline engine-wear threshold.
+        if (share >= 0.91f) {
             out.cutting = true;
-            const float over = std::clamp((share - 0.96f) / 0.05f, 0.0f, 1.0f);
-            out.throttle_mult = 1.0f - 0.85f * over;
+            const float over = std::clamp((share - 0.91f) / 0.03f, 0.0f, 1.0f);
+            out.throttle_mult = 1.0f - 0.92f * over;
         }
         return out;
     }
-    // Hard cut: crisp rhythmic fuel/ignition bounce at >= 97.5% redline
-    if (share >= 0.975f) {
+    // Hard cut: crisp rhythmic fuel/ignition bounce at >= 95.5% redline (75 ms cut / 65 ms power).
+    if (share >= 0.955f) {
         if (now_ms >= next_bounce_ms) {
             cut_phase = !cut_phase;
-            next_bounce_ms = now_ms + (cut_phase ? 55u : 45u);
+            next_bounce_ms = now_ms + (cut_phase ? 75u : 65u);
             if (!cut_phase) out.pop_trigger = true;
         }
         out.cutting = cut_phase;
         out.throttle_mult = cut_phase ? 0.0f : 1.0f;
-    } else if (share < 0.93f) {
+    } else if (share < 0.90f) {
         cut_phase = false;
     }
     return out;

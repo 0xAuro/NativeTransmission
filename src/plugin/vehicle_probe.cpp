@@ -682,8 +682,11 @@ InVehicle probe(double dt) {
                 }
                 mid_hooks_set_wheel_brake(wb);
 
-                if (assist.throttle_cap < 0.99f && raw_rt > assist.throttle_cap) {
-                    ecs_write_pedal(ecs.control, game::ecs::kPedalGasAction, assist.throttle_cap, 45);
+                const float lim_cut = s.limiter_throttle_cut.load();
+                const float lim_cap = (lim_cut > 0.001f) ? std::clamp(1.0f - lim_cut, 0.0f, 1.0f) : 1.0f;
+                const float gas_cap = std::min(assist.throttle_cap, lim_cap);
+                if (gas_cap < 0.99f && (raw_rt > gas_cap || lim_cut > 0.001f)) {
+                    ecs_write_pedal(ecs.control, game::ecs::kPedalGasAction, gas_cap, 45);
                 }
 
                 const EngineBrakeOutput eb = evaluate_engine_braking(
@@ -851,7 +854,10 @@ InVehicle probe(double dt) {
     if (manual_driving && dmg_enabled && has_veh) {
         const std::uint32_t shift_u = s.pending_shift_damage_mhp.exchange(0, std::memory_order_relaxed);
         const float dt_f = dt > 0.0 && dt < 0.5 ? static_cast<float>(dt) : 0.0f;
-        g_accum_damage_hp += compute_redline_damage_hp(true, s.live_engine_damage_scale.load(), s.rpm.load(),
+        const bool soft_protected =
+            static_cast<RevLimiterMode>(s.live_rev_limiter.load(std::memory_order_relaxed)) == RevLimiterMode::Soft &&
+            s.limiter_throttle_cut.load() > 0.001f;
+        g_accum_damage_hp += compute_redline_damage_hp(!soft_protected, s.live_engine_damage_scale.load(), s.rpm.load(),
                                                        s.top_rpm.load(), dt_f, g_redline_sec);
         g_accum_damage_hp += static_cast<float>(shift_u) * 1e-6f;
         if (g_accum_damage_hp >= 0.001f) {

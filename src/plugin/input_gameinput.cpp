@@ -296,6 +296,13 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
         out->right_trigger = static_cast<float>(routed.rt) / 32767.0f;
     }
 
+    if (s.vehicle() == InVehicle::Yes && !paused && s.input_ready.load(std::memory_order_relaxed)) {
+        const float lim_cut = s.limiter_throttle_cut.load();
+        if (lim_cut > 0.001f) {
+            out->right_trigger *= std::clamp(1.0f - lim_cut, 0.0f, 1.0f);
+        }
+    }
+
     return true;
 }
 

@@ -473,6 +473,7 @@ struct SharedState {
     std::atomic<std::int32_t> temp_manual_gear{0}; // Temporary manual gear override while in automatic mode (0 = none)
 
     AtomicFloat free_rev_norm;                    // 0..1 normalized free-rev audio RPM pitch
+    AtomicFloat limiter_throttle_cut;             // 0..1 active rev-limiter fuel cut (0 = none, 1 = full cut)
     AtomicFloat boost_psi;                        // current turbo boost (PSI)
     AtomicFloat boost_peak_psi;                   // session peak boost (PSI)
     std::atomic<bool> turbo_fitted{false};
@@ -885,6 +886,7 @@ struct SharedState {
         jake_active.store(false, std::memory_order_relaxed);
         temp_manual_gear.store(0, std::memory_order_relaxed);
         free_rev_norm.store(0.0f);
+        limiter_throttle_cut.store(0.0f);
         boost_psi.store(0.0f);
         boost_peak_psi.store(0.0f);
         turbo_fitted.store(false, std::memory_order_relaxed);

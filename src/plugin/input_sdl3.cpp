@@ -4,6 +4,7 @@
 
 #include <MinHook.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 
@@ -191,7 +192,16 @@ std::int16_t axis_detour(void* gamepad, int axis) {
                        !paused &&
                        (s.driving(now) || (s.vehicle() == InVehicle::Yes && s.probe_fresh(now))) &&
                        s.vehicle() != InVehicle::No;
-    if (!remap) return v;
+    if (!remap) {
+        if (axis == kSdlAxisRightTrigger && s.vehicle() == InVehicle::Yes && !paused &&
+            s.input_ready.load(std::memory_order_relaxed)) {
+            const float lim_cut = s.limiter_throttle_cut.load();
+            if (lim_cut > 0.001f && v > 0) {
+                return static_cast<std::int16_t>(static_cast<float>(v) * std::clamp(1.0f - lim_cut, 0.0f, 1.0f));
+            }
+        }
+        return v;
+    }
 
     const bool in_rev = s.in_reverse.load(std::memory_order_relaxed);
     const bool parked = s.parked.load(std::memory_order_relaxed);
@@ -208,7 +218,12 @@ std::int16_t axis_detour(void* gamepad, int axis) {
         raw_lt, speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked,
         s.live_creep_strength.load());
     const TriggerOut out = route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral);
-    return axis == kSdlAxisLeftTrigger ? out.lt : out.rt;
+    if (axis == kSdlAxisLeftTrigger) return out.lt;
+    const float lim_cut = s.limiter_throttle_cut.load();
+    if (lim_cut > 0.001f && out.rt > 0) {
+        return static_cast<std::int16_t>(static_cast<float>(out.rt) * std::clamp(1.0f - lim_cut, 0.0f, 1.0f));
+    }
+    return out.rt;
 }
 
 }  // namespace
