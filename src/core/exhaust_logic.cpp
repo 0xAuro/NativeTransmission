@@ -64,16 +64,18 @@ ExhaustOutput ExhaustController::step(bool pops_on, bool burble_on, float burble
         maybe_flame();
     }
 
-    // 2. Hard rev limiter pop (respects pop_chance and flame_chance for any active flame mode)
+    // 2. Hard rev limiter pop & standalone limiter flames
     if (limiter_pop) {
         if (pops_on && (chance_pct >= 100u || (next_rand() % 100u) < chance_pct)) {
             out.trigger_pop = true;
-            if (flame_mode != ExhaustFlameMode::Off) maybe_flame();
+            maybe_flame();
+        } else if (!pops_on && flame_mode != ExhaustFlameMode::Off) {
+            maybe_flame();
         }
     }
 
-    // 3. Overrun burble on throttle lift (uses pure lift-audio event 0xd09ae492 so flame_chance
-    //    accurately controls visual flames without forcing the game's native backfire flame!)
+    // 3. Overrun burble on throttle lift (uses pure lift-audio event 0xd09ae492),
+    //    plus standalone lift-off exhaust flames when Exhaust Flames is enabled without Overrun Burble.
     const bool lifted = (prev_rt >= 0.35f && raw_rt <= 0.08f);
     if (burble_on && lifted && rpm_share >= burble_min_rpm_pct && speed_mph >= burble_min_speed_mph) {
         const std::uint64_t dur = std::clamp(burble_duration_ms, 200u, 3000u);
@@ -82,6 +84,10 @@ ExhaustOutput ExhaustController::step(bool pops_on, bool burble_on, float burble
         next_burble_pop_ms = now_ms + 60u;
         out.trigger_lift = true;
         --burble_pops_left;
+        maybe_flame();
+    } else if (!burble_on && flame_mode != ExhaustFlameMode::Off && lifted &&
+               ((rpm_share >= burble_min_rpm_pct && speed_mph >= burble_min_speed_mph) ||
+                (clutch_or_neutral && rpm_share >= 0.45f))) {
         maybe_flame();
     }
 
