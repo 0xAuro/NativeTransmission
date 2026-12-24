@@ -5,6 +5,22 @@ All notable changes to NativeTransmission will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0](https://github.com/0xAuro/NativeTransmission/compare/v0.4.1...v0.5.0) (2026-12-24)
+
+
+### Features
+
+* keep brake lights lit while stopped in automatic mode ([#54](https://github.com/0xAuro/NativeTransmission/issues/54)) ([a8cc213](https://github.com/0xAuro/NativeTransmission/commit/a8cc213108da72ddc2eabfbcbd906c864bd1d040))
+
+
+### Bug Fixes
+
+* **driving:** preserve auto-mode keyboard clutch, release controls on pause, and allow shifting while stalled ([#52](https://github.com/0xAuro/NativeTransmission/issues/52)) ([f3661b5](https://github.com/0xAuro/NativeTransmission/commit/f3661b5dfb770808e37a7b37d02c293616efffbf))
+* **hud:** probe NativeQuit closing event immediately on unhide and close handle after unregister ([cf67fb4](https://github.com/0xAuro/NativeTransmission/commit/cf67fb4863a6f93a1b52936204d702d9948ed403))
+* **hud:** probe NativeQuit closing event on unhide and close handle after unregister ([#49](https://github.com/0xAuro/NativeTransmission/issues/49)) ([cf67fb4](https://github.com/0xAuro/NativeTransmission/commit/cf67fb4863a6f93a1b52936204d702d9948ed403))
+* **pause:** show configured bindings, guard open key-repeat, and preserve UTF-8 BOM INIs ([#53](https://github.com/0xAuro/NativeTransmission/issues/53)) ([4ebedcb](https://github.com/0xAuro/NativeTransmission/commit/4ebedcb18f10b3c836041ad57a08ce058e52b474))
+* **plugin:** join startup update workers, synchronize live config, and guard teardown ([#51](https://github.com/0xAuro/NativeTransmission/issues/51)) ([0f5d98b](https://github.com/0xAuro/NativeTransmission/commit/0f5d98b0c65db67de3a622d7333c9fc20428d083))
+
 ## [0.4.1](https://github.com/0xAuro/NativeTransmission/compare/v0.4.0...v0.4.1) (2026-12-23)
 
 
