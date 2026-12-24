@@ -70,6 +70,11 @@ struct Config {
     float burble_min_rpm_pct = 0.45f;       // 0.20..0.85 minimum RPM share for burble
     float burble_min_speed_mph = 15.0f;     // 0..80 mph minimum speed for burble
     ExhaustFlameMode exhaust_flames = ExhaustFlameMode::Off;  // off, quickshift, backfire
+    std::uint32_t exhaust_flame_pop_min = 1;                  // 1..6 minimum pops per flame-tune burst
+    std::uint32_t exhaust_flame_pop_max = 3;                  // 1..6 maximum pops per flame-tune burst
+    std::uint32_t exhaust_flame_pop_interval_ms = 110;        // 50..300 ms between pops in a flame-tune burst
+    float exhaust_flame_min_rpm_pct = 0.50f;                  // 0.30..0.95 redline share for flame-tune pops
+    float exhaust_flame_pop_chance = 0.80f;                   // 0.10..1.00 chance a qualifying lift/shift fires pops
     float exhaust_flame_chance = 0.20f;     // 0.05..1.00 probability that a pop/burble emits a visual flame + bang
     float exhaust_flame_scale = 1.0f;       // 0.25..2.00 PTFX scale
     std::uint32_t exhaust_flame_interval_ms = 320;  // 100..1200 ms between flame pulses

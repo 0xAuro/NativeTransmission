@@ -95,8 +95,13 @@ burble_duration_ms = 1200
 burble_min_rpm_pct = 0.45
 burble_min_speed_mph = 15.0
 
-; Enables exhaust flames + pop sound on cars that don't come with them natively: off, quickshift, or backfire.
+; Enables standalone exhaust flames + pop tune on cars without them natively, or extends native flames: off, quickshift, or backfire.
 exhaust_flames = off
+exhaust_flame_pop_min = 1
+exhaust_flame_pop_max = 3
+exhaust_flame_pop_interval_ms = 110
+exhaust_flame_min_rpm_pct = 0.50
+exhaust_flame_pop_chance = 0.80
 exhaust_flame_chance = 0.20
 exhaust_flame_scale = 1.0
 exhaust_flame_interval_ms = 320

@@ -98,6 +98,11 @@ void set_config(const Config& c) {
     g_shared.live_burble_min_rpm_pct.store(c.burble_min_rpm_pct);
     g_shared.live_burble_min_speed_mph.store(c.burble_min_speed_mph);
     g_shared.live_exhaust_flames.store(static_cast<std::uint8_t>(c.exhaust_flames), std::memory_order_relaxed);
+    g_shared.live_exhaust_flame_pop_min.store(c.exhaust_flame_pop_min, std::memory_order_relaxed);
+    g_shared.live_exhaust_flame_pop_max.store(c.exhaust_flame_pop_max, std::memory_order_relaxed);
+    g_shared.live_exhaust_flame_pop_interval_ms.store(c.exhaust_flame_pop_interval_ms, std::memory_order_relaxed);
+    g_shared.live_exhaust_flame_min_rpm_pct.store(c.exhaust_flame_min_rpm_pct);
+    g_shared.live_exhaust_flame_pop_chance.store(c.exhaust_flame_pop_chance);
     g_shared.live_exhaust_flame_chance.store(c.exhaust_flame_chance);
     g_shared.live_exhaust_flame_scale.store(c.exhaust_flame_scale);
     g_shared.live_exhaust_flame_interval_ms.store(c.exhaust_flame_interval_ms, std::memory_order_relaxed);

@@ -792,10 +792,19 @@ InVehicle probe(double dt) {
                 s.live_exhaust_pop_max.load(std::memory_order_relaxed),
                 s.live_exhaust_pop_interval_ms.load(std::memory_order_relaxed),
                 s.live_exhaust_flame_chance.load(),
-                s.live_burble_max_pops.load(std::memory_order_relaxed));
+                s.live_burble_max_pops.load(std::memory_order_relaxed),
+                s.live_exhaust_flame_pop_min.load(std::memory_order_relaxed),
+                s.live_exhaust_flame_pop_max.load(std::memory_order_relaxed),
+                s.live_exhaust_flame_pop_interval_ms.load(std::memory_order_relaxed),
+                s.live_exhaust_flame_min_rpm_pct.load(),
+                s.live_exhaust_flame_pop_chance.load());
             bool played_bang = false;
             if (ex.trigger_pop) {
-                ecs_trigger_exhaust_pop(ecs.ecs_id, false, std::max(0.65f, burble_int));
+                const float pop_int =
+                    (!s.live_exhaust_pops.load(std::memory_order_relaxed) && flame_mode == ExhaustFlameMode::Quickshift)
+                        ? 0.55f
+                        : std::max(0.65f, burble_int);
+                ecs_trigger_exhaust_pop(ecs.ecs_id, false, pop_int);
                 played_bang = true;
             } else if (ex.trigger_lift && !ex.trigger_flame) {
                 ecs_trigger_exhaust_pop(ecs.ecs_id, true, burble_int);
