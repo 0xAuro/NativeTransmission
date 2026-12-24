@@ -100,9 +100,10 @@ bool button_detour(void* gamepad, int sdl_button) {
             const bool hands_off_held =
                 config().hands_off != 0 && (g_raw.load(std::memory_order_relaxed) & config().hands_off) != 0;
             const bool hold_hb_pad =
-                s.parked.load(std::memory_order_relaxed) ||
                 s.launch_staged.load(std::memory_order_relaxed) ||
-                (s.neutral_gear.load(std::memory_order_relaxed) && s.road_speed.load() <= 0.35f && s.rt.load() >= 0.05f);
+                ((s.parked.load(std::memory_order_relaxed) ||
+                  (s.neutral_gear.load(std::memory_order_relaxed) && s.road_speed.load() <= 0.35f)) &&
+                 s.rt.load() >= 0.05f);
             if (s.input_ready.load(std::memory_order_relaxed) &&
                 (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto ||
                  s.launch_staged.load(std::memory_order_relaxed)) &&
@@ -111,6 +112,7 @@ bool button_detour(void* gamepad, int sdl_button) {
                 s.probe_fresh(now) &&
                 !s.screen_hidden.load(std::memory_order_relaxed) &&
                 !s.phone_open.load(std::memory_order_relaxed) &&
+                !s.in_service_menu.load(std::memory_order_relaxed) &&
                 !hands_off_held) {
                 return true;
             }
