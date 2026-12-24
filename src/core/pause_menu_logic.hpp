@@ -16,21 +16,22 @@ enum class PauseRow : std::size_t {
     StartManual = 0,
     SpeedUnit = 1,
     HudStartMode = 2,
-    IdleCreep = 3,
-    CreepStrength = 4,
-    ShiftThrottleCut = 5,
-    ShiftThrottleCutMs = 6,
-    AutoClutchArmed = 7,
-    StallEngine = 8,
-    EngineDamage = 9,
-    EngineDamageScale = 10,
-    OverRevLimit = 11,
-    HudSize = 12,
-    PauseMenuEntry = 13,
-    ResetDefaults = 14,
+    AutoBrakeLights = 3,
+    IdleCreep = 4,
+    CreepStrength = 5,
+    ShiftThrottleCut = 6,
+    ShiftThrottleCutMs = 7,
+    AutoClutchArmed = 8,
+    StallEngine = 9,
+    EngineDamage = 10,
+    EngineDamageScale = 11,
+    OverRevLimit = 12,
+    HudSize = 13,
+    PauseMenuEntry = 14,
+    ResetDefaults = 15,
 };
 
-inline constexpr std::size_t kPauseRowCount = 15;
+inline constexpr std::size_t kPauseRowCount = 16;
 
 enum class PauseActionKind : std::uint8_t { Up, Down, Left, Right, Accept, Back };
 
@@ -60,6 +61,7 @@ struct PauseMenuState {
     bool start_manual = false;
     SpeedUnit speed_unit = SpeedUnit::Mph;
     GaugeMode hud_start_mode = GaugeMode::Full;
+    bool auto_brake_lights = true;
     bool idle_creep = true;
     float creep_strength = 1.0f;
     bool shift_throttle_cut = true;

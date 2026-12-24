@@ -28,6 +28,10 @@ inline constexpr std::uint64_t kPlayerFreshMs = 300;
 
 // Below this road speed (m/s, ~1.8 km/h), the car counts as stopped for trigger routing.
 inline constexpr float kStoppedSpeedMs = 0.5f;
+// Tight speed hysteresis (m/s) for automatic-mode stopped brake lights:
+// engages once fully stopped (<= 0.15 m/s, ~0.3 mph) and releases once rolling (> 0.35 m/s, ~0.8 mph).
+inline constexpr float kAutoBrakeLightEnterSpeedMs = 0.15f;
+inline constexpr float kAutoBrakeLightExitSpeedMs = 0.35f;
 
 // Small LT nudge (~6.25%) sent while idle in manual reverse so the game keeps
 // the reverse lights lit; gearbox_hook zeroes engine throttle when physical RT is released
@@ -230,6 +234,32 @@ inline StallStep step_stall_state(bool stalled, float stall_sec, bool engine_on,
     return {false, 0.0f, EngineCmd::None};
 }
 
+// Whether automatic mode should keep the brake lights illuminated while the car
+// is fully stopped with the engine running (after forward driving or reversing).
+// Releases immediately on gas (RT), reverse/brake trigger (LT), gearbox throttle,
+// engine off, manual mode, or once rolling past kAutoBrakeLightExitSpeedMs.
+inline bool should_hold_auto_brake_lights(bool enabled, bool in_vehicle, bool manual, bool engine_on,
+                                          bool was_active, float road_speed_ms, float raw_rt,
+                                          float raw_lt, float engine_throttle) {
+    if (!enabled || !in_vehicle || manual || !engine_on) return false;
+    if (raw_rt >= 0.05f || raw_lt >= 0.05f || engine_throttle >= 0.05f) return false;
+    const float thresh = was_active ? kAutoBrakeLightExitSpeedMs : kAutoBrakeLightEnterSpeedMs;
+    return road_speed_ms <= thresh;
+}
+
+// Normalizes the gear shown on the HUD so automatic mode never shows Neutral (0)
+// or stale Park (-2) at standstill/startup, and manual mode shows Park when parked
+// or 1st/Reverse instead of Neutral before gearbox lock-on.
+inline std::int32_t resolve_display_gear(bool manual, bool driving, bool parked, bool in_reverse,
+                                         std::int32_t raw_gear) {
+    if (!manual) {
+        return (raw_gear == 0 || raw_gear == -2) ? 1 : raw_gear;
+    }
+    if (parked) return -2;
+    if (!driving && raw_gear == 0) return in_reverse ? -1 : 1;
+    return raw_gear;
+}
+
 // Whether the player drives a car with a gearbox right now: the game does
 // not say they're out of a vehicle, and their gearbox was found and updated
 // recently. (Manual-6's driving().)
@@ -399,6 +429,7 @@ struct SharedState {
     std::atomic<std::int32_t> gear{0};             // the player's driver gear (-2 P, -1 R, 0 N, 1..), for the HUD
     AtomicFloat rpm;                               // the player's engine speed, rpm, for the HUD
     AtomicFloat top_rpm;                           // the player's limiter (top speed), rpm, for the HUD
+    AtomicFloat engine_throttle;                   // the player's live gearbox throttle (0..1)
     AtomicFloat creep_target_ms;                   // target idle creep speed (m/s) for current gear
     AtomicFloat creep_torque_scale;                // relative creep torque (0..1)
     std::atomic<std::uint32_t> pending_shift_damage_mhp{0};  // accumulated bad-shift wear in milli-HP
@@ -417,6 +448,7 @@ struct SharedState {
 
     // Live hot-reloaded gameplay & diagnostic settings (written by ini_watch, read lock-free).
     std::atomic<bool> live_pause_menu{false};
+    std::atomic<bool> live_auto_brake_lights{true};
     std::atomic<bool> live_idle_creep{true};
     AtomicFloat live_creep_strength;
     std::atomic<bool> live_shift_throttle_cut{true};
@@ -482,11 +514,11 @@ struct SharedState {
         clutch.store(false, std::memory_order_relaxed);
     }
 
-    // Wider staleness window for HUD visibility so brief streaming/shader hitches
-    // (>200 ms) do not blink the gauge off and back on, while Pause Menu still hides it.
+    // Tight staleness window for HUD visibility so opening the Pause Menu hides
+    // the gauge promptly while still tolerating normal frame spacing.
     bool hud_probe_fresh(std::uint64_t now_ms) const {
         const std::uint64_t seen = probe_seen_ms.load(std::memory_order_relaxed);
-        return seen != 0 && now_ms >= seen && (now_ms - seen) < 600;
+        return seen != 0 && now_ms >= seen && (now_ms - seen) < 150;
     }
 
     // The switch was pressed: flip manual and start from the gear in (or Park if
@@ -519,6 +551,7 @@ struct SharedState {
     void new_player(std::uint64_t gearbox) {
         player.store(gearbox, std::memory_order_relaxed);
         held.store(-1, std::memory_order_relaxed);
+        engine_throttle.store(0.0f);
         if (!manual.load(std::memory_order_relaxed)) {
             in_reverse.store(false, std::memory_order_relaxed);
             parked.store(false, std::memory_order_relaxed);
@@ -622,6 +655,7 @@ struct SharedState {
         parked.store(is_manual, std::memory_order_relaxed);
         gear.store(is_manual ? -2 : 0, std::memory_order_relaxed);
         rpm.store(0.0f);
+        engine_throttle.store(0.0f);
         creep_target_ms.store(0.0f);
         creep_torque_scale.store(0.0f);
         pending_shift_damage_mhp.store(0, std::memory_order_relaxed);

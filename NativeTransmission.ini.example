@@ -24,6 +24,9 @@ start_manual = false
 ; Road speed unit: mph or kmh (hot-reloads live).
 speed_unit = mph
 
+; Keep brake lights lit while fully stopped in automatic mode (hot-reloads live).
+auto_brake_lights = true
+
 ; Gentle idle creep in 1st, 2nd (weaker), and Reverse when off brakes/clutch (disabled in Park and 3rd+).
 ; Tune creep pull with creep_strength (0.2 to 2.0).
 idle_creep = true

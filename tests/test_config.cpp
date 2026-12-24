@@ -264,3 +264,13 @@ TEST_CASE("append_missing_ini_keys keeps section divider comments above inserted
     CHECK(pos_divider < pos_hud);
     CHECK(pos_hud < pos_start_mode);
 }
+
+TEST_CASE("auto_brake_lights defaults on, parses, and auto-appends into older INIs") {
+    CHECK(parse_config("").config.auto_brake_lights);
+    const auto off = parse_config("auto_brake_lights = false\n");
+    CHECK(off.warnings.empty());
+    CHECK_FALSE(off.config.auto_brake_lights);
+    const auto synced = append_missing_ini_keys("[NativeTransmission]\nspeed_unit = mph\nidle_creep = true\n");
+    REQUIRE(synced.has_value());
+    CHECK(synced->text.find("auto_brake_lights = true") != std::string::npos);
+}

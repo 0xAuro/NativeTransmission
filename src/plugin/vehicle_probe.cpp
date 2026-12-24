@@ -24,6 +24,7 @@ bool g_last_hidden = false;
 bool g_last_phone_open = false;
 bool g_brake_hold_active = false;
 bool g_handbrake_active = false;
+bool g_auto_brake_lights_active = false;
 std::uint64_t g_brake_veh_lo = 0;
 std::uint64_t g_brake_veh_hi = 0;
 std::uint64_t g_cached_veh_lo = 0;
@@ -245,7 +246,7 @@ bool is_ped_using_phone(std::uint64_t ped_lo, std::uint64_t ped_hi) {
 }
 
 void release_brake_hold() {
-    if (!g_brake_hold_active && !g_handbrake_active) return;
+    if (!g_brake_hold_active && !g_handbrake_active && !g_auto_brake_lights_active) return;
     if (g_brake_veh_lo != 0 || g_brake_veh_hi != 0) {
         if (g_brake_hold_active) {
             set_vehicle_brake_amount(g_brake_veh_lo, g_brake_veh_hi, 0.0f);
@@ -257,6 +258,7 @@ void release_brake_hold() {
     }
     g_brake_hold_active = false;
     g_handbrake_active = false;
+    g_auto_brake_lights_active = false;
     g_brake_veh_lo = 0;
     g_brake_veh_hi = 0;
 }
@@ -362,10 +364,11 @@ InVehicle probe(double dt) {
         s.veh_engine_was_on.store(false, std::memory_order_relaxed);
     }
 
+    const bool driving_now = s.driving(now_ms());
     const bool manual_in_car =
         in_veh == InVehicle::Yes && s.input_ready.load(std::memory_order_relaxed) &&
         s.manual.load(std::memory_order_relaxed);
-    const bool manual_driving = manual_in_car && s.driving(now_ms());
+    const bool manual_driving = manual_in_car && driving_now;
     if (manual_in_car && !manual_driving && (engine_on || s.stalled.load(std::memory_order_relaxed))) {
         s.step_pre_drive_shift(speed);
     }
@@ -389,15 +392,33 @@ InVehicle probe(double dt) {
     const bool stall_enabled = s.live_stall_engine.load(std::memory_order_relaxed);
     has_veh = has_veh && (in_veh == InVehicle::Yes || s.stalled.load(std::memory_order_relaxed));
 
+    const bool want_auto_brake_lights =
+        has_veh && should_hold_auto_brake_lights(
+                       s.live_auto_brake_lights.load(std::memory_order_relaxed),
+                       in_veh == InVehicle::Yes,
+                       s.manual.load(std::memory_order_relaxed),
+                       engine_on,
+                       g_auto_brake_lights_active,
+                       speed,
+                       s.rt.load(),
+                       s.lt.load(),
+                       driving_now ? s.engine_throttle.load() : 0.0f);
+
     // In Park, use SET_VEHICLE_HANDBRAKE only (never foot brake) so revving never triggers
     // the game's burnout controller and residual torque never creeps the car forward.
+    // In automatic mode while fully stopped with the engine running, keep brake lights lit
+    // to simulate holding the foot brake at a stop.
     if ((parked || want_stopped_brake) && has_veh) {
-        if ((g_brake_hold_active || g_handbrake_active) &&
+        if ((g_brake_hold_active || g_handbrake_active || g_auto_brake_lights_active) &&
             (g_brake_veh_lo != veh_lo || g_brake_veh_hi != veh_hi)) {
             release_brake_hold();
         }
         g_brake_veh_lo = veh_lo;
         g_brake_veh_hi = veh_hi;
+        if (g_auto_brake_lights_active) {
+            g_auto_brake_lights_active = false;
+            set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, false);
+        }
         if (want_stopped_brake && !parked) {
             g_brake_hold_active = true;
             set_vehicle_brake_amount(veh_lo, veh_hi, 1.0f);
@@ -413,6 +434,23 @@ InVehicle probe(double dt) {
             g_handbrake_active = false;
             set_vehicle_flag(native::kSetVehicleHandbrake, veh_lo, veh_hi, false);
         }
+    } else if (want_auto_brake_lights) {
+        if ((g_brake_hold_active || g_handbrake_active || g_auto_brake_lights_active) &&
+            (g_brake_veh_lo != veh_lo || g_brake_veh_hi != veh_hi)) {
+            release_brake_hold();
+        }
+        g_brake_veh_lo = veh_lo;
+        g_brake_veh_hi = veh_hi;
+        if (g_brake_hold_active) {
+            g_brake_hold_active = false;
+            set_vehicle_brake_amount(veh_lo, veh_hi, 0.0f);
+        }
+        if (g_handbrake_active) {
+            g_handbrake_active = false;
+            set_vehicle_flag(native::kSetVehicleHandbrake, veh_lo, veh_hi, false);
+        }
+        g_auto_brake_lights_active = true;
+        set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, true);
     } else {
         release_brake_hold();
     }

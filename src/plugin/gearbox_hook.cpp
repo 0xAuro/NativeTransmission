@@ -283,6 +283,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             }
             s.rpm.store(speed * kRadPerSecToRpm);
             s.top_rpm.store(top * kRadPerSecToRpm);
+            s.engine_throttle.store(throttle);
         }
     }
 
