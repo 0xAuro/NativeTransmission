@@ -26,10 +26,11 @@ void* g_button_target = nullptr;
 void* g_axis_target = nullptr;
 bool g_hooked = false;
 
-// Set before the hooks are enabled, constant after.
-std::uint32_t g_watched = 0;  // shift up | shift down | clutch | hands-off | gauge toggle
+// Updated live whenever config_gen changes (Pause Menu / INI reload).
+std::atomic<std::uint32_t> g_watched{0};  // shift up | shift down | clutch | hands-off | gauge toggle
+std::atomic<std::uint32_t> g_seen_gen{0};
 ShiftInput g_shift{ShiftKeys{}};
-bool g_pad_shifts = false;  // input = gamepad: the pad shifts and has the clutch
+bool g_pad_shifts = false;  // input = gamepad/auto: the pad shifts and has the clutch
 
 // One pad is the player's: the first one read, switching automatically if another
 // pad sends live input while the current owner has been idle (or unplugged).
@@ -43,6 +44,19 @@ std::atomic<std::uint32_t> g_out{0};  // watched buttons as the game last got th
 // Whoever holds this runs ShiftInput; a second reader (VISE's Luau pad reader)
 // arriving at the same moment never waits: it gets the last answer.
 std::atomic_flag g_busy = ATOMIC_FLAG_INIT;
+
+void apply_pad_bindings(const Config& c) {
+    g_pad_shifts = c.input == InputMode::Gamepad || c.input == InputMode::Auto;
+    const std::uint32_t up = g_pad_shifts ? c.shift_up : 0;
+    const std::uint32_t down = g_pad_shifts ? c.shift_down : 0;
+    const std::uint32_t clutch = g_pad_shifts ? c.clutch : 0;
+    const std::uint32_t gauge = c.gauge_toggle;
+    const bool gauge_elsewhere = c.input != InputMode::Gamepad && c.keys.gauge != 0;
+    g_shift = ShiftInput(ShiftKeys{up, down, clutch, c.hands_off, gauge, gauge_elsewhere});
+    g_watched.store(up | down | clutch | c.hands_off | gauge, std::memory_order_relaxed);
+    g_raw.store(0, std::memory_order_relaxed);
+    g_out.store(0, std::memory_order_relaxed);
+}
 
 bool is_player_pad(void* pad, std::uint64_t now, bool active) {
     void* owner = g_pad.load(std::memory_order_relaxed);
@@ -65,18 +79,33 @@ bool is_player_pad(void* pad, std::uint64_t now, bool active) {
 // The runner's SDL thread, ~10,000 calls a second: no locks, no logging.
 bool button_detour(void* gamepad, int sdl_button) {
     const bool down = g_button_original(gamepad, sdl_button);
+    const std::uint32_t gen = shared().config_gen.load(std::memory_order_acquire);
+    if (gen != g_seen_gen.load(std::memory_order_relaxed)) {
+        if (!g_busy.test_and_set(std::memory_order_acquire)) {
+            apply_pad_bindings(config());
+            g_seen_gen.store(gen, std::memory_order_relaxed);
+            g_busy.clear(std::memory_order_release);
+        }
+    }
+    const std::uint32_t watched = g_watched.load(std::memory_order_relaxed);
     const std::uint32_t bit = sdl_button_bit(sdl_button);
     // While parked in manual mode (unpaused, seated, camera menu closed), hold the game's
     // native handbrake button (A / Cross) directly so revving never creeps forward.
-    if (bit == button::kA && (g_watched & button::kA) == 0) {
+    if (bit == button::kA && (watched & button::kA) == 0) {
         const std::uint64_t now = now_ms();
         if (is_player_pad(gamepad, now, down)) {
-            const SharedState& s = shared();
+            SharedState& s = shared();
+            s.user_handbrake.store(down, std::memory_order_relaxed);
             const bool hands_off_held =
                 config().hands_off != 0 && (g_raw.load(std::memory_order_relaxed) & config().hands_off) != 0;
+            const bool hold_hb_pad =
+                s.parked.load(std::memory_order_relaxed) ||
+                s.launch_staged.load(std::memory_order_relaxed) ||
+                (s.neutral_gear.load(std::memory_order_relaxed) && s.road_speed.load() <= 0.35f && s.rt.load() >= 0.05f);
             if (s.input_ready.load(std::memory_order_relaxed) &&
-                s.manual.load(std::memory_order_relaxed) &&
-                s.parked.load(std::memory_order_relaxed) &&
+                (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto ||
+                 s.launch_staged.load(std::memory_order_relaxed)) &&
+                hold_hb_pad &&
                 s.vehicle() == InVehicle::Yes &&
                 s.probe_fresh(now) &&
                 !s.screen_hidden.load(std::memory_order_relaxed) &&
@@ -87,7 +116,7 @@ bool button_detour(void* gamepad, int sdl_button) {
         }
         return down;
     }
-    if ((bit & g_watched) == 0) return down;
+    if ((bit & watched) == 0) return down;
     const std::uint64_t now = now_ms();
     if (!is_player_pad(gamepad, now, down)) return down;
 
@@ -101,12 +130,17 @@ bool button_detour(void* gamepad, int sdl_button) {
         const bool live_in_car = s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
         const bool clutch_bypass = s.live_auto_clutch_when_armed.load(std::memory_order_relaxed) &&
                                    s.ped_armed.load(std::memory_order_relaxed);
+        const bool suppressed = s.phone_open.load(std::memory_order_relaxed) ||
+                                s.in_struggle.load(std::memory_order_relaxed);
+        const bool shift_active = s.manual.load(std::memory_order_relaxed) ||
+                                  s.current_drive_mode() == DriveMode::RealAuto ||
+                                  s.live_auto_temp_manual.load(std::memory_order_relaxed);
         // Allow manual/auto toggle (X+B) and shift/Park inputs while seated in a car
         // even when the engine is off, and release X/B/LB immediately whenever paused.
         const ShiftContext ctx{driving || live_in_car,
                                is_in_car(s.vehicle(), driving) && (driving || live_in_car),
-                               s.manual.load(std::memory_order_relaxed), s.gauge_ready.load(std::memory_order_relaxed),
-                               clutch_bypass, s.phone_open.load(std::memory_order_relaxed)};
+                               shift_active, s.gauge_ready.load(std::memory_order_relaxed),
+                               clutch_bypass, suppressed};
         const ShiftOutput o = g_shift.update(raw, now, ctx);
         if (o.toggled) s.toggle();
         if (o.gauge_toggled) {
@@ -153,7 +187,7 @@ std::int16_t axis_detour(void* gamepad, int axis) {
 
     const bool paused = s.is_paused(now);
     const bool remap = s.input_ready.load(std::memory_order_relaxed) &&
-                       s.manual.load(std::memory_order_relaxed) &&
+                       (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto) &&
                        !paused &&
                        (s.driving(now) || (s.vehicle() == InVehicle::Yes && s.probe_fresh(now))) &&
                        s.vehicle() != InVehicle::No;
@@ -167,12 +201,13 @@ std::int16_t axis_detour(void* gamepad, int axis) {
     const std::int16_t raw_rt =
         axis == kSdlAxisRightTrigger ? v : g_axis_original(gamepad, kSdlAxisRightTrigger);
     const float speed = s.road_speed.load();
-    const bool clutch_held = s.clutch.load(std::memory_order_relaxed);
+    const bool clutch_or_neutral = s.clutch.load(std::memory_order_relaxed) ||
+                                   s.neutral_gear.load(std::memory_order_relaxed);
     const std::int16_t creep = compute_creep_trigger(
-        s.live_idle_creep.load(std::memory_order_relaxed) && !stalled, clutch_held,
+        s.live_idle_creep.load(std::memory_order_relaxed) && !stalled, clutch_or_neutral,
         raw_lt, speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked,
         s.live_creep_strength.load());
-    const TriggerOut out = route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_held);
+    const TriggerOut out = route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral);
     return axis == kSdlAxisLeftTrigger ? out.lt : out.rt;
 }
 
@@ -201,16 +236,8 @@ InstallResult Sdl3InputSource::install() {
     // every pad button is the game's. Hands-off is only watched so the game's
     // hold-DOWN view still shows the gauge prompt (its glyph is the pad's
     // gauge_toggle button, not the key: known, see docs/open-questions.md).
-    const Config& c = config();
-    g_pad_shifts = c.input == InputMode::Gamepad || c.input == InputMode::Auto;
-    const std::uint32_t up = g_pad_shifts ? c.shift_up : 0, down = g_pad_shifts ? c.shift_down : 0;
-    const std::uint32_t clutch = g_pad_shifts ? c.clutch : 0;
-    // Always honor gauge_toggle on the gamepad while hands_off is held so the displayed
-    // hold-DOWN gamepad prompt actually works even when input = keyboard.
-    const std::uint32_t gauge = c.gauge_toggle;
-    const bool gauge_elsewhere = c.input != InputMode::Gamepad && c.keys.gauge != 0;
-    g_shift = ShiftInput(ShiftKeys{up, down, clutch, c.hands_off, gauge, gauge_elsewhere});
-    g_watched = up | down | clutch | c.hands_off | gauge;
+    apply_pad_bindings(config());
+    g_seen_gen.store(shared().config_gen.load(std::memory_order_acquire), std::memory_order_relaxed);
 
     MH_STATUS st = MH_Initialize();
     if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) {

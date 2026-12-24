@@ -19,9 +19,11 @@
 #include "plugin/input_gameinput.hpp"
 #include "plugin/input_keyboard.hpp"
 #include "plugin/input_sdl3.hpp"
+#include "plugin/mid_hooks.hpp"
 #include "plugin/pause_menu.hpp"
 #include "plugin/plugin_state.hpp"
 #include "plugin/update_check.hpp"
+#include "plugin/vehicle_ecs.hpp"
 #include "plugin/vehicle_probe.hpp"
 #include "plugin/vise_util.hpp"
 
@@ -174,6 +176,8 @@ bool check_target_image() {
         if (!hooks) MT_WARN("VISE has no hooks capability; staying idle");
         return true;
     }
+    plugin::ecs_init(static_cast<std::uintptr_t>(info.base_address));
+    plugin::mid_hooks_install(static_cast<std::uintptr_t>(info.base_address));
     if (!plugin::gearbox_install(g_host)) return true;
     g_gameinput.set_target_image(static_cast<std::uintptr_t>(info.base_address),
                                  static_cast<std::size_t>(info.image_size));
@@ -198,7 +202,11 @@ void try_inputs() {
             g_input = in;
             g_input_settled = true;
             SharedState& s = plugin::shared();
-            s.manual.store(g_config.start_manual, std::memory_order_relaxed);
+            const DriveMode init_mode =
+                g_config.start_mode == StartMode::Manual ? DriveMode::Manual
+                : (g_config.start_mode == StartMode::RealAuto ? DriveMode::RealAuto : DriveMode::Stock);
+            s.manual.store(init_mode == DriveMode::Manual, std::memory_order_relaxed);
+            s.drive_mode.store(static_cast<std::uint8_t>(init_mode), std::memory_order_relaxed);
             s.input_ready.store(true, std::memory_order_release);
             const std::string how =
                 g_config.input == InputMode::Keyboard
@@ -208,9 +216,11 @@ void try_inputs() {
                            std::string(button_name(g_config.shift_down)) + " or " + key_name(g_config.keys.toggle))
                         : "press " + std::string(button_name(g_config.shift_up)) + " + " +
                               std::string(button_name(g_config.shift_down)) + " together";
+            const char* mode_label =
+                init_mode == DriveMode::Manual ? "MANUAL"
+                : (init_mode == DriveMode::RealAuto ? "Real Auto (PRND)" : "Native Auto");
             MT_INFO("input: %s%s; starting in %s (%s to switch)", in->name(),
-                    g_config.input != InputMode::Gamepad ? " + keyboard" : "",
-                    g_config.start_manual ? "MANUAL" : "automatic", how.c_str());
+                    g_config.input != InputMode::Gamepad ? " + keyboard" : "", mode_label, how.c_str());
             return;
         }
         case plugin::InstallResult::NotYet:
@@ -274,6 +284,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     mt::plugin::hud_shutdown(host);
     mt::plugin::vehicle_probe_shutdown(host);
     mt::plugin::gearbox_shutdown(host);
+    mt::plugin::mid_hooks_remove();
     MT_INFO("unloaded");
     mt::plugin::log_init(nullptr);
     g_host = nullptr;

@@ -62,6 +62,16 @@ if(WIN32)
         ${minhook_SOURCE_DIR}/src/hde/hde32.c
         ${minhook_SOURCE_DIR}/src/hde/hde64.c)
     target_include_directories(mt_minhook SYSTEM PUBLIC ${minhook_SOURCE_DIR}/include)
+
+    # ---- SafetyHook + Zydis (mid-function hooks for wheel telemetry, audio, dashboard) ----
+    set(SAFETYHOOK_FETCH_ZYDIS ON CACHE BOOL "" FORCE)
+    set(ZYDIS_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+    set(ZYDIS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(safetyhook
+        GIT_REPOSITORY https://github.com/cursey/safetyhook.git
+        GIT_TAG        v0.6.9
+        GIT_SHALLOW    TRUE)
+    FetchContent_MakeAvailable(safetyhook)
 endif()
 
 # ---- Warnings ----------------------------------------------------------------
@@ -75,6 +85,8 @@ endif()
 # ---- core: pure logic, no Windows / VISE / game memory -----------------------
 add_library(mt_core STATIC
     src/core/config.cpp
+    src/core/drivetrain_assist.cpp
+    src/core/exhaust_logic.cpp
     src/core/feature_alert.cpp
     src/core/game_text.cpp
     src/core/gear_logic.cpp
@@ -84,6 +96,7 @@ add_library(mt_core STATIC
     src/core/pause_menu_logic.cpp
     src/core/player_detect.cpp
     src/core/shift_input.cpp
+    src/core/telemetry_logic.cpp
     src/core/update_compat.cpp)
 target_include_directories(mt_core PUBLIC src)
 target_link_libraries(mt_core PRIVATE mt_warnings)
@@ -92,6 +105,7 @@ target_link_libraries(mt_core PRIVATE mt_warnings)
 if(WIN32)
     add_library(NativeTransmission MODULE
         src/plugin/plugin_main.cpp
+        src/plugin/exhaust_fx.cpp
         src/plugin/host_log.cpp
         src/plugin/game_prompt.cpp
         src/plugin/gearbox_hook.cpp
@@ -99,11 +113,13 @@ if(WIN32)
         src/plugin/input_gameinput.cpp
         src/plugin/input_keyboard.cpp
         src/plugin/input_sdl3.cpp
+        src/plugin/mid_hooks.cpp
         src/plugin/pause_menu.cpp
         src/plugin/plugin_state.cpp
         src/plugin/update_check.cpp
+        src/plugin/vehicle_ecs.cpp
         src/plugin/vehicle_probe.cpp)
-    target_link_libraries(NativeTransmission PRIVATE mt_core mt_vise_sdk mt_minhook mt_warnings winhttp setupapi hid)
+    target_link_libraries(NativeTransmission PRIVATE mt_core mt_vise_sdk mt_minhook safetyhook::safetyhook mt_warnings winhttp setupapi hid)
     target_compile_definitions(NativeTransmission PRIVATE
         MT_VERSION="${PROJECT_VERSION}"
         WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -136,6 +152,7 @@ if(MT_BUILD_TESTS)
     add_executable(mt_tests
         tests/test_main.cpp
         tests/test_config.cpp
+        tests/test_drivetrain_suite.cpp
         tests/test_feature_alert.cpp
         tests/test_game_text.cpp
         tests/test_gear_logic.cpp

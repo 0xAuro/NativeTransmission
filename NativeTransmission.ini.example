@@ -15,93 +15,198 @@
 
 [NativeTransmission]
 
-; --- Gameplay & Feel (most settings hot-reload live when saved) ---------------
+; --- Transmission & Shifting (most settings hot-reload live when saved) -------
 
-; Start every session in manual (otherwise automatic until you switch: key_toggle, or
-; shift_up + shift_down together).
+; Startup transmission mode: native_auto, real_auto (PRND), or manual.
+start_mode = native_auto
+
+; Legacy boolean mirror of start_mode = manual.
 start_manual = false
 
-; Road speed unit: mph or kmh (hot-reloads live).
-speed_unit = mph
+; 3-step transmission toggle: Native Auto -> Real Auto (PRND) -> Manual.
+real_auto_mode = true
 
-; Keep brake lights lit while fully stopped in automatic mode (hot-reloads live).
-auto_brake_lights = true
+; Gear selected when entering manual mode: first, neutral, or park.
+start_gear = first
 
-; Gentle idle creep in 1st, 2nd (weaker), and Reverse when off brakes/clutch (disabled in Park and 3rd+).
+; Refuse manual gear shifts unless the clutch is held.
+require_clutch_to_shift = false
+
+; Automatically downshift back to 1st gear when braking to a sudden stop in manual.
+auto_downshift_first = true
+
+; Prevent accidental downshifting from 1st into Reverse while still moving forward.
+reverse_lockout_moving = true
+
+; Progressive clutch engagement bite point (0.10 to 0.90).
+clutch_bite = 0.35
+
+; Retain engine RPM momentum across shifts and launches.
+rev_retention = true
+
+; Automatic mode upgrades (all off by default).
+auto_fast_shifts = false
+auto_temp_manual = false
+auto_hold_gear = false
+
+; Gentle idle creep in 1st, 2nd (weaker), and Reverse when off brakes/clutch.
 ; Tune creep pull with creep_strength (0.2 to 2.0).
 idle_creep = true
 creep_strength = 1.0
 
-; Brief throttle cut on upshifts for a crisp rev drop and shift sound.
-; Duration in milliseconds (20 to 500; hot-reloads live).
+; Brief throttle cut on upshifts for a crisp rev drop and shift sound (20 to 500 ms).
 shift_throttle_cut = true
 shift_throttle_cut_ms = 120
 
-; Automatically return the clutch button (LB) to the game when armed in a vehicle for drive-by aiming.
+; Off-throttle engine braking strength: off, normal, or strong.
+engine_braking = off
+
+; Keep brake lights lit while fully stopped in automatic mode.
+auto_brake_lights = true
+
+; --- Performance, Exhaust & Sound ---------------------------------------------
+
+; Launch control mode: off, classic, sport, or aggressive.
+launch_control = off
+launch_rpm_pct = 0.55
+launch_turbo_spool = true
+
+; Standing burnout mode: off, two_pedal, or line_lock.
+burnout_mode = off
+
+; Rev limiter feel: stock, soft, or hard.
+rev_limiter = stock
+
+; Smooth free-rev engine audio pitch in Neutral or with clutch held.
+free_rev_audio = false
+
+; Native exhaust pop/bang audio event on high-RPM shifts and redline.
+exhaust_pops = false
+exhaust_pop_min = 1
+exhaust_pop_max = 2
+exhaust_pop_interval_ms = 110
+exhaust_pop_min_rpm_pct = 0.62
+exhaust_pop_chance = 0.80
+
+; Overrun exhaust burble crackles on throttle lift.
+overrun_burble = false
+burble_intensity = 0.65
+burble_duration_ms = 1200
+burble_min_rpm_pct = 0.45
+burble_min_speed_mph = 15.0
+
+; Supplemental stock exhaust flame effects: off, quickshift, or backfire.
+exhaust_flames = off
+exhaust_flame_scale = 1.0
+exhaust_flame_interval_ms = 320
+
+; Exhaust smoke mode: off, free_rev, or under_load.
+exhaust_smoke = off
+
+; --- Assists, Realism & Heavy Trucks ------------------------------------------
+
+; Traction control (TCS) and Electronic stability control (ESC): off, sport, or full.
+tcs_mode = off
+esc_mode = off
+
+; Yield gear lock and trim torque during uncontrolled power slides.
+power_slide_protection = false
+
+; Automatically return the clutch button (LB) to the game when armed in a vehicle.
 auto_clutch_when_armed = true
 
-; Opt-in: stall the engine when lugging to a stop in 2nd+ gear without clutch (press RT with clutch,
-; or shift to Park/1st and tap RT to restart).
+; Opt-in: stall the engine when lugging to a stop in 2nd+ gear without clutch.
 stall_engine = false
 
-; Light engine wear in manual mode from sustained redlining (>2.5s at limiter), bad downshifts,
-; and slamming from 1st into Reverse while moving forward (>5 mph).
-; Set engine_damage = false to disable completely. engine_damage_scale is a multiplier (0.1 to 5.0;
-; 1.0 = ~0.4%/s redline wear, 5.0 = ~2.0%/s).
+; Light engine wear in manual mode from sustained redlining and bad downshifts.
 engine_damage = true
 engine_damage_scale = 1.0
 
-; Refuse a downshift that would rev the engine past this share of the redline (1.0 to 2.0, or "off").
+; Refuse a downshift that would rev the engine past this share of redline (1.0 to 2.0, or "off").
 over_rev_limit = 1.15
 
-; --- HUD & Gauge (hot-reloads live when saved) --------------------------------
+; Heavy truck range & splitter (off, auto, always; keyboard L/K) and Jake brake retarder.
+truck_range_splitter = off
+jake_brake = false
+
+; --- HUD, Gauges & Per-Component Positions ------------------------------------
+
+; Road speed unit: mph or kmh.
+speed_unit = mph
 
 ; On-screen gauge beside the minimap while driving.
 hud = true
 
-; Initial gauge phase on startup: verbose (full dial), minimal (gear only), or off (hidden until
-; you hold D-Pad Down + press B / press 0 on keyboard).
+; Show road speed and unit on the dial (false hides speed when using another speedometer).
+hud_speedometer = true
+
+; Initial gauge phase on startup: verbose (full dial), minimal (gear only), or off.
 hud_start_mode = verbose
 
 ; Add a "Native Transmission" settings page to the Pause Menu (hot-reloads live).
-; If you turn it off in-game, set pause_menu = true here to restore it.
 pause_menu = true
 
-; The gauge's size in pixels on a 1080p screen (75 to 400); it scales with the screen.
+; Gauge size in pixels on a 1080p screen (75 to 400) and independent widget scale (0.75 to 2.00).
 hud_size = 150
+hud_widget_scale = 1.35
 
-; Where the gauge sits, in % of the screen: left edge (hud_x) and bottom edge (hud_y).
-; Default places it just right of the minimap. Bottom right: hud_x = 84, hud_y = 96.5.
+; Core RPM & Gear dial position (% of screen): left edge (hud_x) and bottom edge (hud_y).
 hud_x = 18.5
 hud_y = 96.5
+
+; Optional telemetry & instrument widgets (all off by default).
+hud_passenger_mode = false
+hud_boost_gauge = false
+hud_fuel_gauge = false
+hud_fuel_warn_pct = 15.0
+hud_engine_sensors = false
+temp_unit = celsius
+hud_shift_light = false
+hud_pedal_bars = false
+hud_gforce_globe = false
+hud_drift_telemetry = false
+hud_shift_preview = false
+hud_drag_timers = false
+
+; Per-component HUD positions (% of screen 0..100, or "auto" for automatic layout).
+; Tune live with a 12-element preview via Pause Menu -> Native Transmission -> HUD & Gauges -> Positions.
+hud_speed_x = auto
+hud_speed_y = auto
+hud_speed_unit_x = auto
+hud_speed_unit_y = auto
+hud_shift_light_x = auto
+hud_shift_light_y = auto
+hud_pedals_x = auto
+hud_pedals_y = auto
+hud_boost_x = auto
+hud_boost_y = auto
+hud_fuel_x = auto
+hud_fuel_y = auto
+hud_preview_x = auto
+hud_preview_y = auto
+hud_sensors_x = auto
+hud_sensors_y = auto
+hud_drift_x = auto
+hud_drift_y = auto
+hud_gforce_x = auto
+hud_gforce_y = auto
+hud_drag_x = auto
+hud_drag_y = auto
 
 ; --- Controls -----------------------------------------------------------------
 
 ; Input mode: auto, gamepad, or keyboard.
-;   auto:     both gamepad and keyboard controls work seamlessly (recommended).
-;   gamepad:  controller buttons only (shift_up, shift_down, clutch, hands_off, gauge_toggle).
-;   keyboard: PC keys only (key_up, key_down, key_clutch, key_toggle, key_gauge).
 input = auto
 
 ; Gamepad shift buttons: tap to shift; hold shift_down (~1.2s while stopped) for Park (P).
-; Press both together to switch manual/auto.
+; Press both together to cycle transmission modes.
 shift_up = X
 shift_down = B
-
-; Gamepad clutch button in manual mode, or "off".
 clutch = LB
-
-; Gamepad hands-off button: while held, every button above does the game's normal action
-; (hold DOWN is the game's map and camera view). Or "off".
 hands_off = DOWN
-
-; Gamepad gauge cycle button: in a car, hold hands_off (DOWN) and press this to cycle:
-; Full gauge -> Gear only -> Off. Or "off".
 gauge_toggle = B
 
 ; Keyboard bindings: A-Z, 0-9, F1-F24 or one of - = [ ] \ ' , . / `
-; Hold key_down (~1.2s while stopped) for Park (P). Press key_gauge to cycle the HUD.
-; key_clutch, key_toggle and key_gauge can be "off".
 key_up = [
 key_down = ]
 key_clutch = -
@@ -110,11 +215,6 @@ key_gauge = 0
 
 ; --- Updates / Diagnostics ----------------------------------------------------
 
-; One-shot startup check for newer NativeTransmission releases on GitHub.
 check_updates = true
-
-; Startup warning when the installed VISE version is below the recommended/minimum pin.
 warn_outdated_vise = true
-
-; Write gearbox details to vise.log twice a second (for bug reports).
 log = false

@@ -35,6 +35,8 @@ inline constexpr std::uint16_t kPadLB = 0x0100;
 inline constexpr std::uint16_t kPadRB = 0x0200;
 inline constexpr std::uint16_t kPadA = 0x1000;
 inline constexpr std::uint16_t kPadB = 0x2000;
+inline constexpr std::uint16_t kPadX = 0x4000;
+inline constexpr std::uint16_t kPadY = 0x8000;
 
 enum class Kind : std::uint8_t { DualShock4, DualSense };
 
@@ -80,8 +82,10 @@ inline std::optional<std::uint16_t> parse_report(Kind pad, const std::uint8_t* d
         case 7: out = kPadLeft | kPadUp; break;
         default: break;
     }
+    if (b0 & 0x10u) out |= kPadX;   // Square
     if (b0 & 0x20u) out |= kPadA;   // Cross
     if (b0 & 0x40u) out |= kPadB;   // Circle
+    if (b0 & 0x80u) out |= kPadY;   // Triangle
     if (b1 & 0x01u) out |= kPadLB;  // L1
     if (b1 & 0x02u) out |= kPadRB;  // R1
 

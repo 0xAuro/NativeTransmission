@@ -32,6 +32,8 @@ inline constexpr std::uint32_t kClutchNow = 0x58;     // f32
 inline constexpr std::uint32_t kClutchTarget = 0x60;  // f32
 inline constexpr std::uint32_t kNoTorque = 0x6c;      // u8
 inline constexpr std::uint32_t kShiftTimer = 0x70;    // f32
+inline constexpr std::uint32_t kFinalDrive = 0x78;    // f32
+inline constexpr std::uint32_t kEffectiveRatio = 0x84; // f32
 inline constexpr std::uint32_t kEngaged = 0xc4;       // i32
 inline constexpr std::uint32_t kWanted = 0xcc;        // i32
 inline constexpr std::uint32_t kCount = 0xd4;         // i32
@@ -40,9 +42,41 @@ inline constexpr std::uint32_t kLowest = 0xdc;        // i32
 inline constexpr std::uint32_t kLimiterTop = 0xe0;    // i32
 inline constexpr std::uint32_t kReverse = 0xe4;       // i32, -1 = none
 inline constexpr std::uint32_t kFirst = 0xe8;         // i32
+inline constexpr std::uint32_t kCvtFlag = 0xf5;       // u8
 
 inline constexpr std::int32_t kDriveStateNone = 3;    // no torque to the wheels (the clutch)
 }  // namespace gearbox
+
+// ---- ECS component accessors & mid-function hook RVAs (1.0.2.1, MIT Kerosene) ----
+namespace ecs {
+inline constexpr std::uint64_t kEntityResolveRva = 0x007BA630;    // entity* (const guid16*)
+inline constexpr std::uint64_t kVehicleResolveRva = 0x00D35050;   // CVehicle* (const guid16*)
+inline constexpr std::uint64_t kElectricCheckRva = 0x00575280;    // electric powertrain check
+inline constexpr std::uint64_t kTransCompRva = 0x05056860;        // trans component (+0x10 = gearbox)
+inline constexpr std::uint64_t kEngineCompRva = 0x050572A0;       // engine component (+0xf0 = engine array)
+inline constexpr std::uint64_t kControlCompRva = 0x04EC2D10;      // vehicle control component
+inline constexpr std::uint64_t kPedalWriteRva = 0x05299A50;       // (ctrl, action, float[2], count, duration_ms)
+inline constexpr std::uint64_t kAudioCompRva = 0x0506C3D0;        // audio owner component
+inline constexpr std::uint64_t kAudioVoiceFindRva = 0x04DD9C70;   // find audio voice by joaat
+inline constexpr std::uint64_t kExhaustEventRva = 0x008407B0;     // trigger native exhaust audio event
+inline constexpr std::uint64_t kOutsideTempRva = 0x0AB46358;      // f32 ambient temperature (C)
+inline constexpr std::uint64_t kFrameStepRva = 0x0ABBEF4C;        // f32 frame dt
+inline constexpr std::uint64_t kVoltageRunRva = 0x06178C1C;       // f32 alternator voltage
+inline constexpr std::uint64_t kVoltageOffRva = 0x06178C0C;       // f32 battery voltage
+
+// Mid-function hook sites (verified against byte signatures before patching).
+inline constexpr std::uint64_t kAudioRpmMidRva = 0x0083EA47;      // free-rev neutral audio RPM pitch
+inline constexpr std::uint64_t kAudioMixMidRva = 0x0500604C;      // vehicle audio mix / turbo / lift
+inline constexpr std::uint64_t kWheelReadMidRva = 0x05198ABF;     // per-wheel speed telemetry
+inline constexpr std::uint64_t kWheelBrakeMidRva = 0x051911F8;    // per-wheel brake / line-lock / ESC
+inline constexpr std::uint64_t kDashboardMidRva = 0x03D3D80E;     // 51-float dashboard publish
+
+inline constexpr std::uint64_t kPedalGasAction = 0xEA0151DC00000000ull;
+inline constexpr std::uint64_t kPedalBrakeAction = 0x0E83633C00000000ull;
+inline constexpr std::uint32_t kExhaustPopHash = 0x5F6B9093u;
+inline constexpr std::uint32_t kExhaustLiftHash = 0xD09AE492u;
+inline constexpr std::uint32_t kTurboVoiceHash = 0x63CB9F3Eu;     // joaat("turbo")
+}  // namespace ecs
 
 // ---- Natives (called by hash through VISE) -----------------------------------
 namespace native {
@@ -69,6 +103,22 @@ inline constexpr std::uint64_t kIsPedArmed = 0xF5C1568E3496F097ull;             
 inline constexpr std::uint64_t kIsPedMobilePhoneActive = 0x7030AF245D52AA90ull;       // (ped) -> bool
 inline constexpr std::uint64_t kIsPedRunningMobilePhoneTask = 0x7D0DA88AD501AD08ull;  // (ped, bool) -> bool
 inline constexpr std::uint64_t kIsCellCamActiveForPed = 0xE2EB7E2EB1B8BA6Cull;        // (ped) -> bool
+inline constexpr std::uint64_t kGetPedInVehicleSeat = 0x8F49AC9944BF22DDull;            // (veh, seat) -> ped (2 cells)
+inline constexpr std::uint64_t kIsPedBeingJacked = 0x20E676EC65B6801Dull;               // (ped) -> bool
+inline constexpr std::uint64_t kGetPedsJacker = 0x93E1FB3064ED723Cull;                  // (ped) -> ped (2 cells)
+inline constexpr std::uint64_t kGetPedIsBeingGrappled = 0x4A74FBEAC42030DAull;          // (ped) -> bool
+inline constexpr std::uint64_t kGetPedGrappleState = 0x68E5597FDCEE0EA2ull;             // (ped) -> int
+inline constexpr std::uint64_t kGetVehiclePetrolCapAndLevel = 0x9D3825FF88C2ACF0ull;    // (veh, float*, float*) -> void
+inline constexpr std::uint64_t kGetEntitySpeedVector = 0x95BE623A0D24F67Eull;           // (ent, relative) -> vec3
+inline constexpr std::uint64_t kGetEntityForwardVector = 0xA44F6468DBED263Full;         // (ent) -> vec3
+inline constexpr std::uint64_t kGetEntityHeading = 0x91D0AAF83DCF226Aull;               // (ent) -> float
+inline constexpr std::uint64_t kGetEntityBoneIndexByName = 0x3893EDB145357016ull;       // (ent, hash) -> int
+inline constexpr std::uint64_t kGetWorldPosOfEntityBone = 0xCB97E35A7D305AF1ull;        // (ent, bone) -> vec3
+inline constexpr std::uint64_t kGetOffsetFromEntityGivenWorld = 0xD3651963B68394E5ull;  // (ent, x, y, z) -> vec3
+inline constexpr std::uint64_t kHasNamedPtfxAssetLoaded = 0x6EC70A299A448D0Dull;        // (hash) -> bool
+inline constexpr std::uint64_t kRequestNamedPtfxAsset = 0x43F2B1700D4DCAC4ull;          // (hash) -> void
+inline constexpr std::uint64_t kUseParticleFxAsset = 0x3DCB22ED5EF24F80ull;             // (hash) -> void
+inline constexpr std::uint64_t kStartPtfxNonLoopedOnEntity = 0xECCBF9DEA3198DF7ull;     // (fx, ent, off, rot, scale, ...) -> int
 inline constexpr std::uint64_t kGetEntitySpeed = 0x5ACC207E04945AEFull;
 inline constexpr std::uint64_t kIsScreenFadedOut = 0x20D007B80AB8D37Full;         // () -> bool
 inline constexpr std::uint64_t kGetIsLoadingScreenActive = 0x6F9A64F38E2B40A7ull;  // () -> bool

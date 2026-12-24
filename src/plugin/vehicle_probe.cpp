@@ -1,13 +1,23 @@
 #include "plugin/vehicle_probe.hpp"
 
+#include <windows.h>
+
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string_view>
 
+#include "core/drivetrain_assist.hpp"
+#include "core/exhaust_logic.hpp"
 #include "core/game_facts.hpp"
+#include "core/telemetry_logic.hpp"
+#include "plugin/exhaust_fx.hpp"
 #include "plugin/host_log.hpp"
+#include "plugin/mid_hooks.hpp"
 #include "plugin/plugin_state.hpp"
+#include "plugin/vehicle_ecs.hpp"
 #include "plugin/vise_util.hpp"
 
 namespace mt::plugin {
@@ -30,11 +40,22 @@ std::uint64_t g_brake_veh_hi = 0;
 std::uint64_t g_cached_veh_lo = 0;
 std::uint64_t g_cached_veh_hi = 0;
 bool g_cached_veh_is_land = true;
+bool g_cached_veh_is_heavy_truck = false;
+bool g_cached_veh_factory_turbo = false;
+bool g_cached_veh_turbo_seen = false;
 std::uint64_t g_last_veh_lo = 0;
 std::uint64_t g_last_veh_hi = 0;
 float g_redline_sec = 0.0f;
 float g_accum_damage_hp = 0.0f;
 float g_stall_sec = 0.0f;
+
+HoldWithGrace g_struggle_grace;
+KinematicsTracker g_kinematics;
+BoostTracker g_boost;
+DragTimerState g_drag;
+ExhaustController g_exhaust;
+std::uint64_t g_last_fuel_ms = 0;
+std::uint32_t g_seen_pop_seq = 0;
 
 bool call(std::uint64_t hash, vise_native_ctx_v1& c) { return call_native(g_host, hash, c); }
 
@@ -103,6 +124,73 @@ bool ask_model_flag(std::uint64_t hash, std::uint32_t model_hash) {
     return static_cast<std::uint32_t>(c.returns[0]) != 0;
 }
 
+constexpr std::uint32_t joaat_model(std::string_view s) {
+    std::uint32_t h = 0;
+    for (char c : s) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        h += static_cast<std::uint8_t>(c);
+        h += (h << 10);
+        h ^= (h >> 6);
+    }
+    h += (h << 3);
+    h ^= (h >> 11);
+    h += (h << 15);
+    return h;
+}
+
+// 1.0.2.1 factory-turbocharged vehicles (REL 174 stock turbo bank).
+bool is_factory_turbo_model(std::uint32_t model_hash) {
+    static constexpr std::uint32_t kFactoryTurbo[] = {
+        joaat_model("akane"),       joaat_model("baller8"),    joaat_model("bandito"),    joaat_model("banshee"),
+        joaat_model("bison1800"),   joaat_model("bison3800"),  joaat_model("caracara4x4"),joaat_model("carbonizzare"),
+        joaat_model("comet7"),      joaat_model("coquette4"),  joaat_model("dubsta"),     joaat_model("elegy"),
+        joaat_model("emerus"),      joaat_model("furia"),      joaat_model("gresleyxt"),  joaat_model("greta"),
+        joaat_model("hellion"),     joaat_model("infernus2"),  joaat_model("italirsx"),   joaat_model("jugular"),
+        joaat_model("marshall"),    joaat_model("patriot3"),   joaat_model("penumbra"),   joaat_model("penumbraff"),
+        joaat_model("sandking_4dr"),joaat_model("speedo"),     joaat_model("spritz"),     joaat_model("sugoi"),
+        joaat_model("sultan"),      joaat_model("thrax"),      joaat_model("toros"),      joaat_model("vitello"),
+        joaat_model("vstr"),        joaat_model("willard"),    joaat_model("zorrusso"),
+    };
+    for (std::uint32_t h : kFactoryTurbo) {
+        if (h == model_hash) return true;
+    }
+    return false;
+}
+
+// Explicit 1.0.2.1 non-car/non-geared model denylist (planes, helicopters, boats/watercraft,
+// bicycles, scooters, and wheelchairs) so NativeTransmission never intercepts triggers or buttons
+// even if GET_VEHICLE_CLASS or IS_THIS_MODEL_A_* misclassifies military/emergency craft.
+bool is_excluded_non_geared_model(std::uint32_t model_hash) {
+    static constexpr std::uint32_t kExcluded[] = {
+        // Planes
+        joaat_model("216cstreamer"), joaat_model("dodo"),          joaat_model("duster"),       joaat_model("duster2"),
+        joaat_model("dzy200"),       joaat_model("dzy80"),         joaat_model("jet"),          joaat_model("jet2"),
+        joaat_model("mallard"),      joaat_model("mammatus"),      joaat_model("nimbus"),       joaat_model("shamal"),
+        joaat_model("lazer"),        joaat_model("crake"),
+        // Helicopters
+        joaat_model("buzzard"),      joaat_model("cargobob"),      joaat_model("maverick"),     joaat_model("polmav"),
+        joaat_model("seasparrow"),   joaat_model("supervolito"),   joaat_model("swift"),        joaat_model("valkyrie"),
+        joaat_model("volatus"),
+        // Boats & watercraft
+        joaat_model("coastguard"),   joaat_model("airgator"),      joaat_model("azure"),        joaat_model("blade500"),
+        joaat_model("bombora"),      joaat_model("calder"),        joaat_model("clarion"),      joaat_model("cretacean"),
+        joaat_model("dibnah"),       joaat_model("dinghy"),        joaat_model("flatdeck"),     joaat_model("fortune"),
+        joaat_model("hemming"),      joaat_model("seashark"),      joaat_model("seashark2"),    joaat_model("seashark3"),
+        joaat_model("jetmax"),       joaat_model("marquis"),       joaat_model("predator"),     joaat_model("speeder"),
+        joaat_model("squalo"),       joaat_model("submersible"),   joaat_model("suntrap"),      joaat_model("toro"),
+        joaat_model("tropic"),       joaat_model("tug"),
+        // Bicycles, scooters & wheelchairs
+        joaat_model("bmx"),          joaat_model("cruiser"),       joaat_model("scorcher"),     joaat_model("tribike"),
+        joaat_model("tribike2"),     joaat_model("tribike3"),      joaat_model("fixter"),       joaat_model("inductor"),
+        joaat_model("wheelchair"),   joaat_model("mobilityscooter"), joaat_model("eboost"),     joaat_model("lombike"),
+        joaat_model("faggio"),       joaat_model("faggio2"),       joaat_model("faggio3"),
+    };
+    for (std::uint32_t h : kExcluded) {
+        if (h == model_hash) return true;
+    }
+    return false;
+}
+
 bool is_land_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t veh_lo, std::uint64_t veh_hi) {
     if (veh_lo == g_cached_veh_lo && veh_hi == g_cached_veh_hi) {
         return g_cached_veh_is_land;
@@ -112,6 +200,8 @@ bool is_land_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t v
 
     bool land = !in_boat;
     bool is_boat = false, is_jetski = false, is_heli = false, is_plane = false, is_train = false;
+    bool model_excluded = false;
+    bool no_ecs_gearbox = false;
     std::uint32_t model = 0;
     std::int32_t vclass = -1;
     if (land) {
@@ -122,12 +212,13 @@ bool is_land_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t v
         if (call(native::kGetEntityModel, c) && c.return_count >= 1) {
             model = static_cast<std::uint32_t>(c.returns[0]);
             if (model != 0) {
+                model_excluded = is_excluded_non_geared_model(model);
                 is_boat = ask_model_flag(native::kIsThisModelABoat, model);
                 is_jetski = ask_model_flag(native::kIsThisModelAJetski, model);
                 is_heli = ask_model_flag(native::kIsThisModelAHeli, model);
                 is_plane = ask_model_flag(native::kIsThisModelAPlane, model);
                 is_train = ask_model_flag(native::kIsThisModelATrain, model);
-                if (is_boat || is_jetski || is_heli || is_plane || is_train) land = false;
+                if (model_excluded || is_boat || is_jetski || is_heli || is_plane || is_train) land = false;
             }
         }
         vise_native_ctx_v1 cc{};
@@ -136,18 +227,34 @@ bool is_land_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t v
         cc.args[1] = veh_hi;
         if (call(native::kGetVehicleClass, cc) && cc.return_count >= 1) {
             vclass = static_cast<std::int32_t>(static_cast<std::uint32_t>(cc.returns[0]));
-            // Title vehicle classes: 14 Boats, 15 Helicopters, 16 Planes, 21 Trains.
-            if (vclass == 14 || vclass == 15 || vclass == 16 || vclass == 21) land = false;
+            // Title vehicle classes: 13 Cycles/Bicycles, 14 Boats, 15 Helicopters, 16 Planes, 21 Trains.
+            if (vclass == 13 || vclass == 14 || vclass == 15 || vclass == 16 || vclass == 21) land = false;
+            // Heavy trucks & utility equipment: 10 Industrial, 11 Utility, 20 Commercial.
+            g_cached_veh_is_heavy_truck = (vclass == 10 || vclass == 11 || vclass == 20);
+        } else {
+            g_cached_veh_is_heavy_truck = false;
+        }
+        // Final hardware-truth gate: verify the vehicle actually has an ECS transmission component.
+        // Planes, helicopters, boats, jetskis, bicycles, and scooters have no wheeled gearbox.
+        if (land && ecs_layout_ok()) {
+            const EcsVehicleInfo ecs = ecs_inspect_vehicle(veh_lo, veh_hi);
+            if (ecs.ecs_id != 0 && ecs.gearbox == 0) {
+                no_ecs_gearbox = true;
+                land = false;
+            }
         }
     }
     if (shared().live_log.load(std::memory_order_relaxed)) {
-        MT_INFO("vehicle probe: model=0x%08X class=%d land=%d (in_boat=%d boat=%d jetski=%d heli=%d plane=%d train=%d)",
-                model, vclass, land ? 1 : 0, in_boat ? 1 : 0, is_boat ? 1 : 0, is_jetski ? 1 : 0, is_heli ? 1 : 0,
-                is_plane ? 1 : 0, is_train ? 1 : 0);
+        MT_INFO("vehicle probe: model=0x%08X class=%d land=%d (excl=%d no_gb=%d in_boat=%d boat=%d jetski=%d heli=%d "
+                "plane=%d train=%d)",
+                model, vclass, land ? 1 : 0, model_excluded ? 1 : 0, no_ecs_gearbox ? 1 : 0, in_boat ? 1 : 0,
+                is_boat ? 1 : 0, is_jetski ? 1 : 0, is_heli ? 1 : 0, is_plane ? 1 : 0, is_train ? 1 : 0);
     }
     g_cached_veh_lo = veh_lo;
     g_cached_veh_hi = veh_hi;
     g_cached_veh_is_land = land;
+    g_cached_veh_factory_turbo = (model != 0) && is_factory_turbo_model(model);
+    g_cached_veh_turbo_seen = false;
     return land;
 }
 
@@ -243,6 +350,68 @@ bool is_ped_using_phone(std::uint64_t ped_lo, std::uint64_t ped_hi) {
         return true;
     }
     return false;
+}
+
+bool is_ped_driver_seat(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t veh_lo, std::uint64_t veh_hi) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 3;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    c.args[2] = static_cast<std::uint64_t>(static_cast<std::uint32_t>(-1));  // seat -1 = driver
+    if (!call(native::kGetPedInVehicleSeat, c) || c.return_count < 2) return true;  // fallback: assume driver
+    return c.returns[0] == ped_lo && c.returns[1] == ped_hi;
+}
+
+bool is_ped_in_struggle(std::uint64_t ped_lo, std::uint64_t ped_hi) {
+    bool jacked = false;
+    if (ask_about_ped(native::kIsPedBeingJacked, ped_lo, ped_hi, jacked) && jacked) return true;
+    bool grappled = false;
+    if (ask_about_ped(native::kGetPedIsBeingGrappled, ped_lo, ped_hi, grappled) && grappled) return true;
+    vise_native_ctx_v1 gs{};
+    gs.arg_count = 2;
+    gs.args[0] = ped_lo;
+    gs.args[1] = ped_hi;
+    if (call(native::kGetPedGrappleState, gs) && gs.return_count >= 1 &&
+        static_cast<std::int32_t>(static_cast<std::uint32_t>(gs.returns[0])) > 0) {
+        return true;
+    }
+    vise_native_ctx_v1 jk{};
+    jk.arg_count = 2;
+    jk.args[0] = ped_lo;
+    jk.args[1] = ped_hi;
+    if (call(native::kGetPedsJacker, jk) && jk.return_count >= 2 && (jk.returns[0] != 0 || jk.returns[1] != 0)) {
+        return true;
+    }
+    return false;
+}
+
+bool read_vehicle_speed_vector(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_vx, float& out_vy) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 3;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    c.args[2] = 1u;  // relative = true -> local (lateral X, forward Y, up Z)
+    if (!call(native::kGetEntitySpeedVector, c) || c.return_count < 2) return false;
+    // RAGE 9 packs Vector3 into 2 u64 return slots: returns[0] = (x | y<<32), returns[1] = z.
+    out_vx = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[0] & 0xFFFFFFFFull));
+    out_vy = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[0] >> 32u));
+    return std::isfinite(out_vx) && std::isfinite(out_vy);
+}
+
+bool read_vehicle_fuel(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_cap, float& out_level) {
+    alignas(16) float cap[4]{};
+    alignas(16) float lvl[4]{};
+    vise_native_ctx_v1 c{};
+    c.arg_count = 4;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    c.args[2] = reinterpret_cast<std::uint64_t>(cap);
+    c.args[3] = reinterpret_cast<std::uint64_t>(lvl);
+    if (!call(native::kGetVehiclePetrolCapAndLevel, c)) return false;
+    if (!std::isfinite(cap[0]) || !std::isfinite(lvl[0]) || cap[0] <= 0.0f || lvl[0] < 0.0f) return false;
+    out_cap = cap[0];
+    out_level = std::min(lvl[0], cap[0]);
+    return true;
 }
 
 void release_brake_hold() {
@@ -365,11 +534,14 @@ InVehicle probe(double dt) {
     }
 
     const bool driving_now = s.driving(now_ms());
+    const bool shift_mode_in_car =
+        in_veh == InVehicle::Yes && s.input_ready.load(std::memory_order_relaxed) &&
+        (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto);
     const bool manual_in_car =
         in_veh == InVehicle::Yes && s.input_ready.load(std::memory_order_relaxed) &&
         s.manual.load(std::memory_order_relaxed);
     const bool manual_driving = manual_in_car && driving_now;
-    if (manual_in_car && !manual_driving && (engine_on || s.stalled.load(std::memory_order_relaxed))) {
+    if (shift_mode_in_car && !driving_now && (engine_on || s.stalled.load(std::memory_order_relaxed))) {
         s.step_pre_drive_shift(speed);
     }
     s.ped_armed.store(in_veh == InVehicle::Yes && is_ped_armed(lo, hi), std::memory_order_relaxed);
@@ -381,53 +553,272 @@ InVehicle probe(double dt) {
         }
         g_last_phone_open = phone_open;
     }
-    const bool parked = manual_in_car && s.parked.load(std::memory_order_relaxed);
+
+    const std::uint64_t now_t = now_ms();
+    const bool raw_struggle = (in_veh == InVehicle::Yes) && is_ped_in_struggle(lo, hi);
+    s.in_struggle.store(g_struggle_grace.update(now_t, raw_struggle, 300u), std::memory_order_relaxed);
+
+    const bool driver_seat = (in_veh == InVehicle::Yes && has_veh) ? is_ped_driver_seat(lo, hi, veh_lo, veh_hi) : true;
+    s.is_driver.store(driver_seat, std::memory_order_relaxed);
+    s.is_heavy_truck.store(in_veh == InVehicle::Yes && has_veh && g_cached_veh_is_heavy_truck,
+                           std::memory_order_relaxed);
+
+    // ---- Telemetry, ECS sensors, Driving Assists, Line-Lock & Exhaust FX ----
+    if (in_veh == InVehicle::Yes && has_veh) {
+        const float dt_f = dt > 0.0 && dt < 0.5 ? static_cast<float>(dt) : 0.016f;
+        const float raw_rt = s.rt.load();
+        const float raw_lt = s.lt.load();
+
+        // 1. Local velocity -> G-Force Globe, Drift Angle/Timer, Drag/Sprint/Braking Timers
+        float local_vx = 0.0f, local_vy = speed;
+        if (read_vehicle_speed_vector(veh_lo, veh_hi, local_vx, local_vy)) {
+            g_kinematics.update(local_vx, local_vy, dt_f);
+            s.g_lat.store(g_kinematics.g_lat);
+            s.g_lon.store(g_kinematics.g_lon);
+            s.drift_angle_deg.store(g_kinematics.drift_angle_deg);
+            s.drift_timer_sec.store(g_kinematics.drift_timer_sec);
+        }
+        if (s.live_hud_drag_timers.load(std::memory_order_relaxed)) {
+            g_drag.update(speed, raw_rt, raw_lt, dt_f);
+            s.drag_armed.store(g_drag.armed, std::memory_order_relaxed);
+            s.drag_running.store(g_drag.running, std::memory_order_relaxed);
+            s.drag_0_60_sec.store(g_drag.t_0_60);
+            s.drag_0_100_sec.store(g_drag.t_0_100);
+            s.drag_60_130_sec.store(g_drag.t_60_130);
+            s.drag_qmile_sec.store(g_drag.t_qmile);
+            s.drag_qmile_trap.store(g_drag.qmile_trap_ms);
+            s.drag_brake_m.store(g_drag.last_brake_m);
+        }
+
+        // 2. Fuel tank (sampled every 250 ms)
+        if (s.live_hud_fuel_gauge.load(std::memory_order_relaxed) &&
+            (g_last_fuel_ms == 0 || now_t >= g_last_fuel_ms + 250u)) {
+            g_last_fuel_ms = now_t;
+            float cap = 0.0f, lvl = 0.0f;
+            if (read_vehicle_fuel(veh_lo, veh_hi, cap, lvl)) {
+                s.fuel_capacity.store(cap);
+                s.fuel_level.store(lvl);
+            } else {
+                s.fuel_capacity.store(0.0f);
+            }
+        }
+
+        // 3. ECS inspection, engine/climate/voltage sensors, turbo boost, and mid-hook targeting
+        const EcsVehicleInfo ecs = ecs_inspect_vehicle(veh_lo, veh_hi);
+        s.veh_ecs_id.store(ecs.ecs_id, std::memory_order_relaxed);
+        s.is_electric.store(ecs.is_electric, std::memory_order_relaxed);
+
+        if (ecs.valid) {
+            const DirectEngineProbe eng_probe = ecs_probe_engine(ecs);
+            const DashboardTelemetry dash = mid_hooks_poll_dashboard();
+            if (eng_probe.valid) {
+                s.coolant_temp_c.store(eng_probe.coolant_c);
+                s.outside_temp_c.store(eng_probe.outside_c);
+                s.engine_load_pct.store(eng_probe.load_pct);
+                s.battery_volts.store(dash.valid && std::isfinite(dash.voltage) ? dash.voltage : eng_probe.voltage);
+            }
+            if (dash.valid) {
+                s.oil_temp_c.store(dash.oil_temp_c);
+            }
+
+            const TurboProbe turbo = ecs_probe_turbo(ecs);
+            if (!ecs.is_electric && turbo.fitted && turbo.signal > 0.02f) {
+                g_cached_veh_turbo_seen = true;
+            }
+            const bool has_turbo =
+                !ecs.is_electric && turbo.fitted && (g_cached_veh_factory_turbo || g_cached_veh_turbo_seen);
+            s.turbo_fitted.store(has_turbo, std::memory_order_relaxed);
+            g_boost.update(has_turbo, turbo.signal, s.engine_load_pct.load(), dt_f);
+            s.boost_psi.store(g_boost.psi);
+            s.boost_peak_psi.store(g_boost.peak_psi);
+
+            const bool free_rev_on = s.live_free_rev_audio.load(std::memory_order_relaxed) &&
+                                     driver_seat && !ecs.is_electric &&
+                                     (s.neutral_gear.load(std::memory_order_relaxed) ||
+                                      s.clutch.load(std::memory_order_relaxed) ||
+                                      s.parked.load(std::memory_order_relaxed) ||
+                                      s.launch_staged.load(std::memory_order_relaxed));
+            const bool launch_spool = s.launch_staged.load(std::memory_order_relaxed) &&
+                                      s.launch_ready.load(std::memory_order_relaxed) &&
+                                      s.live_launch_turbo_spool.load(std::memory_order_relaxed);
+            mid_hooks_set_target(ecs.ecs_id, ecs.gearbox, ecs.engine, free_rev_on, s.free_rev_norm.load(),
+                                 launch_spool, now_t);
+
+            // 4. Burnout / Line-Lock, TCS / ESC / Power-Slide Protection & Engine/Jake Braking (driver only)
+            if (driver_seat) {
+                // Launch Control takes priority over Burnout so staging never spins the rear wheels.
+                const bool staged_lc = s.launch_staged.load(std::memory_order_relaxed);
+                const auto bmode = static_cast<BurnoutMode>(s.live_burnout_mode.load(std::memory_order_relaxed));
+                const BurnoutOutput bo = staged_lc
+                                             ? BurnoutOutput{}
+                                             : evaluate_burnout(
+                                                   bmode, s.parked.load(std::memory_order_relaxed),
+                                                   s.neutral_gear.load(std::memory_order_relaxed),
+                                                   s.in_reverse.load(std::memory_order_relaxed),
+                                                   speed, raw_rt, raw_lt, s.clutch.load(std::memory_order_relaxed));
+                s.burnout_active.store(bo.active, std::memory_order_relaxed);
+
+                const WheelSpeeds wheels = mid_hooks_poll_wheels();
+                const AssistOutput assist = evaluate_driving_assists(
+                    static_cast<AssistLevel>(s.live_tcs_mode.load(std::memory_order_relaxed)),
+                    static_cast<AssistLevel>(s.live_esc_mode.load(std::memory_order_relaxed)),
+                    s.live_power_slide_protection.load(std::memory_order_relaxed),
+                    bo.active, speed, raw_rt, g_kinematics.drift_angle_deg, local_vx, wheels);
+                s.tcs_active.store(assist.tcs_active, std::memory_order_relaxed);
+                s.esc_active.store(assist.esc_active, std::memory_order_relaxed);
+                s.yield_gear_lock.store(assist.yield_gear_lock, std::memory_order_relaxed);
+
+                WheelBrakeCmd wb{};
+                wb.gearbox = ecs.gearbox;
+                wb.engine = ecs.engine;
+                wb.vehicle_speed_ms = speed;
+                if (bo.lock_front_wheels) {
+                    wb.wheel_mask = 0x03u;  // FL + FR locked dead still for line-lock burnout
+                    wb.line_lock = true;
+                } else if (assist.brake_wheel_mask != 0) {
+                    wb.wheel_mask = assist.brake_wheel_mask;
+                    wb.line_lock = false;
+                    wb.esc_strength = assist.brake_wheel_strength;
+                }
+                mid_hooks_set_wheel_brake(wb);
+
+                if (assist.throttle_cap < 0.99f && raw_rt > assist.throttle_cap) {
+                    ecs_write_pedal(ecs.control, game::ecs::kPedalGasAction, assist.throttle_cap, 45);
+                }
+
+                const EngineBrakeOutput eb = evaluate_engine_braking(
+                    static_cast<EngineBrakeMode>(s.live_engine_braking.load(std::memory_order_relaxed)),
+                    s.live_jake_brake.load(std::memory_order_relaxed),
+                    g_cached_veh_is_heavy_truck,
+                    s.manual.load(std::memory_order_relaxed),
+                    s.clutch.load(std::memory_order_relaxed),
+                    s.parked.load(std::memory_order_relaxed),
+                    s.neutral_gear.load(std::memory_order_relaxed),
+                    s.in_reverse.load(std::memory_order_relaxed),
+                    raw_rt, raw_lt, speed, s.rpm.load(), s.top_rpm.load(), now_t);
+                s.jake_active.store(eb.jake_active, std::memory_order_relaxed);
+                if (eb.brake_force > 0.01f) {
+                    ecs_write_pedal(ecs.control, game::ecs::kPedalBrakeAction, eb.brake_force, 45);
+                }
+            } else {
+                s.yield_gear_lock.store(false, std::memory_order_relaxed);
+                mid_hooks_set_wheel_brake({});
+            }
+
+            // 5. Exhaust Pops, Overrun Burble, Native PTFX Flames & Exhaust Smoke
+            const auto flame_mode = static_cast<ExhaustFlameMode>(s.live_exhaust_flames.load(std::memory_order_relaxed));
+            if (flame_mode != ExhaustFlameMode::Off) {
+                exhaust_fx_preload(g_host);
+            }
+            const std::uint32_t pop_seq = s.exhaust_pop_seq.load(std::memory_order_relaxed);
+            const bool limiter_pop = (pop_seq != g_seen_pop_seq);
+            g_seen_pop_seq = pop_seq;
+            const float burble_int = s.live_burble_intensity.load();
+            const ExhaustOutput ex = g_exhaust.step(
+                s.live_exhaust_pops.load(std::memory_order_relaxed),
+                s.live_overrun_burble.load(std::memory_order_relaxed),
+                burble_int,
+                s.live_burble_duration_ms.load(std::memory_order_relaxed),
+                s.live_burble_min_rpm_pct.load(),
+                s.live_burble_min_speed_mph.load(),
+                flame_mode,
+                s.live_exhaust_flame_interval_ms.load(std::memory_order_relaxed),
+                static_cast<ExhaustSmokeMode>(s.live_exhaust_smoke.load(std::memory_order_relaxed)),
+                ecs.is_electric, engine_on, limiter_pop,
+                s.gear.load(std::memory_order_relaxed), raw_rt, s.rpm.load(), s.top_rpm.load(),
+                speed, s.clutch.load(std::memory_order_relaxed) || s.neutral_gear.load(std::memory_order_relaxed),
+                now_t, s.live_exhaust_pop_min_rpm_pct.load(), s.live_exhaust_pop_chance.load(),
+                s.live_exhaust_pop_min.load(std::memory_order_relaxed),
+                s.live_exhaust_pop_max.load(std::memory_order_relaxed),
+                s.live_exhaust_pop_interval_ms.load(std::memory_order_relaxed),
+                s.live_exhaust_flame_chance.load(),
+                s.live_burble_max_pops.load(std::memory_order_relaxed));
+            if (ex.trigger_lift) {
+                ecs_trigger_exhaust_pop(ecs.ecs_id, true, burble_int);
+            } else if (ex.trigger_pop) {
+                ecs_trigger_exhaust_pop(ecs.ecs_id, false, std::max(0.65f, burble_int));
+            }
+            if (ex.trigger_flame) {
+                exhaust_fx_trigger_flame(g_host, veh_lo, veh_hi, flame_mode, s.live_exhaust_flame_scale.load());
+            }
+            if (ex.trigger_smoke) {
+                exhaust_fx_trigger_smoke(g_host, veh_lo, veh_hi, g_cached_veh_is_heavy_truck);
+            }
+        }
+    } else {
+        g_kinematics.reset();
+        g_boost.reset();
+        g_drag.reset();
+        g_exhaust.reset();
+        g_last_fuel_ms = 0;
+        s.yield_gear_lock.store(false, std::memory_order_relaxed);
+        mid_hooks_set_target(0, 0, 0, false, 0.0f, false, now_t);
+        mid_hooks_set_wheel_brake({});
+    }
+    const bool controlled_in_car =
+        in_veh == InVehicle::Yes && s.input_ready.load(std::memory_order_relaxed) &&
+        (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto);
+    const bool controlled_driving = controlled_in_car && driving_now;
+    const bool parked = controlled_in_car && s.parked.load(std::memory_order_relaxed);
     const bool lt_held = s.lt.load() > kBrakeCancelNorm;
     const bool rt_held = s.rt.load() >= 0.05f;
     const bool brake_only = lt_held && !rt_held;
     const float stop_thresh = g_brake_hold_active ? 1.5f : (kStoppedSpeedMs + 0.1f);
-    const bool want_stopped_brake = manual_driving && brake_only && speed <= stop_thresh;
+    const bool want_stopped_brake = controlled_driving && brake_only && speed <= stop_thresh;
+    const bool launch_staged_hold = in_veh == InVehicle::Yes && has_veh && s.launch_staged.load(std::memory_order_relaxed);
+    const bool neutral_stopped_rev =
+        controlled_in_car && s.neutral_gear.load(std::memory_order_relaxed) && speed <= 0.35f && rt_held;
+    const bool user_hb_held =
+        s.user_handbrake.load(std::memory_order_relaxed) || ((GetAsyncKeyState(VK_SPACE) & 0x8000) != 0);
+    const bool native_auto_hb_rev_lights =
+        has_veh && s.live_auto_brake_lights.load(std::memory_order_relaxed) && in_veh == InVehicle::Yes &&
+        !s.manual.load(std::memory_order_relaxed) && engine_on && speed <= 0.35f &&
+        ((s.current_drive_mode() == DriveMode::RealAuto && s.neutral_gear.load(std::memory_order_relaxed)) ||
+         (s.current_drive_mode() == DriveMode::Stock && user_hb_held && rt_held));
 
     const bool dmg_enabled = s.live_engine_damage.load(std::memory_order_relaxed);
     const bool stall_enabled = s.live_stall_engine.load(std::memory_order_relaxed);
     has_veh = has_veh && (in_veh == InVehicle::Yes || s.stalled.load(std::memory_order_relaxed));
 
     const bool want_auto_brake_lights =
-        has_veh && should_hold_auto_brake_lights(
-                       s.live_auto_brake_lights.load(std::memory_order_relaxed),
-                       in_veh == InVehicle::Yes,
-                       s.manual.load(std::memory_order_relaxed),
-                       engine_on,
-                       g_auto_brake_lights_active,
-                       speed,
-                       s.rt.load(),
-                       s.lt.load(),
-                       driving_now ? s.engine_throttle.load() : 0.0f);
+        native_auto_hb_rev_lights ||
+        (has_veh && should_hold_auto_brake_lights(
+                        s.live_auto_brake_lights.load(std::memory_order_relaxed),
+                        in_veh == InVehicle::Yes,
+                        s.manual.load(std::memory_order_relaxed),
+                        engine_on,
+                        g_auto_brake_lights_active,
+                        speed,
+                        s.rt.load(),
+                        s.lt.load(),
+                        driving_now ? s.engine_throttle.load() : 0.0f));
 
-    // In Park, use SET_VEHICLE_HANDBRAKE only (never foot brake) so revving never triggers
-    // the game's burnout controller and residual torque never creeps the car forward.
-    // In automatic mode while fully stopped with the engine running, keep brake lights lit
-    // to simulate holding the foot brake at a stop.
-    if ((parked || want_stopped_brake) && has_veh) {
+    // In Park, Launch Control staging, or revving at a full stop in Neutral: hold native handbrake
+    // so revving never creeps forward or burns out. Keep brake lights illuminated when holding
+    // brakes or when auto-brake-lights applies while stopped and revving in Neutral/handbrake.
+    if ((parked || want_stopped_brake || launch_staged_hold || neutral_stopped_rev) && has_veh) {
         if ((g_brake_hold_active || g_handbrake_active || g_auto_brake_lights_active) &&
             (g_brake_veh_lo != veh_lo || g_brake_veh_hi != veh_hi)) {
             release_brake_hold();
         }
         g_brake_veh_lo = veh_lo;
         g_brake_veh_hi = veh_hi;
-        if (g_auto_brake_lights_active) {
+        if (g_auto_brake_lights_active && !want_auto_brake_lights) {
             g_auto_brake_lights_active = false;
             set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, false);
         }
-        if (want_stopped_brake && !parked) {
+        if (want_stopped_brake && !parked && !launch_staged_hold && !neutral_stopped_rev) {
             g_brake_hold_active = true;
             set_vehicle_brake_amount(veh_lo, veh_hi, 1.0f);
         } else if (g_brake_hold_active) {
             g_brake_hold_active = false;
             set_vehicle_brake_amount(veh_lo, veh_hi, 0.0f);
         }
-        set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, lt_held);
-        if (parked) {
+        const bool keep_lights = lt_held || want_auto_brake_lights;
+        set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, keep_lights);
+        const bool hold_hb = parked || launch_staged_hold || neutral_stopped_rev ||
+                             (want_stopped_brake && speed <= 0.25f);
+        if (hold_hb) {
             g_handbrake_active = true;
             set_vehicle_flag(native::kSetVehicleHandbrake, veh_lo, veh_hi, true);
         } else if (g_handbrake_active) {

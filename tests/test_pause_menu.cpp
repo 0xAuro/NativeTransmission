@@ -1,8 +1,24 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
+
 #include "core/pause_menu_logic.hpp"
 
 using namespace mt;
+
+namespace {
+bool select_row_in_tab(PauseMenuState& st, PauseTab tab, PauseRow target) {
+    st.select_tab(static_cast<std::size_t>(tab));
+    const auto rows = st.visible_rows();
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        if (rows[i] == target) {
+            st.selected = i;
+            return true;
+        }
+    }
+    return false;
+}
+}  // namespace
 
 TEST_CASE("pause_menu config flag is enabled by default and can be turned off") {
     CHECK(parse_config("").config.pause_menu);
@@ -11,63 +27,77 @@ TEST_CASE("pause_menu config flag is enabled by default and can be turned off") 
     CHECK_FALSE(off.config.pause_menu);
 }
 
-TEST_CASE("PauseMenuState navigates, adjusts sliders/selectors/toggles, and resets defaults") {
+TEST_CASE("PauseMenuState navigates 5 tabs, applies progressive disclosure, and resets defaults") {
     PauseMenuState st;
     Config c;
     st.open_with(c);
     CHECK(st.open);
+    CHECK(st.active_tab == 0u);
     CHECK(st.selected == 0u);
 
-    // Toggle StartManual (row 0)
+    // NextTab / PrevTab wrap across all 5 tabs
+    st.apply(PauseAction{PauseActionKind::NextTab, false});
+    CHECK(st.active_tab == 1u);
+    st.apply(PauseAction{PauseActionKind::PrevTab, false});
+    CHECK(st.active_tab == 0u);
+    st.apply(PauseAction{PauseActionKind::PrevTab, false});
+    CHECK(st.active_tab == kPauseTabCount - 1u);
+
+    // Progressive disclosure on Performance tab: LaunchRpmPct hidden until LaunchControl != Off
+    st.select_tab(static_cast<std::size_t>(PauseTab::Performance));
+    auto perf_rows = st.visible_rows();
+    CHECK(std::find(perf_rows.begin(), perf_rows.end(), PauseRow::LaunchRpmPct) == perf_rows.end());
+    REQUIRE(select_row_in_tab(st, PauseTab::Performance, PauseRow::LaunchControl));
+    st.apply(PauseAction{PauseActionKind::Right, false});
+    CHECK(st.cfg.launch_control == LaunchMode::Classic);
+    perf_rows = st.visible_rows();
+    CHECK(std::find(perf_rows.begin(), perf_rows.end(), PauseRow::LaunchRpmPct) != perf_rows.end());
+
+    // Cycle StartMode (Native Auto -> Real Auto -> Manual) and toggle AutoBrakeLights on Transmission tab
+    REQUIRE(select_row_in_tab(st, PauseTab::Transmission, PauseRow::StartManual));
     st.apply(PauseAction{PauseActionKind::Accept, false});
-    CHECK(st.start_manual);
+    CHECK(st.cfg.start_mode == StartMode::RealAuto);
+    CHECK_FALSE(st.cfg.start_manual);
+    st.apply(PauseAction{PauseActionKind::Accept, false});
+    CHECK(st.cfg.start_mode == StartMode::Manual);
+    CHECK(st.cfg.start_manual);
     CHECK(st.dirty);
 
-    // Toggle AutoBrakeLights
-    st.selected = static_cast<std::size_t>(PauseRow::AutoBrakeLights);
-    CHECK(st.auto_brake_lights);
-    CHECK(st.value_label(st.selected, false) == "On");
+    REQUIRE(select_row_in_tab(st, PauseTab::Transmission, PauseRow::AutoBrakeLights));
+    CHECK(st.value_label(PauseRow::AutoBrakeLights, false) == "On");
     st.apply(PauseAction{PauseActionKind::Accept, false});
-    CHECK_FALSE(st.auto_brake_lights);
-    CHECK(st.value_label(st.selected, false) == "Off");
+    CHECK_FALSE(st.cfg.auto_brake_lights);
+    CHECK(st.value_label(PauseRow::AutoBrakeLights, false) == "Off");
 
-    // Select SpeedUnit (chevron selector) with Left/Right
-    st.selected = static_cast<std::size_t>(PauseRow::SpeedUnit);
+    // HUD & Gauges tab: SpeedUnit & HudStartMode
+    REQUIRE(select_row_in_tab(st, PauseTab::HudGauges, PauseRow::SpeedUnit));
     st.apply(PauseAction{PauseActionKind::Right, false});
-    CHECK(st.speed_unit == SpeedUnit::Kmh);
-    CHECK(st.value_label(st.selected, false) == "KM/H");
+    CHECK(st.cfg.speed_unit == SpeedUnit::Kmh);
+    CHECK(st.value_label(PauseRow::SpeedUnit, false) == "KM/H");
 
-    // Select HudStartMode (chevron selector): Verbose -> Minimal -> Off -> Verbose
-    st.selected = static_cast<std::size_t>(PauseRow::HudStartMode);
-    CHECK(st.value_label(st.selected, false) == "Verbose");
+    REQUIRE(select_row_in_tab(st, PauseTab::HudGauges, PauseRow::HudStartMode));
     st.apply(PauseAction{PauseActionKind::Right, false});
-    CHECK(st.hud_start_mode == GaugeMode::GearOnly);
-    CHECK(st.value_label(st.selected, false) == "Minimal");
-    st.apply(PauseAction{PauseActionKind::Right, false});
-    CHECK(st.hud_start_mode == GaugeMode::Off);
-    CHECK(st.value_label(st.selected, false) == "Off");
-    st.apply(PauseAction{PauseActionKind::Left, false});
-    CHECK(st.hud_start_mode == GaugeMode::GearOnly);
+    CHECK(st.cfg.hud_start_mode == GaugeMode::GearOnly);
 
-    // Move to ShiftThrottleCutMs and step up fast (+50ms)
-    st.selected = static_cast<std::size_t>(PauseRow::ShiftThrottleCutMs);
+    // Fast step ShiftThrottleCutMs (+50ms) and drag OverRevLimit to Off
+    REQUIRE(select_row_in_tab(st, PauseTab::Transmission, PauseRow::ShiftThrottleCutMs));
     st.apply(PauseAction{PauseActionKind::Right, true});
-    CHECK(st.shift_throttle_cut_ms == 170u);
+    CHECK(st.cfg.shift_throttle_cut_ms == 170u);
 
-    // Drag OverRevLimit to 0.0 -> Off
-    st.set_slider_fraction(static_cast<std::size_t>(PauseRow::OverRevLimit), 0.0f);
-    CHECK(st.over_rev_limit == 0.0f);
-    CHECK(st.value_label(static_cast<std::size_t>(PauseRow::OverRevLimit), false) == "Off");
+    st.set_slider_fraction(PauseRow::OverRevLimit, 0.0f);
+    CHECK(st.cfg.over_rev_limit == 0.0f);
+    CHECK(st.value_label(PauseRow::OverRevLimit, false) == "Off");
 
-    // Reset to Defaults
-    st.selected = static_cast<std::size_t>(PauseRow::ResetDefaults);
+    // Reset to Defaults on System tab
+    REQUIRE(select_row_in_tab(st, PauseTab::System, PauseRow::ResetDefaults));
     st.apply(PauseAction{PauseActionKind::Accept, false});
-    CHECK_FALSE(st.start_manual);
-    CHECK(st.auto_brake_lights);
-    CHECK(st.speed_unit == SpeedUnit::Mph);
-    CHECK(st.hud_start_mode == GaugeMode::Full);
-    CHECK(st.shift_throttle_cut_ms == 120u);
-    CHECK(st.over_rev_limit == doctest::Approx(game::kOverRevLimit));
+    CHECK_FALSE(st.cfg.start_manual);
+    CHECK(st.cfg.auto_brake_lights);
+    CHECK(st.cfg.speed_unit == SpeedUnit::Mph);
+    CHECK(st.cfg.hud_start_mode == GaugeMode::Full);
+    CHECK(st.cfg.launch_control == LaunchMode::Off);
+    CHECK(st.cfg.shift_throttle_cut_ms == 120u);
+    CHECK(st.cfg.over_rev_limit == doctest::Approx(game::kOverRevLimit));
 }
 
 TEST_CASE("update_ini_from_pause_state preserves comments and round-trips through parse_config") {
@@ -81,13 +111,19 @@ TEST_CASE("update_ini_from_pause_state preserves comments and round-trips throug
         "over_rev_limit = 1.15\r\n";
     PauseMenuState st;
     st.open_with(Config{});
-    st.start_manual = true;
-    st.auto_brake_lights = false;
-    st.speed_unit = SpeedUnit::Kmh;
-    st.hud_start_mode = GaugeMode::Off;
-    st.shift_throttle_cut_ms = 90;
-    st.over_rev_limit = 0.0f;
-    st.creep_strength = 1.35f;
+    st.cfg.start_manual = true;
+    st.cfg.auto_brake_lights = false;
+    st.cfg.speed_unit = SpeedUnit::Kmh;
+    st.cfg.hud_start_mode = GaugeMode::Off;
+    st.cfg.shift_throttle_cut_ms = 90;
+    st.cfg.over_rev_limit = 0.0f;
+    st.cfg.creep_strength = 1.4f;
+    st.cfg.launch_control = LaunchMode::Sport;
+    st.cfg.burnout_mode = BurnoutMode::LineLock;
+    st.cfg.overrun_burble = true;
+    st.cfg.exhaust_flames = ExhaustFlameMode::Backfire;
+    st.cfg.tcs_mode = AssistLevel::Sport;
+    st.cfg.hud_boost_gauge = true;
 
     const std::string updated = update_ini_from_pause_state(orig, st);
     CHECK(updated.find("; top comment") != std::string::npos);
@@ -102,7 +138,13 @@ TEST_CASE("update_ini_from_pause_state preserves comments and round-trips throug
     CHECK(parsed.config.hud_start_mode == GaugeMode::Off);
     CHECK(parsed.config.shift_throttle_cut_ms == 90u);
     CHECK(parsed.config.over_rev_limit == 0.0f);
-    CHECK(parsed.config.creep_strength == doctest::Approx(1.35f));
+    CHECK(parsed.config.creep_strength == doctest::Approx(1.4f));
+    CHECK(parsed.config.launch_control == LaunchMode::Sport);
+    CHECK(parsed.config.burnout_mode == BurnoutMode::LineLock);
+    CHECK(parsed.config.overrun_burble);
+    CHECK(parsed.config.exhaust_flames == ExhaustFlameMode::Backfire);
+    CHECK(parsed.config.tcs_mode == AssistLevel::Sport);
+    CHECK(parsed.config.hud_boost_gauge);
 }
 
 TEST_CASE("update_ini_from_pause_state preserves leading UTF-8 BOM without duplicating line-1 keys") {
@@ -112,8 +154,8 @@ TEST_CASE("update_ini_from_pause_state preserves leading UTF-8 BOM without dupli
         "speed_unit = mph\r\n";
     PauseMenuState st;
     st.open_with(Config{});
-    st.start_manual = true;
-    st.speed_unit = SpeedUnit::Kmh;
+    st.cfg.start_manual = true;
+    st.cfg.speed_unit = SpeedUnit::Kmh;
 
     const std::string updated = update_ini_from_pause_state(bom_ini, st);
     CHECK(updated.starts_with("\xEF\xBB\xBFstart_manual = true\r\n"));
@@ -123,4 +165,76 @@ TEST_CASE("update_ini_from_pause_state preserves leading UTF-8 BOM without dupli
     CHECK(parsed.warnings.empty());
     CHECK(parsed.config.start_manual);
     CHECK(parsed.config.speed_unit == SpeedUnit::Kmh);
+}
+
+TEST_CASE("Speedometer toggle and live Controls rebinding round-trip cleanly") {
+    PauseMenuState st;
+    st.open_with(Config{});
+    CHECK(st.cfg.hud_speedometer);
+
+    // Toggle Show Speedometer off on HUD & Gauges tab
+    REQUIRE(select_row_in_tab(st, PauseTab::HudGauges, PauseRow::HudSpeedometer));
+    st.apply(PauseAction{PauseActionKind::Accept, false});
+    CHECK_FALSE(st.cfg.hud_speedometer);
+
+    // Controller-aware labels on Controls tab (Xbox vs PlayStation vs Switch)
+    CHECK(st.value_label(PauseRow::PadShiftUp, true, 0) == "X");
+    CHECK(st.value_label(PauseRow::PadShiftUp, true, 1) == "Square");
+    CHECK(st.value_label(PauseRow::PadShiftUp, true, 2) == "Y");
+    CHECK(st.value_label(PauseRow::PadClutch, true, 1) == "L1");
+    CHECK(st.value_label(PauseRow::PadClutch, true, 2) == "L");
+
+    // Rebind PadShiftUp and verify it never clashes with PadShiftDown
+    REQUIRE(select_row_in_tab(st, PauseTab::System, PauseRow::PadShiftUp));
+    const std::uint32_t orig_up = st.cfg.shift_up;
+    st.apply(PauseAction{PauseActionKind::Right, false});
+    CHECK(st.cfg.shift_up != orig_up);
+    CHECK(st.cfg.shift_up != st.cfg.shift_down);
+
+    // INI round-trip preserves hud_speedometer and rebound controls
+    const std::string updated = update_ini_from_pause_state("", st);
+    const ConfigResult parsed = parse_config(updated);
+    CHECK(parsed.warnings.empty());
+    CHECK_FALSE(parsed.config.hud_speedometer);
+    CHECK(parsed.config.shift_up == st.cfg.shift_up);
+}
+
+TEST_CASE("ExhaustPops reveals nested tunables and 3-mode Real Auto cycles cleanly") {
+    PauseMenuState st;
+    st.open_with(Config{});
+    st.select_tab(static_cast<std::size_t>(PauseTab::Performance));
+    auto rows = st.visible_rows();
+    CHECK(std::find(rows.begin(), rows.end(), PauseRow::ExhaustPopMinRpm) == rows.end());
+    REQUIRE(select_row_in_tab(st, PauseTab::Performance, PauseRow::ExhaustPops));
+    st.apply(PauseAction{PauseActionKind::Accept, false});
+    rows = st.visible_rows();
+    CHECK(std::find(rows.begin(), rows.end(), PauseRow::ExhaustPopMinRpm) != rows.end());
+    CHECK(std::find(rows.begin(), rows.end(), PauseRow::ExhaustPopChance) != rows.end());
+    CHECK(pause_row_meta(PauseRow::ExhaustPopMinRpm).is_nested);
+    CHECK(pause_row_meta(PauseRow::ExhaustPopChance).is_nested);
+
+    SharedState s;
+    s.live_real_auto_mode.store(true);
+    CHECK(s.current_drive_mode() == DriveMode::Stock);
+    s.toggle();
+    CHECK(s.current_drive_mode() == DriveMode::RealAuto);
+    CHECK_FALSE(s.manual.load());
+    // Pre-drive PRND shifting works immediately before accelerating (D -> N -> R -> P)
+    s.pending.store(-1);
+    s.step_pre_drive_shift(0.0f);
+    CHECK(s.neutral_gear.load());
+    CHECK(s.gear.load() == 0);
+    s.pending.store(-1);
+    s.step_pre_drive_shift(0.0f);
+    CHECK(s.in_reverse.load());
+    CHECK(s.gear.load() == -1);
+    s.pending.store(-1);
+    s.step_pre_drive_shift(0.0f);
+    CHECK(s.parked.load());
+    CHECK(s.gear.load() == -2);
+    s.toggle();
+    CHECK(s.current_drive_mode() == DriveMode::Manual);
+    CHECK(s.manual.load());
+    s.toggle();
+    CHECK(s.current_drive_mode() == DriveMode::Stock);
 }

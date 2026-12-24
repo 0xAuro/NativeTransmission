@@ -1,0 +1,69 @@
+// Pure telemetry & performance timer math (no Win32 / VISE):
+// G-Force Globe, Drift Angle & Timer, Next-Gear RPM Preview, Shift Latency,
+// Boost Gauge smoothing, and Drag / Sprint / Braking Timers.
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace mt {
+
+// ---- G-Force & Drift Telemetry ----------------------------------------------
+struct KinematicsTracker {
+    float prev_vx = 0.0f;
+    float prev_vy = 0.0f;
+    bool has_prev = false;
+    float g_lat = 0.0f;
+    float g_lon = 0.0f;
+    float drift_angle_deg = 0.0f;
+    float drift_timer_sec = 0.0f;
+    float drift_grace_sec = 0.0f;
+
+    // local_vx: lateral m/s (+right), local_vy: forward m/s (+forward).
+    void update(float local_vx, float local_vy, float dt_sec);
+
+    void reset() { *this = {}; }
+};
+
+// ---- Boost Gauge Smoother ---------------------------------------------------
+struct BoostTracker {
+    float psi = 0.0f;
+    float peak_psi = 0.0f;
+
+    // raw_signal: 0..1 turbo voice signal (or estimated from engine load), load_pct: 0..100.
+    void update(bool fitted, float raw_signal, float load_pct, float dt_sec);
+
+    void reset() { *this = {}; }
+};
+
+// ---- Drag / Sprint / Quarter-Mile / Braking Timers --------------------------
+struct DragTimerState {
+    bool armed = false;
+    bool running = false;
+    float elapsed_sec = 0.0f;
+    float distance_m = 0.0f;
+    float t_0_60 = 0.0f;     // 0 -> 60 mph (26.8224 m/s)
+    float t_0_100 = 0.0f;    // 0 -> 100 mph (44.704 m/s)
+    float t_60_130 = 0.0f;   // 60 -> 130 mph (58.1152 m/s)
+    float t_60_mark = 0.0f;
+    float t_qmile = 0.0f;    // 402.336 m
+    float qmile_trap_ms = 0.0f;
+
+    // 60-0 braking distance tracker
+    bool braking_run = false;
+    float brake_dist_m = 0.0f;
+    float last_brake_m = 0.0f;
+
+    void update(float speed_ms, float raw_rt, float raw_lt, float dt_sec);
+
+    void reset() { *this = {}; }
+};
+
+// ---- Next-Gear Projected RPM Preview ----------------------------------------
+inline float compute_next_gear_rpm(float current_rpm, float current_ratio, float next_ratio) {
+    if (!(current_rpm > 0.0f) || !(current_ratio > 0.001f) || !(next_ratio > 0.001f)) return 0.0f;
+    return current_rpm * (next_ratio / current_ratio);
+}
+
+}  // namespace mt
