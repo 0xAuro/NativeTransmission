@@ -132,7 +132,8 @@ bool button_detour(void* gamepad, int sdl_button) {
         const bool clutch_bypass = s.live_auto_clutch_when_armed.load(std::memory_order_relaxed) &&
                                    s.ped_armed.load(std::memory_order_relaxed);
         const bool suppressed = s.phone_open.load(std::memory_order_relaxed) ||
-                                s.in_struggle.load(std::memory_order_relaxed);
+                                s.in_struggle.load(std::memory_order_relaxed) ||
+                                s.in_service_menu.load(std::memory_order_relaxed);
         const bool shift_active = s.manual.load(std::memory_order_relaxed) ||
                                   s.current_drive_mode() == DriveMode::RealAuto ||
                                   s.live_auto_temp_manual.load(std::memory_order_relaxed);

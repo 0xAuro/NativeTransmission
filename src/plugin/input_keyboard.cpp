@@ -46,7 +46,8 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     const bool driving = !paused && s.driving(now);
     const bool live_in_car = s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
     const bool suppressed = s.phone_open.load(std::memory_order_relaxed) ||
-                            s.in_struggle.load(std::memory_order_relaxed);
+                            s.in_struggle.load(std::memory_order_relaxed) ||
+                            s.in_service_menu.load(std::memory_order_relaxed);
     const ShiftContext ctx{driving || live_in_car,
                            is_in_car(s.vehicle(), driving) && (driving || live_in_car),
                            s.manual.load(std::memory_order_relaxed), s.gauge_ready.load(std::memory_order_relaxed),

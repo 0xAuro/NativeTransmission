@@ -458,7 +458,9 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                 const std::int32_t max_fwd = b.count - b.first;
                 std::int32_t temp_g = 0;
                 if (!g_ctrl_busy.test_and_set(std::memory_order_acquire)) {
-                    temp_g = g_temp_manual.step(s.live_auto_temp_manual.load(kRelaxed), false, shift_delta,
+                    const bool temp_manual_allowed =
+                        s.live_auto_temp_manual.load(kRelaxed) && !s.in_service_menu.load(kRelaxed);
+                    temp_g = g_temp_manual.step(temp_manual_allowed, false, shift_delta,
                                                 cur_drv, max_fwd, s.road_speed.load(), s.rt.load(), now);
                     const LaunchOutput lc = g_launch.step(
                         static_cast<LaunchMode>(s.live_launch_control.load(kRelaxed)),

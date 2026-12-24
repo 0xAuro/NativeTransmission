@@ -216,7 +216,8 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
             const bool clutch_bypass = s.live_auto_clutch_when_armed.load(std::memory_order_relaxed) &&
                                        s.ped_armed.load(std::memory_order_relaxed);
             const bool suppressed = s.phone_open.load(std::memory_order_relaxed) ||
-                                    s.in_struggle.load(std::memory_order_relaxed);
+                                    s.in_struggle.load(std::memory_order_relaxed) ||
+                                    s.in_service_menu.load(std::memory_order_relaxed);
             const bool shift_active = s.manual.load(std::memory_order_relaxed) ||
                                       s.current_drive_mode() == DriveMode::RealAuto ||
                                       s.live_auto_temp_manual.load(std::memory_order_relaxed);
@@ -251,15 +252,18 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
         out->buttons = (out->buttons & ~watched_gi) | pad_to_gameinput_buttons(out_pad & watched);
     }
 
-    // While parked, launch-staging, or revving at a full stop in Neutral, hold native handbrake (A / Cross)
-    // so revving never creeps forward or burns out.
+    // While revving in Park/Neutral at a full stop, or launch-staging, hold native handbrake (A / Cross)
+    // so revving never creeps forward or burns out. When RT is released (or a service menu is open),
+    // leave A completely free so in-game menus (gas stations, shops, prompts) work normally;
+    // vehicle_probe.cpp already holds native SET_VEHICLE_HANDBRAKE while parked.
     if ((watched & button::kA) == 0) {
         s.user_handbrake.store((raw_pad & button::kA) != 0, std::memory_order_relaxed);
         const bool hands_off_held = config().hands_off != 0 && (raw_pad & config().hands_off) != 0;
         const bool hold_hb_pad =
-            s.parked.load(std::memory_order_relaxed) ||
             s.launch_staged.load(std::memory_order_relaxed) ||
-            (s.neutral_gear.load(std::memory_order_relaxed) && s.road_speed.load() <= 0.35f && s.rt.load() >= 0.05f);
+            ((s.parked.load(std::memory_order_relaxed) ||
+              (s.neutral_gear.load(std::memory_order_relaxed) && s.road_speed.load() <= 0.35f)) &&
+             s.rt.load() >= 0.05f);
         if (s.input_ready.load(std::memory_order_relaxed) &&
             (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto ||
              s.launch_staged.load(std::memory_order_relaxed)) &&
@@ -268,6 +272,7 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
             s.probe_fresh(now) &&
             !s.screen_hidden.load(std::memory_order_relaxed) &&
             !s.phone_open.load(std::memory_order_relaxed) &&
+            !s.in_service_menu.load(std::memory_order_relaxed) &&
             !hands_off_held) {
             out->buttons |= gameinput_button::kA;
         }

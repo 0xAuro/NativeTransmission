@@ -450,6 +450,7 @@ struct SharedState {
     std::atomic<bool> ped_armed{false};      // driver holds a firearm/projectile in vehicle (for LB drive-by)
     std::atomic<bool> phone_open{false};     // in-game phone or cell camera is active (return shift/clutch buttons)
     std::atomic<bool> in_struggle{false};    // carjacking or grapple active (+300ms release grace)
+    std::atomic<bool> in_service_menu{false}; // in-vehicle service/shop/scripted menu active (release buttons, auto-Park)
     std::atomic<bool> is_driver{true};       // true when player sits in driver seat (-1); false when passenger
     std::atomic<bool> is_heavy_truck{false}; // commercial/industrial/utility class for Range/Splitter & Jake Brake
     std::atomic<bool> is_electric{false};    // electric powertrain detected via ECS
@@ -870,6 +871,7 @@ struct SharedState {
         clear_clutch();
         phone_open.store(false, std::memory_order_relaxed);
         in_struggle.store(false, std::memory_order_relaxed);
+        in_service_menu.store(false, std::memory_order_relaxed);
         is_driver.store(true, std::memory_order_relaxed);
         is_heavy_truck.store(false, std::memory_order_relaxed);
         is_electric.store(false, std::memory_order_relaxed);

@@ -32,6 +32,7 @@ InVehicle g_last = InVehicle::Unknown;
 int g_exit_ticks = 0;
 bool g_last_hidden = false;
 bool g_last_phone_open = false;
+bool g_last_service_menu = false;
 bool g_brake_hold_active = false;
 bool g_handbrake_active = false;
 bool g_auto_brake_lights_active = false;
@@ -557,6 +558,36 @@ InVehicle probe(double dt) {
     const std::uint64_t now_t = now_ms();
     const bool raw_struggle = (in_veh == InVehicle::Yes) && is_ped_in_struggle(lo, hi);
     s.in_struggle.store(g_struggle_grace.update(now_t, raw_struggle, 300u), std::memory_order_relaxed);
+
+    // Detect in-vehicle service/shop/scripted menus (e.g. gas station pump menu, mod shop)
+    // via !IS_GAMEPLAY_CAM_RENDERING() while stopped/slow. Defaults to true if native fails.
+    bool gameplay_cam = true;
+    if (in_veh == InVehicle::Yes && has_veh) {
+        (void)ask_flag(native::kIsGameplayCamRendering, gameplay_cam);
+    }
+    const bool service_menu = (in_veh == InVehicle::Yes && has_veh && !gameplay_cam && speed <= 2.5f);
+    s.in_service_menu.store(service_menu, std::memory_order_relaxed);
+    if (service_menu && !g_last_service_menu) {
+        if (s.current_drive_mode() == DriveMode::RealAuto) {
+            s.prnd_sel.store(static_cast<std::int8_t>(PrndPos::Park), std::memory_order_relaxed);
+            s.parked.store(true, std::memory_order_relaxed);
+            s.neutral_gear.store(false, std::memory_order_relaxed);
+            s.in_reverse.store(false, std::memory_order_relaxed);
+            s.gear.store(-2, std::memory_order_relaxed);
+            s.pending.store(0, std::memory_order_relaxed);
+        } else if (s.manual.load(std::memory_order_relaxed)) {
+            s.parked.store(true, std::memory_order_relaxed);
+            s.neutral_gear.store(false, std::memory_order_relaxed);
+            s.in_reverse.store(false, std::memory_order_relaxed);
+            s.gear.store(-2, std::memory_order_relaxed);
+            s.pending.store(0, std::memory_order_relaxed);
+        } else {
+            // Native Auto: leave Park alone, but knock out of Temp Manual in D immediately.
+            s.temp_manual_gear.store(0, std::memory_order_relaxed);
+            s.pending.store(0, std::memory_order_relaxed);
+        }
+    }
+    g_last_service_menu = service_menu;
 
     const bool driver_seat = (in_veh == InVehicle::Yes && has_veh) ? is_ped_driver_seat(lo, hi, veh_lo, veh_hi) : true;
     s.is_driver.store(driver_seat, std::memory_order_relaxed);
