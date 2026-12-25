@@ -488,7 +488,8 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     const bool screen_hidden = s.screen_hidden.load(kRelaxed);
     const bool screen_unhid = g_prev_screen_hidden && !screen_hidden;
     g_prev_screen_hidden = screen_hidden;
-    const bool hidden = screen_hidden || native_quit_closing(now_t, screen_unhid);
+    const bool hidden = screen_hidden || s.in_shop_or_cutscene.load(kRelaxed) ||
+                        native_quit_closing(now_t, screen_unhid);
 
     const GaugeMode mode = s.current_gauge_mode();
     // Require confirmed InVehicle::Yes so the gauge never appears at startup, on title screens,

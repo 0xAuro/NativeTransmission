@@ -135,12 +135,26 @@ void* find_gameinput_create_in_iat(std::uintptr_t base, std::size_t image_size) 
     return nullptr;
 }
 
-GameInputCreateFn resolve_gameinput_create(std::uintptr_t base, std::size_t size) {
-    if (HMODULE mod = GetModuleHandleW(L"gameinput.dll"); mod != nullptr) {
-        if (auto* fn = reinterpret_cast<GameInputCreateFn>(GetProcAddress(mod, "GameInputCreate"))) return fn;
-        if (auto* fn = reinterpret_cast<GameInputCreateFn>(GetProcAddress(mod, MAKEINTRESOURCEA(1)))) return fn;
+GameInputCreateFn resolve_gameinput_create(std::uintptr_t base, std::size_t size, const char** out_origin = nullptr) {
+    // Always check the game image's own IAT FIRST. Host runtimes patch the game's
+    // gameinput.dll#1 IAT entry to their HLE GameInputCreate; checking GetModuleHandleW
+    // first can accidentally hook Windows' System32\gameinput.dll (loaded by SDL3,
+    // Steam overlay, or Xbox Game Bar on Windows 11) which the game never calls!
+    if (auto* fn = reinterpret_cast<GameInputCreateFn>(find_gameinput_create_in_iat(base, size))) {
+        if (out_origin != nullptr) *out_origin = "game IAT";
+        return fn;
     }
-    return reinterpret_cast<GameInputCreateFn>(find_gameinput_create_in_iat(base, size));
+    if (HMODULE mod = GetModuleHandleW(L"gameinput.dll"); mod != nullptr) {
+        if (auto* fn = reinterpret_cast<GameInputCreateFn>(GetProcAddress(mod, "GameInputCreate"))) {
+            if (out_origin != nullptr) *out_origin = "gameinput.dll";
+            return fn;
+        }
+        if (auto* fn = reinterpret_cast<GameInputCreateFn>(GetProcAddress(mod, MAKEINTRESOURCEA(1)))) {
+            if (out_origin != nullptr) *out_origin = "gameinput.dll#1";
+            return fn;
+        }
+    }
+    return nullptr;
 }
 
 // Queries IGameInput::GetCurrentReading(GameInputKindGamepad) and extracts slot 22
@@ -286,9 +300,11 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
         }
     }
 
+    const bool in_menu_or_shop = s.in_service_menu.load(std::memory_order_relaxed);
     const bool remap = s.input_ready.load(std::memory_order_relaxed) &&
                        (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto) &&
                        !paused &&
+                       !in_menu_or_shop &&
                        (driving || live_in_car) &&
                        s.vehicle() != InVehicle::No;
     if (remap) {
@@ -309,7 +325,8 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
         out->right_trigger = static_cast<float>(routed.rt) / 32767.0f;
     }
 
-    if (s.vehicle() == InVehicle::Yes && !paused && s.input_ready.load(std::memory_order_relaxed)) {
+    if (s.vehicle() == InVehicle::Yes && !paused && !in_menu_or_shop &&
+        s.input_ready.load(std::memory_order_relaxed)) {
         const float lim_cut = s.limiter_throttle_cut.load();
         if (lim_cut > 0.001f) {
             out->right_trigger *= std::clamp(1.0f - lim_cut, 0.0f, 1.0f);
@@ -324,7 +341,8 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
 InstallResult GameInputInputSource::install() {
     if (g_hooked) return InstallResult::Installed;
 
-    const GameInputCreateFn create_fn = resolve_gameinput_create(image_base_, image_size_);
+    const char* origin = "unknown";
+    const GameInputCreateFn create_fn = resolve_gameinput_create(image_base_, image_size_, &origin);
     if (create_fn == nullptr) {
         MT_INFO("input: gameinput.dll not found in process or game IAT; trying next input source");
         return InstallResult::Failed;
@@ -365,6 +383,7 @@ InstallResult GameInputInputSource::install() {
         return InstallResult::Failed;
     }
     g_hooked = true;
+    MT_INFO("input: GameInput resolved via %s", origin);
     return InstallResult::Installed;
 }
 

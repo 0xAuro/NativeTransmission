@@ -450,7 +450,8 @@ struct SharedState {
     std::atomic<bool> ped_armed{false};      // driver holds a firearm/projectile in vehicle (for LB drive-by)
     std::atomic<bool> phone_open{false};     // in-game phone or cell camera is active (return shift/clutch buttons)
     std::atomic<bool> in_struggle{false};    // carjacking or grapple active (+300ms release grace)
-    std::atomic<bool> in_service_menu{false}; // in-vehicle service/shop/scripted menu active (release buttons, auto-Park)
+    std::atomic<bool> in_service_menu{false}; // in-vehicle service/shop/scripted menu active (release buttons & triggers)
+    std::atomic<bool> in_shop_or_cutscene{false}; // mod shop, scripted camera, cutscene, or player control off (full passthrough)
     std::atomic<bool> is_driver{true};       // true when player sits in driver seat (-1); false when passenger
     std::atomic<bool> is_heavy_truck{false}; // commercial/industrial/utility class for Range/Splitter & Jake Brake
     std::atomic<bool> is_electric{false};    // electric powertrain detected via ECS
@@ -461,6 +462,7 @@ struct SharedState {
 
     // Vehicle ECS / Telemetry channels (updated by vehicle_probe & mid_hooks, read lock-free by HUD/gearbox).
     std::atomic<std::uint32_t> veh_ecs_id{0};
+    std::atomic<std::uintptr_t> veh_ecs_gearbox{0};  // exact ECS gearbox pointer (trans + 0x10) for instant player lock
     std::atomic<bool> neutral_gear{false};        // explicit Neutral gear selected (StartGear::Neutral or N)
     std::atomic<bool> launch_staged{false};       // Launch Control actively holding staging RPM
     std::atomic<bool> launch_ready{false};        // Launch Control ready for release
@@ -884,10 +886,12 @@ struct SharedState {
         phone_open.store(false, std::memory_order_relaxed);
         in_struggle.store(false, std::memory_order_relaxed);
         in_service_menu.store(false, std::memory_order_relaxed);
+        in_shop_or_cutscene.store(false, std::memory_order_relaxed);
         is_driver.store(true, std::memory_order_relaxed);
         is_heavy_truck.store(false, std::memory_order_relaxed);
         is_electric.store(false, std::memory_order_relaxed);
         veh_ecs_id.store(0, std::memory_order_relaxed);
+        veh_ecs_gearbox.store(0, std::memory_order_relaxed);
         neutral_gear.store(false, std::memory_order_relaxed);
         launch_staged.store(false, std::memory_order_relaxed);
         launch_ready.store(false, std::memory_order_relaxed);

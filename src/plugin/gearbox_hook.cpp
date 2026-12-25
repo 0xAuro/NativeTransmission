@@ -233,8 +233,18 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                               (s.engine_running.load(kRelaxed) &&
                                (raw_brake_only || creep_active ||
                                 (controlled_active && s.in_reverse.load(kRelaxed)))));
+    const std::uintptr_t ecs_box = (in_veh == InVehicle::Yes) ? s.veh_ecs_gearbox.load(kRelaxed) : 0;
     bool player = false;
-    if (hold_player) {
+    if (ecs_box != 0) {
+        // Authoritative ECS gearbox pointer match: locks immediately on vehicle entry even
+        // at idle, on keyboard-only W throttle, or before RT is pressed, and never mis-locks NPCs.
+        player = (key == ecs_box);
+        if (player) {
+            keep_player_alive(key, now);
+            g_player_confirmed.store(true, kRelaxed);
+            g_confirm_mismatches.store(0, kRelaxed);
+        }
+    } else if (hold_player) {
         keep_player_alive(key, now);
         player = true;
     } else {
@@ -243,13 +253,13 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     if (player) {
         if (s.player.load(kRelaxed) != key) {
             s.new_player(key);
-            g_player_confirmed.store(false, kRelaxed);
+            g_player_confirmed.store(ecs_box != 0, kRelaxed);
             g_confirm_hits.store(0, kRelaxed);
             g_confirm_mismatches.store(0, kRelaxed);
         }
         // Confirm once this gearbox's throttle consecutively matches a pressed RT while
         // seated in a verified vehicle (prevents confirming an idle or stray NPC car).
-        if (in_veh == InVehicle::Yes && !g_player_confirmed.load(kRelaxed)) {
+        if (ecs_box == 0 && in_veh == InVehicle::Yes && !g_player_confirmed.load(kRelaxed)) {
             const float rt_now = s.rt.load();
             if (rt_now > 0.1f) {
                 if (throttle > 0.1f && std::fabs(throttle - rt_now) < 0.15f) {
@@ -262,7 +272,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                     g_confirm_hits.store(0, kRelaxed);
                 }
             }
-        } else if (in_veh == InVehicle::Yes && g_player_confirmed.load(kRelaxed)) {
+        } else if (ecs_box == 0 && in_veh == InVehicle::Yes && g_player_confirmed.load(kRelaxed)) {
             // Self-heal if confirmation ever locked onto an NPC car: drop after sustained
             // unambiguous throttle disagreement while the engine is running normally.
             const bool shift_cut_now = now < g_throttle_cut_until_ms.load(kRelaxed);
@@ -304,6 +314,13 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             s.top_rpm.store(top * kRadPerSecToRpm);
             s.engine_throttle.store(throttle);
         }
+    }
+
+    // In a car mod shop or cutscene, yield full native gearbox/drivetrain control to the game
+    // so shop intro/exit animations and rev previews work untouched in Real Auto and Manual.
+    if (player && s.in_shop_or_cutscene.load(kRelaxed)) {
+        g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+        return;
     }
 
     const bool act = player && s.player.load(kRelaxed) == key && s.input_ready.load(kRelaxed) &&

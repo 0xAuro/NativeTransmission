@@ -86,6 +86,9 @@ inline constexpr std::uint32_t kTurboVoiceHash = 0x63CB9F3Eu;     // joaat("turb
 
 // ---- Natives (called by hash through VISE) -----------------------------------
 namespace native {
+inline constexpr std::uint64_t kPlayerId = 0xBE0F39BFDF49C015ull;      // () -> player id
+inline constexpr std::uint64_t kIsPlayerControlOn = 0xBF3072E0CFFAE89Eull;  // (player) -> bool
+inline constexpr std::uint64_t kIsCutscenePlaying = 0x5729033625EDA6F2ull;  // () -> bool
 inline constexpr std::uint64_t kPlayerPedId = 0x6471F11FF69D8A77ull;  // () -> ped (2 cells)
 inline constexpr std::uint64_t kIsPedSittingInAnyVehicle = 0x124601077D955A79ull;
 inline constexpr std::uint64_t kIsPedOnFoot = 0x4C80A64DFE011982ull;
