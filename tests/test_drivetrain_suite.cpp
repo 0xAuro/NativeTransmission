@@ -163,3 +163,54 @@ TEST_CASE("ExhaustController handles upshift bursts, hard limiter pops, and dies
     CHECK_FALSE(ev.trigger_flame);
     CHECK_FALSE(ev.trigger_smoke);
 }
+
+TEST_CASE("ExhaustController distributes 1..3 bursts evenly and prevents shift+lift burst collisions") {
+    // Verify 1..3 burst counts at 40% chance hit min (1), middle (2), and max (3) fairly.
+    ExhaustController ex;
+    std::uint32_t counts[4]{};
+    std::uint64_t t = 5000u;
+    std::int32_t gear = 2;
+    (void)ex.step(true, false, 1.0f, 2000, 0.20f, 0.0f, ExhaustFlameMode::Off, 400, ExhaustSmokeMode::Off, false, true,
+                  false, gear, 0.9f, 5600.0f, 7000.0f, 20.0f, false, t, 0.75f, 0.40f, 1u, 3u, 60u, 6u);
+    for (int i = 0; i < 300; ++i) {
+        t += 500u + static_cast<std::uint64_t>((i * 37) % 113);
+        gear = (gear == 2) ? 3 : 2;
+        const auto first =
+            ex.step(true, false, 1.0f, 2000, 0.20f, 0.0f, ExhaustFlameMode::Off, 400, ExhaustSmokeMode::Off, false,
+                    true, false, gear, 0.9f, 5600.0f, 7000.0f, 20.0f, false, t, 0.75f, 0.40f, 1u, 3u, 60u, 6u);
+        if (!first.trigger_pop) continue;
+        std::uint32_t burst_pops = 1u;
+        for (int step_idx = 0; step_idx < 5; ++step_idx) {
+            t += 65u;
+            const auto follow =
+                ex.step(true, false, 1.0f, 2000, 0.20f, 0.0f, ExhaustFlameMode::Off, 400, ExhaustSmokeMode::Off, false,
+                        true, false, gear, 0.9f, 5600.0f, 7000.0f, 20.0f, false, t, 0.75f, 0.40f, 1u, 3u, 60u, 6u);
+            if (follow.trigger_pop) ++burst_pops;
+        }
+        REQUIRE(burst_pops >= 1u);
+        REQUIRE(burst_pops <= 3u);
+        ++counts[burst_pops];
+    }
+    const std::uint32_t total = counts[1] + counts[2] + counts[3];
+    CHECK(total >= 80u);
+    CHECK(counts[1] >= total / 5u);
+    CHECK(counts[2] >= total / 5u);
+    CHECK(counts[3] >= total / 5u);
+
+    // Simultaneous shift + throttle lift must not stack a second burst onto an active one.
+    ExhaustController overlap;
+    (void)overlap.step(true, false, 1.0f, 2000, 0.20f, 0.0f, ExhaustFlameMode::Off, 400, ExhaustSmokeMode::Off, false,
+                       true, false, 2, 0.9f, 5800.0f, 7000.0f, 20.0f, false, 1000u, 0.70f, 1.0f, 2u, 2u, 60u, 6u);
+    const auto both =
+        overlap.step(true, false, 1.0f, 2000, 0.20f, 0.0f, ExhaustFlameMode::Off, 400, ExhaustSmokeMode::Off, false,
+                     true, false, 3, 0.0f, 5800.0f, 7000.0f, 20.0f, false, 1020u, 0.70f, 1.0f, 2u, 2u, 60u, 6u);
+    CHECK(both.trigger_pop);
+    std::uint32_t total_pops = 1u;
+    for (int k = 1; k <= 4; ++k) {
+        const auto nxt = overlap.step(true, false, 1.0f, 2000, 0.20f, 0.0f, ExhaustFlameMode::Off, 400,
+                                      ExhaustSmokeMode::Off, false, true, false, 3, 0.0f, 5600.0f, 7000.0f, 20.0f,
+                                      false, 1020u + static_cast<std::uint64_t>(k) * 65u, 0.70f, 1.0f, 2u, 2u, 60u, 6u);
+        if (nxt.trigger_pop) ++total_pops;
+    }
+    CHECK(total_pops == 2u);
+}

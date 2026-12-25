@@ -22,15 +22,24 @@ struct PopBurstParams {
 };
 
 void start_pop_burst(ExhaustController& self, const PopBurstParams& params, std::uint64_t now_ms, ExhaustOutput& out) {
-    const bool roll_ok = (params.chance_pct >= 100u) || ((self.next_rand() % 100u) < params.chance_pct);
+    self.mix_entropy(now_ms);
+    const bool roll_ok = (params.chance_pct >= 100u) || (self.rand_below(100u) < params.chance_pct);
     if (!roll_ok) return;
-    const std::uint32_t chosen = (params.p_hi > params.p_lo)
-                                     ? (params.p_lo + (self.next_rand() % (params.p_hi - params.p_lo + 1u)))
-                                     : params.p_lo;
+    std::uint32_t chosen = params.p_lo;
+    if (params.p_hi > params.p_lo) {
+        const std::uint32_t span = params.p_hi - params.p_lo + 1u;
+        chosen = params.p_lo + self.rand_below(span);
+        // Re-roll once on an immediate repeat for 3+ value ranges (e.g. 1..3): keeps exact
+        // uniform long-run distribution across [lo..hi] while breaking perceptually stuck streaks.
+        if (span >= 3u && chosen == self.last_pop_count) {
+            chosen = params.p_lo + self.rand_below(span);
+        }
+    }
+    self.last_pop_count = chosen;
     if (chosen == 0u) return;
     out.trigger_pop = true;
+    self.pending_shift_pops = (chosen > 1u) ? (chosen - 1u) : 0u;
     if (chosen > 1u) {
-        self.pending_shift_pops = chosen - 1u;
         self.next_shift_pop_ms = now_ms + params.burst_gap;
     }
     maybe_trigger_flame(self, params.flame_mode, params.flame_interval_ms, now_ms, out);
@@ -49,8 +58,8 @@ void step_overrun_burble(ExhaustController& self, bool pops_on, bool burble_on, 
         out.trigger_lift = true;
         --self.burble_pops_left;
         maybe_trigger_flame(self, burst.flame_mode, burst.flame_interval_ms, now_ms, out);
-    } else if (!burble_on && pops_on && lifted && rpm_share >= min_pop_rpm &&
-               (clutch_or_neutral || speed_mph >= 5.0f)) {
+    } else if (!burble_on && pops_on && lifted && !out.trigger_pop && self.pending_shift_pops == 0u &&
+               rpm_share >= min_pop_rpm && (clutch_or_neutral || speed_mph >= 5.0f)) {
         start_pop_burst(self, burst, now_ms, out);
     } else if (!burble_on && !pops_on && burst.flame_mode != ExhaustFlameMode::Off && lifted && rpm_share >= 0.55f &&
                (clutch_or_neutral || speed_mph >= 5.0f)) {
@@ -67,7 +76,7 @@ void step_overrun_burble(ExhaustController& self, bool pops_on, bool burble_on, 
         const float intensity = std::clamp(burble_intensity, 0.1f, 1.0f);
         // Higher intensity = shorter interval (95ms..340ms with organic jitter)
         const auto base_gap = static_cast<std::uint32_t>(340.0f - 245.0f * intensity);
-        const std::uint32_t jitter = self.next_rand() % 90u;
+        const std::uint32_t jitter = self.rand_below(90u);
         self.next_burble_pop_ms = now_ms + base_gap + jitter;
         maybe_trigger_flame(self, burst.flame_mode, burst.flame_interval_ms, now_ms, out);
     }
@@ -137,7 +146,7 @@ ExhaustOutput ExhaustController::step(bool pops_on, bool burble_on, float burble
 
     // 2. Hard rev limiter pop & supplemental limiter flames
     if (limiter_pop) {
-        if (pops_on && (chance_pct >= 100u || (next_rand() % 100u) < chance_pct)) {
+        if (pops_on && (chance_pct >= 100u || rand_below(100u) < chance_pct)) {
             out.trigger_pop = true;
             maybe_trigger_flame(*this, flame_mode, flame_interval_ms, now_ms, out);
         } else if (!pops_on && flame_mode != ExhaustFlameMode::Off) {
