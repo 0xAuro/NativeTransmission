@@ -306,6 +306,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             if (!manual_active) {
                 s.gear.store(driver_gear(b), kRelaxed);
             }
+            s.in_top_gear.store(is_sane(b) && b.engaged >= b.count - 1, kRelaxed);
             s.rpm.store(speed * kRadPerSecToRpm);
             s.top_rpm.store(top * kRadPerSecToRpm);
             s.engine_throttle.store(throttle);
@@ -647,7 +648,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                                       kRelaxed);
     }
     if (c.refused > 0) s.refused.fetch_add(static_cast<std::uint32_t>(c.refused), kRelaxed);
-    const bool dmg_on = s.live_engine_damage.load(kRelaxed);
+    const bool dmg_on = s.live_engine_damage.load(kRelaxed) && !s.is_electric.load(kRelaxed);
     const float dmg_scale = s.live_engine_damage_scale.load();
     const bool moving_rev_slam =
         is_moving_reverse_slam(is_parked, pending, b.engaged, c.gear, b.first, b.reverse, fwd_spd_manual);
@@ -786,6 +787,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                                 b.reverse,
                                 b.first};
         s.gear.store(driver_gear(after), kRelaxed);
+        s.in_top_gear.store(after.engaged >= after.count - 1, kRelaxed);
     }
     if (!yield_lock) {
         set_field<std::int32_t>(gearbox, gb::kHighest, b.highest);
@@ -825,7 +827,10 @@ void VISE_CALL log_tick(void* /*user*/, double dt) {
     }
     if (const auto t = s.toggles.load(kRelaxed); t != g_seen.toggles) {
         g_seen.toggles = t;
-        MT_INFO("switched to %s", s.manual.load(kRelaxed) ? "MANUAL" : "automatic");
+        const DriveMode dm = s.current_drive_mode();
+        const char* mode_label =
+            dm == DriveMode::Manual ? "MANUAL" : (dm == DriveMode::RealAuto ? "Real Auto" : "Native Auto");
+        MT_INFO("switched to %s", mode_label);
     }
     if (const auto p = s.players_found.load(kRelaxed); p != g_seen.players) {
         g_seen.players = p;

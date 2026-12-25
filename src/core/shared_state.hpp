@@ -4,9 +4,11 @@
 // What "driving" and "in a car" mean, as pure functions so they are tested.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -55,35 +57,105 @@ inline constexpr std::int16_t kCreepAbsMaxTrigger = 8000;
 inline constexpr std::uint64_t kShiftThrottleCutMs = 120;
 inline constexpr float kStallHoldSec = 0.6f;
 
-// Engine wear tuning (manual mode only, scaled by config.engine_damage_scale).
+// Engine wear tuning (scaled by config.engine_damage_scale).
 // Title build 1.0.2.1 GET/SET_VEHICLE_ENGINE_HEALTH uses normalized [0.0..1.0] (1.0 = pristine).
-inline constexpr float kEngineDamageFloor = 0.10f;   // 10% floor: smoking/struggling, never explodes at 0.0
-inline constexpr float kRedlineDamageShare = 0.94f;  // >= 94% of top_rpm counts as redlining (tracks limiter bounces)
-inline constexpr float kRedlineGraceSec = 2.5f;      // continuous redline grace before wear begins
-inline constexpr float kRedlineBasePerSec = 0.004f;  // 0.4%/sec at scale 1.0 (~4% per 10s on limiter)
-inline constexpr float kMoneyShiftBase = 0.010f;     // 1.0% one-shot hit for an over-revving downshift
-inline constexpr float kRefusedShift = 0.002f;       // 0.2% light grind hit for slamming a refused downshift
+inline constexpr float kEngineDamageFloor = 0.10f;         // 10% floor: smoking/struggling, never explodes at 0.0
+inline constexpr float kRedlineGraceSec = 4.0f;            // sustained lower-gear limiter hold before wear begins
+inline constexpr float kUnloadedRedlineGraceSec = 3.0f;    // neutral/park/clutch/handbrake rev-bomb grace
+inline constexpr float kOverRevGraceSec = 0.35f;           // mechanical over-rev (> 102% top_rpm) grace
+inline constexpr float kMechanicalOverRevShare = 1.02f;    // > 102% of top_rpm = true mechanical overspin
+inline constexpr float kRedlineWearMinThrottle = 0.35f;    // must actually be on gas (coasting/engine-braking is safe)
+inline constexpr float kRedlineBasePerSec = 0.004f;        // 0.4%/sec at scale 1.0 (~4% per 10s on limiter)
+inline constexpr float kMoneyShiftBase = 0.010f;           // 1.0% one-shot hit for an over-revving downshift
+inline constexpr float kRefusedShift = 0.002f;             // 0.2% light grind hit for slamming a refused downshift
 inline constexpr float kReverseShiftDamageSpeedMs = 2.2f;  // > ~5 mph forward when shifting into Reverse deals damage
 inline constexpr float kReverseSlamBase = 0.006f;          // 0.6% base reverse-slam hit (scales 0.5x..3.0x with speed)
 
-// Computes normalized engine health lost [0..1] during one tick of continuous redlining after grace.
-// Uses smooth cooldown decay below threshold so brief limiter fuel-cut dips do not reset the timer.
-inline float compute_redline_damage_hp(bool enabled, float scale, float rpm, float top_rpm, float dt_sec,
-                                       float& redline_timer_sec) {
-    if (!enabled || !(scale > 0.0f) || !(top_rpm > 0.0f) || !(dt_sec > 0.0f)) {
+enum class RedlineWearCause : std::uint8_t {
+    None = 0,
+    UnloadedRev = 1,
+    SustainedRedline = 2,
+    MechanicalOverRev = 3,
+};
+
+struct RedlineWearInput {
+    bool enabled = false;
+    bool is_electric = false;
+    bool soft_limiter = false;
+    bool hard_limiter = false;
+    bool limiter_cutting = false;
+    bool in_top_gear = false;
+    bool unloaded = false;  // Park, Neutral, clutch held, or stopped with handbrake
+    float scale = 1.0f;
+    float rpm = 0.0f;
+    float top_rpm = 0.0f;
+    float throttle = 0.0f;         // raw driver throttle 0..1
+    float coolant_temp_c = 90.0f;  // ECS coolant temp C (NaN = unknown -> 1.0x)
+    float dt_sec = 0.0f;
+};
+
+struct RedlineWearResult {
+    float damage_hp = 0.0f;
+    RedlineWearCause cause = RedlineWearCause::None;
+};
+
+// Car-by-car redline wear threshold derived from each vehicle's actual top_rpm:
+// low-revving diesels/trucks (<= 5500 RPM) sit at 97.0%, high-revving sports/supercars
+// (>= 8500 RPM) scale smoothly up to 98.5%. Hard rev-limiter mode bounces at 95.5%.
+inline float redline_wear_threshold_for(float top_rpm, bool hard_limiter) {
+    if (hard_limiter) return 0.955f;
+    const float t = std::clamp((top_rpm - 5500.0f) / 3000.0f, 0.0f, 1.0f);
+    return 0.970f + 0.015f * t;
+}
+
+// Thermal wear multiplier from live ECS coolant temperature (1.0x up to 105 C, up to 1.5x at >= 130 C).
+inline float redline_thermal_multiplier(float coolant_temp_c) {
+    if (!std::isfinite(coolant_temp_c) || coolant_temp_c <= 105.0f) return 1.0f;
+    const float t = std::clamp((coolant_temp_c - 105.0f) / 25.0f, 0.0f, 1.0f);
+    return 1.0f + 0.5f * t;
+}
+
+// Smart car-aware redline wear evaluation:
+// - Normal top-gear cruising, off-throttle coasting/engine-braking, soft-limiter protection, and EVs take 0 wear.
+// - Intentional abuse (unloaded Park/N/clutch/handbrake rev-bombing, or holding a lower gear pinned on the car's
+//   redline) accumulates grace smoothly and applies light scaled wear only after sustained abuse.
+// - True mechanical over-rev (> 102% of top_rpm, e.g. money-shift) applies accelerated wear after a short grace.
+inline RedlineWearResult evaluate_redline_wear(const RedlineWearInput& in, float& redline_timer_sec) {
+    if (!in.enabled || in.is_electric || !(in.scale > 0.0f) || !(in.top_rpm > 100.0f) || !(in.dt_sec > 0.0f)) {
         redline_timer_sec = 0.0f;
-        return 0.0f;
+        return {};
     }
-    const float share = rpm / top_rpm;
-    if (share < kRedlineDamageShare) {
-        redline_timer_sec -= dt_sec * 2.0f;
+    const float share = in.rpm / in.top_rpm;
+    const float thermal = redline_thermal_multiplier(in.coolant_temp_c);
+
+    if (share > kMechanicalOverRevShare) {
+        redline_timer_sec += in.dt_sec;
+        if (redline_timer_sec <= kOverRevGraceSec) return {};
+        const float over_mult = std::clamp(1.5f + (share - kMechanicalOverRevShare) * 5.0f, 1.5f, 3.0f);
+        return {kRedlineBasePerSec * in.scale * over_mult * thermal * in.dt_sec, RedlineWearCause::MechanicalOverRev};
+    }
+
+    auto cool_down = [&]() -> RedlineWearResult {
+        redline_timer_sec -= in.dt_sec * 2.5f;
         if (redline_timer_sec < 0.0f) redline_timer_sec = 0.0f;
-        return 0.0f;
+        return {};
+    };
+
+    if (in.soft_limiter || (in.in_top_gear && !in.unloaded) || in.throttle < kRedlineWearMinThrottle) {
+        return cool_down();
     }
-    redline_timer_sec += dt_sec;
-    if (redline_timer_sec <= kRedlineGraceSec) return 0.0f;
-    const float over_intensity = share > 1.0f ? 1.5f : 1.0f;
-    return kRedlineBasePerSec * scale * over_intensity * dt_sec;
+
+    const float threshold = redline_wear_threshold_for(in.top_rpm, in.hard_limiter);
+    const bool at_redline = share >= threshold || (in.hard_limiter && in.limiter_cutting && share >= 0.945f);
+    if (!at_redline) return cool_down();
+
+    const float grace = in.unloaded ? kUnloadedRedlineGraceSec : kRedlineGraceSec;
+    redline_timer_sec += in.dt_sec;
+    if (redline_timer_sec <= grace) return {};
+
+    const float rate_mult = in.unloaded ? 1.15f : 1.0f;
+    const RedlineWearCause cause = in.unloaded ? RedlineWearCause::UnloadedRev : RedlineWearCause::SustainedRedline;
+    return {kRedlineBasePerSec * in.scale * rate_mult * thermal * in.dt_sec, cause};
 }
 
 // Computes normalized engine health lost [0..1] when slamming from a forward gear into Reverse
@@ -448,6 +520,7 @@ struct SharedState {
     std::atomic<std::int32_t> held{-1};            // gear index held in manual, -1 = none yet
     std::atomic<bool> in_reverse{false};           // manual mode is currently holding reverse
     std::atomic<bool> parked{false};               // manual mode is currently in Park (P)
+    std::atomic<bool> in_top_gear{false};          // currently engaged in the gearbox's highest forward gear
     std::atomic<std::int32_t> gear{0};             // the player's driver gear (-2 P, -1 R, 0 N, 1..), for the HUD
     AtomicFloat rpm;                               // the player's engine speed, rpm, for the HUD
     AtomicFloat top_rpm;                           // the player's limiter (top speed), rpm, for the HUD
@@ -760,6 +833,7 @@ struct SharedState {
             in_reverse.store(false, std::memory_order_relaxed);
             parked.store(false, std::memory_order_relaxed);
         }
+        in_top_gear.store(false, std::memory_order_relaxed);
         park_req.store(false, std::memory_order_relaxed);
         stalled.store(false, std::memory_order_relaxed);
         pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
@@ -912,6 +986,7 @@ struct SharedState {
         held.store(-1, std::memory_order_relaxed);
         in_reverse.store(false, std::memory_order_relaxed);
         parked.store(is_manual, std::memory_order_relaxed);
+        in_top_gear.store(false, std::memory_order_relaxed);
         gear.store(is_manual ? -2 : 0, std::memory_order_relaxed);
         rpm.store(0.0f);
         engine_throttle.store(0.0f);

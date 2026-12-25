@@ -1024,16 +1024,31 @@ InVehicle probe(double dt) {
         release_brake_hold();
     }
 
-    // Light engine wear from sustained redlining and bad downshifts (manual mode only).
+    // Car-aware engine wear from intentional sustained redlining, unloaded rev-bombing,
+    // mechanical over-revving, and bad downshifts (manual mode only; normal top-gear driving
+    // and off-throttle coasting never trigger wear).
     // Title build 1.0.2.1 GET/SET_VEHICLE_ENGINE_HEALTH uses normalized [0.0..1.0].
     if (manual_driving && dmg_enabled && has_veh) {
         const std::uint32_t shift_u = s.pending_shift_damage_mhp.exchange(0, std::memory_order_relaxed);
         const float dt_f = dt > 0.0 && dt < 0.5 ? static_cast<float>(dt) : 0.0f;
-        const bool soft_protected =
-            static_cast<RevLimiterMode>(s.live_rev_limiter.load(std::memory_order_relaxed)) == RevLimiterMode::Soft &&
-            s.limiter_throttle_cut.load() > 0.001f;
-        g_accum_damage_hp += compute_redline_damage_hp(!soft_protected, s.live_engine_damage_scale.load(), s.rpm.load(),
-                                                       s.top_rpm.load(), dt_f, g_redline_sec);
+        const auto lim_mode = static_cast<RevLimiterMode>(s.live_rev_limiter.load(std::memory_order_relaxed));
+        RedlineWearInput wear_in{};
+        wear_in.enabled = true;
+        wear_in.is_electric = s.is_electric.load(std::memory_order_relaxed);
+        wear_in.soft_limiter = (lim_mode == RevLimiterMode::Soft);
+        wear_in.hard_limiter = (lim_mode == RevLimiterMode::Hard);
+        wear_in.limiter_cutting = s.limiter_throttle_cut.load() > 0.001f;
+        wear_in.in_top_gear = s.in_top_gear.load(std::memory_order_relaxed);
+        wear_in.unloaded = s.parked.load(std::memory_order_relaxed) || s.neutral_gear.load(std::memory_order_relaxed) ||
+                           s.clutch.load(std::memory_order_relaxed) || (user_hb_held && speed <= 0.5f);
+        wear_in.scale = s.live_engine_damage_scale.load();
+        wear_in.rpm = s.rpm.load();
+        wear_in.top_rpm = s.top_rpm.load();
+        wear_in.throttle = s.rt.load();
+        wear_in.coolant_temp_c = s.coolant_temp_c.load();
+        wear_in.dt_sec = dt_f;
+        const RedlineWearResult redline_res = evaluate_redline_wear(wear_in, g_redline_sec);
+        g_accum_damage_hp += redline_res.damage_hp;
         g_accum_damage_hp += static_cast<float>(shift_u) * 1e-6f;
         if (g_accum_damage_hp >= 0.001f) {
             float hp = 0.0f;
@@ -1041,11 +1056,19 @@ InVehicle probe(double dt) {
                 const float next_hp = apply_engine_damage_floor(hp, g_accum_damage_hp);
                 if (next_hp < hp) {
                     set_vehicle_engine_health(veh_lo, veh_hi, next_hp);
+                    const char* cause_str =
+                        shift_u > 0
+                            ? "bad-shift"
+                            : (redline_res.cause == RedlineWearCause::MechanicalOverRev
+                                   ? "over-rev"
+                                   : (redline_res.cause == RedlineWearCause::UnloadedRev ? "unloaded-rev" : "redline"));
                     static bool logged_once = false;
                     if (!logged_once || s.live_log.load(std::memory_order_relaxed)) {
                         logged_once = true;
-                        MT_INFO("engine wear: %.1f%% -> %.1f%% (-%.1f%%)", static_cast<double>(hp * 100.0f),
-                                static_cast<double>(next_hp * 100.0f), static_cast<double>((hp - next_hp) * 100.0f));
+                        MT_INFO("engine wear (%s): %.1f%% -> %.1f%% (-%.1f%%) rpm=%.0f/%.0f gear=%d", cause_str,
+                                static_cast<double>(hp * 100.0f), static_cast<double>(next_hp * 100.0f),
+                                static_cast<double>((hp - next_hp) * 100.0f), static_cast<double>(wear_in.rpm),
+                                static_cast<double>(wear_in.top_rpm), s.gear.load(std::memory_order_relaxed));
                     }
                 }
             }
