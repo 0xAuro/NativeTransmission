@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include <limits>
+
 #include "core/shared_state.hpp"
 
 using namespace mt;
@@ -240,26 +242,143 @@ TEST_CASE("idle creep tapers with speed, scales by torque, and cancels on brake 
     CHECK(route_manual_triggers(32767, 0, false, 0.0f, 0, false, true) == TriggerOut{0, 0});
 }
 
-TEST_CASE("engine damage respects redline grace period, smooth cooldown, reverse slam, and safe floor") {
+TEST_CASE("car-aware engine damage respects per-car redline, top-gear cruising, throttle load, grace, and floor") {
+    // Car-by-car threshold scales cleanly from low-revving trucks/diesels to high-revving supercars.
+    CHECK(redline_wear_threshold_for(5000.0f, false) == doctest::Approx(0.970f));
+    CHECK(redline_wear_threshold_for(7000.0f, false) == doctest::Approx(0.9775f));
+    CHECK(redline_wear_threshold_for(9000.0f, false) == doctest::Approx(0.985f));
+    CHECK(redline_wear_threshold_for(9000.0f, true) == doctest::Approx(0.955f));
+
+    // Thermal multiplier stays 1.0x at normal/unknown temps and scales smoothly up to 1.5x when overheating.
+    CHECK(redline_thermal_multiplier(std::numeric_limits<float>::quiet_NaN()) == doctest::Approx(1.0f));
+    CHECK(redline_thermal_multiplier(95.0f) == doctest::Approx(1.0f));
+    CHECK(redline_thermal_multiplier(117.5f) == doctest::Approx(1.25f));
+    CHECK(redline_thermal_multiplier(140.0f) == doctest::Approx(1.5f));
+
+    auto base_input = [] {
+        RedlineWearInput in{};
+        in.enabled = true;
+        in.scale = 1.0f;
+        in.top_rpm = 8500.0f;
+        in.rpm = 8400.0f;  // 98.8% of 8500 (above supercar 98.5% threshold)
+        in.throttle = 1.0f;
+        in.coolant_temp_c = 90.0f;
+        in.dt_sec = 1.0f;
+        return in;
+    };
+
     float timer = 0.0f;
-    // Brief redline inside grace period causes no damage.
-    CHECK(compute_redline_damage_hp(true, 1.0f, 6900.0f, 7000.0f, 1.0f, timer) == 0.0f);
-    CHECK(timer == doctest::Approx(1.0f));
-    // Brief dip below redline decays smoothly rather than hard-resetting on a limiter bounce.
-    CHECK(compute_redline_damage_hp(true, 1.0f, 5000.0f, 7000.0f, 0.25f, timer) == 0.0f);
-    CHECK(timer == doctest::Approx(0.5f));
-    // Longer lift-off cools the timer all the way back to 0.
-    CHECK(compute_redline_damage_hp(true, 1.0f, 5000.0f, 7000.0f, 0.5f, timer) == 0.0f);
-    CHECK(timer == 0.0f);
-    // Sustained redline past grace deals light scaled wear (normalized 0.0..1.0 health).
-    CHECK(compute_redline_damage_hp(true, 1.0f, 6900.0f, 7000.0f, kRedlineGraceSec, timer) == 0.0f);
-    const float wear1 = compute_redline_damage_hp(true, 1.0f, 6900.0f, 7000.0f, 1.0f, timer);
-    CHECK(wear1 == doctest::Approx(kRedlineBasePerSec));
-    const float wear2 = compute_redline_damage_hp(true, 2.0f, 6900.0f, 7000.0f, 1.0f, timer);
-    CHECK(wear2 == doctest::Approx(kRedlineBasePerSec * 2.0f));
+    // Normal top-gear cruising at high RPM (cannot upshift further) never causes wear.
+    {
+        RedlineWearInput top_cruise = base_input();
+        top_cruise.in_top_gear = true;
+        for (int i = 0; i < 10; ++i) {
+            const auto res = evaluate_redline_wear(top_cruise, timer);
+            CHECK(res.damage_hp == 0.0f);
+            CHECK(res.cause == RedlineWearCause::None);
+        }
+        CHECK(timer == 0.0f);
+    }
+
+    // Off-throttle coasting / engine braking near redline never causes wear.
+    {
+        RedlineWearInput coast = base_input();
+        coast.throttle = 0.05f;
+        for (int i = 0; i < 10; ++i) {
+            CHECK(evaluate_redline_wear(coast, timer).damage_hp == 0.0f);
+        }
+        CHECK(timer == 0.0f);
+    }
+
+    // Normal spirited driving below a supercar's 98.5% threshold (e.g. 95% RPM) never causes wear.
+    {
+        RedlineWearInput spirited = base_input();
+        spirited.rpm = 8500.0f * 0.95f;
+        for (int i = 0; i < 10; ++i) {
+            CHECK(evaluate_redline_wear(spirited, timer).damage_hp == 0.0f);
+        }
+        CHECK(timer == 0.0f);
+    }
+
+    // Electric vehicles and soft-limiter protection never suffer redline wear below mechanical overspin.
+    {
+        RedlineWearInput ev = base_input();
+        ev.is_electric = true;
+        ev.dt_sec = 6.0f;
+        CHECK(evaluate_redline_wear(ev, timer).damage_hp == 0.0f);
+
+        RedlineWearInput soft = base_input();
+        soft.soft_limiter = true;
+        soft.dt_sec = 6.0f;
+        CHECK(evaluate_redline_wear(soft, timer).damage_hp == 0.0f);
+    }
+
+    // Sustained lower-gear redline: respects 4.0s grace, cools smoothly on lift-off, then applies scaled wear.
+    {
+        RedlineWearInput pin = base_input();
+        CHECK(evaluate_redline_wear(pin, timer).damage_hp == 0.0f);
+        CHECK(timer == doctest::Approx(1.0f));
+        RedlineWearInput cool = pin;
+        cool.rpm = 5000.0f;
+        cool.dt_sec = 0.2f;
+        CHECK(evaluate_redline_wear(cool, timer).damage_hp == 0.0f);
+        CHECK(timer == doctest::Approx(0.5f));
+        cool.dt_sec = 0.5f;
+        CHECK(evaluate_redline_wear(cool, timer).damage_hp == 0.0f);
+        CHECK(timer == 0.0f);
+
+        pin.dt_sec = kRedlineGraceSec;
+        CHECK(evaluate_redline_wear(pin, timer).damage_hp == 0.0f);
+        pin.dt_sec = 1.0f;
+        const auto wear1 = evaluate_redline_wear(pin, timer);
+        CHECK(wear1.cause == RedlineWearCause::SustainedRedline);
+        CHECK(wear1.damage_hp == doctest::Approx(kRedlineBasePerSec));
+        pin.scale = 2.0f;
+        const auto wear2 = evaluate_redline_wear(pin, timer);
+        CHECK(wear2.damage_hp == doctest::Approx(kRedlineBasePerSec * 2.0f));
+    }
+
+    // Unloaded rev-bombing (Neutral/Park/Clutch/Handbrake) uses 3.0s grace and applies UnloadedRev wear.
+    {
+        timer = 0.0f;
+        RedlineWearInput rev_bomb = base_input();
+        rev_bomb.unloaded = true;
+        rev_bomb.hard_limiter = true;
+        rev_bomb.limiter_cutting = true;
+        rev_bomb.rpm = 8500.0f * 0.95f;
+        rev_bomb.dt_sec = kUnloadedRedlineGraceSec;
+        CHECK(evaluate_redline_wear(rev_bomb, timer).damage_hp == 0.0f);
+        rev_bomb.dt_sec = 1.0f;
+        const auto res = evaluate_redline_wear(rev_bomb, timer);
+        CHECK(res.cause == RedlineWearCause::UnloadedRev);
+        CHECK(res.damage_hp == doctest::Approx(kRedlineBasePerSec * 1.15f));
+    }
+
+    // True mechanical over-rev (> 102% top_rpm) deals faster wear even in top gear or with soft limiter.
+    {
+        timer = 0.0f;
+        RedlineWearInput overrev = base_input();
+        overrev.in_top_gear = true;
+        overrev.soft_limiter = true;
+        overrev.throttle = 0.0f;
+        overrev.rpm = 8500.0f * 1.10f;
+        overrev.dt_sec = kOverRevGraceSec;
+        CHECK(evaluate_redline_wear(overrev, timer).damage_hp == 0.0f);
+        overrev.dt_sec = 1.0f;
+        const auto res = evaluate_redline_wear(overrev, timer);
+        CHECK(res.cause == RedlineWearCause::MechanicalOverRev);
+        CHECK(res.damage_hp > kRedlineBasePerSec * 1.5f);
+    }
+
     // Disabled toggle causes 0 damage and resets timer.
-    CHECK(compute_redline_damage_hp(false, 1.0f, 7000.0f, 7000.0f, 2.0f, timer) == 0.0f);
-    CHECK(timer == 0.0f);
+    {
+        RedlineWearInput off = base_input();
+        off.enabled = false;
+        off.dt_sec = 2.0f;
+        CHECK(evaluate_redline_wear(off, timer).damage_hp == 0.0f);
+        CHECK(timer == 0.0f);
+    }
+
     // Moving forward -> Reverse slam deals speed-scaled damage above ~5 mph, none when stopped/crawling.
     CHECK(compute_reverse_slam_damage_hp(true, 1.0f, 0.0f) == 0.0f);
     CHECK(compute_reverse_slam_damage_hp(true, 1.0f, kReverseShiftDamageSpeedMs) == 0.0f);
