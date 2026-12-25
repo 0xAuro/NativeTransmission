@@ -119,10 +119,10 @@ std::pair<std::string, std::string> parse_vise_compat_json(std::string_view json
 std::optional<UpdateNotice> evaluate_vise_compat(std::string_view installed, std::string_view min_ver,
                                                  std::string_view rec_ver) {
     if (is_newer_version(min_ver, installed)) {
-        return UpdateNotice{NoticeKind::ViseRequired, std::string(installed), std::string(min_ver)};
+        return UpdateNotice{NoticeKind::ViseRequired, std::string(installed), std::string(min_ver), {}};
     }
     if (is_newer_version(rec_ver, installed)) {
-        return UpdateNotice{NoticeKind::ViseRecommended, std::string(installed), std::string(rec_ver)};
+        return UpdateNotice{NoticeKind::ViseRecommended, std::string(installed), std::string(rec_ver), {}};
     }
     return std::nullopt;
 }
