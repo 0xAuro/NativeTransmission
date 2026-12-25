@@ -233,11 +233,22 @@ std::uint16_t poll_xinput_mask(bool& any_connected) {
     return mask;
 }
 
+std::uint16_t poll_gameinput_mask(bool& any_connected) {
+    const SharedState& s = shared();
+    const std::uint64_t seen = s.gi_pause_seen_ms.load(std::memory_order_relaxed);
+    if (seen == 0) return 0;
+    const std::uint64_t now = now_ms();
+    if (now < seen || (now - seen) > 500u) return 0;
+    any_connected = true;
+    return s.gi_pause_mask.load(std::memory_order_relaxed);
+}
+
 bool is_back_input_held() {
     bool connected = false;
     const auto [sony_mask, sony_connected] = sony_hid::buttons();
     (void)sony_connected;
-    const std::uint16_t pad_mask = poll_sdl3_mask(connected) | poll_xinput_mask(connected) | sony_mask;
+    const std::uint16_t pad_mask =
+        poll_sdl3_mask(connected) | poll_xinput_mask(connected) | poll_gameinput_mask(connected) | sony_mask;
     if ((pad_mask & kPadB) != 0) return true;
     if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) return true;
     if ((GetAsyncKeyState(VK_BACK) & 0x8000) != 0) return true;
@@ -267,15 +278,17 @@ struct PadPoller {
     std::optional<PauseAction> poll() {
         bool sdl_connected = false;
         bool xi_connected = false;
+        bool gi_connected = false;
         const std::uint16_t sdl_mask = poll_sdl3_mask(sdl_connected);
         const std::uint16_t xi_mask = poll_xinput_mask(xi_connected);
+        const std::uint16_t gi_mask = poll_gameinput_mask(gi_connected);
         const auto [sony_mask, sony_connected] = sony_hid::buttons();
         if (sony_mask != 0 || (sony_connected && !sdl_connected && !xi_connected)) {
             g_gamepad_kind.store(1, std::memory_order_relaxed);
-        } else if (xi_mask != 0 && sdl_mask == 0) {
+        } else if ((xi_mask != 0 || gi_mask != 0) && sdl_mask == 0 && !sony_connected) {
             g_gamepad_kind.store(0, std::memory_order_relaxed);
         }
-        const std::uint16_t mask = sdl_mask | xi_mask | sony_mask;
+        const std::uint16_t mask = sdl_mask | xi_mask | gi_mask | sony_mask;
         const std::uint16_t pressed = static_cast<std::uint16_t>(mask & ~prev_mask);
         prev_mask = mask;
 
@@ -534,6 +547,7 @@ void release_pause_page_to_host() {
 void close_pause_page_now() {
     g_open.store(false, std::memory_order_release);
     g_visible.store(false, std::memory_order_release);
+    shared().pause_menu_open.store(false, std::memory_order_release);
     {
         std::lock_guard<std::mutex> lock(g_mu);
         g_state.close();
@@ -1093,6 +1107,7 @@ float build_row_layout(const std::vector<PauseRow>& rows, std::vector<RowLayoutE
 
 int32_t VISE_CALL on_pause_select(void* /*user*/, vise_handle_t entry) {
     if (!is_gameplay_paused()) return 0;
+    shared().pause_menu_open.store(true, std::memory_order_release);
     {
         std::lock_guard<std::mutex> lock(g_mu);
         g_state.open_with(config());
@@ -1106,11 +1121,13 @@ int32_t VISE_CALL on_pause_select(void* /*user*/, vise_handle_t entry) {
     }
     bool sdl_conn = false;
     bool xi_conn = false;
+    bool gi_conn = false;
     const auto [sony_mask, sony_conn] = sony_hid::buttons();
-    const std::uint16_t open_pad_mask = poll_sdl3_mask(sdl_conn) | poll_xinput_mask(xi_conn) | sony_mask;
+    const std::uint16_t open_pad_mask =
+        poll_sdl3_mask(sdl_conn) | poll_xinput_mask(xi_conn) | poll_gameinput_mask(gi_conn) | sony_mask;
     if (sony_mask != 0 || (sony_conn && !sdl_conn && !xi_conn)) {
         g_gamepad_kind.store(1, std::memory_order_relaxed);
-    } else if (xi_conn && !sdl_conn) {
+    } else if ((xi_conn || gi_conn) && !sdl_conn && !sony_conn) {
         g_gamepad_kind.store(0, std::memory_order_relaxed);
     }
     const bool open_kb_mouse = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0 ||
@@ -1123,7 +1140,7 @@ int32_t VISE_CALL on_pause_select(void* /*user*/, vise_handle_t entry) {
         g_input_device_init.store(true, std::memory_order_release);
         g_input_is_gamepad.store(false, std::memory_order_release);
     } else if (!g_input_device_init.exchange(true, std::memory_order_acq_rel)) {
-        g_input_is_gamepad.store(sdl_conn || xi_conn || sony_conn, std::memory_order_release);
+        g_input_is_gamepad.store(sdl_conn || xi_conn || gi_conn || sony_conn, std::memory_order_release);
     }
     g_visible.store(true, std::memory_order_release);
     g_open.store(true, std::memory_order_release);
@@ -1358,6 +1375,7 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
     }
 
     if (finish_fade_out) {
+        shared().pause_menu_open.store(false, std::memory_order_release);
         release_pause_page_to_host();
         if (!shared().live_pause_menu.load(std::memory_order_relaxed)) {
             sync_pause_entry();
@@ -1817,6 +1835,7 @@ void sync_pause_entry() {
         if (vise_handle_valid(g_pause_entry)) {
             g_open.store(false, std::memory_order_release);
             g_visible.store(false, std::memory_order_release);
+            shared().pause_menu_open.store(false, std::memory_order_release);
             if (g_host->unregister_pause_entry) g_host->unregister_pause_entry(g_host->ctx, g_pause_entry);
             g_pause_entry = {};
             MT_INFO("pause menu: unregistered Native Transmission entry");
@@ -1880,6 +1899,7 @@ void pause_menu_install(const vise_host_api_v1* host, bool overlay_draw, const s
 void pause_menu_shutdown(const vise_host_api_v1* host) {
     g_open.store(false, std::memory_order_release);
     g_visible.store(false, std::memory_order_release);
+    shared().pause_menu_open.store(false, std::memory_order_release);
     sony_hid::stop();
     if (host) {
         if (vise_handle_valid(g_tick)) host->unregister_tick(host->ctx, g_tick);

@@ -66,7 +66,16 @@ inline std::optional<std::pair<std::size_t, std::size_t>> offsets(Kind pad, std:
 
 inline std::optional<std::uint16_t> parse_report(Kind pad, const std::uint8_t* data, std::size_t len, bool bluetooth) {
     if (!data || len == 0) return std::nullopt;
-    const auto off = offsets(pad, data[0], bluetooth);
+    // Self-heal DualSense report 0x01 layout from packet length on newer Windows 11 BT stacks:
+    // USB report 0x01 is 64 bytes (buttons at offset 8), BT simple report 0x01 is 10 bytes (offset 5).
+    bool effective_bt = bluetooth;
+    if (pad == Kind::DualSense && data[0] == 0x01u) {
+        if (!bluetooth && len <= 16u)
+            effective_bt = true;
+        else if (bluetooth && len >= 64u)
+            effective_bt = false;
+    }
+    const auto off = offsets(pad, data[0], effective_bt);
     if (!off) return std::nullopt;
     const auto [stick, at] = *off;
     if (len < stick + 2 || len < at + 3) return std::nullopt;
@@ -218,7 +227,9 @@ inline std::optional<Pad> open_pad(const wchar_t* path) {
     p.kind = *kind;
     std::wstring lower(path);
     for (wchar_t& ch : lower) ch = static_cast<wchar_t>(std::towlower(ch));
-    p.bluetooth = lower.find(L"00001124-0000-1000-8000-00805f9b34fb") != std::wstring::npos;
+    p.bluetooth = lower.find(L"00001124-0000-1000-8000-00805f9b34fb") != std::wstring::npos ||
+                  lower.find(L"00001812-0000-1000-8000-00805f9b34fb") != std::wstring::npos ||
+                  lower.find(L"bthenum") != std::wstring::npos;
     p.handle = h;
     p.ov = std::make_unique<OVERLAPPED>();
     *p.ov = {};

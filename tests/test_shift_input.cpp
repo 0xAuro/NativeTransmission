@@ -323,3 +323,21 @@ TEST_CASE("suppressed menu/shop state never eats B as gauge toggle while holding
     CHECK_FALSE(back_in_menu.gauge_toggled);
     CHECK(back_in_menu.buttons == (kDown | kB));
 }
+
+TEST_CASE("ShiftInput::reset clears held shift, park timer, and gauge state on controller switch") {
+    ShiftInput s(kGaugeKeys);
+    // Start a shift-down hold and gauge view open.
+    CHECK(s.update(kB, 100, kInCarGauge).buttons == 0u);
+    CHECK(s.update(kB, 500, kInCarGauge).park == false);
+    // Controller disconnects / switches: reset clears all latched state cleanly.
+    s.reset();
+    // Releasing everything produces no stray shift or park request.
+    const auto after_reset = s.update(0, 600, kInCarGauge);
+    CHECK(after_reset.shift == 0);
+    CHECK_FALSE(after_reset.park);
+    CHECK_FALSE(after_reset.clutch);
+    CHECK_FALSE(after_reset.gauge_prompt);
+    // Fresh tap on the new controller shifts normally.
+    CHECK(s.update(kX, 700, kInCarGauge).buttons == 0u);
+    CHECK(s.update(0, 760, kInCarGauge).shift == 1);
+}

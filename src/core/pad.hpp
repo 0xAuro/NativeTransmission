@@ -2,6 +2,8 @@
 // input path (SDL3 hook, game-side hook) reads it from.
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -68,5 +70,26 @@ inline constexpr std::uint32_t kRS = 0x2000;
 // Converts between GameInputGamepadButtons and normalized mt::button bits.
 std::uint32_t gameinput_to_pad_buttons(std::uint32_t gi_buttons);
 std::uint32_t pad_to_gameinput_buttons(std::uint32_t pad_buttons);
+
+// NaN/Inf-safe normalization for GameInput [0..1] analog triggers.
+inline float normalize_unit_trigger(float v) {
+    return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f;
+}
+
+// Clamps SDL3 Sint16 triggers (some virtual/DirectInput pads report negative rest values) to [0..32767].
+inline std::int16_t clamp_sdl_trigger(std::int16_t v) {
+    return v > 0 ? v : std::int16_t{0};
+}
+
+// Converts GameInput button bits + normalized left thumbstick [-1..1] into the 16-bit
+// XInput-compatible navigation mask used by the Pause Menu (Up/Down/Left/Right/LB/RB/A/B/X/Y).
+std::uint16_t gameinput_to_pause_mask(std::uint32_t gi_buttons, float lx, float ly);
+
+// True if `path` points inside Windows' system DLL directories (\Windows\System32\ or \Windows\SysWOW64\).
+bool is_windows_system_dll_path(std::string_view path);
+
+// When gameinput.dll is NOT imported by the game image IAT, skip Windows' system gameinput.dll
+// whenever SDL3.dll is present (e.g. Steam Overlay / Game Bar on Windows 11 inside an SDL3 runner).
+bool should_skip_non_iat_gameinput(std::string_view module_path, bool sdl3_loaded);
 
 }  // namespace mt

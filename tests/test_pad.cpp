@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include <limits>
+
 #include "core/pad.hpp"
 
 using namespace mt;
@@ -60,4 +62,41 @@ TEST_CASE("GameInput buttons round-trip to normalized pad bits") {
     // Unknown high bits are ignored cleanly.
     CHECK(gameinput_to_pad_buttons(0xFFFF0000u) == 0u);
     CHECK(pad_to_gameinput_buttons(0xFFFF0000u) == 0u);
+}
+
+TEST_CASE("trigger normalization rejects NaN, Inf, and negative values") {
+    CHECK(normalize_unit_trigger(0.5f) == doctest::Approx(0.5f));
+    CHECK(normalize_unit_trigger(-0.25f) == doctest::Approx(0.0f));
+    CHECK(normalize_unit_trigger(1.75f) == doctest::Approx(1.0f));
+    CHECK(normalize_unit_trigger(std::numeric_limits<float>::quiet_NaN()) == doctest::Approx(0.0f));
+    CHECK(normalize_unit_trigger(std::numeric_limits<float>::infinity()) == doctest::Approx(0.0f));
+    CHECK(normalize_unit_trigger(-std::numeric_limits<float>::infinity()) == doctest::Approx(0.0f));
+    CHECK(clamp_sdl_trigger(0) == 0);
+    CHECK(clamp_sdl_trigger(-1) == 0);
+    CHECK(clamp_sdl_trigger(-32768) == 0);
+    CHECK(clamp_sdl_trigger(12345) == 12345);
+}
+
+TEST_CASE("GameInput pause mask maps buttons, thumbstick deadzone, and ignores NaN") {
+    using namespace button;
+    namespace gi = gameinput_button;
+    CHECK(gameinput_to_pause_mask(0u, 0.0f, 0.0f) == 0u);
+    CHECK(gameinput_to_pause_mask(gi::kA | gi::kLB | gi::kMenu, 0.0f, 0.0f) == (kA | kLB));
+    CHECK(gameinput_to_pause_mask(0u, 0.0f, 0.75f) == kUp);
+    CHECK(gameinput_to_pause_mask(0u, 0.0f, -0.75f) == kDown);
+    CHECK(gameinput_to_pause_mask(0u, -0.75f, 0.0f) == kLeft);
+    CHECK(gameinput_to_pause_mask(0u, 0.75f, 0.0f) == kRight);
+    // Inside deadzone and NaN sticks produce no spurious directions.
+    CHECK(gameinput_to_pause_mask(0u, 0.40f, -0.40f) == 0u);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK(gameinput_to_pause_mask(gi::kB, nan, nan) == kB);
+}
+
+TEST_CASE("non-IAT System32 gameinput.dll is skipped when SDL3.dll is present") {
+    CHECK(is_windows_system_dll_path(R"(C:\Windows\System32\gameinput.dll)"));
+    CHECK(is_windows_system_dll_path("c:/WINDOWS/SysWOW64/GameInput.dll"));
+    CHECK_FALSE(is_windows_system_dll_path(R"(D:\Games\Runner\gameinput.dll)"));
+    CHECK(should_skip_non_iat_gameinput(R"(C:\Windows\System32\gameinput.dll)", true));
+    CHECK_FALSE(should_skip_non_iat_gameinput(R"(C:\Windows\System32\gameinput.dll)", false));
+    CHECK_FALSE(should_skip_non_iat_gameinput(R"(D:\Games\Runner\gameinput.dll)", true));
 }
