@@ -13,6 +13,7 @@
 #include "core/exhaust_logic.hpp"
 #include "core/game_facts.hpp"
 #include "core/telemetry_logic.hpp"
+#include "core/vehicle_filter.hpp"
 #include "plugin/exhaust_fx.hpp"
 #include "plugin/game_prompt.hpp"
 #include "plugin/host_log.hpp"
@@ -170,165 +171,34 @@ bool ask_model_flag(std::uint64_t hash, std::uint64_t model_hash, bool* called_o
     return static_cast<std::uint32_t>(c.returns[0]) != 0;
 }
 
-constexpr std::uint32_t joaat_model(std::string_view s) {
-    std::uint32_t h = 0;
-    for (char c : s) {
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-        h += static_cast<std::uint8_t>(c);
-        h += (h << 10);
-        h ^= (h >> 6);
-    }
-    h += (h << 3);
-    h ^= (h >> 11);
-    h += (h << 15);
-    return h;
-}
-
-// 1.0.2.1 factory-turbocharged vehicles (REL 174 stock turbo bank).
-bool is_factory_turbo_model(std::uint32_t model_hash) {
-    static constexpr std::uint32_t kFactoryTurbo[] = {
-        joaat_model("akane"),        joaat_model("baller8"),   joaat_model("bandito"),     joaat_model("banshee"),
-        joaat_model("bison1800"),    joaat_model("bison3800"), joaat_model("caracara4x4"), joaat_model("carbonizzare"),
-        joaat_model("comet7"),       joaat_model("coquette4"), joaat_model("dubsta"),      joaat_model("elegy"),
-        joaat_model("emerus"),       joaat_model("furia"),     joaat_model("gresleyxt"),   joaat_model("greta"),
-        joaat_model("hellion"),      joaat_model("infernus2"), joaat_model("italirsx"),    joaat_model("jugular"),
-        joaat_model("marshall"),     joaat_model("patriot3"),  joaat_model("penumbra"),    joaat_model("penumbraff"),
-        joaat_model("sandking_4dr"), joaat_model("speedo"),    joaat_model("spritz"),      joaat_model("sugoi"),
-        joaat_model("sultan"),       joaat_model("thrax"),     joaat_model("toros"),       joaat_model("vitello"),
-        joaat_model("vstr"),         joaat_model("willard"),   joaat_model("zorrusso"),
-    };
-    for (std::uint32_t h : kFactoryTurbo) {
-        if (h == model_hash) return true;
-    }
-    return false;
-}
-
-// Explicit 1.0.2.1 non-car/non-geared model denylist (planes, helicopters, boats/watercraft,
-// bicycles, scooters, and wheelchairs) so NativeTransmission never intercepts triggers or buttons
-// even if GET_VEHICLE_CLASS or IS_THIS_MODEL_A_* misclassifies military/emergency craft.
-bool is_excluded_non_geared_model(std::uint32_t model_hash) {
-    static constexpr std::uint32_t kExcluded[] = {
-        // Planes
-        joaat_model("216cstreamer"),
-        joaat_model("dodo"),
-        joaat_model("duster"),
-        joaat_model("duster2"),
-        joaat_model("dzy200"),
-        joaat_model("dzy80"),
-        joaat_model("jet"),
-        joaat_model("jet2"),
-        joaat_model("mallard"),
-        joaat_model("mammatus"),
-        joaat_model("nimbus"),
-        joaat_model("shamal"),
-        joaat_model("lazer"),
-        joaat_model("crake"),
-        // Helicopters
-        joaat_model("buzzard"),
-        joaat_model("cargobob"),
-        joaat_model("maverick"),
-        joaat_model("polmav"),
-        joaat_model("seasparrow"),
-        joaat_model("supervolito"),
-        joaat_model("swift"),
-        joaat_model("valkyrie"),
-        joaat_model("volatus"),
-        // Boats & watercraft
-        joaat_model("coastguard"),
-        joaat_model("airgator"),
-        joaat_model("azure"),
-        joaat_model("blade500"),
-        joaat_model("bombora"),
-        joaat_model("calder"),
-        joaat_model("clarion"),
-        joaat_model("cretacean"),
-        joaat_model("dibnah"),
-        joaat_model("dinghy"),
-        joaat_model("flatdeck"),
-        joaat_model("fortune"),
-        joaat_model("hemming"),
-        joaat_model("seashark"),
-        joaat_model("seashark2"),
-        joaat_model("seashark3"),
-        joaat_model("jetmax"),
-        joaat_model("marquis"),
-        joaat_model("predator"),
-        joaat_model("speeder"),
-        joaat_model("squalo"),
-        joaat_model("submersible"),
-        joaat_model("suntrap"),
-        joaat_model("toro"),
-        joaat_model("tropic"),
-        joaat_model("tug"),
-        // Bicycles, scooters & wheelchairs
-        joaat_model("bmx"),
-        joaat_model("cruiser"),
-        joaat_model("scorcher"),
-        joaat_model("tribike"),
-        joaat_model("tribike2"),
-        joaat_model("tribike3"),
-        joaat_model("fixter"),
-        joaat_model("inductor"),
-        joaat_model("wheelchair"),
-        joaat_model("mobilityscooter"),
-        joaat_model("eboost"),
-        joaat_model("lombike"),
-        joaat_model("faggio"),
-        joaat_model("faggio2"),
-        joaat_model("faggio3"),
-        joaat_model("scooter"),
-        joaat_model("escooter"),
-        joaat_model("kickscooter"),
-        joaat_model("moped"),
-    };
-    for (std::uint32_t h : kExcluded) {
-        if (h == model_hash) return true;
-    }
-    return false;
-}
-
 bool is_land_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t veh_lo, std::uint64_t veh_hi) {
     if (veh_lo == g_cached_veh_lo && veh_hi == g_cached_veh_hi) {
         return g_cached_veh_is_land;
     }
-    bool in_boat = false;
-    bool on_bike = false;
-    ask_about_ped(native::kIsPedInAnyBoat, ped_lo, ped_hi, in_boat);
-    ask_about_ped(native::kIsPedOnAnyBike, ped_lo, ped_hi, on_bike);
+    VehicleEligibilityInput in{};
+    ask_about_ped(native::kIsPedInAnyBoat, ped_lo, ped_hi, in.in_boat);
 
-    bool land = !in_boat && !on_bike;
-    bool is_car = true;
-    bool is_bike = false, is_bicycle = false, is_quadbike = false;
-    bool is_boat = false, is_jetski = false, is_heli = false, is_plane = false, is_train = false;
-    bool model_excluded = false;
-    bool no_ecs_gearbox = false;
-    std::uint64_t model = 0;
-    std::int32_t vclass = -1;
-    if (land) {
+    if (!in.in_boat) {
         vise_native_ctx_v1 c{};
         c.arg_count = 2;
         c.args[0] = veh_lo;
         c.args[1] = veh_hi;
         if (call(native::kGetEntityModel, c) && c.return_count >= 1) {
-            model = c.returns[0];
-            if (model != 0) {
+            in.model_hash = c.returns[0];
+            if (in.model_hash != 0) {
                 bool car_ok = false;
-                is_car = ask_model_flag(native::kIsThisModelACar, model, &car_ok);
-                is_bike = ask_model_flag(native::kIsThisModelABike, model);
-                is_bicycle = ask_model_flag(native::kIsThisModelABicycle, model);
-                is_quadbike = ask_model_flag(native::kIsThisModelAQuadbike, model);
-                model_excluded = is_excluded_non_geared_model(static_cast<std::uint32_t>(model));
-                is_boat = ask_model_flag(native::kIsThisModelABoat, model);
-                is_jetski = ask_model_flag(native::kIsThisModelAJetski, model);
-                is_heli = ask_model_flag(native::kIsThisModelAHeli, model);
-                is_plane = ask_model_flag(native::kIsThisModelAPlane, model);
-                is_train = ask_model_flag(native::kIsThisModelATrain, model);
-                // Strictly allow automobiles (VEHICLE_TYPE_CAR == 0): reject scooters, bikes,
-                // bicycles, quadbikes/ATVs, boats, jetskis, helicopters, planes, and trains.
-                if ((car_ok && !is_car) || is_bike || is_bicycle || is_quadbike || model_excluded || is_boat ||
-                    is_jetski || is_heli || is_plane || is_train) {
-                    land = false;
-                }
+                bool bike_ok = false;
+                bool quad_ok = false;
+                in.is_car = ask_model_flag(native::kIsThisModelACar, in.model_hash, &car_ok);
+                in.is_bike = ask_model_flag(native::kIsThisModelABike, in.model_hash, &bike_ok);
+                in.is_quadbike = ask_model_flag(native::kIsThisModelAQuadbike, in.model_hash, &quad_ok);
+                in.type_probes_ok = car_ok || bike_ok || quad_ok;
+                in.is_bicycle = ask_model_flag(native::kIsThisModelABicycle, in.model_hash);
+                in.is_boat = ask_model_flag(native::kIsThisModelABoat, in.model_hash);
+                in.is_jetski = ask_model_flag(native::kIsThisModelAJetski, in.model_hash);
+                in.is_heli = ask_model_flag(native::kIsThisModelAHeli, in.model_hash);
+                in.is_plane = ask_model_flag(native::kIsThisModelAPlane, in.model_hash);
+                in.is_train = ask_model_flag(native::kIsThisModelATrain, in.model_hash);
             }
         }
         vise_native_ctx_v1 cc{};
@@ -336,41 +206,35 @@ bool is_land_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t v
         cc.args[0] = veh_lo;
         cc.args[1] = veh_hi;
         if (call(native::kGetVehicleClass, cc) && cc.return_count >= 1) {
-            vclass = static_cast<std::int32_t>(static_cast<std::uint32_t>(cc.returns[0]));
-            // Exclude non-car vehicle classes: 8 Motorcycles/Scooters, 13 Cycles, 14 Boats,
-            // 15 Helicopters, 16 Planes, 21 Trains.
-            if (vclass == 8 || vclass == 13 || vclass == 14 || vclass == 15 || vclass == 16 || vclass == 21) {
-                land = false;
-            }
-            // Heavy trucks & utility equipment: 10 Industrial, 11 Utility, 20 Commercial.
-            g_cached_veh_is_heavy_truck = land && (vclass == 10 || vclass == 11 || vclass == 20);
-        } else {
-            g_cached_veh_is_heavy_truck = false;
+            in.vehicle_class = static_cast<std::int32_t>(static_cast<std::uint32_t>(cc.returns[0]));
         }
         // Final hardware-truth gate: verify the vehicle actually has an ECS transmission component.
-        // Planes, helicopters, boats, jetskis, bicycles, and scooters have no wheeled gearbox.
-        if (land && ecs_layout_ok()) {
+        // Planes, helicopters, boats, jetskis, bicycles, and non-geared craft have no wheeled gearbox.
+        if (ecs_layout_ok()) {
             const EcsVehicleInfo ecs = ecs_inspect_vehicle(veh_lo, veh_hi);
-            if (ecs.ecs_id != 0 && ecs.gearbox == 0) {
-                no_ecs_gearbox = true;
-                land = false;
-            }
+            in.has_ecs_id = (ecs.ecs_id != 0);
+            in.has_ecs_gearbox = (ecs.gearbox != 0);
         }
     }
+
+    const VehicleEligibilityResult res = evaluate_vehicle_eligibility(in);
+    g_cached_veh_is_heavy_truck = res.heavy_truck;
+
     if (shared().live_log.load(std::memory_order_relaxed)) {
         MT_INFO(
-            "vehicle probe: model=0x%016llX class=%d car=%d land=%d (excl=%d no_gb=%d on_bike=%d bike=%d "
+            "vehicle probe: model=0x%016llX class=%d car=%d land=%d (excl=%d no_gb=%d bike=%d "
             "bicycle=%d quad=%d in_boat=%d boat=%d jetski=%d heli=%d plane=%d train=%d)",
-            static_cast<unsigned long long>(model), vclass, is_car ? 1 : 0, land ? 1 : 0, model_excluded ? 1 : 0,
-            no_ecs_gearbox ? 1 : 0, on_bike ? 1 : 0, is_bike ? 1 : 0, is_bicycle ? 1 : 0, is_quadbike ? 1 : 0,
-            in_boat ? 1 : 0, is_boat ? 1 : 0, is_jetski ? 1 : 0, is_heli ? 1 : 0, is_plane ? 1 : 0, is_train ? 1 : 0);
+            static_cast<unsigned long long>(in.model_hash), in.vehicle_class, in.is_car ? 1 : 0, res.eligible ? 1 : 0,
+            res.model_excluded ? 1 : 0, res.no_ecs_gearbox ? 1 : 0, in.is_bike ? 1 : 0, in.is_bicycle ? 1 : 0,
+            in.is_quadbike ? 1 : 0, in.in_boat ? 1 : 0, in.is_boat ? 1 : 0, in.is_jetski ? 1 : 0, in.is_heli ? 1 : 0,
+            in.is_plane ? 1 : 0, in.is_train ? 1 : 0);
     }
     g_cached_veh_lo = veh_lo;
     g_cached_veh_hi = veh_hi;
-    g_cached_veh_is_land = land;
-    g_cached_veh_factory_turbo = (model != 0) && is_factory_turbo_model(static_cast<std::uint32_t>(model));
+    g_cached_veh_is_land = res.eligible;
+    g_cached_veh_factory_turbo = is_factory_turbo_model(in.model_hash);
     g_cached_veh_turbo_seen = false;
-    return land;
+    return res.eligible;
 }
 
 void set_vehicle_flag(std::uint64_t hash, std::uint64_t veh_lo, std::uint64_t veh_hi, bool on) {
@@ -1068,13 +932,15 @@ InVehicle probe(double dt) {
     const bool lt_held = s.lt.load() > kBrakeCancelNorm;
     const bool rt_held = s.rt.load() >= 0.05f;
     const bool brake_only = lt_held && !rt_held;
+    const bool has_rev_gear = s.has_reverse_gear.load(std::memory_order_relaxed);
     const float stop_thresh = g_brake_hold_active ? 1.5f : (kStoppedSpeedMs + 0.1f);
-    const bool want_stopped_brake = controlled_driving && !service_menu && brake_only && speed <= stop_thresh;
+    const bool want_stopped_brake =
+        controlled_driving && has_rev_gear && !service_menu && brake_only && speed <= stop_thresh;
     const bool cur_in_rev = s.in_reverse.load(std::memory_order_relaxed);
     const bool fwd_valid = s.forward_speed_valid.load(std::memory_order_relaxed);
     const float fwd_spd = fwd_valid ? s.forward_speed.load() : 0.0f;
     const bool want_mismatch_brake =
-        controlled_driving && !service_menu && brake_only && fwd_valid &&
+        controlled_driving && has_rev_gear && !service_menu && brake_only && fwd_valid &&
         ((!cur_in_rev && fwd_spd < -kStoppedSpeedMs) || (cur_in_rev && fwd_spd > kStoppedSpeedMs));
     const bool launch_staged_hold = in_veh == InVehicle::Yes && driver_seat && has_veh && !service_menu &&
                                     s.launch_staged.load(std::memory_order_relaxed);
