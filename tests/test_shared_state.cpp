@@ -761,4 +761,27 @@ TEST_CASE("route_manual_triggers passes LT through when vehicle has no reverse g
     CHECK(route_manual_triggers(24000, 0, false, 0.0f, 0, false, false, 0.0f, false, false) == TriggerOut{24000, 0});
     CHECK(route_manual_triggers(24000, 0, false, 1.0f, 0, false, false, -1.0f, false, false) == TriggerOut{24000, 0});
     CHECK(route_manual_triggers(24000, 8000, false, 0.0f, 0, true, false, 0.0f, false, false) == TriggerOut{0, 8000});
+
+    // Motorcycles report uses_reverse_gear() == false even if the gearbox struct has a reverse slot,
+    // and pre-drive downshifts stop cleanly at 1st gear / Neutral instead of entering Reverse.
+    SharedState s;
+    s.has_reverse_gear = true;
+    s.is_motorcycle = true;
+    CHECK_FALSE(s.uses_reverse_gear());
+    s.manual = true;
+    s.drive_mode = static_cast<std::uint8_t>(DriveMode::Manual);
+    s.gear = 1;
+    s.pending = -2;
+    s.step_pre_drive_shift(0.0f);
+    CHECK_FALSE(s.in_reverse);
+    CHECK(s.gear == 1);
+
+    s.manual = false;
+    s.drive_mode = static_cast<std::uint8_t>(DriveMode::RealAuto);
+    s.prnd_sel = static_cast<std::int8_t>(PrndPos::Drive);
+    s.pending = -3;
+    s.step_pre_drive_shift(0.0f);
+    CHECK_FALSE(s.in_reverse);
+    CHECK(s.prnd_sel == static_cast<std::int8_t>(PrndPos::Neutral));
+    CHECK(s.neutral_gear);
 }

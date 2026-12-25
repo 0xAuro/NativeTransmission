@@ -166,6 +166,7 @@ VehicleEligibilityResult evaluate_vehicle_eligibility(const VehicleEligibilityIn
 
     res.eligible = true;
     res.heavy_truck = is_heavy_truck_class(in.vehicle_class);
+    res.is_motorcycle = in.is_bike || in.vehicle_class == 8;
     return res;
 }
 
