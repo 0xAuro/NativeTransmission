@@ -96,6 +96,7 @@ TEST_CASE("evaluate_vehicle_eligibility allows cars, trucks, ATVs, and motorcycl
         const VehicleEligibilityResult r = evaluate_vehicle_eligibility(in);
         CHECK(r.eligible);
         CHECK_FALSE(r.heavy_truck);
+        CHECK_FALSE(r.is_motorcycle);
         CHECK_FALSE(r.model_excluded);
         CHECK_FALSE(r.no_ecs_gearbox);
     }
@@ -127,6 +128,7 @@ TEST_CASE("evaluate_vehicle_eligibility allows cars, trucks, ATVs, and motorcycl
         const VehicleEligibilityResult r = evaluate_vehicle_eligibility(in);
         CHECK(r.eligible);
         CHECK_FALSE(r.heavy_truck);
+        CHECK(r.is_motorcycle);
         CHECK_FALSE(r.model_excluded);
     }
 
@@ -141,6 +143,7 @@ TEST_CASE("evaluate_vehicle_eligibility allows cars, trucks, ATVs, and motorcycl
 
         const VehicleEligibilityResult r = evaluate_vehicle_eligibility(in);
         CHECK(r.eligible);
+        CHECK_FALSE(r.is_motorcycle);
     }
 }
 

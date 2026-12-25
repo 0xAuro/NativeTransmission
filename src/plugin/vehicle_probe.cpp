@@ -49,6 +49,7 @@ std::uint64_t g_cached_veh_lo = 0;
 std::uint64_t g_cached_veh_hi = 0;
 bool g_cached_veh_is_land = true;
 bool g_cached_veh_is_heavy_truck = false;
+bool g_cached_veh_is_motorcycle = false;
 bool g_cached_veh_factory_turbo = false;
 bool g_cached_veh_turbo_seen = false;
 std::uint64_t g_last_veh_lo = 0;
@@ -219,6 +220,7 @@ bool is_land_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t v
 
     const VehicleEligibilityResult res = evaluate_vehicle_eligibility(in);
     g_cached_veh_is_heavy_truck = res.heavy_truck;
+    g_cached_veh_is_motorcycle = res.is_motorcycle;
 
     if (shared().live_log.load(std::memory_order_relaxed)) {
         MT_INFO(
@@ -664,6 +666,7 @@ InVehicle probe(double dt) {
 
     s.is_heavy_truck.store(in_veh == InVehicle::Yes && has_veh && g_cached_veh_is_heavy_truck,
                            std::memory_order_relaxed);
+    s.is_motorcycle.store(in_veh == InVehicle::Yes && has_veh && g_cached_veh_is_motorcycle, std::memory_order_relaxed);
 
     // ---- Telemetry, ECS sensors, Driving Assists, Line-Lock & Exhaust FX ----
     if (in_veh == InVehicle::Yes && has_veh) {
@@ -840,7 +843,8 @@ InVehicle probe(double dt) {
                     s.input_ready.load(std::memory_order_relaxed) && driving_now &&
                     (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto);
                 const bool mismatch_brake_ecs =
-                    controlled_now && speed_vec_ok && raw_lt > kBrakeCancelNorm && raw_rt < 0.05f &&
+                    controlled_now && s.uses_reverse_gear() && speed_vec_ok && raw_lt > kBrakeCancelNorm &&
+                    raw_rt < 0.05f &&
                     ((!cur_rev && local_vy < -kStoppedSpeedMs) || (cur_rev && local_vy > kStoppedSpeedMs));
                 const float ecs_brake =
                     std::max(eb.brake_force, mismatch_brake_ecs ? std::clamp(raw_lt, 0.0f, 1.0f) : 0.0f);
@@ -932,7 +936,7 @@ InVehicle probe(double dt) {
     const bool lt_held = s.lt.load() > kBrakeCancelNorm;
     const bool rt_held = s.rt.load() >= 0.05f;
     const bool brake_only = lt_held && !rt_held;
-    const bool has_rev_gear = s.has_reverse_gear.load(std::memory_order_relaxed);
+    const bool has_rev_gear = s.uses_reverse_gear();
     const float stop_thresh = g_brake_hold_active ? 1.5f : (kStoppedSpeedMs + 0.1f);
     const bool want_stopped_brake =
         controlled_driving && has_rev_gear && !service_menu && brake_only && speed <= stop_thresh;

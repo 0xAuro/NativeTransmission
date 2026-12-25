@@ -135,6 +135,7 @@ struct VehicleEligibilityInput {
 struct VehicleEligibilityResult {
     bool eligible = false;
     bool heavy_truck = false;
+    bool is_motorcycle = false;
     bool model_excluded = false;
     bool no_ecs_gearbox = false;
     bool operator==(const VehicleEligibilityResult&) const = default;

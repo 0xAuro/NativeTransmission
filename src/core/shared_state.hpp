@@ -557,6 +557,7 @@ struct SharedState {
         false};                         // mod shop, scripted camera, cutscene, or player control off (full passthrough)
     std::atomic<bool> is_driver{true};  // true when player sits in driver seat (-1); false when passenger
     std::atomic<bool> is_heavy_truck{false};     // commercial/industrial/utility class for Range/Splitter & Jake Brake
+    std::atomic<bool> is_motorcycle{false};      // two-wheeled motorcycle (foot-reverses via LT instead of R gear)
     std::atomic<bool> is_electric{false};        // electric powertrain detected via ECS
     std::atomic<bool> engine_running{true};      // current vehicle's engine is running (true when unknown)
     std::atomic<bool> veh_engine_was_on{false};  // engine has run at least once since entering this vehicle
@@ -761,6 +762,13 @@ struct SharedState {
 
     DriveMode current_drive_mode() const { return static_cast<DriveMode>(drive_mode.load(std::memory_order_relaxed)); }
 
+    // True when the current vehicle uses a dedicated Reverse gear (cars/trucks/ATVs).
+    // Motorcycles walk backward with the rider's feet via LT even when their gearbox
+    // struct allocates a reverse slot, so they do not use a selectable R gear.
+    bool uses_reverse_gear() const {
+        return has_reverse_gear.load(std::memory_order_relaxed) && !is_motorcycle.load(std::memory_order_relaxed);
+    }
+
     std::optional<float> signed_forward_speed() const {
         if (!forward_speed_valid.load(std::memory_order_relaxed)) return std::nullopt;
         return forward_speed.load();
@@ -891,10 +899,12 @@ struct SharedState {
     void step_pre_drive_shift(float road_speed_ms) {
         const bool req_park = park_req.exchange(false, std::memory_order_relaxed);
         const std::int32_t p = pending.exchange(0, std::memory_order_relaxed);
+        const bool can_rev = uses_reverse_gear();
         if (current_drive_mode() == DriveMode::RealAuto) {
             const float fwd_spd =
                 forward_speed_valid.load(std::memory_order_relaxed) ? forward_speed.load() : road_speed_ms;
-            const bool rev_lock = live_reverse_lockout_moving.load(std::memory_order_relaxed) && fwd_spd > 1.35f;
+            const bool rev_lock =
+                !can_rev || (live_reverse_lockout_moving.load(std::memory_order_relaxed) && fwd_spd > 1.35f);
             const std::int8_t sel =
                 step_real_auto_prnd(prnd_sel.load(std::memory_order_relaxed), p, req_park, road_speed_ms, rev_lock);
             prnd_sel.store(sel, std::memory_order_relaxed);
@@ -939,7 +949,7 @@ struct SharedState {
                 is_parked = false;
                 parked.store(false, std::memory_order_relaxed);
                 held.store(-1, std::memory_order_relaxed);
-                if (p < 0) {
+                if (p < 0 && can_rev) {
                     is_rev = true;
                     cur_gear = -1;
                 } else {
@@ -955,7 +965,7 @@ struct SharedState {
                         --cur_gear;
                         const std::int32_t h = held.load(std::memory_order_relaxed);
                         if (h > 0) held.store(h - 1, std::memory_order_relaxed);
-                    } else {
+                    } else if (can_rev) {
                         is_rev = true;
                         cur_gear = -1;
                         held.store(-1, std::memory_order_relaxed);
@@ -1040,6 +1050,7 @@ struct SharedState {
         in_shop_or_cutscene.store(false, std::memory_order_relaxed);
         is_driver.store(true, std::memory_order_relaxed);
         is_heavy_truck.store(false, std::memory_order_relaxed);
+        is_motorcycle.store(false, std::memory_order_relaxed);
         is_electric.store(false, std::memory_order_relaxed);
         veh_ecs_id.store(0, std::memory_order_relaxed);
         veh_ecs_gearbox.store(0, std::memory_order_relaxed);
