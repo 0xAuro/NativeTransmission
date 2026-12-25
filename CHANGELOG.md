@@ -5,6 +5,29 @@ All notable changes to NativeTransmission will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.2](https://github.com/0xAuro/NativeTransmission/compare/v0.6.1...v0.6.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **drivetrain:** wire Clutch Bite, Rev Retention, Burnout, Start Gear, Jake Brake, and Auto-Park at Gas Station ([#73](https://github.com/0xAuro/NativeTransmission/issues/73)) ([6db1a24](https://github.com/0xAuro/NativeTransmission/commit/6db1a24b0b9e8c1e56ea6a194c9a347e9d45a8e9))
+* **engine:** use car-by-car redline threshold and exempt normal top-gear driving from engine wear ([#70](https://github.com/0xAuro/NativeTransmission/issues/70)) ([90beb00](https://github.com/0xAuro/NativeTransmission/commit/90beb00e22e3ac546dc4310fe2b35397591e314c))
+* **exhaust:** improve pops and bangs randomness with SplitMix32 and prevent shift/lift burst overlap ([7774c1a](https://github.com/0xAuro/NativeTransmission/commit/7774c1aa2aadcb98b735079d8dffa777bc551030))
+* **gearbox:** lock onto player vehicle gearbox immediately via ECS ([e4f89db](https://github.com/0xAuro/NativeTransmission/commit/e4f89db1dadd3c43dd808dc4a5be29472ce01cea))
+* **gearbox:** route brake and reverse by signed forward speed and lock out reverse in Real Auto Drive ([7774c1a](https://github.com/0xAuro/NativeTransmission/commit/7774c1aa2aadcb98b735079d8dffa777bc551030))
+* **input:** harden GameInput, SDL3, Pause Menu, and keyboard controller handling ([#71](https://github.com/0xAuro/NativeTransmission/issues/71)) ([322a125](https://github.com/0xAuro/NativeTransmission/commit/322a12534e3e1ef92968f922f0aa8078dcd0693b))
+* **input:** prefer game IAT GameInputCreate over system DLL ([e4f89db](https://github.com/0xAuro/NativeTransmission/commit/e4f89db1dadd3c43dd808dc4a5be29472ce01cea))
+* **input:** release driving controls in mod shops, paint shops, and cutscenes via live CControl probe ([7774c1a](https://github.com/0xAuro/NativeTransmission/commit/7774c1aa2aadcb98b735079d8dffa777bc551030))
+* **passenger:** yield gearbox, brake, exhaust, and input control when riding as passenger ([#67](https://github.com/0xAuro/NativeTransmission/issues/67)) ([1c14583](https://github.com/0xAuro/NativeTransmission/commit/1c145830ae1920d26e7e2044c3ade943ec66c734))
+* **vehicle:** enable motorcycles while excluding scooters and non-geared vehicles ([8ec89f9](https://github.com/0xAuro/NativeTransmission/commit/8ec89f9dd97366273089e4309d247bcd67e896e7))
+* **vehicle:** smarter 64-bit vehicle verification and no-reverse gearbox handling ([#74](https://github.com/0xAuro/NativeTransmission/issues/74)) ([8ec89f9](https://github.com/0xAuro/NativeTransmission/commit/8ec89f9dd97366273089e4309d247bcd67e896e7))
+* **vehicle:** strictly limit transmission control to automobiles (exclude scooters, bikes, and quadbikes) ([7774c1a](https://github.com/0xAuro/NativeTransmission/commit/7774c1aa2aadcb98b735079d8dffa777bc551030))
+
+
+### Performance Improvements
+
+* cache exhaust outlets and dial geometry, throttle probes, and debounce pause-menu INI writes ([#72](https://github.com/0xAuro/NativeTransmission/issues/72)) ([1e74d18](https://github.com/0xAuro/NativeTransmission/commit/1e74d181e84e2d40667530d45c57457b22e2e1fc))
+
 ## [0.6.1](https://github.com/0xAuro/NativeTransmission/compare/v0.6.0...v0.6.1) (2026-12-24)
 
 
