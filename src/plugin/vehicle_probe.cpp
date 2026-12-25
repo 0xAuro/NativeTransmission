@@ -63,6 +63,7 @@ DragTimerState g_drag;
 ExhaustController g_exhaust;
 std::uint64_t g_last_fuel_ms = 0;
 std::uint32_t g_seen_pop_seq = 0;
+bool g_last_jake_pulse = false;
 
 // Throttled probe & ECS caches (reset on vehicle switch/exit or mod-shop close).
 std::uint64_t g_last_seat_ms = 0;
@@ -653,12 +654,11 @@ InVehicle probe(double dt) {
         if (engine_on) {
             s.veh_engine_was_on.store(true, std::memory_order_relaxed);
         } else if (driver_seat && !s.veh_engine_was_on.load(std::memory_order_relaxed) &&
-                   s.manual.load(std::memory_order_relaxed) && !s.stalled.load(std::memory_order_relaxed)) {
-            // Only auto-park when entering a turned-off car as the driver (before the engine has run
-            // in this vehicle). Stalls or manually turning the engine off while seated
-            // keep the current gear until the player exits the vehicle.
-            s.parked.store(true, std::memory_order_relaxed);
-            s.gear.store(-2, std::memory_order_relaxed);
+                   (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto) &&
+                   !s.stalled.load(std::memory_order_relaxed)) {
+            // Apply configured Start Gear (1st / Neutral / Park) when entering a turned-off car
+            // as the driver. Stalls or turning the engine off while seated keep the current gear.
+            s.apply_start_gear(s.current_drive_mode(), s.live_start_gear.load(std::memory_order_relaxed), true);
             s.rpm.store(0.0f);
         }
     } else if (in_veh == InVehicle::No) {
@@ -752,12 +752,12 @@ InVehicle probe(double dt) {
     const bool ctrl_blocked = ctrl_accel_dis || ctrl_brake_dis || ctrl_steer_dis;
     const bool accel_disabled = mid_hooks_veh_accel_disabled();
     const bool list_menu_open = mid_hooks_list_menu_open();
-    // Mod shops, Pay 'n' Spray, scripted garages, and cutscenes switch off the gameplay camera
-    // or disable driving controls in CControl (via PAD layers, UI Apps, or script disable calls).
-    // Keep the speed <= 2.5 m/s gate on !gameplay_cam so cinematic camera while driving never trips.
-    const bool shop_or_cutscene =
-        (in_veh == InVehicle::Yes && has_veh &&
-         ((speed <= 2.5f && !gameplay_cam) || ctrl_steer_dis || (ctrl_accel_dis && ctrl_brake_dis)));
+    // Full-screen mod shops, Pay 'n' Spray, scripted garages, and cutscenes switch off the
+    // gameplay camera (!gameplay_cam). In-world gas station service menus keep gameplay_cam
+    // active while disabling vehicle driving controls (CControl / PAD / list menu).
+    // Keeping shop_or_cutscene strictly on !gameplay_cam ensures Auto-Park at Gas Station
+    // fires cleanly and the HUD stays visible while mod shops hide the HUD and yield gearbox.
+    const bool shop_or_cutscene = (in_veh == InVehicle::Yes && has_veh && speed <= 2.5f && !gameplay_cam);
     const bool service_menu =
         shop_or_cutscene || (in_veh == InVehicle::Yes && has_veh &&
                              (ctrl_blocked || (speed <= 2.5f && (accel_disabled || list_menu_open))));
@@ -781,6 +781,7 @@ InVehicle probe(double dt) {
                 s.pending.store(0, std::memory_order_relaxed);
             } else if (s.manual.load(std::memory_order_relaxed)) {
                 s.parked.store(true, std::memory_order_relaxed);
+                s.held.store(-1, std::memory_order_relaxed);
                 s.neutral_gear.store(false, std::memory_order_relaxed);
                 s.in_reverse.store(false, std::memory_order_relaxed);
                 s.gear.store(-2, std::memory_order_relaxed);
@@ -919,6 +920,8 @@ InVehicle probe(double dt) {
                                                  s.in_reverse.load(std::memory_order_relaxed), speed, raw_rt, raw_lt,
                                                  s.clutch.load(std::memory_order_relaxed));
                 s.burnout_active.store(bo.active, std::memory_order_relaxed);
+                s.burnout_line_lock.store(bo.active && bo.lock_front_wheels, std::memory_order_relaxed);
+                s.burnout_two_pedal.store(bo.active && !bo.lock_front_wheels, std::memory_order_relaxed);
 
                 const WheelSpeeds wheels = mid_hooks_poll_wheels();
                 const AssistOutput assist =
@@ -951,14 +954,23 @@ InVehicle probe(double dt) {
                     ecs_write_pedal(ecs.control, game::ecs::kPedalGasAction, gas_cap, 45);
                 }
 
+                const bool eng_brk_mode_ok =
+                    s.manual.load(std::memory_order_relaxed) || (s.current_drive_mode() == DriveMode::RealAuto);
+                const float cur_rpm = s.rpm.load();
+                const float cur_top_rpm = s.top_rpm.load();
                 const EngineBrakeOutput eb = evaluate_engine_braking(
                     static_cast<EngineBrakeMode>(s.live_engine_braking.load(std::memory_order_relaxed)),
-                    s.live_jake_brake.load(std::memory_order_relaxed), g_cached_veh_is_heavy_truck,
-                    s.manual.load(std::memory_order_relaxed), s.clutch.load(std::memory_order_relaxed),
-                    s.parked.load(std::memory_order_relaxed), s.neutral_gear.load(std::memory_order_relaxed),
-                    s.in_reverse.load(std::memory_order_relaxed), raw_rt, raw_lt, speed, s.rpm.load(), s.top_rpm.load(),
-                    now_t);
+                    s.live_jake_brake.load(std::memory_order_relaxed), g_cached_veh_is_heavy_truck, eng_brk_mode_ok,
+                    s.clutch.load(std::memory_order_relaxed), s.parked.load(std::memory_order_relaxed),
+                    s.neutral_gear.load(std::memory_order_relaxed), s.in_reverse.load(std::memory_order_relaxed),
+                    raw_rt, raw_lt, speed, cur_rpm, cur_top_rpm, now_t);
                 s.jake_active.store(eb.jake_active, std::memory_order_relaxed);
+                if (eb.jake_active && eb.jake_pulse && !g_last_jake_pulse && !ecs.is_electric && engine_on) {
+                    const float rpm_share =
+                        (cur_top_rpm > 100.0f) ? std::clamp(cur_rpm / cur_top_rpm, 0.0f, 1.0f) : 0.5f;
+                    ecs_trigger_exhaust_pop(ecs.ecs_id, true, std::clamp(0.28f + 0.30f * rpm_share, 0.25f, 0.60f));
+                }
+                g_last_jake_pulse = eb.jake_active && eb.jake_pulse;
                 const bool cur_rev = s.in_reverse.load(std::memory_order_relaxed);
                 const bool controlled_now =
                     s.input_ready.load(std::memory_order_relaxed) && driving_now &&
@@ -973,9 +985,12 @@ InVehicle probe(double dt) {
                 }
             } else {
                 s.burnout_active.store(false, std::memory_order_relaxed);
+                s.burnout_line_lock.store(false, std::memory_order_relaxed);
+                s.burnout_two_pedal.store(false, std::memory_order_relaxed);
                 s.tcs_active.store(false, std::memory_order_relaxed);
                 s.esc_active.store(false, std::memory_order_relaxed);
                 s.jake_active.store(false, std::memory_order_relaxed);
+                g_last_jake_pulse = false;
                 s.yield_gear_lock.store(false, std::memory_order_relaxed);
                 mid_hooks_set_wheel_brake({});
             }
@@ -1033,6 +1048,10 @@ InVehicle probe(double dt) {
         g_drag.reset();
         g_exhaust.reset();
         g_last_fuel_ms = 0;
+        g_last_jake_pulse = false;
+        s.burnout_active.store(false, std::memory_order_relaxed);
+        s.burnout_line_lock.store(false, std::memory_order_relaxed);
+        s.burnout_two_pedal.store(false, std::memory_order_relaxed);
         s.veh_ecs_id.store(0, std::memory_order_relaxed);
         s.veh_ecs_gearbox.store(0, std::memory_order_relaxed);
         s.forward_speed.store(0.0f);

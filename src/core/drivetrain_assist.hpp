@@ -98,9 +98,9 @@ struct EngineBrakeOutput {
     bool jake_pulse = false;
 };
 
-EngineBrakeOutput evaluate_engine_braking(EngineBrakeMode mode, bool jake_enabled, bool is_heavy_truck, bool manual,
-                                          bool clutch, bool parked, bool neutral, bool in_reverse, float raw_rt,
-                                          float raw_lt, float road_speed_ms, float rpm, float top_rpm,
+EngineBrakeOutput evaluate_engine_braking(EngineBrakeMode mode, bool jake_enabled, bool is_heavy_truck,
+                                          bool controlled_mode, bool clutch, bool parked, bool neutral, bool in_reverse,
+                                          float raw_rt, float raw_lt, float road_speed_ms, float rpm, float top_rpm,
                                           std::uint64_t now_ms);
 
 // ---- Clutch Bite & Free-Rev Audio Pitch -------------------------------------
@@ -108,15 +108,28 @@ struct ClutchBiteState {
     float engagement = 1.0f;  // 0 = fully open, 1 = fully locked
     float free_rev_norm = 0.0f;
     float retained_rpm = 0.0f;
+    std::uint64_t shift_hang_until_ms = 0;
 
-    // Updates smooth clutch engagement ramp and free-rev audio pitch (0..1).
+    // Updates smooth clutch engagement ramp, RPM retention, and free-rev audio pitch (0..1).
     void step(bool clutch_held, bool neutral, float bite_point, bool rev_retention, float raw_rt, float engine_rpm,
               float top_rpm, float dt_sec);
+
+    // Latches current engine RPM on a manual gear shift for a brief rev-hang window.
+    void on_shift(float engine_rpm, std::uint64_t now_ms);
+
+    // Smooth wheel-torque multiplier [0..1] for RAGE kDriveStateClutch (4) during clutch catch.
+    float clutch_slip_scale() const;
+
+    // Gentle rev-hang / rev-match throttle floor [0..0.38] to preserve RPM momentum across
+    // shifts and clutch launches when rev_retention is enabled (0 when braking or disabled).
+    float rev_retention_throttle_floor(bool rev_retention, bool clutch_held, bool braking, float road_speed_ms,
+                                       float engine_rpm, float top_rpm, std::uint64_t now_ms) const;
 
     void reset() {
         engagement = 1.0f;
         free_rev_norm = 0.0f;
         retained_rpm = 0.0f;
+        shift_hang_until_ms = 0;
     }
 };
 

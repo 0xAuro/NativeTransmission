@@ -205,7 +205,8 @@ struct TriggerOut {
 
 inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt, bool in_reverse, float road_speed_ms,
                                         std::int16_t creep_trigger = 0, bool parked = false, bool clutch = false,
-                                        std::optional<float> forward_speed_ms = std::nullopt) {
+                                        std::optional<float> forward_speed_ms = std::nullopt,
+                                        bool burnout_two_pedal = false) {
     const float signed_spd =
         forward_speed_ms.has_value() ? *forward_speed_ms : (in_reverse ? -road_speed_ms : road_speed_ms);
     const bool moving_fwd = signed_spd > kStoppedSpeedMs;
@@ -231,6 +232,9 @@ inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt
     const std::int16_t coast_floor = (clutch && !braking) ? kClutchCoastRt : std::int16_t{0};
     const std::int16_t floor_rt = creep_trigger > coast_floor ? creep_trigger : coast_floor;
     if (braking) {
+        // Two-Pedal standing burnout: pass both brake (LT) and gas (RT) through while
+        // gearbox_hook locks out Reverse so RAGE performs a native brake-stand burnout.
+        if (burnout_two_pedal && raw_rt >= 19000) return {raw_lt, raw_rt};
         if (moving_fwd) return {raw_lt, raw_rt};
         if (moving_bwd) {
             // Moving backward while in a forward gear or Neutral (e.g. rolling back on a hill
@@ -562,9 +566,11 @@ struct SharedState {
     std::atomic<bool> neutral_gear{false};           // explicit Neutral gear selected (StartGear::Neutral or N)
     std::atomic<bool> launch_staged{false};          // Launch Control actively holding staging RPM
     std::atomic<bool> launch_ready{false};           // Launch Control ready for release
-    std::atomic<bool> burnout_active{false};         // Two-pedal or line-lock burnout active
-    std::atomic<bool> tcs_active{false};             // TCS actively trimming torque
-    std::atomic<bool> esc_active{false};             // ESC actively intervening
+    std::atomic<bool> burnout_active{false};
+    std::atomic<bool> burnout_line_lock{false};
+    std::atomic<bool> burnout_two_pedal{false};  // Two-pedal or line-lock burnout active
+    std::atomic<bool> tcs_active{false};         // TCS actively trimming torque
+    std::atomic<bool> esc_active{false};         // ESC actively intervening
     std::atomic<bool> yield_gear_lock{false};  // Power-Slide Protection: temporarily yield gear lock during deep slide
     std::atomic<bool> truck_low_range{false};  // Heavy truck low range active
     std::atomic<bool> truck_split_hi{false};   // Heavy truck splitter high active
@@ -981,18 +987,38 @@ struct SharedState {
         }
     }
 
-    // Player exited their vehicle: clear stale gear/reverse/clutch/player state, and if in
-    // manual mode shift into Park (P) so re-entering requires shifting into gear before moving.
+    // Applies the configured Start Gear (0=1st, 1=Neutral, 2=Park) for Manual / Real Auto
+    // on session init or vehicle re-entry.
+    void apply_start_gear(DriveMode mode, std::uint8_t sg, bool allow_park = true) {
+        in_reverse.store(false, std::memory_order_relaxed);
+        if (mode == DriveMode::Stock) {
+            parked.store(false, std::memory_order_relaxed);
+            neutral_gear.store(false, std::memory_order_relaxed);
+            prnd_sel.store(static_cast<std::int8_t>(PrndPos::Drive), std::memory_order_relaxed);
+            gear.store(0, std::memory_order_relaxed);
+            return;
+        }
+        const bool start_park = allow_park && sg == 2u;
+        const bool start_neutral = !start_park && sg == 1u;
+        parked.store(start_park, std::memory_order_relaxed);
+        neutral_gear.store(start_neutral, std::memory_order_relaxed);
+        prnd_sel.store(
+            static_cast<std::int8_t>(start_park ? PrndPos::Park : (start_neutral ? PrndPos::Neutral : PrndPos::Drive)),
+            std::memory_order_relaxed);
+        gear.store(start_park ? -2 : (start_neutral ? 0 : 1), std::memory_order_relaxed);
+    }
+
+    // Player exited their vehicle: clear stale gear/reverse/clutch/player state, and reset
+    // the starting gear according to live_start_gear for Manual / Real Auto.
     void on_exit_vehicle() {
-        const bool is_manual = manual.load(std::memory_order_relaxed);
+        const DriveMode mode = manual.load(std::memory_order_relaxed) ? DriveMode::Manual : current_drive_mode();
+        const std::uint8_t sg = live_start_gear.load(std::memory_order_relaxed);
         player.store(0, std::memory_order_relaxed);
         player_seen_ms.store(0, std::memory_order_relaxed);
         player_reset_seq.fetch_add(1, std::memory_order_relaxed);
         held.store(-1, std::memory_order_relaxed);
-        in_reverse.store(false, std::memory_order_relaxed);
-        parked.store(is_manual, std::memory_order_relaxed);
+        apply_start_gear(mode, sg, true);
         in_top_gear.store(false, std::memory_order_relaxed);
-        gear.store(is_manual ? -2 : 0, std::memory_order_relaxed);
         rpm.store(0.0f);
         engine_throttle.store(0.0f);
         creep_target_ms.store(0.0f);
@@ -1012,10 +1038,11 @@ struct SharedState {
         is_electric.store(false, std::memory_order_relaxed);
         veh_ecs_id.store(0, std::memory_order_relaxed);
         veh_ecs_gearbox.store(0, std::memory_order_relaxed);
-        neutral_gear.store(false, std::memory_order_relaxed);
         launch_staged.store(false, std::memory_order_relaxed);
         launch_ready.store(false, std::memory_order_relaxed);
         burnout_active.store(false, std::memory_order_relaxed);
+        burnout_line_lock.store(false, std::memory_order_relaxed);
+        burnout_two_pedal.store(false, std::memory_order_relaxed);
         tcs_active.store(false, std::memory_order_relaxed);
         esc_active.store(false, std::memory_order_relaxed);
         yield_gear_lock.store(false, std::memory_order_relaxed);
