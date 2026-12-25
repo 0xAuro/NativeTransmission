@@ -107,9 +107,10 @@ bool button_detour(void* gamepad, int sdl_button) {
             if (s.input_ready.load(std::memory_order_relaxed) &&
                 (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto ||
                  s.launch_staged.load(std::memory_order_relaxed)) &&
-                hold_hb_pad && s.vehicle() == InVehicle::Yes && s.probe_fresh(now) &&
-                !s.screen_hidden.load(std::memory_order_relaxed) && !s.phone_open.load(std::memory_order_relaxed) &&
-                !s.in_service_menu.load(std::memory_order_relaxed) && !hands_off_held) {
+                hold_hb_pad && s.vehicle() == InVehicle::Yes && s.is_driver.load(std::memory_order_relaxed) &&
+                s.probe_fresh(now) && !s.screen_hidden.load(std::memory_order_relaxed) &&
+                !s.phone_open.load(std::memory_order_relaxed) && !s.in_service_menu.load(std::memory_order_relaxed) &&
+                !hands_off_held) {
                 return true;
             }
         }
@@ -129,9 +130,9 @@ bool button_detour(void* gamepad, int sdl_button) {
         const bool live_in_car = s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
         const bool clutch_bypass = s.live_auto_clutch_when_armed.load(std::memory_order_relaxed) &&
                                    s.ped_armed.load(std::memory_order_relaxed);
-        const bool suppressed = s.phone_open.load(std::memory_order_relaxed) ||
-                                s.in_struggle.load(std::memory_order_relaxed) ||
-                                s.in_service_menu.load(std::memory_order_relaxed);
+        const bool suppressed =
+            s.phone_open.load(std::memory_order_relaxed) || s.in_struggle.load(std::memory_order_relaxed) ||
+            s.in_service_menu.load(std::memory_order_relaxed) || !s.is_driver.load(std::memory_order_relaxed);
         const bool shift_active = s.manual.load(std::memory_order_relaxed) ||
                                   s.current_drive_mode() == DriveMode::RealAuto ||
                                   s.live_auto_temp_manual.load(std::memory_order_relaxed);
@@ -185,7 +186,8 @@ std::int16_t axis_detour(void* gamepad, int axis) {
     }
 
     const bool paused = s.is_paused(now);
-    const bool in_menu_or_shop = s.in_service_menu.load(std::memory_order_relaxed);
+    const bool in_menu_or_shop =
+        s.in_service_menu.load(std::memory_order_relaxed) || !s.is_driver.load(std::memory_order_relaxed);
     const bool remap = s.input_ready.load(std::memory_order_relaxed) &&
                        (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto) &&
                        !paused && !in_menu_or_shop &&
