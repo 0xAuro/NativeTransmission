@@ -312,9 +312,22 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         }
     }
 
-    // In a car mod shop or cutscene, yield full native gearbox/drivetrain control to the game
-    // so shop intro/exit animations and rev previews work untouched in Real Auto and Manual.
-    if (player && s.in_shop_or_cutscene.load(kRelaxed)) {
+    // In a car mod shop, cutscene, or passenger seat (e.g. rideshare / taxi / NPC driver),
+    // yield full native gearbox/drivetrain control to the game so shop animations and NPC
+    // drivers (including shifting and reversing) run completely untouched.
+    const bool passenger = !s.is_driver.load(kRelaxed);
+    if (player && (s.in_shop_or_cutscene.load(kRelaxed) || passenger)) {
+        if (g_stock_final_box == key && g_stock_final_val > 0.001f) {
+            set_field<float>(gearbox, gb::kFinalDrive, g_stock_final_val);
+            g_stock_final_box = 0;
+            g_stock_final_val = 0.0f;
+        }
+        if (passenger) {
+            s.gear.store(driver_gear(b), kRelaxed);
+            s.launch_staged.store(false, kRelaxed);
+            s.launch_ready.store(false, kRelaxed);
+            s.limiter_throttle_cut.store(0.0f);
+        }
         g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
         return;
     }
@@ -560,7 +573,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                              ra_brake_decouple);
         } else if (player && s.current_drive_mode() == DriveMode::Stock && s.launch_staged.load(kRelaxed)) {
             clutch_after(gearbox, key, true);
-        } else if (s.manual.load(kRelaxed)) {
+        } else if (s.manual.load(kRelaxed) && s.is_driver.load(kRelaxed)) {
             const bool provisional_park = !player && !g_player_confirmed.load(kRelaxed) && in_veh == InVehicle::Yes &&
                                           s.parked.load(kRelaxed) && s.rt.load() > 0.05f && throttle > 0.05f &&
                                           std::fabs(throttle - s.rt.load()) < 0.2f;

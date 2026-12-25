@@ -34,6 +34,7 @@ int g_exit_ticks = 0;
 bool g_last_hidden = false;
 bool g_last_phone_open = false;
 bool g_last_service_menu = false;
+bool g_last_is_driver = true;
 bool g_seen_accel_enabled = false;
 bool g_seen_brake_enabled = false;
 bool g_seen_steer_enabled = false;
@@ -581,6 +582,15 @@ InVehicle probe(double dt) {
     // game does not enter reverse mode. Hold the brakes natively; light brake lights only when LT
     // is actually pressed. Use speed hysteresis on stopped brake-hold so it never flickers at 0.5 m/s.
     SharedState& s = shared();
+    const bool driver_seat = (in_veh == InVehicle::Yes && has_veh) ? is_ped_driver_seat(lo, hi, veh_lo, veh_hi) : true;
+    s.is_driver.store(driver_seat, std::memory_order_relaxed);
+    if (in_veh == InVehicle::Yes && has_veh && driver_seat != g_last_is_driver) {
+        MT_INFO("vehicle probe: seat changed -> %s", driver_seat ? "driver" : "passenger (yielding controls)");
+        g_last_is_driver = driver_seat;
+    } else if (in_veh == InVehicle::No) {
+        g_last_is_driver = true;
+    }
+
     bool engine_on = true;
     if (in_veh == InVehicle::Yes && has_veh) {
         if ((g_last_veh_lo != 0 || g_last_veh_hi != 0) && (veh_lo != g_last_veh_lo || veh_hi != g_last_veh_hi)) {
@@ -595,9 +605,9 @@ InVehicle probe(double dt) {
         s.engine_running.store(engine_on, std::memory_order_relaxed);
         if (engine_on) {
             s.veh_engine_was_on.store(true, std::memory_order_relaxed);
-        } else if (!s.veh_engine_was_on.load(std::memory_order_relaxed) && s.manual.load(std::memory_order_relaxed) &&
-                   !s.stalled.load(std::memory_order_relaxed)) {
-            // Only auto-park when entering a turned-off car (before the engine has run
+        } else if (driver_seat && !s.veh_engine_was_on.load(std::memory_order_relaxed) &&
+                   s.manual.load(std::memory_order_relaxed) && !s.stalled.load(std::memory_order_relaxed)) {
+            // Only auto-park when entering a turned-off car as the driver (before the engine has run
             // in this vehicle). Stalls or manually turning the engine off while seated
             // keep the current gear until the player exits the vehicle.
             s.parked.store(true, std::memory_order_relaxed);
@@ -614,9 +624,10 @@ InVehicle probe(double dt) {
 
     const bool driving_now = s.driving(now_ms());
     const bool shift_mode_in_car =
-        in_veh == InVehicle::Yes && s.input_ready.load(std::memory_order_relaxed) &&
+        in_veh == InVehicle::Yes && driver_seat && s.input_ready.load(std::memory_order_relaxed) &&
         (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto);
-    const bool manual_in_car = in_veh == InVehicle::Yes && s.input_ready.load(std::memory_order_relaxed) &&
+    const bool manual_in_car = in_veh == InVehicle::Yes && driver_seat &&
+                               s.input_ready.load(std::memory_order_relaxed) &&
                                s.manual.load(std::memory_order_relaxed);
     const bool manual_driving = manual_in_car && driving_now;
     if (shift_mode_in_car && !driving_now && (engine_on || s.stalled.load(std::memory_order_relaxed))) {
@@ -688,7 +699,8 @@ InVehicle probe(double dt) {
                 list_menu_open ? 1 : 0);
     }
     if (service_menu && !g_last_service_menu) {
-        if (!shop_or_cutscene && speed <= 0.5f && s.live_auto_park_service_menu.load(std::memory_order_relaxed)) {
+        if (driver_seat && !shop_or_cutscene && speed <= 0.5f &&
+            s.live_auto_park_service_menu.load(std::memory_order_relaxed)) {
             if (s.current_drive_mode() == DriveMode::RealAuto) {
                 s.prnd_sel.store(static_cast<std::int8_t>(PrndPos::Park), std::memory_order_relaxed);
                 s.parked.store(true, std::memory_order_relaxed);
@@ -710,8 +722,6 @@ InVehicle probe(double dt) {
     }
     g_last_service_menu = service_menu;
 
-    const bool driver_seat = (in_veh == InVehicle::Yes && has_veh) ? is_ped_driver_seat(lo, hi, veh_lo, veh_hi) : true;
-    s.is_driver.store(driver_seat, std::memory_order_relaxed);
     s.is_heavy_truck.store(in_veh == InVehicle::Yes && has_veh && g_cached_veh_is_heavy_truck,
                            std::memory_order_relaxed);
 
@@ -874,46 +884,51 @@ InVehicle probe(double dt) {
                 mid_hooks_set_wheel_brake({});
             }
 
-            // 5. Exhaust Pops, Overrun Burble, Native PTFX Flames & Exhaust Smoke
-            const auto flame_mode =
-                static_cast<ExhaustFlameMode>(s.live_exhaust_flames.load(std::memory_order_relaxed));
-            if (flame_mode != ExhaustFlameMode::Off) {
-                exhaust_fx_preload(g_host);
-            }
-            const std::uint32_t pop_seq = s.exhaust_pop_seq.load(std::memory_order_relaxed);
-            const bool limiter_pop = (pop_seq != g_seen_pop_seq);
-            g_seen_pop_seq = pop_seq;
-            const float burble_int = s.live_burble_intensity.load();
-            const ExhaustOutput ex = g_exhaust.step(
-                s.live_exhaust_pops.load(std::memory_order_relaxed),
-                s.live_overrun_burble.load(std::memory_order_relaxed), burble_int,
-                s.live_burble_duration_ms.load(std::memory_order_relaxed), s.live_burble_min_rpm_pct.load(),
-                s.live_burble_min_speed_mph.load(), flame_mode,
-                s.live_exhaust_flame_interval_ms.load(std::memory_order_relaxed),
-                static_cast<ExhaustSmokeMode>(s.live_exhaust_smoke.load(std::memory_order_relaxed)), ecs.is_electric,
-                engine_on, limiter_pop, s.gear.load(std::memory_order_relaxed), raw_rt, s.rpm.load(), s.top_rpm.load(),
-                speed, s.clutch.load(std::memory_order_relaxed) || s.neutral_gear.load(std::memory_order_relaxed),
-                now_t, s.live_exhaust_pop_min_rpm_pct.load(), s.live_exhaust_pop_chance.load(),
-                s.live_exhaust_pop_min.load(std::memory_order_relaxed),
-                s.live_exhaust_pop_max.load(std::memory_order_relaxed),
-                s.live_exhaust_pop_interval_ms.load(std::memory_order_relaxed),
-                s.live_burble_max_pops.load(std::memory_order_relaxed));
-            bool played_bang = false;
-            if (ex.trigger_pop) {
-                ecs_trigger_exhaust_pop(ecs.ecs_id, false, std::max(0.65f, burble_int));
-                played_bang = true;
-            } else if (ex.trigger_lift && !ex.trigger_flame) {
-                ecs_trigger_exhaust_pop(ecs.ecs_id, true, burble_int);
-            }
-            if (ex.trigger_flame) {
-                if (!played_bang) {
-                    const float bang_int = (flame_mode == ExhaustFlameMode::Quickshift) ? 0.55f : 0.95f;
-                    ecs_trigger_exhaust_pop(ecs.ecs_id, false, bang_int);
+            // 5. Exhaust Pops, Overrun Burble, Native PTFX Flames & Exhaust Smoke (driver only)
+            if (driver_seat) {
+                const auto flame_mode =
+                    static_cast<ExhaustFlameMode>(s.live_exhaust_flames.load(std::memory_order_relaxed));
+                if (flame_mode != ExhaustFlameMode::Off) {
+                    exhaust_fx_preload(g_host);
                 }
-                exhaust_fx_trigger_flame(g_host, veh_lo, veh_hi, flame_mode, s.live_exhaust_flame_scale.load());
-            }
-            if (ex.trigger_smoke) {
-                exhaust_fx_trigger_smoke(g_host, veh_lo, veh_hi, g_cached_veh_is_heavy_truck);
+                const std::uint32_t pop_seq = s.exhaust_pop_seq.load(std::memory_order_relaxed);
+                const bool limiter_pop = (pop_seq != g_seen_pop_seq);
+                g_seen_pop_seq = pop_seq;
+                const float burble_int = s.live_burble_intensity.load();
+                const ExhaustOutput ex = g_exhaust.step(
+                    s.live_exhaust_pops.load(std::memory_order_relaxed),
+                    s.live_overrun_burble.load(std::memory_order_relaxed), burble_int,
+                    s.live_burble_duration_ms.load(std::memory_order_relaxed), s.live_burble_min_rpm_pct.load(),
+                    s.live_burble_min_speed_mph.load(), flame_mode,
+                    s.live_exhaust_flame_interval_ms.load(std::memory_order_relaxed),
+                    static_cast<ExhaustSmokeMode>(s.live_exhaust_smoke.load(std::memory_order_relaxed)),
+                    ecs.is_electric, engine_on, limiter_pop, s.gear.load(std::memory_order_relaxed), raw_rt,
+                    s.rpm.load(), s.top_rpm.load(), speed,
+                    s.clutch.load(std::memory_order_relaxed) || s.neutral_gear.load(std::memory_order_relaxed), now_t,
+                    s.live_exhaust_pop_min_rpm_pct.load(), s.live_exhaust_pop_chance.load(),
+                    s.live_exhaust_pop_min.load(std::memory_order_relaxed),
+                    s.live_exhaust_pop_max.load(std::memory_order_relaxed),
+                    s.live_exhaust_pop_interval_ms.load(std::memory_order_relaxed),
+                    s.live_burble_max_pops.load(std::memory_order_relaxed));
+                bool played_bang = false;
+                if (ex.trigger_pop) {
+                    ecs_trigger_exhaust_pop(ecs.ecs_id, false, std::max(0.65f, burble_int));
+                    played_bang = true;
+                } else if (ex.trigger_lift && !ex.trigger_flame) {
+                    ecs_trigger_exhaust_pop(ecs.ecs_id, true, burble_int);
+                }
+                if (ex.trigger_flame) {
+                    if (!played_bang) {
+                        const float bang_int = (flame_mode == ExhaustFlameMode::Quickshift) ? 0.55f : 0.95f;
+                        ecs_trigger_exhaust_pop(ecs.ecs_id, false, bang_int);
+                    }
+                    exhaust_fx_trigger_flame(g_host, veh_lo, veh_hi, flame_mode, s.live_exhaust_flame_scale.load());
+                }
+                if (ex.trigger_smoke) {
+                    exhaust_fx_trigger_smoke(g_host, veh_lo, veh_hi, g_cached_veh_is_heavy_truck);
+                }
+            } else {
+                g_exhaust.reset();
             }
         }
     } else {
@@ -931,7 +946,7 @@ InVehicle probe(double dt) {
         mid_hooks_set_wheel_brake({});
     }
     const bool controlled_in_car =
-        in_veh == InVehicle::Yes && s.input_ready.load(std::memory_order_relaxed) &&
+        in_veh == InVehicle::Yes && driver_seat && s.input_ready.load(std::memory_order_relaxed) &&
         (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto);
     const bool controlled_driving = controlled_in_car && driving_now;
     const bool parked = controlled_in_car && !shop_or_cutscene && s.parked.load(std::memory_order_relaxed);
@@ -946,15 +961,15 @@ InVehicle probe(double dt) {
     const bool want_mismatch_brake =
         controlled_driving && !service_menu && brake_only && fwd_valid &&
         ((!cur_in_rev && fwd_spd < -kStoppedSpeedMs) || (cur_in_rev && fwd_spd > kStoppedSpeedMs));
-    const bool launch_staged_hold =
-        in_veh == InVehicle::Yes && has_veh && !service_menu && s.launch_staged.load(std::memory_order_relaxed);
+    const bool launch_staged_hold = in_veh == InVehicle::Yes && driver_seat && has_veh && !service_menu &&
+                                    s.launch_staged.load(std::memory_order_relaxed);
     const bool neutral_stopped_rev = controlled_in_car && !service_menu &&
                                      s.neutral_gear.load(std::memory_order_relaxed) && speed <= 0.35f && rt_held;
     const bool user_hb_held =
         s.user_handbrake.load(std::memory_order_relaxed) || ((GetAsyncKeyState(VK_SPACE) & 0x8000) != 0);
     const bool native_auto_hb_rev_lights =
-        has_veh && s.live_auto_brake_lights.load(std::memory_order_relaxed) && in_veh == InVehicle::Yes &&
-        !s.manual.load(std::memory_order_relaxed) && engine_on && speed <= 0.35f &&
+        has_veh && driver_seat && s.live_auto_brake_lights.load(std::memory_order_relaxed) &&
+        in_veh == InVehicle::Yes && !s.manual.load(std::memory_order_relaxed) && engine_on && speed <= 0.35f &&
         ((s.current_drive_mode() == DriveMode::RealAuto && s.neutral_gear.load(std::memory_order_relaxed)) ||
          (s.current_drive_mode() == DriveMode::Stock && user_hb_held && rt_held));
 
@@ -964,10 +979,11 @@ InVehicle probe(double dt) {
 
     const bool want_auto_brake_lights =
         native_auto_hb_rev_lights ||
-        (has_veh && should_hold_auto_brake_lights(s.live_auto_brake_lights.load(std::memory_order_relaxed),
-                                                  in_veh == InVehicle::Yes, s.manual.load(std::memory_order_relaxed),
-                                                  engine_on, g_auto_brake_lights_active, speed, s.rt.load(),
-                                                  s.lt.load(), driving_now ? s.engine_throttle.load() : 0.0f));
+        (has_veh && driver_seat &&
+         should_hold_auto_brake_lights(s.live_auto_brake_lights.load(std::memory_order_relaxed),
+                                       in_veh == InVehicle::Yes, s.manual.load(std::memory_order_relaxed), engine_on,
+                                       g_auto_brake_lights_active, speed, s.rt.load(), s.lt.load(),
+                                       driving_now ? s.engine_throttle.load() : 0.0f));
 
     // In Park, Launch Control staging, or revving at a full stop in Neutral: hold native handbrake
     // so revving never creeps forward or burns out. Keep brake lights illuminated when holding
