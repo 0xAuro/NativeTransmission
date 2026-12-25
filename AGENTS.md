@@ -5,6 +5,15 @@
 - **Thin Plugin Shell (`src/plugin/`)**: Windows x64 VISE `.asi` plugin, inline/mid-function hooks, HUD rendering, pause menu UI, and input interception. Keep business logic in `src/core/` so it stays unit-testable and sanitizer-checked.
 - **Hot-Path Discipline**: Never perform heap allocations, mutex locks, or disk/network I/O inside gameplay hooks (`gearbox_hook.cpp`, `mid_hooks.cpp`, input hooks) or per-frame simulation ticks. Use lock-free atomics and fixed-size value types (`src/core/shared_state.hpp`).
 
+## VISE Natives & SDK Grounding
+- **Never guess natives or host ABI details:** Do not invent or recall native hashes, parameter counts/types, return types, or VISE host struct layouts/callbacks from memory. Always verify them against the authoritative VISE sources before implementing features or debugging gameplay, vehicle, input, or UI bugs:
+  - Searchable natives browser: `https://vise.website/#natives`
+  - Machine-readable native map (`hash`, `NAMESPACE::NAME`, binary-verified `rva`): `https://raw.githubusercontent.com/letilav0/VISE/main/profiles/natives.1.0.2.1.json` (or the latest `natives.*.json` in `letilav0/VISE/profiles/`)
+  - Typed C++ native signatures (exact arg/return types): `https://raw.githubusercontent.com/letilav0/VISE/main/sdk/include/vise_natives.hpp`
+  - Build profile (symbols, offsets, globals): `https://raw.githubusercontent.com/letilav0/VISE/main/profiles/1.0.2.1.json` (or the latest `<build>.json` in `letilav0/VISE/profiles/`)
+  - Host C ABI & built-in host natives: `https://raw.githubusercontent.com/letilav0/VISE/main/sdk/include/vise.h` and `https://raw.githubusercontent.com/letilav0/VISE/main/sdk/include/vise_builtins.hpp`
+- **Prefer verified natives over raw RVAs:** When adding a feature or fixing a bug, check whether a documented native (via `invoke_native` / `vise_natives.hpp`) or VISE host API already exposes the needed state or action before introducing new hardcoded binary RVAs or inline hooks.
+
 ## Mandatory Preflight
 Before committing or opening a PR, run the single-command preflight:
 
