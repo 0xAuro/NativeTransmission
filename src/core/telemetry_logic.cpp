@@ -55,7 +55,7 @@ void BoostTracker::update(bool fitted, float raw_signal, float load_pct, float d
     const float load_factor = std::clamp(load_pct / 100.0f, 0.0f, 1.0f);
     const float target = (clamped > 0.05f) ? (-4.0f + clamped * 24.0f) : (-8.0f + load_factor * 6.0f);
     psi += (target - psi) * std::min(1.0f, dt * 12.0f);
-    if (psi > peak_psi) peak_psi = psi;
+    peak_psi = std::max(peak_psi, psi);
 }
 
 void DragTimerState::update(float speed_ms, float raw_rt, float raw_lt, float dt_sec) {

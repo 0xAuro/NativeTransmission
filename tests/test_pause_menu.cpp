@@ -288,8 +288,7 @@ TEST_CASE("All 5 tabs, dependent sub-rows, metadata, labels, sliders, and resets
                 const auto ch = st.selector_position(row);
                 CHECK(ch.second <= 64u);
             }
-            st.selected = static_cast<std::size_t>(
-                std::find(rows.begin(), rows.end(), row) - rows.begin());
+            st.selected = static_cast<std::size_t>(std::find(rows.begin(), rows.end(), row) - rows.begin());
             st.apply(PauseAction{PauseActionKind::Right, false});
             st.apply(PauseAction{PauseActionKind::Left, false});
             st.apply(PauseAction{PauseActionKind::ResetRow, false});
@@ -310,8 +309,7 @@ TEST_CASE("All 5 tabs, dependent sub-rows, metadata, labels, sliders, and resets
             st.set_slider_fraction(row, 0.4f);
             CHECK(st.slider_fraction(row) >= 0.0f);
         }
-        st.selected = static_cast<std::size_t>(
-            std::find(pos_rows.begin(), pos_rows.end(), row) - pos_rows.begin());
+        st.selected = static_cast<std::size_t>(std::find(pos_rows.begin(), pos_rows.end(), row) - pos_rows.begin());
         st.apply(PauseAction{PauseActionKind::Right, true});
         st.apply(PauseAction{PauseActionKind::Left, false});
         st.apply(PauseAction{PauseActionKind::ResetRow, false});

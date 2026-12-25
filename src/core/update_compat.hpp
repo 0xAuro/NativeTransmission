@@ -44,10 +44,10 @@ struct ToastBoard {
 };
 
 void toast_board_expire_stale(ToastBoard& board, std::uint64_t now_ms);
-bool toast_board_try_acquire(ToastBoard& board, std::uint64_t now_ms, std::uint64_t owner_key,
-                             std::uint32_t priority, float initial_height);
-float toast_board_target_y(ToastBoard& board, std::uint64_t now_ms, std::uint64_t owner_key,
-                           float height_px, float base_y, float gap_px);
+bool toast_board_try_acquire(ToastBoard& board, std::uint64_t now_ms, std::uint64_t owner_key, std::uint32_t priority,
+                             float initial_height);
+float toast_board_target_y(ToastBoard& board, std::uint64_t now_ms, std::uint64_t owner_key, float height_px,
+                           float base_y, float gap_px);
 void toast_board_release(ToastBoard& board, std::uint64_t owner_key);
 
 struct Semver {
@@ -80,14 +80,12 @@ std::optional<std::string> version_from_redirect_location(std::string_view locat
 std::optional<std::string> extract_json_string(std::string_view json, std::string_view key);
 
 // Parses min_vise_version and recommended_vise_version from vise-compat.json with fallbacks.
-std::pair<std::string, std::string> parse_vise_compat_json(
-    std::string_view json,
-    std::string_view fallback_min = kFallbackMinViseVersion,
-    std::string_view fallback_rec = kFallbackRecViseVersion);
+std::pair<std::string, std::string> parse_vise_compat_json(std::string_view json,
+                                                           std::string_view fallback_min = kFallbackMinViseVersion,
+                                                           std::string_view fallback_rec = kFallbackRecViseVersion);
 
 // Evaluates installed VISE version against min and recommended pins.
-std::optional<UpdateNotice> evaluate_vise_compat(std::string_view installed,
-                                                 std::string_view min_ver,
+std::optional<UpdateNotice> evaluate_vise_compat(std::string_view installed, std::string_view min_ver,
                                                  std::string_view rec_ver);
 
 // Toast alpha curve (fade in, hold, fade out over total_s).

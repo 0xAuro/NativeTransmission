@@ -7,7 +7,8 @@ namespace mt {
 namespace {
 
 std::string_view trim_line(std::string_view line) {
-    while (!line.empty() && (line.front() == ' ' || line.front() == '\t' || line.front() == '\r' || line.front() == '\n')) {
+    while (!line.empty() &&
+           (line.front() == ' ' || line.front() == '\t' || line.front() == '\r' || line.front() == '\n')) {
         line.remove_prefix(1);
     }
     while (!line.empty() && (line.back() == ' ' || line.back() == '\t' || line.back() == '\r' || line.back() == '\n')) {
@@ -68,9 +69,8 @@ bool record_feature_seen(const std::filesystem::path& path, std::string_view fea
     return static_cast<bool>(out);
 }
 
-std::deque<const FeatureAnnouncement*> collect_unseen_features(
-    const std::filesystem::path& path,
-    std::span<const FeatureAnnouncement> features) {
+std::deque<const FeatureAnnouncement*> collect_unseen_features(const std::filesystem::path& path,
+                                                               std::span<const FeatureAnnouncement> features) {
     std::deque<const FeatureAnnouncement*> queue;
     for (const auto& feat : features) {
         if (feat.is_applicable != nullptr && !feat.is_applicable()) continue;
@@ -94,9 +94,8 @@ void ensure_state_file_exists(const std::filesystem::path& path) {
 
 }  // namespace
 
-std::deque<const FeatureAnnouncement*> prepare_feature_alert_queue(
-    const std::filesystem::path& path,
-    std::span<const FeatureAnnouncement> features) {
+std::deque<const FeatureAnnouncement*> prepare_feature_alert_queue(const std::filesystem::path& path,
+                                                                   std::span<const FeatureAnnouncement> features) {
     std::error_code ec;
     std::deque<const FeatureAnnouncement*> queue;
     if (!std::filesystem::exists(path, ec)) {

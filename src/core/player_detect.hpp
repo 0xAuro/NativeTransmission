@@ -19,10 +19,10 @@ namespace mt {
 
 class PlayerDetect {
 public:
-    static constexpr std::uint32_t kNeeded = 20;         // score that makes a candidate the player
-    static constexpr std::uint32_t kPlayerCost = 4;      // what a disagreement costs the player
-    static constexpr std::uint64_t kForgetMs = 2000;     // a gearbox not updated this long is dropped
-    static constexpr std::size_t kCapacity = 128;        // gearboxes tracked at once
+    static constexpr std::uint32_t kNeeded = 20;      // score that makes a candidate the player
+    static constexpr std::uint32_t kPlayerCost = 4;   // what a disagreement costs the player
+    static constexpr std::uint64_t kForgetMs = 2000;  // a gearbox not updated this long is dropped
+    static constexpr std::size_t kCapacity = 128;     // gearboxes tracked at once
 
     // `gearbox` identifies the gearbox (its address), `throttle` the update's,
     // `rt` the pad's right trigger, `cut` whether the game may be holding the
@@ -56,6 +56,11 @@ private:
         std::uint64_t seen = 0;
         bool active_match = false;  // matched a pressed trigger (rt > 0.05) since last reset to 0
     };
+
+    void expire_stale(std::uint64_t now_ms);
+    Candidate* find_or_allocate(std::uint64_t gearbox, std::uint64_t now_ms);
+    void maybe_promote_player(const Candidate& candidate);
+
     std::array<Candidate, kCapacity> candidates_{};
     std::uint64_t player_ = 0;
 };

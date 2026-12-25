@@ -17,12 +17,11 @@ std::int32_t driver_gear(const GearboxView& b) {
 }
 
 bool is_trusted(const EngineReading& e, float engaged_ratio) {
-    return engaged_ratio > 0.0f && e.top > e.idle && e.idle > 0.0f && e.speed >= 0.0f &&
-           e.speed <= 1.5f * e.top;
+    return engaged_ratio > 0.0f && e.top > e.idle && e.idle > 0.0f && e.speed >= 0.0f && e.speed <= 1.5f * e.top;
 }
 
-std::optional<float> revs_share_after(const GearboxView& b, std::span<const float> ratios,
-                                      const EngineReading& e, std::int32_t to) {
+std::optional<float> revs_share_after(const GearboxView& b, std::span<const float> ratios, const EngineReading& e,
+                                      std::int32_t to) {
     if (b.engaged < 0 || static_cast<std::size_t>(b.engaged) >= ratios.size()) return std::nullopt;
     if (to < 0 || static_cast<std::size_t>(to) >= ratios.size()) return std::nullopt;
     const float now = ratios[static_cast<std::size_t>(b.engaged)];
@@ -35,8 +34,7 @@ std::optional<float> revs_share_after(const GearboxView& b, std::span<const floa
 
 GearChoice decide(const GearboxView& b, std::int32_t held, std::int32_t pending, float over_rev_limit,
                   std::span<const float> ratios, const EngineReading& e) {
-    return decide(b, held, pending, over_rev_limit,
-                  [&](std::int32_t g) { return revs_share_after(b, ratios, e, g); });
+    return decide(b, held, pending, over_rev_limit, [&](std::int32_t g) { return revs_share_after(b, ratios, e, g); });
 }
 
 GearLimits limits_for(const GearboxView& b, std::int32_t gear) {

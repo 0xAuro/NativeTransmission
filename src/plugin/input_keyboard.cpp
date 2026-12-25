@@ -27,7 +27,9 @@ bool game_has_focus() {
     return pid == GetCurrentProcessId();
 }
 
-bool held(std::uint8_t vk) { return vk != 0 && (GetAsyncKeyState(vk) & 0x8000) != 0; }
+bool held(std::uint8_t vk) {
+    return vk != 0 && (GetAsyncKeyState(vk) & 0x8000) != 0;
+}
 
 void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     SharedState& s = shared();
@@ -50,8 +52,10 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
                             s.in_service_menu.load(std::memory_order_relaxed);
     const ShiftContext ctx{driving || live_in_car,
                            is_in_car(s.vehicle(), driving) && (driving || live_in_car),
-                           s.manual.load(std::memory_order_relaxed), s.gauge_ready.load(std::memory_order_relaxed),
-                           false, suppressed};
+                           s.manual.load(std::memory_order_relaxed),
+                           s.gauge_ready.load(std::memory_order_relaxed),
+                           false,
+                           suppressed};
     const ShiftOutput o = g_keys.update(down, ctx, now);
     // Ignore edge triggers on the exact focus-regain tick (e.g. returning from Alt+Tab)
     // and never fire keyboard bindings while Alt or Ctrl is held.

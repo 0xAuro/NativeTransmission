@@ -18,8 +18,11 @@ bool g_layout_ok = false;
 bool g_boost_ok = false;
 bool g_probe_ok = false;
 bool g_audio_ok = false;
+bool g_ctrl_probe_ok = false;
 
-bool ptr_ok(std::uintptr_t p) { return p >= 0x10000ull && (p >> 47) == 0 && (p & 7) == 0; }
+bool ptr_ok(std::uintptr_t p) {
+    return p >= 0x10000ull && (p >> 47) == 0 && (p & 7) == 0;
+}
 
 template <typename T>
 T read_mem(std::uintptr_t addr, std::size_t off = 0) {
@@ -38,13 +41,17 @@ bool check_core_layout() {
     __try {
         if (std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kElectricCheckRva), accessor, 13) != 0)
             return false;
-        if (std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kTransCompRva), accessor, sizeof(accessor)) != 0)
+        if (std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kTransCompRva), accessor, sizeof(accessor)) !=
+            0)
             return false;
-        if (std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kEngineCompRva), accessor, sizeof(accessor)) != 0)
+        if (std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kEngineCompRva), accessor,
+                        sizeof(accessor)) != 0)
             return false;
-        if (std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kControlCompRva), accessor, sizeof(accessor)) != 0)
+        if (std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kControlCompRva), accessor,
+                        sizeof(accessor)) != 0)
             return false;
-        if (std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kPedalWriteRva), channel, sizeof(channel)) != 0)
+        if (std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kPedalWriteRva), channel, sizeof(channel)) !=
+            0)
             return false;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -54,7 +61,8 @@ bool check_core_layout() {
 
 bool check_boost_layout() {
     __try {
-        return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kAudioCompRva), "\xe9\x4b\x6d\xd6\xff", 5) == 0 &&
+        return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kAudioCompRva), "\xe9\x4b\x6d\xd6\xff",
+                           5) == 0 &&
                std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kAudioVoiceFindRva),
                            "\x48\x83\xec\x28\xe8\x17\x00\x00\x00", 9) == 0 &&
                std::memcmp(reinterpret_cast<const void*>(g_base + 0x4538dc0), "\xb8\x3e\x9f\xcb\x63\xc3", 6) == 0;
@@ -65,10 +73,10 @@ bool check_boost_layout() {
 
 bool check_probe_layout() {
     __try {
-        return std::memcmp(reinterpret_cast<const void*>(g_base + 0x23713a7),
-                           "\xc5\xfa\x11\x05\xa9\x4f\x7d\x08", 8) == 0 &&
-               std::memcmp(reinterpret_cast<const void*>(g_base + 0x4fe416d),
-                           "\xc5\xf9\x6e\x15\xe3\x21\xb6\x05", 8) == 0;
+        return std::memcmp(reinterpret_cast<const void*>(g_base + 0x23713a7), "\xc5\xfa\x11\x05\xa9\x4f\x7d\x08", 8) ==
+                   0 &&
+               std::memcmp(reinterpret_cast<const void*>(g_base + 0x4fe416d), "\xc5\xf9\x6e\x15\xe3\x21\xb6\x05", 8) ==
+                   0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -76,13 +84,30 @@ bool check_probe_layout() {
 
 bool check_audio_layout() {
     __try {
-        return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kAudioCompRva), "\xe9\x4b\x6d\xd6\xff", 5) == 0 &&
-               std::memcmp(reinterpret_cast<const void*>(g_base + 0x7a0c50), "\x48\x83\xec\x28\x48\x85\xc9\x75", 8) == 0 &&
+        return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kAudioCompRva), "\xe9\x4b\x6d\xd6\xff",
+                           5) == 0 &&
+               std::memcmp(reinterpret_cast<const void*>(g_base + 0x7a0c50), "\x48\x83\xec\x28\x48\x85\xc9\x75", 8) ==
+                   0 &&
                std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kExhaustEventRva),
                            "\x41\x57\x41\x56\x41\x54\x56\x57", 8) == 0 &&
-               std::memcmp(reinterpret_cast<const void*>(g_base + 0x52b3070), "\x56\x57\x48\x83\xec\x28\xc5\xfa", 8) == 0 &&
+               std::memcmp(reinterpret_cast<const void*>(g_base + 0x52b3070), "\x56\x57\x48\x83\xec\x28\xc5\xfa", 8) ==
+                   0 &&
                std::memcmp(reinterpret_cast<const void*>(g_base + 0x4de1380), "\xe9\x0b\x00\x00\x00", 5) == 0 &&
-               std::memcmp(reinterpret_cast<const void*>(g_base + 0x3e1f30), "\x8b\x41\x44\x48\x85\xc0\x74\x17", 8) == 0;
+               std::memcmp(reinterpret_cast<const void*>(g_base + 0x3e1f30), "\x8b\x41\x44\x48\x85\xc0\x74\x17", 8) ==
+                   0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool check_ctrl_probe_layout() {
+    __try {
+        return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kControlGetRva),
+                           "\x83\xf9\x01\x74\x0b\x85\xc9\x75\x0e\xb1\x01\xe9", 12) == 0 &&
+               std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kControlResolveRva),
+                           "\x41\x56\x56\x57\x53\x48\x83\xec\x28\x48\x89\xd6", 12) == 0 &&
+               std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kControlInputGetRva),
+                           "\x66\x45\x85\xc0\x48\x89\xc8\x0f\x95\xc1\x45\x84", 12) == 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -121,11 +146,14 @@ void ecs_init(std::uintptr_t image_base) {
     g_boost_ok = g_layout_ok && check_boost_layout();
     g_probe_ok = g_layout_ok && check_probe_layout();
     g_audio_ok = g_layout_ok && check_audio_layout();
-    MT_INFO("ecs: core=%d boost=%d probe=%d audio=%d", g_layout_ok ? 1 : 0, g_boost_ok ? 1 : 0,
-            g_probe_ok ? 1 : 0, g_audio_ok ? 1 : 0);
+    g_ctrl_probe_ok = g_base != 0 && check_ctrl_probe_layout();
+    MT_INFO("ecs: core=%d boost=%d probe=%d audio=%d ctrl=%d", g_layout_ok ? 1 : 0, g_boost_ok ? 1 : 0,
+            g_probe_ok ? 1 : 0, g_audio_ok ? 1 : 0, g_ctrl_probe_ok ? 1 : 0);
 }
 
-bool ecs_layout_ok() { return g_layout_ok; }
+bool ecs_layout_ok() {
+    return g_layout_ok;
+}
 
 EcsVehicleInfo ecs_inspect_vehicle(std::uint64_t veh_lo, std::uint64_t veh_hi) {
     EcsVehicleInfo out{};
@@ -204,8 +232,8 @@ TurboProbe ecs_probe_turbo(const EcsVehicleInfo& info) {
         const std::uintptr_t set = reinterpret_cast<GetSetFn>(getter)(owner);
         if (!ptr_ok(set)) return out;
         using FindFn = std::uintptr_t(__fastcall*)(std::uintptr_t, std::uint32_t);
-        const std::uintptr_t mod = reinterpret_cast<FindFn>(g_base + game::ecs::kAudioVoiceFindRva)(
-            set, game::ecs::kTurboVoiceHash);
+        const std::uintptr_t mod =
+            reinterpret_cast<FindFn>(g_base + game::ecs::kAudioVoiceFindRva)(set, game::ecs::kTurboVoiceHash);
         if (!ptr_ok(mod)) return out;
         if (read_mem<std::uintptr_t>(mod, 0x40) != owner) return out;
         // Verify genuine turbo voice vtable (1.0.2.1); rejects placeholder induction slots on NA cars.
@@ -243,7 +271,8 @@ bool ecs_trigger_exhaust_pop(std::uint32_t ecs_id, bool native_lift, float inten
             if (native_lift) {
                 using AppendFloatFn = bool(__fastcall*)(void*, std::uint32_t, float, bool);
                 reinterpret_cast<AppendFloatFn>(g_base + 0x544b920)(init, 0xefcd993du, clamped_i, true);
-                reinterpret_cast<PlayFn>(g_base + game::ecs::kExhaustEventRva)(engine, game::ecs::kExhaustLiftHash, init);
+                reinterpret_cast<PlayFn>(g_base + game::ecs::kExhaustEventRva)(engine, game::ecs::kExhaustLiftHash,
+                                                                               init);
             } else {
                 set_audio_param(init, 0xb8f9d92fu, 0.25f);
                 set_audio_param(init, 0xefcd993du, clamped_i);
@@ -255,7 +284,8 @@ bool ecs_trigger_exhaust_pop(std::uint32_t ecs_id, bool native_lift, float inten
                 set_audio_param(init, 0x742323d9u, 1.0f);
                 set_audio_param(init, 0xbb304615u, 0.1f);
                 *reinterpret_cast<unsigned*>(engine + 0x210) = *reinterpret_cast<unsigned*>(g_base + 0xabbef40) - 1000u;
-                reinterpret_cast<PlayFn>(g_base + game::ecs::kExhaustEventRva)(engine, game::ecs::kExhaustPopHash, init);
+                reinterpret_cast<PlayFn>(g_base + game::ecs::kExhaustEventRva)(engine, game::ecs::kExhaustPopHash,
+                                                                               init);
             }
         } __finally {
             mid_hooks_disarm_exhaust_router();
@@ -265,6 +295,35 @@ bool ecs_trigger_exhaust_pop(std::uint32_t ecs_id, bool native_lift, float inten
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         mid_hooks_disarm_exhaust_router();
         return false;
+    }
+}
+
+ControlState ecs_query_control_state(std::uint32_t action_hash) {
+    if (!g_ctrl_probe_ok || g_base == 0 || action_hash == 0u) return ControlState::Unknown;
+    __try {
+        using GetCtrlFn = std::uintptr_t(__fastcall*)(std::uint32_t);
+        using ResolveFn = void(__fastcall*)(std::uintptr_t, std::uint8_t*, std::uint32_t);
+        using GetInpFn = std::uintptr_t(__fastcall*)(std::uintptr_t, std::uint8_t, std::uint16_t, std::uint8_t);
+        const std::uintptr_t ctrl = reinterpret_cast<GetCtrlFn>(g_base + game::ecs::kControlGetRva)(0u);
+        if (!ptr_ok(ctrl)) return ControlState::Unknown;
+        std::uint8_t resolved[4]{};
+        reinterpret_cast<ResolveFn>(g_base + game::ecs::kControlResolveRva)(ctrl + 0x2c0, resolved, action_hash);
+        const std::uint16_t idx =
+            static_cast<std::uint16_t>(resolved[0]) | (static_cast<std::uint16_t>(resolved[1]) << 8u);
+        const std::uint8_t layer = resolved[2];
+        if (idx == 0u || layer == 0u) return ControlState::Unknown;
+        const std::uintptr_t table = read_mem<std::uintptr_t>(ctrl, 0x308);
+        if (!ptr_ok(table)) return ControlState::Unknown;
+        const std::uint8_t gen = read_mem<std::uint8_t>(ctrl, 0x2a45);
+        const std::uintptr_t inp =
+            reinterpret_cast<GetInpFn>(g_base + game::ecs::kControlInputGetRva)(table, gen, idx, layer);
+        if (!ptr_ok(inp)) return ControlState::Disabled;
+        const bool bound = (read_mem<std::uint8_t>(inp, 0x158) & 2u) != 0u;
+        const bool enabled = read_mem<std::uint8_t>(inp, 0x115) == 1u;
+        const bool not_disabled = (read_mem<std::uint8_t>(inp, 0x116) & 1u) == 0u;
+        return (bound && enabled && not_disabled) ? ControlState::Enabled : ControlState::Disabled;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return ControlState::Unknown;
     }
 }
 

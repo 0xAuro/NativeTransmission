@@ -43,10 +43,9 @@ TEST_CASE("GameInput buttons round-trip to normalized pad bits") {
     using namespace button;
     namespace gi = gameinput_button;
     const std::pair<std::uint32_t, std::uint32_t> pairs[] = {
-        {gi::kMenu, kMenu}, {gi::kView, kView}, {gi::kA, kA},       {gi::kB, kB},
-        {gi::kX, kX},       {gi::kY, kY},       {gi::kUp, kUp},     {gi::kDown, kDown},
-        {gi::kLeft, kLeft}, {gi::kRight, kRight}, {gi::kLB, kLB},   {gi::kRB, kRB},
-        {gi::kLS, kLS},     {gi::kRS, kRS},
+        {gi::kMenu, kMenu}, {gi::kView, kView}, {gi::kA, kA},       {gi::kB, kB},       {gi::kX, kX},
+        {gi::kY, kY},       {gi::kUp, kUp},     {gi::kDown, kDown}, {gi::kLeft, kLeft}, {gi::kRight, kRight},
+        {gi::kLB, kLB},     {gi::kRB, kRB},     {gi::kLS, kLS},     {gi::kRS, kRS},
     };
     std::uint32_t all_gi = 0;
     std::uint32_t all_pad = 0;

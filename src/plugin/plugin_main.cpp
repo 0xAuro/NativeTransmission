@@ -2,13 +2,12 @@
 // the gearbox function's bytes, then installs the gearbox hook, the input path
 // and the vehicle probe (docs/ARCHITECTURE.md, startup sequence). On any
 // mismatch: one log line, and the game is left alone.
+#include <vise.h>
 #include <windows.h>
 
 #include <cstring>
 #include <string>
 #include <string_view>
-
-#include <vise.h>
 
 #include "core/config.hpp"
 #include "core/game_facts.hpp"
@@ -42,7 +41,7 @@ plugin::GameInputInputSource g_gameinput;
 plugin::Sdl3InputSource g_sdl3;
 plugin::InputSource* const g_inputs[] = {&g_gameinput, &g_sdl3};
 plugin::InputSource* g_input = nullptr;  // the one installed
-bool g_input_settled = true;            // true: nothing left to try
+bool g_input_settled = true;             // true: nothing left to try
 
 using plugin::sv;
 
@@ -106,20 +105,21 @@ void load_config() {
     const auto up = button_name(g_config.shift_up), down = button_name(g_config.shift_down);
     const auto clutch = name_or_off(g_config.clutch), hands_off = name_or_off(g_config.hands_off);
     const auto gauge_toggle = name_or_off(g_config.gauge_toggle);
-    MT_INFO("settings: up=%.*s down=%.*s clutch=%.*s hands_off=%.*s gauge_toggle=%.*s start=%s hud=%d speed=%.*s log=%d",
-            static_cast<int>(up.size()), up.data(), static_cast<int>(down.size()), down.data(),
-            static_cast<int>(clutch.size()), clutch.data(), static_cast<int>(hands_off.size()), hands_off.data(),
-            static_cast<int>(gauge_toggle.size()), gauge_toggle.data(),
-            g_config.start_manual ? "manual" : "auto", g_config.hud,
-            static_cast<int>(speed_unit_name(g_config.speed_unit).size()), speed_unit_name(g_config.speed_unit).data(),
-            g_config.log);
+    MT_INFO(
+        "settings: up=%.*s down=%.*s clutch=%.*s hands_off=%.*s gauge_toggle=%.*s start=%s hud=%d speed=%.*s log=%d",
+        static_cast<int>(up.size()), up.data(), static_cast<int>(down.size()), down.data(),
+        static_cast<int>(clutch.size()), clutch.data(), static_cast<int>(hands_off.size()), hands_off.data(),
+        static_cast<int>(gauge_toggle.size()), gauge_toggle.data(), g_config.start_manual ? "manual" : "auto",
+        g_config.hud, static_cast<int>(speed_unit_name(g_config.speed_unit).size()),
+        speed_unit_name(g_config.speed_unit).data(), g_config.log);
     if (g_config.input == InputMode::Keyboard) {
         auto key_or_off = [](std::uint8_t k) { return k ? key_name(k) : std::string("off"); };
-        MT_INFO("settings: input=keyboard (the pad's up/down/clutch/gauge_toggle above are unused) key_up=%s "
-                "key_down=%s key_clutch=%s key_toggle=%s key_gauge=%s",
-                key_name(g_config.keys.up).c_str(), key_name(g_config.keys.down).c_str(),
-                key_or_off(g_config.keys.clutch).c_str(), key_or_off(g_config.keys.toggle).c_str(),
-                key_or_off(g_config.keys.gauge).c_str());
+        MT_INFO(
+            "settings: input=keyboard (the pad's up/down/clutch/gauge_toggle above are unused) key_up=%s "
+            "key_down=%s key_clutch=%s key_toggle=%s key_gauge=%s",
+            key_name(g_config.keys.up).c_str(), key_name(g_config.keys.down).c_str(),
+            key_or_off(g_config.keys.clutch).c_str(), key_or_off(g_config.keys.toggle).c_str(),
+            key_or_off(g_config.keys.gauge).c_str());
     } else if (g_config.input == InputMode::Auto) {
         MT_INFO("settings: input=auto (both gamepad and keyboard active)");
     } else {
@@ -156,13 +156,12 @@ bool check_target_image() {
     MT_INFO("game image base=0x%llx size=0x%llx build='%.*s'", static_cast<unsigned long long>(info.base_address),
             static_cast<unsigned long long>(info.image_size), static_cast<int>(build.size()), build.data());
     if (build != game::kSupportedBuild) {
-        MT_WARN("unsupported game build '%.*s' (need %.*s); staying idle", static_cast<int>(build.size()),
-                build.data(), static_cast<int>(game::kSupportedBuild.size()), game::kSupportedBuild.data());
+        MT_WARN("unsupported game build '%.*s' (need %.*s); staying idle", static_cast<int>(build.size()), build.data(),
+                static_cast<int>(game::kSupportedBuild.size()), game::kSupportedBuild.data());
         return true;
     }
     const auto* fn = reinterpret_cast<const void*>(info.base_address + game::kGearboxUpdateRva);
-    const bool prologue_ok =
-        bytes_match(fn, game::kGearboxUpdatePrologue.data(), game::kGearboxUpdatePrologue.size());
+    const bool prologue_ok = bytes_match(fn, game::kGearboxUpdatePrologue.data(), game::kGearboxUpdatePrologue.size());
     if (prologue_ok) {
         MT_INFO("gearbox prologue OK at base+0x%llx", static_cast<unsigned long long>(game::kGearboxUpdateRva));
     } else {
@@ -186,8 +185,7 @@ bool check_target_image() {
     plugin::pause_menu_install(g_host, overlay_draw, ini_path());
     plugin::update_check_start(g_host, overlay_draw, ini_path());
     plugin::game_prompt_install(g_host);
-    if (g_config.input == InputMode::Keyboard || g_config.input == InputMode::Auto)
-        plugin::keyboard_install(g_host);
+    if (g_config.input == InputMode::Keyboard || g_config.input == InputMode::Auto) plugin::keyboard_install(g_host);
     g_input_settled = false;  // the input path next, from try_inputs()
     return true;
 }
@@ -198,35 +196,37 @@ void try_inputs() {
     if (g_input_settled) return;
     for (plugin::InputSource* in : g_inputs) {
         switch (in->install()) {
-        case plugin::InstallResult::Installed: {
-            g_input = in;
-            g_input_settled = true;
-            SharedState& s = plugin::shared();
-            const DriveMode init_mode =
-                g_config.start_mode == StartMode::Manual ? DriveMode::Manual
-                : (g_config.start_mode == StartMode::RealAuto ? DriveMode::RealAuto : DriveMode::Stock);
-            s.manual.store(init_mode == DriveMode::Manual, std::memory_order_relaxed);
-            s.drive_mode.store(static_cast<std::uint8_t>(init_mode), std::memory_order_relaxed);
-            s.input_ready.store(true, std::memory_order_release);
-            const std::string how =
-                g_config.input == InputMode::Keyboard
-                    ? (g_config.keys.toggle ? "press the " + key_name(g_config.keys.toggle) + " key" : "no switch key")
+            case plugin::InstallResult::Installed: {
+                g_input = in;
+                g_input_settled = true;
+                SharedState& s = plugin::shared();
+                const DriveMode init_mode =
+                    g_config.start_mode == StartMode::Manual
+                        ? DriveMode::Manual
+                        : (g_config.start_mode == StartMode::RealAuto ? DriveMode::RealAuto : DriveMode::Stock);
+                s.manual.store(init_mode == DriveMode::Manual, std::memory_order_relaxed);
+                s.drive_mode.store(static_cast<std::uint8_t>(init_mode), std::memory_order_relaxed);
+                s.input_ready.store(true, std::memory_order_release);
+                const std::string how =
+                    g_config.input == InputMode::Keyboard
+                        ? (g_config.keys.toggle ? "press the " + key_name(g_config.keys.toggle) + " key"
+                                                : "no switch key")
                     : g_config.input == InputMode::Auto
                         ? (std::string(button_name(g_config.shift_up)) + " + " +
                            std::string(button_name(g_config.shift_down)) + " or " + key_name(g_config.keys.toggle))
                         : "press " + std::string(button_name(g_config.shift_up)) + " + " +
                               std::string(button_name(g_config.shift_down)) + " together";
-            const char* mode_label =
-                init_mode == DriveMode::Manual ? "MANUAL"
-                : (init_mode == DriveMode::RealAuto ? "Real Auto (PRND)" : "Native Auto");
-            MT_INFO("input: %s%s; starting in %s (%s to switch)", in->name(),
-                    g_config.input != InputMode::Gamepad ? " + keyboard" : "", mode_label, how.c_str());
-            return;
-        }
-        case plugin::InstallResult::NotYet:
-            return;  // ask again next tick, before trying a worse path
-        case plugin::InstallResult::Failed:
-            break;
+                const char* mode_label = init_mode == DriveMode::Manual
+                                             ? "MANUAL"
+                                             : (init_mode == DriveMode::RealAuto ? "Real Auto (PRND)" : "Native Auto");
+                MT_INFO("input: %s%s; starting in %s (%s to switch)", in->name(),
+                        g_config.input != InputMode::Gamepad ? " + keyboard" : "", mode_label, how.c_str());
+                return;
+            }
+            case plugin::InstallResult::NotYet:
+                return;  // ask again next tick, before trying a worse path
+            case plugin::InstallResult::Failed:
+                break;
         }
     }
     g_input_settled = true;
@@ -263,8 +263,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
 
     load_config();
     mt::plugin::set_config(g_config);
-    mt::plugin::shared().gauge_mode.store(static_cast<std::int8_t>(g_config.hud_start_mode),
-                                          std::memory_order_relaxed);
+    mt::plugin::shared().gauge_mode.store(static_cast<std::int8_t>(g_config.hud_start_mode), std::memory_order_relaxed);
 
     g_image_checked = check_target_image();
     if (!g_image_checked) MT_INFO("game image not matched yet; checking again from the script tick");

@@ -310,3 +310,16 @@ TEST_CASE("phone_open returns X, B, and LB immediately and resumes manual shifti
     CHECK(step(s, kX, 2200, kManual) == Out{0, 0, false});
     CHECK(step(s, 0, 2260, kManual) == Out{0, -1, false});
 }
+
+TEST_CASE("suppressed menu/shop state never eats B as gauge toggle while holding D-pad Down") {
+    ShiftInput s(kKeys);
+    const ShiftContext shop{true, true, true, true, false, true};  // gauge ready + suppressed (service/shop menu)
+    const std::uint64_t t0 = 1000;
+    const auto held_down = s.update(kDown, t0, shop);
+    CHECK_FALSE(held_down.gauge_prompt);
+    const auto after_view = s.update(kDown, t0 + shift_timing::kViewOpenMs + 50, shop);
+    CHECK_FALSE(after_view.gauge_prompt);
+    const auto back_in_menu = s.update(kDown | kB, t0 + shift_timing::kViewOpenMs + 80, shop);
+    CHECK_FALSE(back_in_menu.gauge_toggled);
+    CHECK(back_in_menu.buttons == (kDown | kB));
+}

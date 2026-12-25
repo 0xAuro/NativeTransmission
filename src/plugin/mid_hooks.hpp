@@ -20,7 +20,7 @@ struct WheelBrakeCmd {
     std::uint8_t wheel_mask = 0;  // bit0=FL, bit1=FR, bit2=RL, bit3=RR
     bool line_lock = false;       // true = cap wheels to 0 rad/s (full hold), false = slip-limited ESC
     float vehicle_speed_ms = 0.0f;
-    float esc_strength = 0.0f;    // 0..1
+    float esc_strength = 0.0f;  // 0..1
     std::uint64_t stamp_ms = 0;
 };
 
@@ -34,9 +34,8 @@ void mid_hooks_install(std::uintptr_t image_base);
 void mid_hooks_remove();
 
 // Sets the active player vehicle target for telemetry & audio hooks.
-void mid_hooks_set_target(std::uint32_t ecs_id, std::uintptr_t gearbox, std::uintptr_t engine,
-                          bool free_rev_active, float free_rev_pitch, bool launch_spool_active,
-                          std::uint64_t now_ms);
+void mid_hooks_set_target(std::uint32_t ecs_id, std::uintptr_t gearbox, std::uintptr_t engine, bool free_rev_active,
+                          float free_rev_pitch, bool launch_spool_active, std::uint64_t now_ms);
 
 // Submits a per-wheel brake/line-lock command (pass wheel_mask=0 to cancel).
 void mid_hooks_set_wheel_brake(const WheelBrakeCmd& cmd);

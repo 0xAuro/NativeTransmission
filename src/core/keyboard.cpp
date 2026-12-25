@@ -11,11 +11,21 @@ struct Punct {
 };
 
 constexpr std::array<Punct, 10> kPunct{{
-    {'-', key::kMinus}, {'=', key::kEquals}, {'[', key::kLBracket}, {']', key::kRBracket},
-    {'\\', 0xDC}, {'\'', 0xDE}, {',', 0xBC}, {'.', 0xBE}, {'/', 0xBF}, {'`', 0xC0},
+    {'-', key::kMinus},
+    {'=', key::kEquals},
+    {'[', key::kLBracket},
+    {']', key::kRBracket},
+    {'\\', 0xDC},
+    {'\'', 0xDE},
+    {',', 0xBC},
+    {'.', 0xBE},
+    {'/', 0xBF},
+    {'`', 0xC0},
 }};
 
-char upper(char c) { return (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c; }
+char upper(char c) {
+    return (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c;
+}
 
 }  // namespace
 
@@ -40,10 +50,10 @@ std::optional<std::uint8_t> parse_key(std::string_view name) {
 }
 
 std::string key_name(std::uint8_t vk) {
-    if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return std::string(1, static_cast<char>(vk));
+    if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return {static_cast<char>(vk)};
     if (vk >= 0x70 && vk <= 0x87) return "F" + std::to_string(vk - 0x70 + 1);
     for (const auto& p : kPunct) {
-        if (p.vk == vk) return std::string(1, p.c);
+        if (p.vk == vk) return {p.c};
     }
     return "?";
 }

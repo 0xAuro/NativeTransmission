@@ -96,8 +96,8 @@ TEST_CASE("hud_layout keeps all 12 components inside viewport at large widget sc
     Config cfg;
     cfg.hud_widget_scale = 2.0f;
     const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, true, true, true, true, true, true, true);
-    const HudRect all[] = {lay.core, lay.speed, lay.speed_unit, lay.shift_light, lay.pedals,
-                           lay.boost, lay.fuel, lay.preview, lay.sensors, lay.drift, lay.gforce, lay.drag};
+    const HudRect all[] = {lay.core, lay.speed,   lay.speed_unit, lay.shift_light, lay.pedals, lay.boost,
+                           lay.fuel, lay.preview, lay.sensors,    lay.drift,       lay.gforce, lay.drag};
     for (const HudRect& r : all) {
         CHECK(r.x >= 0.0f);
         CHECK(r.y >= 0.0f);

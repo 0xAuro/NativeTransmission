@@ -45,9 +45,9 @@ TEST_CASE("glyphs sit on the cap line and step by their advance") {
     const AtlasFont f = fake_font();
     std::vector<Sprite> out;
     layout_text(f, "A A", 10.0f, 100.0f, 0.5f, 1.0f, 1000.0f, 500.0f, Sprite{}, out);
-    REQUIRE(out.size() == 2);  // the space draws nothing
-    CHECK(out[0].x == doctest::Approx(10.5f));   // + xoff 1 * 0.5
-    CHECK(out[0].y == doctest::Approx(97.0f));   // cap line - cap_top 6 * 0.5
+    REQUIRE(out.size() == 2);                   // the space draws nothing
+    CHECK(out[0].x == doctest::Approx(10.5f));  // + xoff 1 * 0.5
+    CHECK(out[0].y == doctest::Approx(97.0f));  // cap line - cap_top 6 * 0.5
     CHECK(out[0].w == doctest::Approx(5.0f));
     CHECK(out[0].h == doctest::Approx(20.0f));
     CHECK(out[0].u1 == doctest::Approx(0.1f));

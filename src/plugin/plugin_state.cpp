@@ -19,7 +19,9 @@ void lock_config() noexcept {
     while (g_config_lock.test_and_set(std::memory_order_acquire)) {
     }
 }
-void unlock_config() noexcept { g_config_lock.clear(std::memory_order_release); }
+void unlock_config() noexcept {
+    g_config_lock.clear(std::memory_order_release);
+}
 
 std::int64_t qpc_frequency() {
     LARGE_INTEGER f;
@@ -29,7 +31,9 @@ std::int64_t qpc_frequency() {
 const std::int64_t g_frequency = qpc_frequency();
 }  // namespace
 
-SharedState& shared() { return g_shared; }
+SharedState& shared() {
+    return g_shared;
+}
 
 Config config() {
     lock_config();
@@ -105,7 +109,8 @@ void set_config(const Config& c) {
     g_shared.live_tcs_mode.store(static_cast<std::uint8_t>(c.tcs_mode), std::memory_order_relaxed);
     g_shared.live_esc_mode.store(static_cast<std::uint8_t>(c.esc_mode), std::memory_order_relaxed);
     g_shared.live_power_slide_protection.store(c.power_slide_protection, std::memory_order_relaxed);
-    g_shared.live_truck_range_splitter.store(static_cast<std::uint8_t>(c.truck_range_splitter), std::memory_order_relaxed);
+    g_shared.live_truck_range_splitter.store(static_cast<std::uint8_t>(c.truck_range_splitter),
+                                             std::memory_order_relaxed);
     g_shared.live_jake_brake.store(c.jake_brake, std::memory_order_relaxed);
     g_shared.live_hud_passenger_mode.store(c.hud_passenger_mode, std::memory_order_relaxed);
     g_shared.live_hud_boost_gauge.store(c.hud_boost_gauge, std::memory_order_relaxed);

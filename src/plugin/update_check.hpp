@@ -2,9 +2,9 @@
 // rendered with the shared 0xAuro cross-mod VISE overlay toast protocol.
 #pragma once
 
-#include <string>
-
 #include <vise.h>
+
+#include <string>
 
 namespace mt::plugin {
 

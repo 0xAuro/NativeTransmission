@@ -12,10 +12,20 @@ struct Named {
 };
 
 constexpr std::array<Named, 14> kButtons{{
-    {"A", button::kA},       {"B", button::kB},       {"X", button::kX},     {"Y", button::kY},
-    {"LB", button::kLB},     {"RB", button::kRB},     {"LS", button::kLS},   {"RS", button::kRS},
-    {"UP", button::kUp},     {"DOWN", button::kDown}, {"LEFT", button::kLeft},
-    {"RIGHT", button::kRight}, {"VIEW", button::kView}, {"MENU", button::kMenu},
+    {"A", button::kA},
+    {"B", button::kB},
+    {"X", button::kX},
+    {"Y", button::kY},
+    {"LB", button::kLB},
+    {"RB", button::kRB},
+    {"LS", button::kLS},
+    {"RS", button::kRS},
+    {"UP", button::kUp},
+    {"DOWN", button::kDown},
+    {"LEFT", button::kLeft},
+    {"RIGHT", button::kRight},
+    {"VIEW", button::kView},
+    {"MENU", button::kMenu},
 }};
 
 bool iequals(std::string_view a, std::string_view b) {
@@ -46,22 +56,38 @@ std::string_view button_name(std::uint32_t bit) {
 std::uint32_t sdl_button_bit(int sdl_button) {
     using namespace button;
     switch (sdl_button) {
-        case 0: return kA;
-        case 1: return kB;
-        case 2: return kX;
-        case 3: return kY;
-        case 4: return kView;
-        case 6: return kMenu;
-        case 7: return kLS;
-        case 8: return kRS;
-        case 9: return kLB;
-        case 10: return kRB;
-        case 11: return kUp;
-        case 12: return kDown;
-        case 13: return kLeft;
-        case 14: return kRight;
-        case 20: return kView;
-        default: return 0;
+        case 0:
+            return kA;
+        case 1:
+            return kB;
+        case 2:
+            return kX;
+        case 3:
+            return kY;
+        case 4:
+            return kView;
+        case 6:
+            return kMenu;
+        case 7:
+            return kLS;
+        case 8:
+            return kRS;
+        case 9:
+            return kLB;
+        case 10:
+            return kRB;
+        case 11:
+            return kUp;
+        case 12:
+            return kDown;
+        case 13:
+            return kLeft;
+        case 14:
+            return kRight;
+        case 20:
+            return kView;
+        default:
+            return 0;
     }
 }
 

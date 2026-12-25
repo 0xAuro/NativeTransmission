@@ -165,7 +165,18 @@ enum class PauseRow : std::size_t {
 
 inline constexpr std::size_t kPauseRowCount = static_cast<std::size_t>(PauseRow::Count);
 
-enum class PauseActionKind : std::uint8_t { Up, Down, Left, Right, Accept, Back, PrevTab, NextTab, HudPositions, ResetRow };
+enum class PauseActionKind : std::uint8_t {
+    Up,
+    Down,
+    Left,
+    Right,
+    Accept,
+    Back,
+    PrevTab,
+    NextTab,
+    HudPositions,
+    ResetRow
+};
 
 struct PauseAction {
     PauseActionKind kind = PauseActionKind::Up;
@@ -181,7 +192,7 @@ struct PauseRowMeta {
     bool is_slider = false;
     bool is_toggle = false;
     bool is_selector = false;
-    bool is_nested = false;    // visually indented child option revealed by a parent toggle
+    bool is_nested = false;  // visually indented child option revealed by a parent toggle
 };
 
 PauseRowMeta pause_row_meta(PauseRow row);
@@ -218,7 +229,7 @@ struct PauseMenuState {
     bool toggle_value(PauseRow row) const;
     std::pair<std::size_t, std::size_t> selector_position(PauseRow row) const;
     std::string value_label(PauseRow row, bool is_gamepad, std::uint8_t gamepad_kind = 0) const;
-    bool is_pad_binding_row(PauseRow row) const;
+    static bool is_pad_binding_row(PauseRow row);
     std::uint32_t pad_binding_button(PauseRow row) const;
 };
 

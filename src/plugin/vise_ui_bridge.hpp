@@ -6,10 +6,10 @@
 // a pushed font is also what the public vise_draw_api_v1 draw_text uses.
 #pragma once
 
+#include <vise.h>
+
 #include <cstddef>
 #include <cstdint>
-
-#include <vise.h>
 
 namespace mt::plugin {
 

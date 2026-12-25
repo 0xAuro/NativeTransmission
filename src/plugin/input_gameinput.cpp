@@ -1,8 +1,7 @@
 #include "plugin/input_gameinput.hpp"
 
-#include <windows.h>
-
 #include <MinHook.h>
+#include <windows.h>
 
 #include <algorithm>
 #include <atomic>
@@ -34,9 +33,9 @@ constexpr std::uint32_t kGameInputKindKeyboard = 0x00000010u;
 constexpr std::uint32_t kGameInputKindGamepad = 0x00040000u;
 constexpr HRESULT kGameInputReadingNotFound = static_cast<HRESULT>(0x838A0003u);
 constexpr std::size_t kVtblRelease = 2;
-constexpr std::size_t kVtblGetCurrentReading = 4;   // IGameInput::GetCurrentReading (0x20)
-constexpr std::size_t kVtblGetGamepadState = 22;    // IGameInputReading::GetGamepadState (0xB0)
-constexpr int kLogWaitTicks = 300;                  // log once after ~5 s if still waiting for a reading
+constexpr std::size_t kVtblGetCurrentReading = 4;  // IGameInput::GetCurrentReading (0x20)
+constexpr std::size_t kVtblGetGamepadState = 22;   // IGameInputReading::GetGamepadState (0xB0)
+constexpr int kLogWaitTicks = 300;                 // log once after ~5 s if still waiting for a reading
 
 using GameInputCreateFn = HRESULT(WINAPI*)(void** out_input);
 using ReleaseFn = std::uint32_t(WINAPI*)(void* self);
@@ -86,8 +85,7 @@ void* find_gameinput_create_in_iat(std::uintptr_t base, std::size_t image_size) 
     __try {
         const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
         if (dos->e_magic != IMAGE_DOS_SIGNATURE) return nullptr;
-        if (dos->e_lfanew <= 0 ||
-            static_cast<std::size_t>(dos->e_lfanew) + sizeof(IMAGE_NT_HEADERS64) > image_size) {
+        if (dos->e_lfanew <= 0 || static_cast<std::size_t>(dos->e_lfanew) + sizeof(IMAGE_NT_HEADERS64) > image_size) {
             return nullptr;
         }
         const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + static_cast<std::size_t>(dos->e_lfanew));
@@ -105,15 +103,15 @@ void* find_gameinput_create_in_iat(std::uintptr_t base, std::size_t image_size) 
             const auto* dll_name = reinterpret_cast<const char*>(base + desc[d].Name);
             if (!iequals_cstr(dll_name, "gameinput.dll")) continue;
 
-            const std::uint32_t ilt_rva = desc[d].OriginalFirstThunk != 0 ? desc[d].OriginalFirstThunk : desc[d].FirstThunk;
+            const std::uint32_t ilt_rva =
+                desc[d].OriginalFirstThunk != 0 ? desc[d].OriginalFirstThunk : desc[d].FirstThunk;
             const std::uint32_t iat_rva = desc[d].FirstThunk;
             if (ilt_rva == 0 || iat_rva == 0 || ilt_rva >= image_size || iat_rva >= image_size) continue;
 
             const auto* ilt = reinterpret_cast<const IMAGE_THUNK_DATA64*>(base + ilt_rva);
             const auto* iat = reinterpret_cast<const IMAGE_THUNK_DATA64*>(base + iat_rva);
-            for (std::size_t i = 0;
-                 ilt_rva + (i + 1) * sizeof(IMAGE_THUNK_DATA64) <= image_size &&
-                 iat_rva + (i + 1) * sizeof(IMAGE_THUNK_DATA64) <= image_size;
+            for (std::size_t i = 0; ilt_rva + (i + 1) * sizeof(IMAGE_THUNK_DATA64) <= image_size &&
+                                    iat_rva + (i + 1) * sizeof(IMAGE_THUNK_DATA64) <= image_size;
                  ++i) {
                 const std::uint64_t entry = ilt[i].u1.Ordinal;
                 if (entry == 0) break;
@@ -243,10 +241,9 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
             const bool shift_active = s.manual.load(std::memory_order_relaxed) ||
                                       s.current_drive_mode() == DriveMode::RealAuto ||
                                       s.live_auto_temp_manual.load(std::memory_order_relaxed);
-            const ShiftContext ctx{driving || live_in_car,
-                                   is_in_car(s.vehicle(), driving) && (driving || live_in_car),
-                                   shift_active, s.gauge_ready.load(std::memory_order_relaxed),
-                                   clutch_bypass, suppressed};
+            const ShiftContext ctx{driving || live_in_car, is_in_car(s.vehicle(), driving) && (driving || live_in_car),
+                                   shift_active,           s.gauge_ready.load(std::memory_order_relaxed),
+                                   clutch_bypass,          suppressed};
             const ShiftOutput o = g_shift.update(raw_watched, now, ctx);
             if (o.toggled) s.toggle();
             if (o.gauge_toggled) {
@@ -281,21 +278,16 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
     if ((watched & button::kA) == 0) {
         s.user_handbrake.store((raw_pad & button::kA) != 0, std::memory_order_relaxed);
         const bool hands_off_held = config().hands_off != 0 && (raw_pad & config().hands_off) != 0;
-        const bool hold_hb_pad =
-            s.launch_staged.load(std::memory_order_relaxed) ||
-            ((s.parked.load(std::memory_order_relaxed) ||
-              (s.neutral_gear.load(std::memory_order_relaxed) && s.road_speed.load() <= 0.35f)) &&
-             s.rt.load() >= 0.05f);
+        const bool hold_hb_pad = s.launch_staged.load(std::memory_order_relaxed) ||
+                                 ((s.parked.load(std::memory_order_relaxed) ||
+                                   (s.neutral_gear.load(std::memory_order_relaxed) && s.road_speed.load() <= 0.35f)) &&
+                                  s.rt.load() >= 0.05f);
         if (s.input_ready.load(std::memory_order_relaxed) &&
             (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto ||
              s.launch_staged.load(std::memory_order_relaxed)) &&
-            hold_hb_pad &&
-            s.vehicle() == InVehicle::Yes &&
-            s.probe_fresh(now) &&
-            !s.screen_hidden.load(std::memory_order_relaxed) &&
-            !s.phone_open.load(std::memory_order_relaxed) &&
-            !s.in_service_menu.load(std::memory_order_relaxed) &&
-            !hands_off_held) {
+            hold_hb_pad && s.vehicle() == InVehicle::Yes && s.probe_fresh(now) &&
+            !s.screen_hidden.load(std::memory_order_relaxed) && !s.phone_open.load(std::memory_order_relaxed) &&
+            !s.in_service_menu.load(std::memory_order_relaxed) && !hands_off_held) {
             out->buttons |= gameinput_button::kA;
         }
     }
@@ -303,10 +295,7 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
     const bool in_menu_or_shop = s.in_service_menu.load(std::memory_order_relaxed);
     const bool remap = s.input_ready.load(std::memory_order_relaxed) &&
                        (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto) &&
-                       !paused &&
-                       !in_menu_or_shop &&
-                       (driving || live_in_car) &&
-                       s.vehicle() != InVehicle::No;
+                       !paused && !in_menu_or_shop && (driving || live_in_car) && s.vehicle() != InVehicle::No;
     if (remap) {
         const auto raw_lt = static_cast<std::int16_t>(raw_lt_f * 32767.0f + 0.5f);
         const auto raw_rt = static_cast<std::int16_t>(raw_rt_f * 32767.0f + 0.5f);
@@ -314,19 +303,18 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
         const bool parked = s.parked.load(std::memory_order_relaxed);
         const bool stalled = s.stalled.load(std::memory_order_relaxed);
         const float speed = s.road_speed.load();
-        const bool clutch_or_neutral = s.clutch.load(std::memory_order_relaxed) ||
-                                       s.neutral_gear.load(std::memory_order_relaxed);
+        const bool clutch_or_neutral =
+            s.clutch.load(std::memory_order_relaxed) || s.neutral_gear.load(std::memory_order_relaxed);
         const std::int16_t creep = compute_creep_trigger(
-            s.live_idle_creep.load(std::memory_order_relaxed) && !stalled, clutch_or_neutral,
-            raw_lt, speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked,
-            s.live_creep_strength.load());
-        const TriggerOut routed = route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral);
+            s.live_idle_creep.load(std::memory_order_relaxed) && !stalled, clutch_or_neutral, raw_lt, speed,
+            s.creep_target_ms.load(), s.creep_torque_scale.load(), parked, s.live_creep_strength.load());
+        const TriggerOut routed = route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral,
+                                                        s.signed_forward_speed());
         out->left_trigger = static_cast<float>(routed.lt) / 32767.0f;
         out->right_trigger = static_cast<float>(routed.rt) / 32767.0f;
     }
 
-    if (s.vehicle() == InVehicle::Yes && !paused && !in_menu_or_shop &&
-        s.input_ready.load(std::memory_order_relaxed)) {
+    if (s.vehicle() == InVehicle::Yes && !paused && !in_menu_or_shop && s.input_ready.load(std::memory_order_relaxed)) {
         const float lim_cut = s.limiter_throttle_cut.load();
         if (lim_cut > 0.001f) {
             out->right_trigger *= std::clamp(1.0f - lim_cut, 0.0f, 1.0f);

@@ -34,8 +34,8 @@ struct HudLayout {
     HudRect drag{};
 };
 
-inline HudRect place_hud_rect(float vw, float vh, float custom_x_pct, float custom_y_pct,
-                              float auto_x, float auto_y, float w, float h, float pad) {
+inline HudRect place_hud_rect(float vw, float vh, float custom_x_pct, float custom_y_pct, float auto_x, float auto_y,
+                              float w, float h, float pad) {
     const bool custom = custom_x_pct >= 0.0f && custom_y_pct >= 0.0f;
     float x = custom ? (custom_x_pct * 0.01f * vw) : auto_x;
     float y = custom ? (custom_y_pct * 0.01f * vh) : auto_y;
@@ -44,10 +44,9 @@ inline HudRect place_hud_rect(float vw, float vh, float custom_x_pct, float cust
     return {x, y, w, h};
 }
 
-inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg,
-                                    bool vis_boost, bool vis_fuel, bool vis_preview,
-                                    bool vis_sensors, bool vis_drift,
-                                    bool vis_gforce, bool vis_drag) {
+inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool vis_boost, bool vis_fuel,
+                                    bool vis_preview, bool vis_sensors, bool vis_drift, bool vis_gforce,
+                                    bool vis_drag) {
     HudLayout out{};
     const float safe_vw = std::max(640.0f, vw);
     const float safe_vh = std::max(360.0f, vh);
@@ -65,15 +64,15 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg,
     // 2. Speedometer digits (Auto: bottom-right beside dial, matching original 1.17 right edge)
     const float spd_w = 0.42f * unit;
     const float spd_h = 0.28f * unit;
-    out.speed = place_hud_rect(safe_vw, safe_vh, cfg.hud_speed_x, cfg.hud_speed_y,
-                               core_x + 0.75f * unit, core_y + 0.77f * unit, spd_w, spd_h, 10.0f);
+    out.speed = place_hud_rect(safe_vw, safe_vh, cfg.hud_speed_x, cfg.hud_speed_y, core_x + 0.75f * unit,
+                               core_y + 0.77f * unit, spd_w, spd_h, 10.0f);
 
     // 3. Speed Unit label (Auto: directly above Speedometer's right edge)
     const float su_w = 0.22f * unit;
     const float su_h = 0.07f * unit;
-    out.speed_unit = place_hud_rect(safe_vw, safe_vh, cfg.hud_speed_unit_x, cfg.hud_speed_unit_y,
-                                    out.speed.x + out.speed.w - su_w + 0.005f * unit,
-                                    out.speed.y - 0.07f * unit, su_w, su_h, 10.0f);
+    out.speed_unit =
+        place_hud_rect(safe_vw, safe_vh, cfg.hud_speed_unit_x, cfg.hud_speed_unit_y,
+                       out.speed.x + out.speed.w - su_w + 0.005f * unit, out.speed.y - 0.07f * unit, su_w, su_h, 10.0f);
 
     // 4. Shift Light & Launch LED bar (Auto: centered directly above RPM dial)
     const float sl_w = 0.72f * unit;
@@ -84,8 +83,8 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg,
     // 5. Live Pedal Bars (Auto: right side of dial)
     const float ped_w = (0.112f + 0.042f) * unit;
     const float ped_h = 0.42f * unit;
-    out.pedals = place_hud_rect(safe_vw, safe_vh, cfg.hud_pedals_x, cfg.hud_pedals_y,
-                                core_x + 1.04f * unit, core_y + 0.14f * unit, ped_w, ped_h, 12.0f);
+    out.pedals = place_hud_rect(safe_vw, safe_vh, cfg.hud_pedals_x, cfg.hud_pedals_y, core_x + 1.04f * unit,
+                                core_y + 0.14f * unit, ped_w, ped_h, 12.0f);
 
     // Column 1 Auto-flow: Boost, Fuel, Next-Gear Preview, Engine Sensors, Drift
     const float card_w = 0.84f * ws * unit;
@@ -120,10 +119,12 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg,
     out.fuel = place_hud_rect(safe_vw, safe_vh, cfg.hud_fuel_x, cfg.hud_fuel_y, col1_x, cur_y, card_w, h_fuel, pad);
     if (auto_fuel) cur_y += h_fuel + gap_v;
 
-    out.preview = place_hud_rect(safe_vw, safe_vh, cfg.hud_preview_x, cfg.hud_preview_y, col1_x, cur_y, card_w, h_preview, pad);
+    out.preview =
+        place_hud_rect(safe_vw, safe_vh, cfg.hud_preview_x, cfg.hud_preview_y, col1_x, cur_y, card_w, h_preview, pad);
     if (auto_preview) cur_y += h_preview + gap_v;
 
-    out.sensors = place_hud_rect(safe_vw, safe_vh, cfg.hud_sensors_x, cfg.hud_sensors_y, col1_x, cur_y, card_w, h_sensors, pad);
+    out.sensors =
+        place_hud_rect(safe_vw, safe_vh, cfg.hud_sensors_x, cfg.hud_sensors_y, col1_x, cur_y, card_w, h_sensors, pad);
     if (auto_sensors) cur_y += h_sensors + gap_v;
 
     out.drift = place_hud_rect(safe_vw, safe_vh, cfg.hud_drift_x, cfg.hud_drift_y, col1_x, cur_y, card_w, h_drift, pad);

@@ -50,10 +50,9 @@ struct LaunchController {
     std::uint64_t launch_started_ms = 0;
     std::uint64_t ramp_until_ms = 0;
 
-    LaunchOutput step(LaunchMode mode, float rpm_pct, bool turbo_spool,
-                      bool in_first_or_auto, bool parked, bool neutral,
-                      float road_speed_ms, float raw_rt, float raw_lt, bool clutch_held,
-                      float rpm, float top_rpm, std::uint64_t now_ms);
+    LaunchOutput step(LaunchMode mode, float rpm_pct, bool turbo_spool, bool in_first_or_auto, bool parked,
+                      bool neutral, float road_speed_ms, float raw_rt, float raw_lt, bool clutch_held, float rpm,
+                      float top_rpm, std::uint64_t now_ms);
 
     void reset() {
         staged = false;
@@ -65,13 +64,13 @@ struct LaunchController {
 // ---- Two-Pedal Burnout & Front-Wheel Line-Lock ------------------------------
 struct BurnoutOutput {
     bool active = false;
-    bool suppress_reverse = false;  // prevent brake+gas from flipping into reverse
-    bool lock_front_wheels = false; // line-lock: hold FL/FR while letting rear spin
+    bool suppress_reverse = false;   // prevent brake+gas from flipping into reverse
+    bool lock_front_wheels = false;  // line-lock: hold FL/FR while letting rear spin
     float rear_gas_floor = 0.0f;
 };
 
-BurnoutOutput evaluate_burnout(BurnoutMode mode, bool parked, bool neutral, bool in_reverse,
-                               float road_speed_ms, float raw_rt, float raw_lt, bool clutch_held);
+BurnoutOutput evaluate_burnout(BurnoutMode mode, bool parked, bool neutral, bool in_reverse, float road_speed_ms,
+                               float raw_rt, float raw_lt, bool clutch_held);
 
 // ---- Rev Limiter (Stock / Soft / Hard Cut) ----------------------------------
 struct RevLimiterOutput {
@@ -84,8 +83,7 @@ struct RevLimiter {
     std::uint64_t next_bounce_ms = 0;
     bool cut_phase = false;
 
-    RevLimiterOutput step(RevLimiterMode mode, float rpm, float top_rpm, float raw_rt,
-                          std::uint64_t now_ms);
+    RevLimiterOutput step(RevLimiterMode mode, float rpm, float top_rpm, float raw_rt, std::uint64_t now_ms);
 
     void reset() {
         next_bounce_ms = 0;
@@ -95,26 +93,25 @@ struct RevLimiter {
 
 // ---- Engine Braking & Jake Brake --------------------------------------------
 struct EngineBrakeOutput {
-    float brake_force = 0.0f;   // 0..0.45 gentle deceleration pedal/retarder
+    float brake_force = 0.0f;  // 0..0.45 gentle deceleration pedal/retarder
     bool jake_active = false;
     bool jake_pulse = false;
 };
 
-EngineBrakeOutput evaluate_engine_braking(EngineBrakeMode mode, bool jake_enabled, bool is_heavy_truck,
-                                          bool manual, bool clutch, bool parked, bool neutral,
-                                          bool in_reverse, float raw_rt, float raw_lt,
-                                          float road_speed_ms, float rpm, float top_rpm,
+EngineBrakeOutput evaluate_engine_braking(EngineBrakeMode mode, bool jake_enabled, bool is_heavy_truck, bool manual,
+                                          bool clutch, bool parked, bool neutral, bool in_reverse, float raw_rt,
+                                          float raw_lt, float road_speed_ms, float rpm, float top_rpm,
                                           std::uint64_t now_ms);
 
 // ---- Clutch Bite & Free-Rev Audio Pitch -------------------------------------
 struct ClutchBiteState {
-    float engagement = 1.0f;   // 0 = fully open, 1 = fully locked
+    float engagement = 1.0f;  // 0 = fully open, 1 = fully locked
     float free_rev_norm = 0.0f;
     float retained_rpm = 0.0f;
 
     // Updates smooth clutch engagement ramp and free-rev audio pitch (0..1).
-    void step(bool clutch_held, bool neutral, float bite_point, bool rev_retention,
-              float raw_rt, float engine_rpm, float top_rpm, float dt_sec);
+    void step(bool clutch_held, bool neutral, float bite_point, bool rev_retention, float raw_rt, float engine_rpm,
+              float top_rpm, float dt_sec);
 
     void reset() {
         engagement = 1.0f;
@@ -135,20 +132,18 @@ struct WheelSpeeds {
 struct AssistOutput {
     bool tcs_active = false;
     bool esc_active = false;
-    bool yield_gear_lock = false;  // Power-Slide Protection: let gearbox yield during big slide
-    float throttle_cap = 1.0f;     // 0..1 combined TCS/ESC throttle trim
+    bool yield_gear_lock = false;       // Power-Slide Protection: let gearbox yield during big slide
+    float throttle_cap = 1.0f;          // 0..1 combined TCS/ESC throttle trim
     std::uint8_t brake_wheel_mask = 0;  // bit0=FL, bit1=FR, bit2=RL, bit3=RR
     float brake_wheel_strength = 0.0f;  // 0..1 per-wheel angular speed clamp
 };
 
-AssistOutput evaluate_driving_assists(AssistLevel tcs, AssistLevel esc, bool power_slide_protect,
-                                      bool burnout_active, float road_speed_ms, float raw_rt,
-                                      float drift_angle_deg, float lateral_vel,
+AssistOutput evaluate_driving_assists(AssistLevel tcs, AssistLevel esc, bool power_slide_protect, bool burnout_active,
+                                      float road_speed_ms, float raw_rt, float drift_angle_deg, float lateral_vel,
                                       const WheelSpeeds& wheels);
 
 // ---- Heavy Truck Range & Splitter Multiplier --------------------------------
-inline float truck_final_drive_multiplier(TruckMode mode, bool is_heavy_truck,
-                                          bool low_range, bool split_hi) {
+inline float truck_final_drive_multiplier(TruckMode mode, bool is_heavy_truck, bool low_range, bool split_hi) {
     if (mode == TruckMode::Off) return 1.0f;
     if (mode == TruckMode::Auto && !is_heavy_truck) return 1.0f;
     float mult = low_range ? 1.55f : 1.0f;
@@ -161,9 +156,8 @@ struct AutoTempManual {
     std::int32_t gear = 0;  // 0 = pure auto, > 0 = held driver gear
     std::uint64_t last_input_ms = 0;
 
-    std::int32_t step(bool enabled, bool is_manual_mode, std::int32_t shift_delta,
-                      std::int32_t current_gear, std::int32_t max_gear,
-                      float road_speed_ms, float raw_rt, std::uint64_t now_ms);
+    std::int32_t step(bool enabled, bool is_manual_mode, std::int32_t shift_delta, std::int32_t current_gear,
+                      std::int32_t max_gear, float road_speed_ms, float raw_rt, std::uint64_t now_ms);
 
     void reset() {
         gear = 0;

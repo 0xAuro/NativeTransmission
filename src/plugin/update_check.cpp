@@ -109,11 +109,11 @@ std::wstring wide_from_ascii(std::string_view s) {
 
 HINTERNET open_winhttp_session() {
     const std::wstring agent = L"NativeTransmission/" + wide_from_ascii(MT_VERSION);
-    HINTERNET session = WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    HINTERNET session = WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+                                    WINHTTP_NO_PROXY_BYPASS, 0);
     if (session == nullptr) {
-        session = WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        session = WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+                              WINHTTP_NO_PROXY_BYPASS, 0);
     }
     if (session != nullptr) WinHttpSetTimeouts(session, kTimeoutMs, kTimeoutMs, kTimeoutMs, kTimeoutMs);
     return session;
@@ -167,8 +167,8 @@ std::optional<std::pair<std::string, std::string>> fetch_remote_vise_compat(Http
 
     DWORD status_code = 0;
     DWORD status_len = sizeof(status_code);
-    if (!WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                             WINHTTP_HEADER_NAME_BY_INDEX, &status_code, &status_len, WINHTTP_NO_HEADER_INDEX) ||
+    if (!WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
+                             &status_code, &status_len, WINHTTP_NO_HEADER_INDEX) ||
         status_code != 200)
         return std::nullopt;
 
@@ -416,10 +416,9 @@ void measure_px(const vise_draw_api_v1* d, std::string_view text, float px, int3
     }
 }
 
-void draw_crisp(const vise_draw_api_v1* d, float x, float y, std::string_view text, float px, int32_t font,
-                float r, float g, float b, float a, int32_t align) {
-    if (d->size >= offsetof(vise_draw_api_v1, draw_text_px) + sizeof(d->draw_text_px) &&
-        d->draw_text_px != nullptr) {
+void draw_crisp(const vise_draw_api_v1* d, float x, float y, std::string_view text, float px, int32_t font, float r,
+                float g, float b, float a, int32_t align) {
+    if (d->size >= offsetof(vise_draw_api_v1, draw_text_px) + sizeof(d->draw_text_px) && d->draw_text_px != nullptr) {
         d->draw_text_px(d->ctx, x, y, sv(text), px, font, r, g, b, a, align);
         return;
     }
@@ -451,20 +450,26 @@ void draw_toast_card(const vise_draw_api_v1* d, const UpdateNotice& notice, floa
             line1 = "Installed VISE v" + notice.current + " is below minimum v" + notice.target;
             line2 = "Update VISE to avoid bugs (warn_outdated_vise = false hides)";
             line3 = vise_requesters_line();
-            ar = 0.96f; ag = 0.42f; ab = 0.24f;
+            ar = 0.96f;
+            ag = 0.42f;
+            ab = 0.24f;
             break;
         case NoticeKind::ViseRecommended:
             title = "VISE Update Recommended";
             line1 = "Installed VISE v" + notice.current + " (recommended: v" + notice.target + ")";
             line2 = "Update VISE for new features & fixes (warn_outdated_vise = false hides)";
             line3 = vise_requesters_line();
-            ar = 0.96f; ag = 0.68f; ab = 0.22f;
+            ar = 0.96f;
+            ag = 0.68f;
+            ab = 0.22f;
             break;
         case NoticeKind::FeatureAlert:
             title = notice.title;
             line1 = notice.current;
             line2 = notice.target;
-            ar = 0.22f; ag = 0.78f; ab = 0.88f;
+            ar = 0.22f;
+            ag = 0.78f;
+            ab = 0.88f;
             break;
     }
 
@@ -513,12 +518,13 @@ void draw_toast_card(const vise_draw_api_v1* d, const UpdateNotice& notice, floa
     const float tx = x + accent_w + pad_x;
     float ty = y + pad_y;
     draw_crisp(d, tx, ty, title, title_px, VISE_TEXT_WEIGHT_BOLD, 0.98f, 0.98f, 1.0f, alpha, VISE_TEXT_ALIGN_LEFT);
-    draw_crisp(d, x + card_w - pad_x, ty + 2.0f * s, timer_text, timer_px, VISE_TEXT_WEIGHT_REGULAR,
-               0.66f, 0.73f, 0.84f, 0.90f * alpha, VISE_TEXT_ALIGN_RIGHT);
+    draw_crisp(d, x + card_w - pad_x, ty + 2.0f * s, timer_text, timer_px, VISE_TEXT_WEIGHT_REGULAR, 0.66f, 0.73f,
+               0.84f, 0.90f * alpha, VISE_TEXT_ALIGN_RIGHT);
     ty += th + gap;
     draw_crisp(d, tx, ty, line1, body_px, VISE_TEXT_WEIGHT_REGULAR, 0.86f, 0.89f, 0.94f, alpha, VISE_TEXT_ALIGN_LEFT);
     ty += l1h + gap * 0.7f;
-    draw_crisp(d, tx, ty, line2, sub_px, VISE_TEXT_WEIGHT_REGULAR, 0.66f, 0.73f, 0.84f, 0.92f * alpha, VISE_TEXT_ALIGN_LEFT);
+    draw_crisp(d, tx, ty, line2, sub_px, VISE_TEXT_WEIGHT_REGULAR, 0.66f, 0.73f, 0.84f, 0.92f * alpha,
+               VISE_TEXT_ALIGN_LEFT);
     if (line3) {
         ty += l2h + gap * 0.7f;
         draw_crisp(d, tx, ty, *line3, 13.5f * s, VISE_TEXT_WEIGHT_REGULAR, 0.88f, 0.76f, 0.52f, 0.88f * alpha,
@@ -737,8 +743,7 @@ void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const s
             if (auto notice = evaluate_vise_compat(installed, min_v, rec_v)) {
                 register_vise_requester();
                 if (claim_vise_warning_once()) {
-                    MT_WARN("installed VISE v%s is below %s v%s (%s: min v%s, rec v%s)",
-                            installed.c_str(),
+                    MT_WARN("installed VISE v%s is below %s v%s (%s: min v%s, rec v%s)", installed.c_str(),
                             notice->kind == NoticeKind::ViseRequired ? "minimum" : "recommended",
                             notice->target.c_str(), source, min_v.c_str(), rec_v.c_str());
                     std::lock_guard notice_lock(g_notice_mu);
@@ -748,8 +753,8 @@ void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const s
                     MT_INFO("VISE update alert already claimed by another 0xAuro plugin");
                 }
             } else {
-                MT_INFO("installed VISE v%s meets %s pins (min v%s, rec v%s)",
-                        installed.c_str(), source, min_v.c_str(), rec_v.c_str());
+                MT_INFO("installed VISE v%s meets %s pins (min v%s, rec v%s)", installed.c_str(), source, min_v.c_str(),
+                        rec_v.c_str());
             }
         });
     } else {

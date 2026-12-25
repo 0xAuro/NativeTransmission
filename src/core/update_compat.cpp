@@ -7,7 +7,9 @@
 namespace mt {
 namespace {
 
-bool is_ascii_ws(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+bool is_ascii_ws(char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
 
 std::optional<std::uint32_t> parse_u32(std::string_view s) {
     if (s.empty()) return std::nullopt;
@@ -15,6 +17,27 @@ std::optional<std::uint32_t> parse_u32(std::string_view s) {
     const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
     if (ec != std::errc{} || ptr != s.data() + s.size()) return std::nullopt;
     return v;
+}
+
+void skip_json_ws(std::string_view json, std::size_t& i) {
+    while (i < json.size() && is_ascii_ws(json[i])) ++i;
+}
+
+std::optional<std::string> read_json_string(std::string_view json, std::size_t& i) {
+    if (i >= json.size() || json[i] != '"') return std::nullopt;
+    ++i;
+    std::string out;
+    while (i < json.size()) {
+        const char c = json[i++];
+        if (c == '\\') {
+            if (i < json.size()) out.push_back(json[i++]);
+        } else if (c == '"') {
+            return out;
+        } else {
+            out.push_back(c);
+        }
+    }
+    return std::nullopt;
 }
 
 }  // namespace
@@ -58,28 +81,8 @@ std::optional<std::string> version_from_redirect_location(std::string_view locat
 std::optional<std::string> extract_json_string(std::string_view json, std::string_view key) {
     std::size_t i = 0;
     int depth = 0;
-    auto skip_ws = [&] {
-        while (i < json.size() && is_ascii_ws(json[i])) ++i;
-    };
-    auto read_str = [&]() -> std::optional<std::string> {
-        if (i >= json.size() || json[i] != '"') return std::nullopt;
-        ++i;
-        std::string out;
-        while (i < json.size()) {
-            const char c = json[i++];
-            if (c == '\\') {
-                if (i < json.size()) out.push_back(json[i++]);
-            } else if (c == '"') {
-                return out;
-            } else {
-                out.push_back(c);
-            }
-        }
-        return std::nullopt;
-    };
-
     while (i < json.size()) {
-        skip_ws();
+        skip_json_ws(json, i);
         if (i >= json.size()) break;
         const char ch = json[i];
         if (ch == '{') {
@@ -89,13 +92,13 @@ std::optional<std::string> extract_json_string(std::string_view json, std::strin
             --depth;
             ++i;
         } else if (ch == '"') {
-            const auto s = read_str();
+            const auto s = read_json_string(json, i);
             if (!s) return std::nullopt;
-            skip_ws();
+            skip_json_ws(json, i);
             if (depth == 1 && i < json.size() && json[i] == ':') {
                 ++i;
-                skip_ws();
-                if (*s == key && i < json.size() && json[i] == '"') return read_str();
+                skip_json_ws(json, i);
+                if (*s == key && i < json.size() && json[i] == '"') return read_json_string(json, i);
             }
         } else {
             ++i;
@@ -104,8 +107,7 @@ std::optional<std::string> extract_json_string(std::string_view json, std::strin
     return std::nullopt;
 }
 
-std::pair<std::string, std::string> parse_vise_compat_json(std::string_view json,
-                                                           std::string_view fallback_min,
+std::pair<std::string, std::string> parse_vise_compat_json(std::string_view json, std::string_view fallback_min,
                                                            std::string_view fallback_rec) {
     std::string min_v(fallback_min);
     if (auto v = extract_json_string(json, "min_vise_version"); v && parse_semver(*v)) min_v = std::move(*v);
@@ -114,8 +116,7 @@ std::pair<std::string, std::string> parse_vise_compat_json(std::string_view json
     return {std::move(min_v), std::move(rec_v)};
 }
 
-std::optional<UpdateNotice> evaluate_vise_compat(std::string_view installed,
-                                                 std::string_view min_ver,
+std::optional<UpdateNotice> evaluate_vise_compat(std::string_view installed, std::string_view min_ver,
                                                  std::string_view rec_ver) {
     if (is_newer_version(min_ver, installed)) {
         return UpdateNotice{NoticeKind::ViseRequired, std::string(installed), std::string(min_ver)};
@@ -142,8 +143,8 @@ void toast_board_expire_stale(ToastBoard& board, std::uint64_t now_ms) {
     }
 }
 
-bool toast_board_try_acquire(ToastBoard& board, std::uint64_t now_ms, std::uint64_t owner_key,
-                             std::uint32_t priority, float initial_height) {
+bool toast_board_try_acquire(ToastBoard& board, std::uint64_t now_ms, std::uint64_t owner_key, std::uint32_t priority,
+                             float initial_height) {
     for (auto& e : board.entries) {
         if (e.active != 0 && e.owner_key == owner_key) {
             e.heartbeat_ms = now_ms;
@@ -161,8 +162,8 @@ bool toast_board_try_acquire(ToastBoard& board, std::uint64_t now_ms, std::uint6
     return false;
 }
 
-float toast_board_target_y(ToastBoard& board, std::uint64_t now_ms, std::uint64_t owner_key,
-                           float height_px, float base_y, float gap_px) {
+float toast_board_target_y(ToastBoard& board, std::uint64_t now_ms, std::uint64_t owner_key, float height_px,
+                           float base_y, float gap_px) {
     std::vector<ToastBoardEntry> active;
     active.reserve(kMaxVisibleToasts);
     for (auto& e : board.entries) {
@@ -174,7 +175,7 @@ float toast_board_target_y(ToastBoard& board, std::uint64_t now_ms, std::uint64_
             active.push_back(e);
         }
     }
-    std::sort(active.begin(), active.end(), [](const ToastBoardEntry& a, const ToastBoardEntry& b) {
+    std::ranges::sort(active, [](const ToastBoardEntry& a, const ToastBoardEntry& b) {
         if (a.priority != b.priority) return a.priority < b.priority;
         if (a.started_ms != b.started_ms) return a.started_ms < b.started_ms;
         return a.owner_key < b.owner_key;
@@ -191,6 +192,27 @@ void toast_board_release(ToastBoard& board, std::uint64_t owner_key) {
     for (auto& e : board.entries) {
         if (e.active != 0 && e.owner_key == owner_key) e.active = 0;
     }
+}
+
+void skip_json_ws(std::string_view json, std::size_t& i) {
+    while (i < json.size() && is_ascii_ws(json[i])) ++i;
+}
+
+std::optional<std::string> read_json_string(std::string_view json, std::size_t& i) {
+    if (i >= json.size() || json[i] != '"') return std::nullopt;
+    ++i;
+    std::string out;
+    while (i < json.size()) {
+        const char c = json[i++];
+        if (c == '\\') {
+            if (i < json.size()) out.push_back(json[i++]);
+        } else if (c == '"') {
+            return out;
+        } else {
+            out.push_back(c);
+        }
+    }
+    return std::nullopt;
 }
 
 }  // namespace mt

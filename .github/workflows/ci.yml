@@ -53,7 +53,7 @@ jobs:
           while IFS= read -r path; do
             [ -z "$path" ] && continue
             case "$path" in
-              src/*|tests/*|CMakeLists.txt|CMakePresets.json|cmake/*|third_party/*|.github/workflows/ci.yml)
+              src/*|tests/*|CMakeLists.txt|CMakePresets.json|cmake/*|third_party/*|.clang-format|.clang-tidy|scripts/*|.github/workflows/ci.yml)
                 CODE=true
                 ;;
             esac
@@ -93,7 +93,7 @@ jobs:
           # Construct pattern without embedding literal banned phrases in the workflow file.
           P1="g""ta[[:space:]_-]*(vi|6|v)|grand[[:space:]]+theft|rock""star|take-two|vice[[:space:]_-]+city|leo""nida|cyber""leek"
           P2="[A-Za-z]:\\\\Users\\\\|/Users/[A-Za-z0-9._-]+/"
-          if git grep -inE "(${P1}|${P2})" -- ':!LICENSE' ':!assets/*' ':!.github/workflows/ci.yml'; then
+          if git grep -inE "(${P1}|${P2})" -- ':!LICENSE' ':!assets/*' ':!.github/workflows/ci.yml' ':!scripts/check.ps1'; then
             echo "::error::Found disallowed game-title/trademark reference or local user path (PII) above."
             exit 1
           fi
@@ -160,6 +160,86 @@ jobs:
       - name: Run unit tests
         run: ctest --test-dir build -C Release --output-on-failure
 
+  lint:
+    name: Lint (clang-format & clang-tidy)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install clang tools
+        run: sudo apt-get update && sudo apt-get install -y clang clang-format clang-tidy
+
+      - name: Reject bare or unjustified NOLINT comments
+        shell: bash
+        run: |
+          set -euo pipefail
+          BAD=0
+          while IFS= read -r hit; do
+            [ -z "$hit" ] && continue
+            if ! printf '%s\n' "$hit" | grep -qE 'NOLINT(NEXTLINE|BEGIN)?\([^)]+\)[[:space:]]+--[[:space:]]+[^[:space:]]'; then
+              echo "::error::Unattributed NOLINT: $hit"
+              BAD=1
+            fi
+          done < <(git grep -nE 'NOLINT(NEXTLINE|BEGIN)?([[:space:]]|$|[^([:space:]])' -- 'src/' 'tests/' || true)
+          if [ "$BAD" -ne 0 ]; then
+            echo "Every NOLINT must specify a check name and justification: // NOLINT(check-name) -- reason"
+            exit 1
+          fi
+
+      - name: Check formatting (clang-format)
+        shell: bash
+        run: |
+          set -euo pipefail
+          find src tests -type f \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
+
+      - name: Configure CMake (Clang)
+        env:
+          CXX: clang++
+        run: |
+          cmake -B build-lint \
+            -DMT_BUILD_TESTS=ON \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DMT_WARNINGS_AS_ERRORS=ON
+
+      - name: Build core unit tests (Clang strict warnings)
+        run: cmake --build build-lint --target mt_tests --parallel
+
+      - name: Run clang-tidy on src/core/
+        shell: bash
+        run: |
+          set -euo pipefail
+          clang-tidy --quiet -p build-lint src/core/*.cpp
+
+  sanitizers:
+    name: Sanitizers (ASan + UBSan)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Configure CMake (ASan + UBSan)
+        run: |
+          cmake -B build-san \
+            -DMT_BUILD_TESTS=ON \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DMT_ENABLE_SANITIZERS=ON \
+            -DMT_WARNINGS_AS_ERRORS=ON
+
+      - name: Build core unit tests (ASan + UBSan)
+        run: cmake --build build-san --target mt_tests --parallel
+
+      - name: Run unit tests under ASan + UBSan
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build-san --output-on-failure
+
   coverage:
     name: Coverage
     needs: changes
@@ -189,15 +269,22 @@ jobs:
         shell: bash
         run: |
           set +e
-          OUT=$(gcovr --root . --filter 'src/core/' --exclude-unreachable-branches --txt-metric line --fail-under-line 70)
+          OUT=$(gcovr --root . --filter 'src/core/' --exclude-unreachable-branches --txt-metric line --fail-under-line 85)
           CODE=$?
+          BRANCH_OUT=$(gcovr --root . --filter 'src/core/' --exclude-unreachable-branches --txt-metric branch)
           set -e
-          printf '%s\n' "$OUT"
+          printf '%s\n\n%s\n' "$OUT" "$BRANCH_OUT"
           {
             echo "### C++ Core Line Coverage (\`src/core/\`)"
             echo ""
             echo '```text'
             printf '%s\n' "$OUT"
+            echo '```'
+            echo ""
+            echo "### C++ Core Branch Coverage (\`src/core/\`)"
+            echo ""
+            echo '```text'
+            printf '%s\n' "$BRANCH_OUT"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$CODE"

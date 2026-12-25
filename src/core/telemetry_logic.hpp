@@ -43,11 +43,11 @@ struct DragTimerState {
     bool running = false;
     float elapsed_sec = 0.0f;
     float distance_m = 0.0f;
-    float t_0_60 = 0.0f;     // 0 -> 60 mph (26.8224 m/s)
-    float t_0_100 = 0.0f;    // 0 -> 100 mph (44.704 m/s)
-    float t_60_130 = 0.0f;   // 60 -> 130 mph (58.1152 m/s)
+    float t_0_60 = 0.0f;    // 0 -> 60 mph (26.8224 m/s)
+    float t_0_100 = 0.0f;   // 0 -> 100 mph (44.704 m/s)
+    float t_60_130 = 0.0f;  // 60 -> 130 mph (58.1152 m/s)
     float t_60_mark = 0.0f;
-    float t_qmile = 0.0f;    // 402.336 m
+    float t_qmile = 0.0f;  // 402.336 m
     float qmile_trap_ms = 0.0f;
 
     // 60-0 braking distance tracker

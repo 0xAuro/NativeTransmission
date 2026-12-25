@@ -3,9 +3,9 @@
 // vehicle exhaust bone sockets (exhaust .. exhaust_16).
 #pragma once
 
-#include <cstdint>
-
 #include <vise.h>
+
+#include <cstdint>
 
 #include "core/config.hpp"
 

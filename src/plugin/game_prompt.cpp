@@ -12,7 +12,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
 #include <vise.hpp>
 #include <vise/game_ui.hpp>
 
@@ -83,11 +82,16 @@ bool g_has_game_atlas_api = false;
 
 std::uint32_t control_action_for_button(std::uint32_t btn) {
     switch (btn) {
-        case button::kA: return game::kInputContextA;
-        case button::kB: return game::kInputContextB;
-        case button::kX: return game::kInputContextX;
-        case button::kY: return game::kInputContextY;
-        default: return 0u;
+        case button::kA:
+            return game::kInputContextA;
+        case button::kB:
+            return game::kInputContextB;
+        case button::kX:
+            return game::kInputContextX;
+        case button::kY:
+            return game::kInputContextY;
+        default:
+            return 0u;
     }
 }
 
@@ -112,21 +116,16 @@ bool init_native_prompt_symbols(const vise_host_api_v1* host) {
         return false;
     }
     const std::uintptr_t base = static_cast<std::uintptr_t>(img.base_address);
-    const auto in_image = [&](std::uint64_t rva, std::size_t len) {
-        return rva + len <= img.image_size;
-    };
+    const auto in_image = [&](std::uint64_t rva, std::size_t len) { return rva + len <= img.image_size; };
     static constexpr std::uint8_t kLockSig[] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53,
                                                 0x48, 0x83, 0xEC, 0x28, 0x8B, 0x69, 0x1C};
     static constexpr std::uint8_t kUnlockSig[] = {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A,
                                                   0x49, 0xB8, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF};
     static constexpr std::uint8_t kLookupSig[] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8};
-    static constexpr std::uint8_t kSetTextSig[] = {0x48, 0x85, 0xC9, 0x74, 0x12, 0x4D,
-                                                   0x85, 0xC0, 0x75, 0x05, 0xE9};
+    static constexpr std::uint8_t kSetTextSig[] = {0x48, 0x85, 0xC9, 0x74, 0x12, 0x4D, 0x85, 0xC0, 0x75, 0x05, 0xE9};
 
-    if (!in_image(game::kHudLockObjectRva, sizeof(void*)) ||
-        !in_image(game::kHudLockRva, sizeof(kLockSig)) ||
-        !in_image(game::kHudUnlockRva, sizeof(kUnlockSig)) ||
-        !in_image(game::kPromptLookupRva, sizeof(kLookupSig)) ||
+    if (!in_image(game::kHudLockObjectRva, sizeof(void*)) || !in_image(game::kHudLockRva, sizeof(kLockSig)) ||
+        !in_image(game::kHudUnlockRva, sizeof(kUnlockSig)) || !in_image(game::kPromptLookupRva, sizeof(kLookupSig)) ||
         !in_image(game::kPromptSetTextRva, sizeof(kSetTextSig))) {
         return false;
     }
@@ -245,7 +244,9 @@ std::atomic<std::uint64_t> g_fp_prompt_seen_ms{0};
 bool g_has_prompt_stack_api = false;
 bool g_observer_initialized = false;
 
-bool ptr_ok(std::uintptr_t at) { return at >= 0x10000 && (at >> 47) == 0; }
+bool ptr_ok(std::uintptr_t at) {
+    return at >= 0x10000 && (at >> 47) == 0;
+}
 
 bool read_ptr_safe(std::uintptr_t addr, std::uintptr_t& out) {
     __try {
@@ -327,8 +328,8 @@ void ensure_atlas_prompt_observer() {
         img.base_address != 0) {
         g_prompt_mgr_global.store(static_cast<std::uintptr_t>(img.base_address + game::kPromptMgrGlobalRva), kRelaxed);
         const vise::Host api(g_host);
-        if (api.register_hook<RegisterPromptFn>(game::kRegisterPromptRva, &register_prompt_detour,
-                                                &g_reg_prompt_orig, &g_reg_prompt_hook) == VISE_OK) {
+        if (api.register_hook<RegisterPromptFn>(game::kRegisterPromptRva, &register_prompt_detour, &g_reg_prompt_orig,
+                                                &g_reg_prompt_hook) == VISE_OK) {
             MT_INFO("hud: dynamic camera-menu prompt observer installed (prompt_mgr + register_prompt)");
         } else {
             g_reg_prompt_hook = {};
@@ -369,8 +370,10 @@ int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
             if (log_changes) {
                 const std::uint32_t prev = g_last_logged_mask.exchange(mask_hash, kRelaxed);
                 if (prev != mask_hash) {
-                    MT_INFO("hud: prompt_stack_snapshot observed %d active prompt(s) (native_fp=%d, waypoint=%d, extra_rows=%d)",
-                            count, saw_fp ? 1 : 0, waypoint_row, extra);
+                    MT_INFO(
+                        "hud: prompt_stack_snapshot observed %d active prompt(s) (native_fp=%d, waypoint=%d, "
+                        "extra_rows=%d)",
+                        count, saw_fp ? 1 : 0, waypoint_row, extra);
                 }
             }
             return extra;
@@ -472,7 +475,7 @@ void ask_for_atlas(double dt) {
     const char* reason = nullptr;
     const vise_status_t st = g_ui.game_atlas(g_ui.ctx, &atlas, &reason);
     if (st == VISE_OK && atlas == nullptr) return;  // building
-    if (st == VISE_ERR_NOT_FOUND) {                  // an archive isn't open yet: VISE tries again later
+    if (st == VISE_ERR_NOT_FOUND) {                 // an archive isn't open yet: VISE tries again later
         g_wait = 11.0;
         return;
     }
@@ -488,9 +491,13 @@ void ask_for_atlas(double dt) {
             st != VISE_OK ? (reason != nullptr ? reason : vise_status_name(st)) : why.c_str());
 }
 
-bool call(std::uint64_t hash, vise_native_ctx_v1& c) { return call_native(g_host, hash, c); }
+bool call(std::uint64_t hash, vise_native_ctx_v1& c) {
+    return call_native(g_host, hash, c);
+}
 
-std::uint64_t f32(float v) { return std::bit_cast<std::uint32_t>(v); }
+std::uint64_t f32(float v) {
+    return std::bit_cast<std::uint32_t>(v);
+}
 std::uint64_t i32(float v) {
     const auto n = static_cast<std::int32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
     return static_cast<std::uint32_t>(n);
@@ -520,8 +527,7 @@ bool draw(const Sprite& s, float vw, float vh) {
 
 void VISE_CALL tick(void* /*user*/, double dt) {
     const SharedState& s = shared();
-    const bool want = s.gauge_prompt.load(kRelaxed) && s.vehicle() == InVehicle::Yes &&
-                      !s.screen_hidden.load(kRelaxed);
+    const bool want = s.gauge_prompt.load(kRelaxed) && s.vehicle() == InVehicle::Yes && !s.screen_hidden.load(kRelaxed);
 
     // Primary path: register a real native UI prompt on the game's prompt manager.
     // The game dynamically stacks it with CAMERA / FIRST PERSON / CINEMATIC / MARKERS
@@ -533,8 +539,7 @@ void VISE_CALL tick(void* /*user*/, double dt) {
             g_native_action = 0;
             return;
         }
-        if (g_native_handle != 0 &&
-            (g_native_action != action || !native_prompt_is_valid(g_native_handle))) {
+        if (g_native_handle != 0 && (g_native_action != action || !native_prompt_is_valid(g_native_handle))) {
             native_prompt_delete(g_native_handle);
             g_native_action = 0;
         }
@@ -609,8 +614,9 @@ void VISE_CALL tick(void* /*user*/, double dt) {
         const auto frame = static_cast<std::int32_t>(static_cast<std::uint32_t>(fc.returns[0]));
         if (frame == g_last_frame) return;
         if (g_last_frame >= 0 && frame - g_last_frame > 1 && ++g_skipped == 30)
-            MT_INFO("hud: VISE's script ticks skip game frames, so the gauge button's prompt flickers; "
-                    "tick_hz = 240 in vise.ini (the game's frame rate or more) draws it every frame");
+            MT_INFO(
+                "hud: VISE's script ticks skip game frames, so the gauge button's prompt flickers; "
+                "tick_hz = 240 in vise.ini (the game's frame rate or more) draws it every frame");
         g_last_frame = frame;
     }
 
