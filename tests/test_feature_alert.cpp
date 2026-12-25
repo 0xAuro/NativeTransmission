@@ -17,8 +17,12 @@ std::filesystem::path temp_dir(const char* name) {
     return dir;
 }
 
-bool always_on() { return true; }
-bool always_off() { return false; }
+bool always_on() {
+    return true;
+}
+bool always_off() {
+    return false;
+}
 
 }  // namespace
 
@@ -49,7 +53,8 @@ TEST_CASE("feature_alert records seen entries idempotently and handles UTF-8 BOM
     const auto bom_path = root / "bom_seen.txt";
     {
         std::ofstream out(bom_path, std::ios::binary);
-        out << "\xEF\xBB\xBF" "feat_bom\r\n";
+        out << "\xEF\xBB\xBF"
+               "feat_bom\r\n";
     }
     CHECK(mt::is_feature_seen(bom_path, "feat_bom"));
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 namespace mt {
 
@@ -22,12 +23,14 @@ float dial_angle_deg(float share) {
 
 GaugeBox gauge_box(float vw, float vh, float size, float x_pct, float y_pct) {
     GaugeBox b;
-    if (!(vw > 0.0f && vh > 0.0f && std::isfinite(vw) && std::isfinite(vh) && std::isfinite(size) && size > 0.0f))
+    if (!std::isfinite(vw) || vw <= 0.0f || !std::isfinite(vh) || vh <= 0.0f || !std::isfinite(size) || size <= 0.0f) {
         return b;
+    }
     if (!std::isfinite(x_pct)) x_pct = 0.0f;
     if (!std::isfinite(y_pct)) y_pct = 100.0f;
     b.unit = size * vh / 1080.0f;
-    const float w = kGaugeBoxW * b.unit, h = kGaugeBoxH * b.unit;
+    const float w = kGaugeBoxW * b.unit;
+    const float h = kGaugeBoxH * b.unit;
     b.left = std::clamp(x_pct * 0.01f * vw, 0.0f, std::max(0.0f, vw - w));
     b.top = std::clamp(y_pct * 0.01f * vh - h, 0.0f, std::max(0.0f, vh - h));
     return b;
@@ -59,7 +62,7 @@ std::string_view gear_label(std::int32_t driver_gear) {
     if (driver_gear == kDriverGearPark) return "P";
     if (driver_gear == -1) return "R";
     if (driver_gear == 0) return "N";
-    if (driver_gear >= 1 && driver_gear <= static_cast<std::int32_t>(kForward.size()))
+    if (driver_gear >= 1 && std::cmp_less_equal(driver_gear, kForward.size()))
         return kForward[static_cast<std::size_t>(driver_gear - 1)];
     return "?";
 }

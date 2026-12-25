@@ -28,25 +28,33 @@ struct ExhaustController {
     std::uint64_t next_flame_ms = 0;
     std::uint64_t next_smoke_ms = 0;
     std::uint32_t prng = 0x9E3779B9u;
+    std::uint32_t last_pop_count = 0xFFFFFFFFu;
 
     std::uint32_t next_rand() {
-        prng ^= prng << 13;
-        prng ^= prng >> 17;
-        prng ^= prng << 5;
-        return prng;
+        prng += 0x9E3779B9u;
+        std::uint32_t z = prng;
+        z = (z ^ (z >> 16u)) * 0x85EBCA6Bu;
+        z = (z ^ (z >> 13u)) * 0xC2B2AE35u;
+        return z ^ (z >> 16u);
     }
 
-    ExhaustOutput step(bool pops_on, bool burble_on, float burble_intensity,
-                       std::uint32_t burble_duration_ms, float burble_min_rpm_pct,
-                       float burble_min_speed_mph, ExhaustFlameMode flame_mode,
-                       std::uint32_t flame_interval_ms, ExhaustSmokeMode smoke_mode,
-                       bool is_electric, bool engine_running, bool limiter_pop,
-                       std::int32_t gear, float raw_rt, float rpm, float top_rpm,
-                       float road_speed_ms, bool clutch_or_neutral, std::uint64_t now_ms,
-                       float pop_min_rpm_pct = 0.62f, float pop_chance = 0.80f,
-                       std::uint32_t pop_min = 1u, std::uint32_t pop_max = 2u,
-                       std::uint32_t pop_interval_ms = 110u,
-                       std::uint32_t burble_max_pops = 6u);
+    std::uint32_t rand_below(std::uint32_t bound) {
+        if (bound <= 1u) return 0u;
+        return static_cast<std::uint32_t>((static_cast<std::uint64_t>(next_rand()) * bound) >> 32u);
+    }
+
+    void mix_entropy(std::uint64_t now_ms) {
+        const std::uint64_t mixed = (now_ms ^ (now_ms >> 30u)) * 0xBF58476D1CE4E5B9ull;
+        prng ^= static_cast<std::uint32_t>(mixed ^ (mixed >> 32u));
+    }
+
+    ExhaustOutput step(bool pops_on, bool burble_on, float burble_intensity, std::uint32_t burble_duration_ms,
+                       float burble_min_rpm_pct, float burble_min_speed_mph, ExhaustFlameMode flame_mode,
+                       std::uint32_t flame_interval_ms, ExhaustSmokeMode smoke_mode, bool is_electric,
+                       bool engine_running, bool limiter_pop, std::int32_t gear, float raw_rt, float rpm, float top_rpm,
+                       float road_speed_ms, bool clutch_or_neutral, std::uint64_t now_ms, float pop_min_rpm_pct = 0.62f,
+                       float pop_chance = 0.80f, std::uint32_t pop_min = 1u, std::uint32_t pop_max = 2u,
+                       std::uint32_t pop_interval_ms = 110u, std::uint32_t burble_max_pops = 6u);
 
     void reset() {
         prev_rt = 0.0f;
@@ -58,6 +66,7 @@ struct ExhaustController {
         burble_pops_left = 0;
         next_flame_ms = 0;
         next_smoke_ms = 0;
+        last_pop_count = 0xFFFFFFFFu;
     }
 };
 

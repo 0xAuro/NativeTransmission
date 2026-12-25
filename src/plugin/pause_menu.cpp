@@ -193,10 +193,14 @@ std::uint16_t poll_sdl3_mask(bool& any_connected) {
         if (api.get_button(pad, 14)) pad_mask |= kPadRight;
         const std::int16_t lx = api.get_axis(pad, 0);
         const std::int16_t ly = api.get_axis(pad, 1);
-        if (ly < -kStickDeadzone) pad_mask |= kPadUp;
-        else if (ly > kStickDeadzone) pad_mask |= kPadDown;
-        if (lx < -kStickDeadzone) pad_mask |= kPadLeft;
-        else if (lx > kStickDeadzone) pad_mask |= kPadRight;
+        if (ly < -kStickDeadzone)
+            pad_mask |= kPadUp;
+        else if (ly > kStickDeadzone)
+            pad_mask |= kPadDown;
+        if (lx < -kStickDeadzone)
+            pad_mask |= kPadLeft;
+        else if (lx > kStickDeadzone)
+            pad_mask |= kPadRight;
         if (api.get_type && (pad_mask != 0 || i == 0)) {
             g_gamepad_kind.store(classify_sdl3_gamepad_type(api.get_type(pad)), std::memory_order_relaxed);
         }
@@ -215,11 +219,16 @@ std::uint16_t poll_xinput_mask(bool& any_connected) {
         XInputState st{};
         if (fn(u, &st) != 0) continue;
         any_connected = true;
-        mask |= st.gamepad.buttons & (kPadUp | kPadDown | kPadLeft | kPadRight | kPadLB | kPadRB | kPadA | kPadB | kPadX | kPadY);
-        if (st.gamepad.thumb_ly > kStickDeadzone) mask |= kPadUp;
-        else if (st.gamepad.thumb_ly < -kStickDeadzone) mask |= kPadDown;
-        if (st.gamepad.thumb_lx < -kStickDeadzone) mask |= kPadLeft;
-        else if (st.gamepad.thumb_lx > kStickDeadzone) mask |= kPadRight;
+        mask |= st.gamepad.buttons &
+                (kPadUp | kPadDown | kPadLeft | kPadRight | kPadLB | kPadRB | kPadA | kPadB | kPadX | kPadY);
+        if (st.gamepad.thumb_ly > kStickDeadzone)
+            mask |= kPadUp;
+        else if (st.gamepad.thumb_ly < -kStickDeadzone)
+            mask |= kPadDown;
+        if (st.gamepad.thumb_lx < -kStickDeadzone)
+            mask |= kPadLeft;
+        else if (st.gamepad.thumb_lx > kStickDeadzone)
+            mask |= kPadRight;
     }
     return mask;
 }
@@ -321,22 +330,33 @@ std::optional<PauseAction> action_from_vk(std::uint32_t vk, std::uint32_t mods) 
     const bool fast = (mods & VISE_KEY_MOD_SHIFT) != 0;
     switch (vk) {
         case VK_UP:
-        case 'W': return PauseAction{PauseActionKind::Up, false};
+        case 'W':
+            return PauseAction{PauseActionKind::Up, false};
         case VK_DOWN:
-        case 'S': return PauseAction{PauseActionKind::Down, false};
+        case 'S':
+            return PauseAction{PauseActionKind::Down, false};
         case VK_LEFT:
-        case 'A': return PauseAction{PauseActionKind::Left, fast};
+        case 'A':
+            return PauseAction{PauseActionKind::Left, fast};
         case VK_RIGHT:
-        case 'D': return PauseAction{PauseActionKind::Right, fast};
-        case 'Q': return PauseAction{PauseActionKind::PrevTab, false};
-        case 'E': return PauseAction{PauseActionKind::NextTab, false};
-        case 'X': return PauseAction{PauseActionKind::HudPositions, false};
-        case 'R': return PauseAction{PauseActionKind::ResetRow, false};
+        case 'D':
+            return PauseAction{PauseActionKind::Right, fast};
+        case 'Q':
+            return PauseAction{PauseActionKind::PrevTab, false};
+        case 'E':
+            return PauseAction{PauseActionKind::NextTab, false};
+        case 'X':
+            return PauseAction{PauseActionKind::HudPositions, false};
+        case 'R':
+            return PauseAction{PauseActionKind::ResetRow, false};
         case VK_RETURN:
-        case VK_SPACE: return PauseAction{PauseActionKind::Accept, false};
+        case VK_SPACE:
+            return PauseAction{PauseActionKind::Accept, false};
         case VK_ESCAPE:
-        case VK_BACK: return PauseAction{PauseActionKind::Back, false};
-        default: return std::nullopt;
+        case VK_BACK:
+            return PauseAction{PauseActionKind::Back, false};
+        default:
+            return std::nullopt;
     }
 }
 
@@ -477,7 +497,8 @@ void flush_state_to_live_and_ini(PauseMenuState& st) {
 
     if (g_ini_path.empty()) return;
     const auto existing = read_text_file(g_ini_path);
-    const std::string next = update_ini_from_pause_state(existing ? std::string_view(*existing) : std::string_view{}, st);
+    const std::string next =
+        update_ini_from_pause_state(existing ? std::string_view(*existing) : std::string_view{}, st);
     const std::wstring tmp_path = g_ini_path + L".tmp." + std::to_wstring(GetCurrentThreadId());
     bool wrote = false;
     {
@@ -488,8 +509,8 @@ void flush_state_to_live_and_ini(PauseMenuState& st) {
             wrote = out.good();
         }
     }
-    if (wrote && MoveFileExW(tmp_path.c_str(), g_ini_path.c_str(),
-                             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0) {
+    if (wrote &&
+        MoveFileExW(tmp_path.c_str(), g_ini_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0) {
         hud_mark_ini_synced();
         return;
     }
@@ -688,8 +709,7 @@ void draw_badge_glyph(const vise_draw_api_v1* d, float cx, float cy, float cap_h
             return;
         }
     }
-    const std::string_view display =
-        (keycap == "DPAD_LR") ? "L/R" : (keycap == "DPAD_DOWN" ? "D-Down" : keycap);
+    const std::string_view display = (keycap == "DPAD_LR") ? "L/R" : (keycap == "DPAD_DOWN" ? "D-Down" : keycap);
     const float cap_text_size = (is_circle_badge ? 13.5f : 12.5f) * s;
     draw_crisp_text(d, cx, cy - cap_text_size * 0.5f - 0.5f * s, display, cap_text_size, kWeightBold, kr, kg, kb, alpha,
                     VISE_TEXT_ALIGN_CENTER);
@@ -751,8 +771,8 @@ std::optional<icons::IconId> icon_for_single(std::string_view keycap, bool is_pa
 }
 
 // Draws a crisp 4-arm D-Pad cross with the specified arm (0=Up, 1=Down, 2=Left, 3=Right) highlighted.
-void draw_dpad_dir_icon(const vise_draw_api_v1* d, float x, float y, float sz, int dir,
-                        float r, float g, float b, float alpha) {
+void draw_dpad_dir_icon(const vise_draw_api_v1* d, float x, float y, float sz, int dir, float r, float g, float b,
+                        float alpha) {
     const float arm_w = std::max(3.0f, std::round(sz * 0.30f));
     const float arm_l = std::max(4.0f, std::round(sz * 0.34f));
     const float cx = std::round(x + sz * 0.5f);
@@ -762,17 +782,15 @@ void draw_dpad_dir_icon(const vise_draw_api_v1* d, float x, float y, float sz, i
     // Center hub
     d->draw_rect(d->ctx, cx - arm_w * 0.5f, cy - arm_w * 0.5f, arm_w, arm_w, r, g, b, 0.38f * alpha, 1.0f);
     // Up (0)
-    d->draw_rect(d->ctx, cx - arm_w * 0.5f, cy - arm_w * 0.5f - arm_l, arm_w, arm_l, r, g, b,
-                 dir == 0 ? hi_a : dim_a, 1.5f);
+    d->draw_rect(d->ctx, cx - arm_w * 0.5f, cy - arm_w * 0.5f - arm_l, arm_w, arm_l, r, g, b, dir == 0 ? hi_a : dim_a,
+                 1.5f);
     // Down (1)
-    d->draw_rect(d->ctx, cx - arm_w * 0.5f, cy + arm_w * 0.5f, arm_w, arm_l, r, g, b,
-                 dir == 1 ? hi_a : dim_a, 1.5f);
+    d->draw_rect(d->ctx, cx - arm_w * 0.5f, cy + arm_w * 0.5f, arm_w, arm_l, r, g, b, dir == 1 ? hi_a : dim_a, 1.5f);
     // Left (2)
-    d->draw_rect(d->ctx, cx - arm_w * 0.5f - arm_l, cy - arm_w * 0.5f, arm_l, arm_w, r, g, b,
-                 dir == 2 ? hi_a : dim_a, 1.5f);
+    d->draw_rect(d->ctx, cx - arm_w * 0.5f - arm_l, cy - arm_w * 0.5f, arm_l, arm_w, r, g, b, dir == 2 ? hi_a : dim_a,
+                 1.5f);
     // Right (3)
-    d->draw_rect(d->ctx, cx + arm_w * 0.5f, cy - arm_w * 0.5f, arm_l, arm_w, r, g, b,
-                 dir == 3 ? hi_a : dim_a, 1.5f);
+    d->draw_rect(d->ctx, cx + arm_w * 0.5f, cy - arm_w * 0.5f, arm_l, arm_w, r, g, b, dir == 3 ? hi_a : dim_a, 1.5f);
 }
 
 int dpad_dir_from_keycap(std::string_view keycap) {
@@ -843,21 +861,36 @@ InlineToken pad_badge_for_button(std::uint32_t bit, std::uint8_t gk) {
     const bool is_ps = gk == 1;
     const bool is_nin = gk == 2;
     switch (bit) {
-        case button::kA: return {is_ps ? "X" : (is_nin ? "B" : "A"), true, is_ps};
-        case button::kB: return {is_ps ? "O" : (is_nin ? "A" : "B"), true, is_ps};
-        case button::kX: return {is_ps ? "SQ" : (is_nin ? "Y" : "X"), true, is_ps};
-        case button::kY: return {is_ps ? "TRI" : (is_nin ? "X" : "Y"), true, is_ps};
-        case button::kLB: return {is_ps ? "L1" : (is_nin ? "L" : "LB"), false, false};
-        case button::kRB: return {is_ps ? "R1" : (is_nin ? "R" : "RB"), false, false};
-        case button::kLS: return {"L3", true, false};
-        case button::kRS: return {"R3", true, false};
-        case button::kDown: return {"DPAD_DOWN", false, false};
-        case button::kUp: return {"D-Up", false, false};
-        case button::kLeft: return {"D-Left", false, false};
-        case button::kRight: return {"D-Right", false, false};
-        case button::kView: return {is_ps ? "Share" : (is_nin ? "-" : "View"), false, false};
-        case button::kMenu: return {is_ps ? "Options" : (is_nin ? "+" : "Menu"), false, false};
-        default: return {bit != 0 ? std::string(button_name(bit)) : "Off", false, false};
+        case button::kA:
+            return {is_ps ? "X" : (is_nin ? "B" : "A"), true, is_ps};
+        case button::kB:
+            return {is_ps ? "O" : (is_nin ? "A" : "B"), true, is_ps};
+        case button::kX:
+            return {is_ps ? "SQ" : (is_nin ? "Y" : "X"), true, is_ps};
+        case button::kY:
+            return {is_ps ? "TRI" : (is_nin ? "X" : "Y"), true, is_ps};
+        case button::kLB:
+            return {is_ps ? "L1" : (is_nin ? "L" : "LB"), false, false};
+        case button::kRB:
+            return {is_ps ? "R1" : (is_nin ? "R" : "RB"), false, false};
+        case button::kLS:
+            return {"L3", true, false};
+        case button::kRS:
+            return {"R3", true, false};
+        case button::kDown:
+            return {"DPAD_DOWN", false, false};
+        case button::kUp:
+            return {"D-Up", false, false};
+        case button::kLeft:
+            return {"D-Left", false, false};
+        case button::kRight:
+            return {"D-Right", false, false};
+        case button::kView:
+            return {is_ps ? "Share" : (is_nin ? "-" : "View"), false, false};
+        case button::kMenu:
+            return {is_ps ? "Options" : (is_nin ? "+" : "Menu"), false, false};
+        default:
+            return {bit != 0 ? std::string(button_name(bit)) : "Off", false, false};
     }
 }
 
@@ -916,8 +949,7 @@ InlineToken resolve_inline_token(std::string_view tok, bool is_pad, std::uint8_t
 
 // Draws a single description line, rendering any `{token}` markers as crisp inline button icons.
 void draw_rich_desc_line(const vise_draw_api_v1* d, float start_x, float y, std::string_view text, float size_px,
-                         float r, float g, float b, float a, bool is_pad, std::uint8_t gk, const Config& cfg,
-                         float s) {
+                         float r, float g, float b, float a, bool is_pad, std::uint8_t gk, const Config& cfg, float s) {
     float cx = start_x;
     std::size_t pos = 0;
     while (pos < text.size()) {
@@ -963,8 +995,7 @@ float draw_footer_prompt(const vise_draw_api_v1* d, float right_x, float y, floa
         const float rx = std::round(right_x - icon_sz);
         const float plus_cx = std::round(rx - plus_w * 0.5f);
         const float lx = std::round(rx - plus_w - icon_sz);
-        if (dir_ic && mod_ic &&
-            icons::draw_icon(d, *dir_ic, rx, icon_y, icon_sz, 0.98f, 0.97f, 1.0f, 0.96f * alpha) &&
+        if (dir_ic && mod_ic && icons::draw_icon(d, *dir_ic, rx, icon_y, icon_sz, 0.98f, 0.97f, 1.0f, 0.96f * alpha) &&
             icons::draw_icon(d, *mod_ic, lx, icon_y, icon_sz, 0.98f, 0.97f, 1.0f, 0.96f * alpha)) {
             draw_crisp_text(d, plus_cx, y + (h - plus_size) * 0.5f - 1.0f * s, "+", plus_size, kWeightBold, 0.98f,
                             0.97f, 1.0f, 0.85f * alpha, VISE_TEXT_ALIGN_CENTER);
@@ -998,8 +1029,7 @@ float draw_footer_prompt(const vise_draw_api_v1* d, float right_x, float y, floa
         const float icon_sz = std::round(28.0f * s);
         const float icon_x = std::round(right_x - icon_sz);
         const float icon_y = std::round(y + (h - icon_sz) * 0.5f);
-        if (icons::draw_icon(d, *icon, icon_x, icon_y, icon_sz, 0.98f, 0.97f, 1.0f,
-                             (hovered ? 1.0f : 0.96f) * alpha)) {
+        if (icons::draw_icon(d, *icon, icon_x, icon_y, icon_sz, 0.98f, 0.97f, 1.0f, (hovered ? 1.0f : 0.96f) * alpha)) {
             const float label_x = icon_x - 8.0f * s;
             draw_crisp_text(d, label_x, label_y, label, label_size, kWeightBold, 0.98f, 0.97f, 1.0f,
                             (hovered ? 1.0f : 0.92f) * alpha, VISE_TEXT_ALIGN_RIGHT);
@@ -1026,8 +1056,8 @@ float draw_footer_prompt(const vise_draw_api_v1* d, float right_x, float y, floa
     const float kr = dark_glyph ? 0.10f : 0.96f;
     const float kg = dark_glyph ? 0.08f : 0.96f;
     const float kb = dark_glyph ? 0.14f : 0.99f;
-    draw_badge_glyph(d, cap_x + cap_w * 0.5f, cap_y + cap_h * 0.5f, cap_h, keycap, is_circle_badge, ps_symbols, kr,
-                     kg, kb, s, alpha);
+    draw_badge_glyph(d, cap_x + cap_w * 0.5f, cap_y + cap_h * 0.5f, cap_h, keycap, is_circle_badge, ps_symbols, kr, kg,
+                     kb, s, alpha);
     return label_x - measure_crisp_text_w(d, label, label_size, kWeightBold);
 }
 
@@ -1205,8 +1235,8 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
 
             // Keep selected row smoothly inside the visible scroll window.
             if (!layout.empty()) {
-                const float sel_top = layout[g_state.selected].y_rel -
-                                      (!layout[g_state.selected].header.empty() ? 38.0f * s : 0.0f);
+                const float sel_top =
+                    layout[g_state.selected].y_rel - (!layout[g_state.selected].header.empty() ? 38.0f * s : 0.0f);
                 const float sel_bot = layout[g_state.selected].y_rel + row_h;
                 float target_scroll = g_scroll_y;
                 if (sel_top < target_scroll) target_scroll = sel_top;
@@ -1301,8 +1331,8 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
             }
             const float since_release =
                 g_anim.back_released ? std::chrono::duration<float>(now - g_anim.back_released_at).count() : 0.0f;
-            const bool input_settled = (g_anim.back_released && since_release >= kBackReleaseSettleSec) ||
-                                       elapsed >= kBackReleaseMaxWaitSec;
+            const bool input_settled =
+                (g_anim.back_released && since_release >= kBackReleaseSettleSec) || elapsed >= kBackReleaseMaxWaitSec;
             const float p = elapsed / kFadeOutSec;
             if (p >= 1.0f && input_settled) {
                 g_anim.kind = AnimKind::Hidden;
@@ -1361,14 +1391,18 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
     const float bumper_y = std::round(tab_y + (tab_h - bumper_sz) * 0.5f);
     const float next_hint_x = tabs_start_x + static_cast<float>(kPauseTabCount) * (tab_w + tab_gap) + 4.0f * s;
     if (is_pad) {
-        const auto lb_ic = gk_tab == 1 ? icons::IconId::PsL1 : (gk_tab == 2 ? icons::IconId::SwitchL : icons::IconId::XboxLb);
-        const auto rb_ic = gk_tab == 1 ? icons::IconId::PsR1 : (gk_tab == 2 ? icons::IconId::SwitchR : icons::IconId::XboxRb);
-        if (!icons::draw_icon(d, lb_ic, std::round(left_x + 2.0f * s), bumper_y, bumper_sz, 0.98f, 0.95f, 1.0f, 0.95f * alpha)) {
+        const auto lb_ic =
+            gk_tab == 1 ? icons::IconId::PsL1 : (gk_tab == 2 ? icons::IconId::SwitchL : icons::IconId::XboxLb);
+        const auto rb_ic =
+            gk_tab == 1 ? icons::IconId::PsR1 : (gk_tab == 2 ? icons::IconId::SwitchR : icons::IconId::XboxRb);
+        if (!icons::draw_icon(d, lb_ic, std::round(left_x + 2.0f * s), bumper_y, bumper_sz, 0.98f, 0.95f, 1.0f,
+                              0.95f * alpha)) {
             draw_crisp_text(d, left_x + 14.0f * s, tab_y + (tab_h - 13.5f * s) * 0.5f,
                             gk_tab == 1 ? "L1" : (gk_tab == 2 ? "L" : "LB"), 13.5f * s, kWeightBold, 0.96f, 0.88f,
                             0.98f, 0.85f * alpha, VISE_TEXT_ALIGN_CENTER);
         }
-        if (!icons::draw_icon(d, rb_ic, std::round(next_hint_x), bumper_y, bumper_sz, 0.98f, 0.95f, 1.0f, 0.95f * alpha)) {
+        if (!icons::draw_icon(d, rb_ic, std::round(next_hint_x), bumper_y, bumper_sz, 0.98f, 0.95f, 1.0f,
+                              0.95f * alpha)) {
             draw_crisp_text(d, next_hint_x + 12.0f * s, tab_y + (tab_h - 13.5f * s) * 0.5f,
                             gk_tab == 1 ? "R1" : (gk_tab == 2 ? "R" : "RB"), 13.5f * s, kWeightBold, 0.96f, 0.88f,
                             0.98f, 0.85f * alpha, VISE_TEXT_ALIGN_CENTER);
@@ -1449,8 +1483,8 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                          (selected ? 0.55f : 0.78f) * alpha, 1.0f);
             label_x += 16.0f * s;
         }
-        draw_crisp_text(d, label_x, ry + (row_h - label_size) * 0.5f - 1.0f * s, meta.label, label_size,
-                        kWeightRegular, lr, lg, lb, la, VISE_TEXT_ALIGN_LEFT);
+        draw_crisp_text(d, label_x, ry + (row_h - label_size) * 0.5f - 1.0f * s, meta.label, label_size, kWeightRegular,
+                        lr, lg, lb, la, VISE_TEXT_ALIGN_LEFT);
 
         const std::string val_text = st.value_label(row_enum, is_pad, gk_tab);
         if (meta.is_slider) {
@@ -1463,8 +1497,8 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
             d->draw_rect(d->ctx, tx, track_y, tw, track_h, selected ? 0.52f : 0.42f, selected ? 0.46f : 0.34f,
                          selected ? 0.56f : 0.48f, 0.72f * alpha, 0.0f);
             if (frac > 0.0f) {
-                d->draw_rect(d->ctx, tx, track_y, std::round(tw * frac), track_h, 0.933f, 0.467f, 0.659f,
-                             0.96f * alpha, 0.0f);
+                d->draw_rect(d->ctx, tx, track_y, std::round(tw * frac), track_h, 0.933f, 0.467f, 0.659f, 0.96f * alpha,
+                             0.0f);
             }
             if (d->draw_rect_outline) {
                 d->draw_rect_outline(d->ctx, tx, track_y, tw, track_h, 0.14f, 0.09f, 0.18f, 0.78f * alpha, 0.0f, 1.0f);
@@ -1543,8 +1577,7 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
         } else {
             const std::uint8_t gk = g_gamepad_kind.load(std::memory_order_relaxed);
             const bool is_ps = is_pad && gk == 1;
-            const std::string_view keycap =
-                !is_pad ? "Enter" : (gk == 1 ? "X" : (gk == 2 ? "B" : "A"));
+            const std::string_view keycap = !is_pad ? "Enter" : (gk == 1 ? "X" : (gk == 2 ? "B" : "A"));
             const float text_size = 16.0f * s;
             const auto icon_opt = icon_for_single(keycap, is_pad, gk);
             const float icon_sz = std::round(25.0f * s);
@@ -1691,8 +1724,7 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
             desc2 = "Scales with display resolution. Hold {fast_step} + {dpad_lr} for fast step.";
             break;
         case PauseRow::ResetDefaults:
-            desc2 = is_pad ? "Press {accept} to reset immediately."
-                           : "Press {accept} or click to reset immediately.";
+            desc2 = is_pad ? "Press {accept} to reset immediately." : "Press {accept} or click to reset immediately.";
             break;
         default:
             break;
@@ -1706,26 +1738,48 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
     // Live full-screen preview rendering ALL 12 real HUD elements simultaneously
     if (st.hud_layout_mode) {
         HudLayoutHighlight hl = HudLayoutHighlight::None;
-        if (active_row == PauseRow::PosCoreX || active_row == PauseRow::PosCoreY) hl = HudLayoutHighlight::Core;
-        else if (active_row == PauseRow::PosSpeedMode || active_row == PauseRow::PosSpeedX || active_row == PauseRow::PosSpeedY) hl = HudLayoutHighlight::Speed;
-        else if (active_row == PauseRow::PosSpeedUnitMode || active_row == PauseRow::PosSpeedUnitX || active_row == PauseRow::PosSpeedUnitY) hl = HudLayoutHighlight::SpeedUnit;
-        else if (active_row == PauseRow::PosShiftLightMode || active_row == PauseRow::PosShiftLightX || active_row == PauseRow::PosShiftLightY) hl = HudLayoutHighlight::ShiftLight;
-        else if (active_row == PauseRow::PosPedalsMode || active_row == PauseRow::PosPedalsX || active_row == PauseRow::PosPedalsY) hl = HudLayoutHighlight::Pedals;
-        else if (active_row == PauseRow::PosBoostMode || active_row == PauseRow::PosBoostX || active_row == PauseRow::PosBoostY) hl = HudLayoutHighlight::Boost;
-        else if (active_row == PauseRow::PosFuelMode || active_row == PauseRow::PosFuelX || active_row == PauseRow::PosFuelY) hl = HudLayoutHighlight::Fuel;
-        else if (active_row == PauseRow::PosPreviewMode || active_row == PauseRow::PosPreviewX || active_row == PauseRow::PosPreviewY) hl = HudLayoutHighlight::Preview;
-        else if (active_row == PauseRow::PosSensorsMode || active_row == PauseRow::PosSensorsX || active_row == PauseRow::PosSensorsY) hl = HudLayoutHighlight::Sensors;
-        else if (active_row == PauseRow::PosDriftMode || active_row == PauseRow::PosDriftX || active_row == PauseRow::PosDriftY) hl = HudLayoutHighlight::Drift;
-        else if (active_row == PauseRow::PosGforceMode || active_row == PauseRow::PosGforceX || active_row == PauseRow::PosGforceY) hl = HudLayoutHighlight::Gforce;
-        else if (active_row == PauseRow::PosDragMode || active_row == PauseRow::PosDragX || active_row == PauseRow::PosDragY) hl = HudLayoutHighlight::Drag;
+        if (active_row == PauseRow::PosCoreX || active_row == PauseRow::PosCoreY)
+            hl = HudLayoutHighlight::Core;
+        else if (active_row == PauseRow::PosSpeedMode || active_row == PauseRow::PosSpeedX ||
+                 active_row == PauseRow::PosSpeedY)
+            hl = HudLayoutHighlight::Speed;
+        else if (active_row == PauseRow::PosSpeedUnitMode || active_row == PauseRow::PosSpeedUnitX ||
+                 active_row == PauseRow::PosSpeedUnitY)
+            hl = HudLayoutHighlight::SpeedUnit;
+        else if (active_row == PauseRow::PosShiftLightMode || active_row == PauseRow::PosShiftLightX ||
+                 active_row == PauseRow::PosShiftLightY)
+            hl = HudLayoutHighlight::ShiftLight;
+        else if (active_row == PauseRow::PosPedalsMode || active_row == PauseRow::PosPedalsX ||
+                 active_row == PauseRow::PosPedalsY)
+            hl = HudLayoutHighlight::Pedals;
+        else if (active_row == PauseRow::PosBoostMode || active_row == PauseRow::PosBoostX ||
+                 active_row == PauseRow::PosBoostY)
+            hl = HudLayoutHighlight::Boost;
+        else if (active_row == PauseRow::PosFuelMode || active_row == PauseRow::PosFuelX ||
+                 active_row == PauseRow::PosFuelY)
+            hl = HudLayoutHighlight::Fuel;
+        else if (active_row == PauseRow::PosPreviewMode || active_row == PauseRow::PosPreviewX ||
+                 active_row == PauseRow::PosPreviewY)
+            hl = HudLayoutHighlight::Preview;
+        else if (active_row == PauseRow::PosSensorsMode || active_row == PauseRow::PosSensorsX ||
+                 active_row == PauseRow::PosSensorsY)
+            hl = HudLayoutHighlight::Sensors;
+        else if (active_row == PauseRow::PosDriftMode || active_row == PauseRow::PosDriftX ||
+                 active_row == PauseRow::PosDriftY)
+            hl = HudLayoutHighlight::Drift;
+        else if (active_row == PauseRow::PosGforceMode || active_row == PauseRow::PosGforceX ||
+                 active_row == PauseRow::PosGforceY)
+            hl = HudLayoutHighlight::Gforce;
+        else if (active_row == PauseRow::PosDragMode || active_row == PauseRow::PosDragX ||
+                 active_row == PauseRow::PosDragY)
+            hl = HudLayoutHighlight::Drag;
         hud_draw_layout_preview(d, st.cfg, hl, alpha);
     }
 
     // 5. Bottom-right adaptive native prompt bar (auto-detects Xbox / PlayStation / Nintendo / Keyboard)
     const bool on_adjust_row = cur_meta.is_slider || cur_meta.is_selector;
     const bool is_pixel_stepper = is_pixel_stepper_row(active_row);
-    const std::string_view back_key =
-        !is_pad ? "Esc" : (gk == 1 ? "O" : (gk == 2 ? "A" : "B"));
+    const std::string_view back_key = !is_pad ? "Esc" : (gk == 1 ? "O" : (gk == 2 ? "A" : "B"));
     const float back_w = (is_pad ? 24.0f : 44.0f) * s;
     const std::string_view adj_key =
         on_adjust_row ? "DPAD_LR" : (!is_pad ? "Enter" : (gk == 1 ? "X" : (gk == 2 ? "B" : "A")));
@@ -1745,8 +1799,9 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                                active_row != PauseRow::PosResetAll;
     if (can_reset_row) {
         const std::string_view def_key = !is_pad ? "R" : (gk == 1 ? "TRI" : (gk == 2 ? "X" : "Y"));
-        next_left = draw_footer_prompt(d, next_left - 22.0f * s, footer_y, footer_h, "DEFAULT", def_key,
-                                       (is_pad ? 24.0f : 26.0f) * s, is_pad, is_pad && gk == 1, is_pad, gk, false, s, alpha);
+        next_left =
+            draw_footer_prompt(d, next_left - 22.0f * s, footer_y, footer_h, "DEFAULT", def_key,
+                               (is_pad ? 24.0f : 26.0f) * s, is_pad, is_pad && gk == 1, is_pad, gk, false, s, alpha);
     }
     if (!st.hud_layout_mode && st.active_tab == static_cast<std::size_t>(PauseTab::HudGauges)) {
         const std::string_view pos_key = !is_pad ? "X" : (gk == 1 ? "SQ" : (gk == 2 ? "Y" : "X"));

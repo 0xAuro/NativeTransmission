@@ -24,7 +24,9 @@ float advance_of(const AtlasFont& font, char ch) {
     return g != nullptr ? static_cast<float>(g->advance) : static_cast<float>(font.size) * 0.5f;
 }
 
-bool usable(float v) { return std::isfinite(v); }
+bool usable(float v) {
+    return std::isfinite(v);
+}
 
 }  // namespace
 
@@ -49,13 +51,18 @@ int pick_font(std::span<const AtlasFont> fonts, std::string_view face, float px)
         for (const auto& f : fonts) has = has || f.face == face;
         if (!has) face = fonts.front().face;
     }
-    int best = -1, biggest = -1;
-    for (int i = 0; i < static_cast<int>(fonts.size()); ++i) {
-        const auto& f = fonts[static_cast<std::size_t>(i)];
+    int best = -1;
+    int biggest = -1;
+    for (std::size_t i = 0; i < fonts.size(); ++i) {
+        const auto& f = fonts[i];
         if (f.face != face) continue;
-        const float size = static_cast<float>(f.size);
-        if (size >= px * 0.95f && (best < 0 || f.size < fonts[static_cast<std::size_t>(best)].size)) best = i;
-        if (biggest < 0 || f.size > fonts[static_cast<std::size_t>(biggest)].size) biggest = i;
+        const auto size = static_cast<float>(f.size);
+        if (size >= px * 0.95f && (best < 0 || f.size < fonts[static_cast<std::size_t>(best)].size)) {
+            best = static_cast<int>(i);
+        }
+        if (biggest < 0 || f.size > fonts[static_cast<std::size_t>(biggest)].size) {
+            biggest = static_cast<int>(i);
+        }
     }
     return best >= 0 ? best : biggest;
 }
@@ -103,15 +110,16 @@ std::vector<Sprite> prompt_sprites(const AtlasFont& font, const AtlasRect& butto
                                    float atlas_w, float atlas_h, const PromptRow& row, std::string_view word,
                                    float alpha) {
     std::vector<Sprite> out;
-    if (!(row.px > 0.0f) || !(alpha > 0.0f) || button_a.h == 0 || button.w == 0 || button.h == 0 ||
-        !(atlas_w > 0.0f) || !(atlas_h > 0.0f))
+    if (!(row.px > 0.0f) || !(alpha > 0.0f) || button_a.h == 0 || button.w == 0 || button.h == 0 || !(atlas_w > 0.0f) ||
+        !(atlas_h > 0.0f))
         return out;
-    if (alpha > 1.0f) alpha = 1.0f;
+    alpha = std::min(alpha, 1.0f);
     const float px = row.px;
 
     // The button, as tall as the game's circles; other buttons keep btn_a's scale.
     const float unit = kPromptCircle * px / static_cast<float>(button_a.h);
-    const float bw = static_cast<float>(button.w) * unit, bh = static_cast<float>(button.h) * unit;
+    const float bw = static_cast<float>(button.w) * unit;
+    const float bh = static_cast<float>(button.h) * unit;
     Sprite b;
     b.x = row.right - bw;
     b.y = row.centre - bh * 0.5f;

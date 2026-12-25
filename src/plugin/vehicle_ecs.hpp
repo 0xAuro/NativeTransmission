@@ -50,4 +50,11 @@ TurboProbe ecs_probe_turbo(const EcsVehicleInfo& info);
 // throttle-release overrun rumble (native_lift=true) via the 0x500604c voice router.
 bool ecs_trigger_exhaust_pop(std::uint32_t ecs_id, bool native_lift = false, float intensity = 0.85f);
 
+enum class ControlState : std::uint8_t { Unknown = 0, Enabled = 1, Disabled = 2 };
+
+// Queries the game's live CControl action state (bound + enabled + not disabled) for a
+// control action hash (e.g. INPUT_VEH_ACCELERATE). Returns Unknown if the probe is
+// unavailable or the hash is not present in CControl's action table.
+ControlState ecs_query_control_state(std::uint32_t action_hash);
+
 }  // namespace mt::plugin

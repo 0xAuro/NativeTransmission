@@ -33,85 +33,89 @@ enum class TruckMode : std::uint8_t { Off = 0, Auto = 1, Always = 2 };
 inline float speed_in(SpeedUnit u, float metres_per_second) {
     return metres_per_second * (u == SpeedUnit::Mph ? 2.2369363f : 3.6f);
 }
-inline std::string_view speed_unit_name(SpeedUnit u) { return u == SpeedUnit::Mph ? "mph" : "km/h"; }
+inline std::string_view speed_unit_name(SpeedUnit u) {
+    return u == SpeedUnit::Mph ? "mph" : "km/h";
+}
 
 struct Config {
-    bool start_manual = false;              // legacy mirror of start_mode == StartMode::Manual
+    bool start_manual = false;                     // legacy mirror of start_mode == StartMode::Manual
     StartMode start_mode = StartMode::NativeAuto;  // startup mode: native_auto, real_auto, manual
-    bool real_auto_mode = true;             // 3-step mode cycle: Native Auto -> Manual -> Real Auto (PRND)
-    bool auto_downshift_first = true;       // auto-drop to 1st gear when braking to a sudden stop in manual
-    bool reverse_lockout_moving = true;     // prevent downshifting from 1st into Reverse while rolling forward
-    bool auto_park_service_menu = false;    // opt-in: auto-shift into Park when opening a service menu while stopped in Real Auto or Manual
+    bool real_auto_mode = true;                    // 3-step mode cycle: Native Auto -> Manual -> Real Auto (PRND)
+    bool auto_downshift_first = true;              // auto-drop to 1st gear when braking to a sudden stop in manual
+    bool reverse_lockout_moving = true;            // prevent downshifting from 1st into Reverse while rolling forward
+    bool auto_park_service_menu =
+        false;  // opt-in: auto-shift into Park when opening a service menu while stopped in Real Auto or Manual
     StartGear start_gear = StartGear::First;  // gear selected when entering manual mode: first, neutral, park
-    bool require_clutch_to_shift = false;   // manual shift without clutch guard
-    float clutch_bite = 0.35f;              // 0.10..0.90 progressive clutch engagement bite point
-    bool rev_retention = true;              // preserve engine momentum across shifts and launches
-    RevLimiterMode rev_limiter = RevLimiterMode::Stock;  // stock, soft, hard
+    bool require_clutch_to_shift = false;     // manual shift without clutch guard
+    float clutch_bite = 0.35f;                // 0.10..0.90 progressive clutch engagement bite point
+    bool rev_retention = true;                // preserve engine momentum across shifts and launches
+    RevLimiterMode rev_limiter = RevLimiterMode::Stock;     // stock, soft, hard
     EngineBrakeMode engine_braking = EngineBrakeMode::Off;  // off, normal, strong
-    bool auto_fast_shifts = false;          // quicker shift timing in automatic mode
-    bool auto_temp_manual = false;          // temporary manual paddle override while in automatic mode
-    bool auto_hold_gear = false;            // hold current gear on coast in automatic mode
+    bool auto_fast_shifts = false;                          // quicker shift timing in automatic mode
+    bool auto_temp_manual = false;                          // temporary manual paddle override while in automatic mode
+    bool auto_hold_gear = false;                            // hold current gear on coast in automatic mode
 
     // Performance, launch, burnout & exhaust
     LaunchMode launch_control = LaunchMode::Off;  // off, classic, sport, aggressive
-    float launch_rpm_pct = 0.55f;           // 0.30..0.90 adaptive % of vehicle redline
-    bool launch_turbo_spool = true;         // build turbo spool audio during launch staging
+    float launch_rpm_pct = 0.55f;                 // 0.30..0.90 adaptive % of vehicle redline
+    bool launch_turbo_spool = true;               // build turbo spool audio during launch staging
     BurnoutMode burnout_mode = BurnoutMode::Off;  // off, two_pedal, line_lock
-    bool free_rev_audio = false;            // smooth free-rev audio pitch in Neutral / clutch-in
-    bool exhaust_pops = false;              // native exhaust pop/bang audio event on high-RPM shifts
-    std::uint32_t exhaust_pop_min = 1;      // 0..6 minimum pops per shift/lift burst
-    std::uint32_t exhaust_pop_max = 2;      // 1..6 maximum pops per shift burst (random range [min..max])
+    bool free_rev_audio = false;                  // smooth free-rev audio pitch in Neutral / clutch-in
+    bool exhaust_pops = false;                    // native exhaust pop/bang audio event on high-RPM shifts
+    std::uint32_t exhaust_pop_min = 1;            // 0..6 minimum pops per shift/lift burst
+    std::uint32_t exhaust_pop_max = 2;            // 1..6 maximum pops per shift burst (random range [min..max])
     std::uint32_t exhaust_pop_interval_ms = 110;  // 50..300 ms spacing between pops in a burst
-    float exhaust_pop_min_rpm_pct = 0.62f;  // 0.30..0.95 minimum RPM share for shift pops
-    float exhaust_pop_chance = 0.80f;       // 0.10..1.00 probability of popping on high-RPM shifts
-    bool overrun_burble = false;            // overrun burble crackles on throttle lift
-    std::uint32_t burble_max_pops = 6;      // 1..12 maximum crackle pops per throttle lift
-    float burble_intensity = 0.65f;         // 0.10..1.00 burble cadence & pop density
-    std::uint32_t burble_duration_ms = 1200;  // 200..3000 ms overrun window
-    float burble_min_rpm_pct = 0.45f;       // 0.20..0.85 minimum RPM share for burble
-    float burble_min_speed_mph = 15.0f;     // 0..80 mph minimum speed for burble
+    float exhaust_pop_min_rpm_pct = 0.62f;        // 0.30..0.95 minimum RPM share for shift pops
+    float exhaust_pop_chance = 0.80f;             // 0.10..1.00 probability of popping on high-RPM shifts
+    bool overrun_burble = false;                  // overrun burble crackles on throttle lift
+    std::uint32_t burble_max_pops = 6;            // 1..12 maximum crackle pops per throttle lift
+    float burble_intensity = 0.65f;               // 0.10..1.00 burble cadence & pop density
+    std::uint32_t burble_duration_ms = 1200;      // 200..3000 ms overrun window
+    float burble_min_rpm_pct = 0.45f;             // 0.20..0.85 minimum RPM share for burble
+    float burble_min_speed_mph = 15.0f;           // 0..80 mph minimum speed for burble
     ExhaustFlameMode exhaust_flames = ExhaustFlameMode::Off;  // off, quickshift, backfire
-    float exhaust_flame_scale = 1.0f;       // 0.25..2.00 PTFX scale
-    std::uint32_t exhaust_flame_interval_ms = 320;  // 100..1200 ms between flame pulses
-    ExhaustSmokeMode exhaust_smoke = ExhaustSmokeMode::Off;  // off, free_rev, under_load
+    float exhaust_flame_scale = 1.0f;                         // 0.25..2.00 PTFX scale
+    std::uint32_t exhaust_flame_interval_ms = 320;            // 100..1200 ms between flame pulses
+    ExhaustSmokeMode exhaust_smoke = ExhaustSmokeMode::Off;   // off, free_rev, under_load
 
     // Driving assists & heavy trucks
-    AssistLevel tcs_mode = AssistLevel::Off;  // traction control: off, sport, full
-    AssistLevel esc_mode = AssistLevel::Off;  // electronic stability control: off, sport, full
-    bool power_slide_protection = false;    // yield gear lock & trim torque during high-angle slides
+    AssistLevel tcs_mode = AssistLevel::Off;          // traction control: off, sport, full
+    AssistLevel esc_mode = AssistLevel::Off;          // electronic stability control: off, sport, full
+    bool power_slide_protection = false;              // yield gear lock & trim torque during high-angle slides
     TruckMode truck_range_splitter = TruckMode::Off;  // heavy truck range & splitter: off, auto, always
-    bool jake_brake = false;                // heavy truck engine retarder braking
+    bool jake_brake = false;                          // heavy truck engine retarder braking
 
     // HUD telemetry & widgets (all opt-in toggles)
-    bool hud_speedometer = true;            // show road speed & unit on the dial (false = RPM & gear only)
-    float hud_widget_scale = 1.35f;         // 0.75..2.00 independent scale for telemetry/instrument widgets
-    bool hud_passenger_mode = false;        // show gauge when riding as a passenger (false = hide)
-    bool hud_boost_gauge = false;           // turbo boost PSI/bar readout
-    bool hud_fuel_gauge = false;            // fuel level bar & percentage
-    float hud_fuel_warn_pct = 15.0f;        // 5..40 % low-fuel alert threshold
-    bool hud_engine_sensors = false;        // coolant, oil, ambient temp, battery volts & engine load
-    TempUnit temp_unit = TempUnit::Celsius; // celsius (°C) or fahrenheit (°F) for engine & climate sensors
-    bool hud_shift_light = false;           // RPM shift bar & launch-ready indicator
-    bool hud_pedal_bars = false;            // live throttle, brake & clutch input bars
-    bool hud_gforce_globe = false;          // 2D lateral/longitudinal G-force meter
-    bool hud_drift_telemetry = false;       // drift slide angle (deg) & active drift timer
-    bool hud_shift_preview = false;         // next-gear projected RPM & shift latency ms
-    bool hud_drag_timers = false;           // 0-60, 0-100, 60-130, 1/4-mile & braking timers
+    bool hud_speedometer = true;             // show road speed & unit on the dial (false = RPM & gear only)
+    float hud_widget_scale = 1.35f;          // 0.75..2.00 independent scale for telemetry/instrument widgets
+    bool hud_passenger_mode = false;         // show gauge when riding as a passenger (false = hide)
+    bool hud_boost_gauge = false;            // turbo boost PSI/bar readout
+    bool hud_fuel_gauge = false;             // fuel level bar & percentage
+    float hud_fuel_warn_pct = 15.0f;         // 5..40 % low-fuel alert threshold
+    bool hud_engine_sensors = false;         // coolant, oil, ambient temp, battery volts & engine load
+    TempUnit temp_unit = TempUnit::Celsius;  // celsius (°C) or fahrenheit (°F) for engine & climate sensors
+    bool hud_shift_light = false;            // RPM shift bar & launch-ready indicator
+    bool hud_pedal_bars = false;             // live throttle, brake & clutch input bars
+    bool hud_gforce_globe = false;           // 2D lateral/longitudinal G-force meter
+    bool hud_drift_telemetry = false;        // drift slide angle (deg) & active drift timer
+    bool hud_shift_preview = false;          // next-gear projected RPM & shift latency ms
+    bool hud_drag_timers = false;            // 0-60, 0-100, 60-130, 1/4-mile & braking timers
 
-    InputMode input = InputMode::Auto;      // auto (gamepad + keyboard), gamepad, or keyboard
-    KeyBindings keys;                       // input = keyboard: [ up, ] down, - clutch, = manual/auto
+    InputMode input = InputMode::Auto;  // auto (gamepad + keyboard), gamepad, or keyboard
+    KeyBindings keys;                   // input = keyboard: [ up, ] down, - clutch, = manual/auto
     // input = gamepad: shift_up, shift_down, clutch (hands_off and gauge_toggle work in both modes)
-    std::uint32_t shift_up = button::kX;    // VICTORY_MANUAL_KEYS=up,down (Manual-6: B up, X down)
+    std::uint32_t shift_up = button::kX;  // VICTORY_MANUAL_KEYS=up,down (Manual-6: B up, X down)
     std::uint32_t shift_down = button::kB;
-    std::uint32_t clutch = button::kLB;     // VICTORY_MANUAL_CLUTCH; 0 = off
-    std::uint32_t hands_off = button::kDown;  // held: all buttons are the game's; 0 = off (not in Manual-6)
+    std::uint32_t clutch = button::kLB;          // VICTORY_MANUAL_CLUTCH; 0 = off
+    std::uint32_t hands_off = button::kDown;     // held: all buttons are the game's; 0 = off (not in Manual-6)
     float over_rev_limit = game::kOverRevLimit;  // 1.0..2.0, or 0 ("off") to disable downshift guard
-    bool hud = true;                        // on-screen gauge
-    GaugeMode hud_start_mode = GaugeMode::Full;  // initial gauge phase at startup: verbose (Full), minimal (GearOnly), or off
-    bool pause_menu = true;                 // register Native Transmission settings page in Pause Menu (default on)
-    float hud_size = 150.0f;                // the gauge's dial in pixels on a 1080p screen (scales with height)
-    float hud_x = 18.5f;                    // the gauge's left edge, % of the screen's width (beside the minimap)
-    float hud_y = 96.5f;                    // the gauge's bottom edge, % of the screen's height
+    bool hud = true;                             // on-screen gauge
+    GaugeMode hud_start_mode =
+        GaugeMode::Full;      // initial gauge phase at startup: verbose (Full), minimal (GearOnly), or off
+    bool pause_menu = true;   // register Native Transmission settings page in Pause Menu (default on)
+    float hud_size = 150.0f;  // the gauge's dial in pixels on a 1080p screen (scales with height)
+    float hud_x = 18.5f;      // the gauge's left edge, % of the screen's width (beside the minimap)
+    float hud_y = 96.5f;      // the gauge's bottom edge, % of the screen's height
     // Optional custom screen positions (% of screen width/height, 0..100; < 0 = Auto)
     float hud_speed_x = -1.0f;
     float hud_speed_y = -1.0f;
@@ -135,20 +139,20 @@ struct Config {
     float hud_gforce_y = -1.0f;
     float hud_drag_x = -1.0f;
     float hud_drag_y = -1.0f;
-    std::uint32_t gauge_toggle = button::kB;  // in the hold-hands-off view, in a car: shows/hides the gauge; 0 = off
-    SpeedUnit speed_unit = SpeedUnit::Mph;  // not in Manual-6
-    bool auto_brake_lights = true;          // keep brake lights lit while fully stopped in automatic mode
-    bool idle_creep = true;                 // gentle idle creep in 1st, 2nd, and Reverse when off brakes/clutch
-    float creep_strength = 1.0f;            // multiplier (0.2..2.0) for idle creep pull
-    bool shift_throttle_cut = true;         // brief throttle cut on upshifts for crisp rev drop
+    std::uint32_t gauge_toggle = button::kB;    // in the hold-hands-off view, in a car: shows/hides the gauge; 0 = off
+    SpeedUnit speed_unit = SpeedUnit::Mph;      // not in Manual-6
+    bool auto_brake_lights = true;              // keep brake lights lit while fully stopped in automatic mode
+    bool idle_creep = true;                     // gentle idle creep in 1st, 2nd, and Reverse when off brakes/clutch
+    float creep_strength = 1.0f;                // multiplier (0.2..2.0) for idle creep pull
+    bool shift_throttle_cut = true;             // brief throttle cut on upshifts for crisp rev drop
     std::uint32_t shift_throttle_cut_ms = 120;  // upshift throttle cut duration in ms (20..500)
-    bool auto_clutch_when_armed = true;     // return clutch button (LB) to game when driver holds a weapon
-    bool stall_engine = false;              // opt-in: stall engine if lugged to a stop in 2nd+ gear without clutch
-    bool engine_damage = true;              // light engine wear from sustained redlining and bad downshifts
-    float engine_damage_scale = 1.0f;       // multiplier (0.1..5.0); 1.0 is light/realistic wear
-    bool check_updates = true;              // one-shot startup GitHub release check
-    bool warn_outdated_vise = true;         // startup VISE version check against vise-compat.json
-    bool log = false;                       // VICTORY_MANUAL_LOG=1
+    bool auto_clutch_when_armed = true;         // return clutch button (LB) to game when driver holds a weapon
+    bool stall_engine = false;                  // opt-in: stall engine if lugged to a stop in 2nd+ gear without clutch
+    bool engine_damage = true;                  // light engine wear from sustained redlining and bad downshifts
+    float engine_damage_scale = 1.0f;           // multiplier (0.1..5.0); 1.0 is light/realistic wear
+    bool check_updates = true;                  // one-shot startup GitHub release check
+    bool warn_outdated_vise = true;             // startup VISE version check against vise-compat.json
+    bool log = false;                           // VICTORY_MANUAL_LOG=1
 };
 
 struct ConfigResult {
@@ -175,8 +179,8 @@ std::string default_ini_text();
 // and CRLF/LF line endings), or std::nullopt when already up to date.
 std::optional<IniAppendResult> append_missing_ini_keys(std::string_view existing);
 
-inline constexpr float kDefaultPromptX = 98.0f;   // button column right edge, % of screen width
-inline constexpr float kDefaultPromptY = 86.4f;   // base anchor (row 4), % of screen height
+inline constexpr float kDefaultPromptX = 98.0f;  // button column right edge, % of screen width
+inline constexpr float kDefaultPromptY = 86.4f;  // base anchor (row 4), % of screen height
 
 inline constexpr std::wstring_view kIniFileName = L"NativeTransmission.ini";
 

@@ -32,10 +32,475 @@ std::optional<bool> parse_bool(std::string_view v) {
 
 std::optional<float> parse_float(std::string_view v) {
     float out = 0.0f;
-    const auto* end = v.data() + v.size();
-    const auto [ptr, ec] = std::from_chars(v.data(), end, out);
-    if (ec != std::errc{} || ptr != end) return std::nullopt;
+    const auto [ptr, ec] = std::from_chars(v.data(), v.data() + v.size(), out);
+    if (ec != std::errc{} || ptr != v.data() + v.size()) return std::nullopt;
     return out;
+}
+
+std::optional<std::uint32_t> parse_u32(std::string_view v) {
+    std::uint32_t out = 0;
+    const auto [ptr, ec] = std::from_chars(v.data(), v.data() + v.size(), out);
+    if (ec != std::errc{} || ptr != v.data() + v.size()) return std::nullopt;
+    return out;
+}
+
+std::string make_bad_value_warning(std::string_view where, std::string_view key, std::string_view value) {
+    std::string msg;
+    msg.reserve(where.size() + key.size() + value.size() + 20);
+    msg.append(where);
+    msg.append("bad value for ");
+    msg.append(key);
+    msg.append(": '");
+    msg.append(value);
+    msg.push_back('\'');
+    return msg;
+}
+
+std::string make_unknown_key_warning(std::string_view where, std::string_view key) {
+    std::string msg;
+    msg.reserve(where.size() + key.size() + 16);
+    msg.append(where);
+    msg.append("unknown key '");
+    msg.append(key);
+    msg.push_back('\'');
+    return msg;
+}
+
+enum class KeyMatch : std::uint8_t { NotMatched, Ok, BadValue };
+
+KeyMatch apply_bool_key(Config& cfg, std::string_view key, std::string_view value) {
+    struct BoolField {
+        std::string_view name;
+        bool Config::* member;
+    };
+    static constexpr BoolField kBoolFields[] = {
+        {"real_auto_mode", &Config::real_auto_mode},
+        {"auto_downshift_first", &Config::auto_downshift_first},
+        {"reverse_lockout_moving", &Config::reverse_lockout_moving},
+        {"auto_park_service_menu", &Config::auto_park_service_menu},
+        {"require_clutch_to_shift", &Config::require_clutch_to_shift},
+        {"rev_retention", &Config::rev_retention},
+        {"auto_fast_shifts", &Config::auto_fast_shifts},
+        {"auto_temp_manual", &Config::auto_temp_manual},
+        {"auto_hold_gear", &Config::auto_hold_gear},
+        {"launch_turbo_spool", &Config::launch_turbo_spool},
+        {"free_rev_audio", &Config::free_rev_audio},
+        {"exhaust_pops", &Config::exhaust_pops},
+        {"overrun_burble", &Config::overrun_burble},
+        {"power_slide_protection", &Config::power_slide_protection},
+        {"jake_brake", &Config::jake_brake},
+        {"hud_speedometer", &Config::hud_speedometer},
+        {"hud_passenger_mode", &Config::hud_passenger_mode},
+        {"hud_boost_gauge", &Config::hud_boost_gauge},
+        {"hud_fuel_gauge", &Config::hud_fuel_gauge},
+        {"hud_engine_sensors", &Config::hud_engine_sensors},
+        {"hud_shift_light", &Config::hud_shift_light},
+        {"hud_pedal_bars", &Config::hud_pedal_bars},
+        {"hud_gforce_globe", &Config::hud_gforce_globe},
+        {"hud_drift_telemetry", &Config::hud_drift_telemetry},
+        {"hud_shift_preview", &Config::hud_shift_preview},
+        {"hud_drag_timers", &Config::hud_drag_timers},
+        {"hud", &Config::hud},
+        {"pause_menu", &Config::pause_menu},
+        {"auto_brake_lights", &Config::auto_brake_lights},
+        {"idle_creep", &Config::idle_creep},
+        {"shift_throttle_cut", &Config::shift_throttle_cut},
+        {"auto_clutch_when_armed", &Config::auto_clutch_when_armed},
+        {"stall_engine", &Config::stall_engine},
+        {"engine_damage", &Config::engine_damage},
+        {"check_updates", &Config::check_updates},
+        {"warn_outdated_vise", &Config::warn_outdated_vise},
+        {"log", &Config::log},
+    };
+    for (const auto& f : kBoolFields) {
+        if (key != f.name) continue;
+        if (const auto b = parse_bool(value)) {
+            cfg.*(f.member) = *b;
+            return KeyMatch::Ok;
+        }
+        return KeyMatch::BadValue;
+    }
+    if (key == "start_manual") {
+        if (const auto b = parse_bool(value)) {
+            cfg.start_manual = *b;
+            cfg.start_mode = *b ? StartMode::Manual : StartMode::NativeAuto;
+            return KeyMatch::Ok;
+        }
+        return KeyMatch::BadValue;
+    }
+    return KeyMatch::NotMatched;
+}
+
+KeyMatch apply_float_key(Config& cfg, std::string_view key, std::string_view value) {
+    struct FloatField {
+        std::string_view name;
+        float Config::* member;
+        float lo;
+        float hi;
+    };
+    static constexpr FloatField kFloatFields[] = {
+        {"clutch_bite", &Config::clutch_bite, 0.1f, 0.9f},
+        {"launch_rpm_pct", &Config::launch_rpm_pct, 0.30f, 0.90f},
+        {"exhaust_pop_min_rpm_pct", &Config::exhaust_pop_min_rpm_pct, 0.30f, 0.95f},
+        {"exhaust_pop_chance", &Config::exhaust_pop_chance, 0.10f, 1.0f},
+        {"burble_intensity", &Config::burble_intensity, 0.1f, 1.0f},
+        {"burble_min_rpm_pct", &Config::burble_min_rpm_pct, 0.20f, 0.85f},
+        {"burble_min_speed_mph", &Config::burble_min_speed_mph, 0.0f, 80.0f},
+        {"exhaust_flame_scale", &Config::exhaust_flame_scale, 0.25f, 2.0f},
+        {"hud_widget_scale", &Config::hud_widget_scale, 0.75f, 2.0f},
+        {"hud_fuel_warn_pct", &Config::hud_fuel_warn_pct, 5.0f, 40.0f},
+        {"creep_strength", &Config::creep_strength, 0.2f, 2.0f},
+        {"engine_damage_scale", &Config::engine_damage_scale, 0.1f, 5.0f},
+        {"hud_size", &Config::hud_size, 75.0f, 400.0f},
+        {"hud_x", &Config::hud_x, 0.0f, 100.0f},
+        {"hud_y", &Config::hud_y, 0.0f, 100.0f},
+    };
+    for (const auto& f : kFloatFields) {
+        if (key != f.name) continue;
+        if (const auto parsed = parse_float(value); parsed && *parsed >= f.lo && *parsed <= f.hi) {
+            cfg.*(f.member) = *parsed;
+            return KeyMatch::Ok;
+        }
+        return KeyMatch::BadValue;
+    }
+    if (key == "over_rev_limit") {
+        if (lower(value) == "off" || value == "0") {
+            cfg.over_rev_limit = 0.0f;
+            return KeyMatch::Ok;
+        }
+        if (const auto f = parse_float(value); f && *f >= 1.0f && *f <= 2.0f) {
+            cfg.over_rev_limit = *f;
+            return KeyMatch::Ok;
+        }
+        return KeyMatch::BadValue;
+    }
+    return KeyMatch::NotMatched;
+}
+
+KeyMatch apply_widget_pos_key(Config& cfg, std::string_view key, std::string_view value) {
+    struct PosField {
+        std::string_view name;
+        float Config::* member;
+    };
+    static constexpr PosField kPosFields[] = {
+        {"hud_speed_x", &Config::hud_speed_x},
+        {"hud_speed_y", &Config::hud_speed_y},
+        {"hud_speed_unit_x", &Config::hud_speed_unit_x},
+        {"hud_speed_unit_y", &Config::hud_speed_unit_y},
+        {"hud_shift_light_x", &Config::hud_shift_light_x},
+        {"hud_shift_light_y", &Config::hud_shift_light_y},
+        {"hud_pedals_x", &Config::hud_pedals_x},
+        {"hud_pedals_y", &Config::hud_pedals_y},
+        {"hud_boost_x", &Config::hud_boost_x},
+        {"hud_boost_y", &Config::hud_boost_y},
+        {"hud_fuel_x", &Config::hud_fuel_x},
+        {"hud_fuel_y", &Config::hud_fuel_y},
+        {"hud_preview_x", &Config::hud_preview_x},
+        {"hud_preview_y", &Config::hud_preview_y},
+        {"hud_sensors_x", &Config::hud_sensors_x},
+        {"hud_sensors_y", &Config::hud_sensors_y},
+        {"hud_drift_x", &Config::hud_drift_x},
+        {"hud_drift_y", &Config::hud_drift_y},
+        {"hud_gforce_x", &Config::hud_gforce_x},
+        {"hud_gforce_y", &Config::hud_gforce_y},
+        {"hud_drag_x", &Config::hud_drag_x},
+        {"hud_drag_y", &Config::hud_drag_y},
+    };
+    for (const auto& f : kPosFields) {
+        if (key != f.name) continue;
+        if (lower(value) == "auto") {
+            cfg.*(f.member) = -1.0f;
+            return KeyMatch::Ok;
+        }
+        if (const auto parsed = parse_float(value); parsed && *parsed >= -1.0f && *parsed <= 100.0f) {
+            cfg.*(f.member) = *parsed;
+            return KeyMatch::Ok;
+        }
+        return KeyMatch::BadValue;
+    }
+    if (key == "hud_widgets_x" || key == "hud_widgets_y" || key == "hud_perf_x" || key == "hud_perf_y") {
+        // Deprecated group keys replaced by per-widget coordinates; ignore silently.
+        return KeyMatch::Ok;
+    }
+    return KeyMatch::NotMatched;
+}
+
+KeyMatch apply_u32_key(Config& cfg, std::string_view key, std::string_view value) {
+    struct U32Field {
+        std::string_view name;
+        std::uint32_t Config::* member;
+        std::uint32_t lo;
+        std::uint32_t hi;
+    };
+    static constexpr U32Field kU32Fields[] = {
+        {"exhaust_pop_interval_ms", &Config::exhaust_pop_interval_ms, 50u, 300u},
+        {"burble_max_pops", &Config::burble_max_pops, 1u, 12u},
+        {"burble_duration_ms", &Config::burble_duration_ms, 200u, 3000u},
+        {"exhaust_flame_interval_ms", &Config::exhaust_flame_interval_ms, 100u, 1200u},
+        {"shift_throttle_cut_ms", &Config::shift_throttle_cut_ms, 20u, 500u},
+    };
+    for (const auto& f : kU32Fields) {
+        if (key != f.name) continue;
+        if (const auto parsed = parse_u32(value); parsed && *parsed >= f.lo && *parsed <= f.hi) {
+            cfg.*(f.member) = *parsed;
+            return KeyMatch::Ok;
+        }
+        return KeyMatch::BadValue;
+    }
+    if (key == "exhaust_pop_count") {
+        if (const auto cnt = parse_u32(value); cnt && *cnt >= 1u && *cnt <= 6u) {
+            cfg.exhaust_pop_min = *cnt;
+            cfg.exhaust_pop_max = *cnt;
+            return KeyMatch::Ok;
+        }
+        return KeyMatch::BadValue;
+    }
+    if (key == "exhaust_pop_min") {
+        if (const auto cnt = parse_u32(value); cnt && *cnt <= 6u) {
+            cfg.exhaust_pop_min = *cnt;
+            cfg.exhaust_pop_max = std::max(cfg.exhaust_pop_max, *cnt);
+            return KeyMatch::Ok;
+        }
+        return KeyMatch::BadValue;
+    }
+    if (key == "exhaust_pop_max") {
+        if (const auto cnt = parse_u32(value); cnt && *cnt >= 1u && *cnt <= 6u) {
+            cfg.exhaust_pop_max = *cnt;
+            cfg.exhaust_pop_min = std::min(cfg.exhaust_pop_min, *cnt);
+            return KeyMatch::Ok;
+        }
+        return KeyMatch::BadValue;
+    }
+    return KeyMatch::NotMatched;
+}
+
+KeyMatch apply_binding_key(Config& cfg, std::string_view key, std::string_view value) {
+    struct KeyBindField {
+        std::string_view name;
+        std::uint8_t KeyBindings::* member;
+        bool allow_off;
+    };
+    static constexpr KeyBindField kKeyFields[] = {
+        {"key_up", &KeyBindings::up, false},        {"key_down", &KeyBindings::down, false},
+        {"key_clutch", &KeyBindings::clutch, true}, {"key_toggle", &KeyBindings::toggle, true},
+        {"key_gauge", &KeyBindings::gauge, true},
+    };
+    for (const auto& f : kKeyFields) {
+        if (key != f.name) continue;
+        if (f.allow_off && lower(value) == "off") {
+            cfg.keys.*(f.member) = 0;
+            return KeyMatch::Ok;
+        }
+        if (const auto k = parse_key(value)) {
+            cfg.keys.*(f.member) = *k;
+            return KeyMatch::Ok;
+        }
+        return KeyMatch::BadValue;
+    }
+    struct PadField {
+        std::string_view name;
+        std::uint32_t Config::* member;
+        bool allow_off;
+    };
+    static constexpr PadField kPadFields[] = {
+        {"shift_up", &Config::shift_up, false},
+        {"shift_down", &Config::shift_down, false},
+        {"clutch", &Config::clutch, true},
+        {"hands_off", &Config::hands_off, true},
+        {"gauge_toggle", &Config::gauge_toggle, true},
+    };
+    for (const auto& f : kPadFields) {
+        if (key != f.name) continue;
+        if (f.allow_off && lower(value) == "off") {
+            cfg.*(f.member) = 0;
+            return KeyMatch::Ok;
+        }
+        if (const auto b = parse_button(value)) {
+            cfg.*(f.member) = *b;
+            return KeyMatch::Ok;
+        }
+        return KeyMatch::BadValue;
+    }
+    return KeyMatch::NotMatched;
+}
+
+template <typename EnumT, std::size_t N>
+KeyMatch parse_enum_table(EnumT& field, std::string_view v, const std::pair<std::string_view, EnumT> (&table)[N]) {
+    for (const auto& [name, val] : table) {
+        if (v == name) {
+            field = val;
+            return KeyMatch::Ok;
+        }
+    }
+    return KeyMatch::BadValue;
+}
+
+KeyMatch apply_drivetrain_enum_key(Config& cfg, std::string_view key, std::string_view v) {
+    if (key == "start_mode") {
+        static constexpr std::pair<std::string_view, StartMode> kMap[] = {
+            {"native_auto", StartMode::NativeAuto}, {"native", StartMode::NativeAuto},
+            {"stock", StartMode::NativeAuto},       {"auto", StartMode::NativeAuto},
+            {"real_auto", StartMode::RealAuto},     {"realauto", StartMode::RealAuto},
+            {"prnd", StartMode::RealAuto},          {"manual", StartMode::Manual},
+        };
+        const auto m = parse_enum_table(cfg.start_mode, v, kMap);
+        if (m == KeyMatch::Ok) cfg.start_manual = (cfg.start_mode == StartMode::Manual);
+        return m;
+    }
+    if (key == "start_gear") {
+        static constexpr std::pair<std::string_view, StartGear> kMap[] = {
+            {"first", StartGear::First},     {"1", StartGear::First},   {"1st", StartGear::First},
+            {"neutral", StartGear::Neutral}, {"n", StartGear::Neutral}, {"park", StartGear::Park},
+            {"p", StartGear::Park},
+        };
+        return parse_enum_table(cfg.start_gear, v, kMap);
+    }
+    if (key == "rev_limiter") {
+        static constexpr std::pair<std::string_view, RevLimiterMode> kMap[] = {
+            {"stock", RevLimiterMode::Stock},
+            {"off", RevLimiterMode::Stock},
+            {"soft", RevLimiterMode::Soft},
+            {"hard", RevLimiterMode::Hard},
+        };
+        return parse_enum_table(cfg.rev_limiter, v, kMap);
+    }
+    if (key == "engine_braking") {
+        static constexpr std::pair<std::string_view, EngineBrakeMode> kMap[] = {
+            {"off", EngineBrakeMode::Off},
+            {"normal", EngineBrakeMode::Normal},
+            {"strong", EngineBrakeMode::Strong},
+        };
+        return parse_enum_table(cfg.engine_braking, v, kMap);
+    }
+    if (key == "launch_control") {
+        static constexpr std::pair<std::string_view, LaunchMode> kMap[] = {
+            {"off", LaunchMode::Off},
+            {"classic", LaunchMode::Classic},
+            {"sport", LaunchMode::Sport},
+            {"aggressive", LaunchMode::Aggressive},
+        };
+        return parse_enum_table(cfg.launch_control, v, kMap);
+    }
+    if (key == "burnout_mode") {
+        static constexpr std::pair<std::string_view, BurnoutMode> kMap[] = {
+            {"off", BurnoutMode::Off},           {"two_pedal", BurnoutMode::TwoPedal},
+            {"twopedal", BurnoutMode::TwoPedal}, {"line_lock", BurnoutMode::LineLock},
+            {"linelock", BurnoutMode::LineLock},
+        };
+        return parse_enum_table(cfg.burnout_mode, v, kMap);
+    }
+    return KeyMatch::NotMatched;
+}
+
+KeyMatch apply_misc_enum_key(Config& cfg, std::string_view key, std::string_view v) {
+    if (key == "input") {
+        static constexpr std::pair<std::string_view, InputMode> kMap[] = {
+            {"keyboard", InputMode::Keyboard},
+            {"gamepad", InputMode::Gamepad},
+            {"auto", InputMode::Auto},
+        };
+        return parse_enum_table(cfg.input, v, kMap);
+    }
+    if (key == "exhaust_flames") {
+        static constexpr std::pair<std::string_view, ExhaustFlameMode> kMap[] = {
+            {"off", ExhaustFlameMode::Off},
+            {"quickshift", ExhaustFlameMode::Quickshift},
+            {"backfire", ExhaustFlameMode::Backfire},
+        };
+        return parse_enum_table(cfg.exhaust_flames, v, kMap);
+    }
+    if (key == "exhaust_smoke") {
+        static constexpr std::pair<std::string_view, ExhaustSmokeMode> kMap[] = {
+            {"off", ExhaustSmokeMode::Off},
+            {"free_rev", ExhaustSmokeMode::FreeRev},
+            {"freerev", ExhaustSmokeMode::FreeRev},
+            {"under_load", ExhaustSmokeMode::UnderLoad},
+            {"underload", ExhaustSmokeMode::UnderLoad},
+        };
+        return parse_enum_table(cfg.exhaust_smoke, v, kMap);
+    }
+    if (key == "tcs_mode" || key == "esc_mode") {
+        static constexpr std::pair<std::string_view, AssistLevel> kMap[] = {
+            {"off", AssistLevel::Off},
+            {"sport", AssistLevel::Sport},
+            {"full", AssistLevel::Full},
+        };
+        return parse_enum_table(key == "tcs_mode" ? cfg.tcs_mode : cfg.esc_mode, v, kMap);
+    }
+    if (key == "truck_range_splitter") {
+        static constexpr std::pair<std::string_view, TruckMode> kMap[] = {
+            {"off", TruckMode::Off},
+            {"auto", TruckMode::Auto},
+            {"always", TruckMode::Always},
+        };
+        return parse_enum_table(cfg.truck_range_splitter, v, kMap);
+    }
+    if (key == "temp_unit") {
+        static constexpr std::pair<std::string_view, TempUnit> kMap[] = {
+            {"c", TempUnit::Celsius},
+            {"celsius", TempUnit::Celsius},
+            {"f", TempUnit::Fahrenheit},
+            {"fahrenheit", TempUnit::Fahrenheit},
+        };
+        return parse_enum_table(cfg.temp_unit, v, kMap);
+    }
+    if (key == "hud_start_mode") {
+        static constexpr std::pair<std::string_view, GaugeMode> kMap[] = {
+            {"verbose", GaugeMode::Full},  {"full", GaugeMode::Full},          {"minimal", GaugeMode::GearOnly},
+            {"gear", GaugeMode::GearOnly}, {"gear_only", GaugeMode::GearOnly}, {"gearonly", GaugeMode::GearOnly},
+            {"off", GaugeMode::Off},       {"hidden", GaugeMode::Off},         {"none", GaugeMode::Off},
+        };
+        return parse_enum_table(cfg.hud_start_mode, v, kMap);
+    }
+    if (key == "speed_unit") {
+        static constexpr std::pair<std::string_view, SpeedUnit> kMap[] = {
+            {"kmh", SpeedUnit::Kmh},
+            {"km/h", SpeedUnit::Kmh},
+            {"mph", SpeedUnit::Mph},
+        };
+        return parse_enum_table(cfg.speed_unit, v, kMap);
+    }
+    return KeyMatch::NotMatched;
+}
+
+KeyMatch apply_config_key(Config& cfg, std::string_view key, std::string_view value) {
+    if (const auto m = apply_bool_key(cfg, key, value); m != KeyMatch::NotMatched) return m;
+    if (const auto m = apply_float_key(cfg, key, value); m != KeyMatch::NotMatched) return m;
+    if (const auto m = apply_widget_pos_key(cfg, key, value); m != KeyMatch::NotMatched) return m;
+    if (const auto m = apply_u32_key(cfg, key, value); m != KeyMatch::NotMatched) return m;
+    if (const auto m = apply_binding_key(cfg, key, value); m != KeyMatch::NotMatched) return m;
+    const auto v = lower(value);
+    if (const auto m = apply_drivetrain_enum_key(cfg, key, v); m != KeyMatch::NotMatched) return m;
+    return apply_misc_enum_key(cfg, key, v);
+}
+
+void validate_config_bindings(ConfigResult& r) {
+    if (r.config.shift_up == r.config.shift_down) {
+        r.warnings.emplace_back("shift_up and shift_down are the same button; using X up and B down");
+        r.config.shift_up = button::kX;
+        r.config.shift_down = button::kB;
+    }
+    {
+        const auto& k = r.config.keys;
+        const std::uint8_t all[] = {k.up, k.down, k.clutch, k.toggle, k.gauge};
+        bool clash = false;
+        for (std::size_t i = 0; i < std::size(all); ++i)
+            for (std::size_t j = i + 1; j < std::size(all); ++j) clash |= all[i] != 0 && all[i] == all[j];
+        if (clash) {
+            r.warnings.emplace_back(
+                "key_up, key_down, key_clutch, key_toggle and key_gauge share a key; using [ ] - = 0");
+            r.config.keys = KeyBindings{};
+        }
+    }
+    const auto& c = r.config;
+    if (c.hands_off != 0 && (c.hands_off == c.shift_up || c.hands_off == c.shift_down || c.hands_off == c.clutch)) {
+        r.warnings.emplace_back("hands_off is also a shift or clutch button; hands_off is off");
+        r.config.hands_off = 0;
+    }
+    if (c.gauge_toggle != 0 && c.gauge_toggle == c.hands_off) {
+        r.warnings.emplace_back("gauge_toggle is the hands_off button; gauge_toggle is off");
+        r.config.gauge_toggle = 0;
+    }
 }
 
 }  // namespace
@@ -63,382 +528,19 @@ ConfigResult parse_config(std::string_view text) {
         }
         const auto key = lower(trim(line.substr(0, eq)));
         const auto value = trim(line.substr(eq + 1));
-        auto bad = [&] { r.warnings.push_back(where + "bad value for " + key + ": '" + std::string(value) + "'"); };
-
-        auto set_bool = [&](bool& field) {
-            if (auto b = parse_bool(value)) field = *b; else bad();
-        };
-        auto set_button = [&](std::uint32_t& field, bool allow_off) {
-            if (allow_off && lower(value) == "off") field = 0;
-            else if (auto b = parse_button(value)) field = *b;
-            else bad();
-        };
-
-        auto set_key = [&](std::uint8_t& field, bool allow_off) {
-            if (allow_off && lower(value) == "off") field = 0;
-            else if (auto k = parse_key(value)) field = *k;
-            else bad();
-        };
-
-        if (key == "input") {
-            const auto v = lower(value);
-            if (v == "keyboard") r.config.input = InputMode::Keyboard;
-            else if (v == "gamepad") r.config.input = InputMode::Gamepad;
-            else if (v == "auto") r.config.input = InputMode::Auto;
-            else bad();
-        }
-        else if (key == "key_up") set_key(r.config.keys.up, false);
-        else if (key == "key_down") set_key(r.config.keys.down, false);
-        else if (key == "key_clutch") set_key(r.config.keys.clutch, true);
-        else if (key == "key_toggle") set_key(r.config.keys.toggle, true);
-        else if (key == "key_gauge") set_key(r.config.keys.gauge, true);
-        else if (key == "start_manual") {
-            set_bool(r.config.start_manual);
-            r.config.start_mode = r.config.start_manual ? StartMode::Manual : StartMode::NativeAuto;
-        }
-        else if (key == "start_mode") {
-            const auto v = lower(value);
-            if (v == "native_auto" || v == "native" || v == "stock" || v == "auto") {
-                r.config.start_mode = StartMode::NativeAuto;
-                r.config.start_manual = false;
-            } else if (v == "real_auto" || v == "realauto" || v == "prnd") {
-                r.config.start_mode = StartMode::RealAuto;
-                r.config.start_manual = false;
-            } else if (v == "manual") {
-                r.config.start_mode = StartMode::Manual;
-                r.config.start_manual = true;
-            } else {
-                bad();
-            }
-        }
-        else if (key == "real_auto_mode") set_bool(r.config.real_auto_mode);
-        else if (key == "auto_downshift_first") set_bool(r.config.auto_downshift_first);
-        else if (key == "reverse_lockout_moving") set_bool(r.config.reverse_lockout_moving);
-        else if (key == "auto_park_service_menu") set_bool(r.config.auto_park_service_menu);
-        else if (key == "start_gear") {
-            const auto v = lower(value);
-            if (v == "first" || v == "1" || v == "1st") r.config.start_gear = StartGear::First;
-            else if (v == "neutral" || v == "n") r.config.start_gear = StartGear::Neutral;
-            else if (v == "park" || v == "p") r.config.start_gear = StartGear::Park;
-            else bad();
-        }
-        else if (key == "require_clutch_to_shift") set_bool(r.config.require_clutch_to_shift);
-        else if (key == "clutch_bite") {
-            if (auto f = parse_float(value); f && *f >= 0.1f && *f <= 0.9f) r.config.clutch_bite = *f;
-            else bad();
-        }
-        else if (key == "rev_retention") set_bool(r.config.rev_retention);
-        else if (key == "rev_limiter") {
-            const auto v = lower(value);
-            if (v == "stock" || v == "off") r.config.rev_limiter = RevLimiterMode::Stock;
-            else if (v == "soft") r.config.rev_limiter = RevLimiterMode::Soft;
-            else if (v == "hard") r.config.rev_limiter = RevLimiterMode::Hard;
-            else bad();
-        }
-        else if (key == "engine_braking") {
-            const auto v = lower(value);
-            if (v == "off") r.config.engine_braking = EngineBrakeMode::Off;
-            else if (v == "normal") r.config.engine_braking = EngineBrakeMode::Normal;
-            else if (v == "strong") r.config.engine_braking = EngineBrakeMode::Strong;
-            else bad();
-        }
-        else if (key == "auto_fast_shifts") set_bool(r.config.auto_fast_shifts);
-        else if (key == "auto_temp_manual") set_bool(r.config.auto_temp_manual);
-        else if (key == "auto_hold_gear") set_bool(r.config.auto_hold_gear);
-        else if (key == "launch_control") {
-            const auto v = lower(value);
-            if (v == "off") r.config.launch_control = LaunchMode::Off;
-            else if (v == "classic") r.config.launch_control = LaunchMode::Classic;
-            else if (v == "sport") r.config.launch_control = LaunchMode::Sport;
-            else if (v == "aggressive") r.config.launch_control = LaunchMode::Aggressive;
-            else bad();
-        }
-        else if (key == "launch_rpm_pct") {
-            if (auto f = parse_float(value); f && *f >= 0.30f && *f <= 0.90f) r.config.launch_rpm_pct = *f;
-            else bad();
-        }
-        else if (key == "launch_turbo_spool") set_bool(r.config.launch_turbo_spool);
-        else if (key == "burnout_mode") {
-            const auto v = lower(value);
-            if (v == "off") r.config.burnout_mode = BurnoutMode::Off;
-            else if (v == "two_pedal" || v == "twopedal") r.config.burnout_mode = BurnoutMode::TwoPedal;
-            else if (v == "line_lock" || v == "linelock") r.config.burnout_mode = BurnoutMode::LineLock;
-            else bad();
-        }
-        else if (key == "free_rev_audio") set_bool(r.config.free_rev_audio);
-        else if (key == "exhaust_pops") set_bool(r.config.exhaust_pops);
-        else if (key == "exhaust_pop_count") {
-            std::uint32_t cnt = 0;
-            const auto* end = value.data() + value.size();
-            const auto [ptr, ec] = std::from_chars(value.data(), end, cnt);
-            if (ec == std::errc{} && ptr == end && cnt >= 1u && cnt <= 6u) {
-                r.config.exhaust_pop_min = cnt;
-                r.config.exhaust_pop_max = cnt;
-            } else bad();
-        }
-        else if (key == "exhaust_pop_min") {
-            std::uint32_t cnt = 0;
-            const auto* end = value.data() + value.size();
-            const auto [ptr, ec] = std::from_chars(value.data(), end, cnt);
-            if (ec == std::errc{} && ptr == end && cnt <= 6u) {
-                r.config.exhaust_pop_min = cnt;
-                if (r.config.exhaust_pop_max < cnt) r.config.exhaust_pop_max = cnt;
-            } else bad();
-        }
-        else if (key == "exhaust_pop_max") {
-            std::uint32_t cnt = 0;
-            const auto* end = value.data() + value.size();
-            const auto [ptr, ec] = std::from_chars(value.data(), end, cnt);
-            if (ec == std::errc{} && ptr == end && cnt >= 1u && cnt <= 6u) {
-                r.config.exhaust_pop_max = cnt;
-                if (r.config.exhaust_pop_min > cnt) r.config.exhaust_pop_min = cnt;
-            } else bad();
-        }
-        else if (key == "exhaust_pop_interval_ms") {
-            std::uint32_t ms = 0;
-            const auto* end = value.data() + value.size();
-            const auto [ptr, ec] = std::from_chars(value.data(), end, ms);
-            if (ec == std::errc{} && ptr == end && ms >= 50u && ms <= 300u) r.config.exhaust_pop_interval_ms = ms;
-            else bad();
-        }
-        else if (key == "exhaust_pop_min_rpm_pct") {
-            if (auto f = parse_float(value); f && *f >= 0.30f && *f <= 0.95f) r.config.exhaust_pop_min_rpm_pct = *f;
-            else bad();
-        }
-        else if (key == "exhaust_pop_chance") {
-            if (auto f = parse_float(value); f && *f >= 0.10f && *f <= 1.0f) r.config.exhaust_pop_chance = *f;
-            else bad();
-        }
-        else if (key == "overrun_burble") set_bool(r.config.overrun_burble);
-        else if (key == "burble_max_pops") {
-            std::uint32_t cnt = 0;
-            const auto* end = value.data() + value.size();
-            const auto [ptr, ec] = std::from_chars(value.data(), end, cnt);
-            if (ec == std::errc{} && ptr == end && cnt >= 1u && cnt <= 12u) r.config.burble_max_pops = cnt;
-            else bad();
-        }
-        else if (key == "burble_intensity") {
-            if (auto f = parse_float(value); f && *f >= 0.1f && *f <= 1.0f) r.config.burble_intensity = *f;
-            else bad();
-        }
-        else if (key == "burble_duration_ms") {
-            std::uint32_t ms = 0;
-            const auto* end = value.data() + value.size();
-            const auto [ptr, ec] = std::from_chars(value.data(), end, ms);
-            if (ec == std::errc{} && ptr == end && ms >= 200u && ms <= 3000u) r.config.burble_duration_ms = ms;
-            else bad();
-        }
-        else if (key == "burble_min_rpm_pct") {
-            if (auto f = parse_float(value); f && *f >= 0.20f && *f <= 0.85f) r.config.burble_min_rpm_pct = *f;
-            else bad();
-        }
-        else if (key == "burble_min_speed_mph") {
-            if (auto f = parse_float(value); f && *f >= 0.0f && *f <= 80.0f) r.config.burble_min_speed_mph = *f;
-            else bad();
-        }
-        else if (key == "exhaust_flames") {
-            const auto v = lower(value);
-            if (v == "off") r.config.exhaust_flames = ExhaustFlameMode::Off;
-            else if (v == "quickshift") r.config.exhaust_flames = ExhaustFlameMode::Quickshift;
-            else if (v == "backfire") r.config.exhaust_flames = ExhaustFlameMode::Backfire;
-            else bad();
-        }
-        else if (key == "exhaust_flame_scale") {
-            if (auto f = parse_float(value); f && *f >= 0.25f && *f <= 2.0f) r.config.exhaust_flame_scale = *f;
-            else bad();
-        }
-        else if (key == "exhaust_flame_interval_ms") {
-            std::uint32_t ms = 0;
-            const auto* end = value.data() + value.size();
-            const auto [ptr, ec] = std::from_chars(value.data(), end, ms);
-            if (ec == std::errc{} && ptr == end && ms >= 100u && ms <= 1200u) r.config.exhaust_flame_interval_ms = ms;
-            else bad();
-        }
-        else if (key == "exhaust_smoke") {
-            const auto v = lower(value);
-            if (v == "off") r.config.exhaust_smoke = ExhaustSmokeMode::Off;
-            else if (v == "free_rev" || v == "freerev") r.config.exhaust_smoke = ExhaustSmokeMode::FreeRev;
-            else if (v == "under_load" || v == "underload") r.config.exhaust_smoke = ExhaustSmokeMode::UnderLoad;
-            else bad();
-        }
-        else if (key == "tcs_mode") {
-            const auto v = lower(value);
-            if (v == "off") r.config.tcs_mode = AssistLevel::Off;
-            else if (v == "sport") r.config.tcs_mode = AssistLevel::Sport;
-            else if (v == "full") r.config.tcs_mode = AssistLevel::Full;
-            else bad();
-        }
-        else if (key == "esc_mode") {
-            const auto v = lower(value);
-            if (v == "off") r.config.esc_mode = AssistLevel::Off;
-            else if (v == "sport") r.config.esc_mode = AssistLevel::Sport;
-            else if (v == "full") r.config.esc_mode = AssistLevel::Full;
-            else bad();
-        }
-        else if (key == "power_slide_protection") set_bool(r.config.power_slide_protection);
-        else if (key == "truck_range_splitter") {
-            const auto v = lower(value);
-            if (v == "off") r.config.truck_range_splitter = TruckMode::Off;
-            else if (v == "auto") r.config.truck_range_splitter = TruckMode::Auto;
-            else if (v == "always") r.config.truck_range_splitter = TruckMode::Always;
-            else bad();
-        }
-        else if (key == "jake_brake") set_bool(r.config.jake_brake);
-        else if (key == "hud_speedometer") set_bool(r.config.hud_speedometer);
-        else if (key == "hud_widget_scale") {
-            if (auto f = parse_float(value); f && *f >= 0.75f && *f <= 2.0f) r.config.hud_widget_scale = *f;
-            else bad();
-        }
-        else if (key == "hud_passenger_mode") set_bool(r.config.hud_passenger_mode);
-        else if (key == "hud_boost_gauge") set_bool(r.config.hud_boost_gauge);
-        else if (key == "hud_fuel_gauge") set_bool(r.config.hud_fuel_gauge);
-        else if (key == "hud_fuel_warn_pct") {
-            if (auto f = parse_float(value); f && *f >= 5.0f && *f <= 40.0f) r.config.hud_fuel_warn_pct = *f;
-            else bad();
-        }
-        else if (key == "hud_engine_sensors") set_bool(r.config.hud_engine_sensors);
-        else if (key == "temp_unit") {
-            const auto v = lower(value);
-            if (v == "c" || v == "celsius") r.config.temp_unit = TempUnit::Celsius;
-            else if (v == "f" || v == "fahrenheit") r.config.temp_unit = TempUnit::Fahrenheit;
-            else bad();
-        }
-        else if (key == "hud_shift_light") set_bool(r.config.hud_shift_light);
-        else if (key == "hud_pedal_bars") set_bool(r.config.hud_pedal_bars);
-        else if (key == "hud_gforce_globe") set_bool(r.config.hud_gforce_globe);
-        else if (key == "hud_drift_telemetry") set_bool(r.config.hud_drift_telemetry);
-        else if (key == "hud_shift_preview") set_bool(r.config.hud_shift_preview);
-        else if (key == "hud_drag_timers") set_bool(r.config.hud_drag_timers);
-        else if (key == "shift_up") set_button(r.config.shift_up, false);
-        else if (key == "shift_down") set_button(r.config.shift_down, false);
-        else if (key == "clutch") set_button(r.config.clutch, true);
-        else if (key == "hands_off") set_button(r.config.hands_off, true);
-        else if (key == "hud") set_bool(r.config.hud);
-        else if (key == "hud_start_mode") {
-            const auto v = lower(value);
-            if (v == "verbose" || v == "full") r.config.hud_start_mode = GaugeMode::Full;
-            else if (v == "minimal" || v == "gear" || v == "gear_only" || v == "gearonly")
-                r.config.hud_start_mode = GaugeMode::GearOnly;
-            else if (v == "off" || v == "hidden" || v == "none") r.config.hud_start_mode = GaugeMode::Off;
-            else bad();
-        }
-        else if (key == "pause_menu") set_bool(r.config.pause_menu);
-        else if (key == "speed_unit") {
-            const auto v = lower(value);
-            if (v == "kmh" || v == "km/h") r.config.speed_unit = SpeedUnit::Kmh;
-            else if (v == "mph") r.config.speed_unit = SpeedUnit::Mph;
-            else bad();
-        }
-        else if (key == "auto_brake_lights") set_bool(r.config.auto_brake_lights);
-        else if (key == "idle_creep") set_bool(r.config.idle_creep);
-        else if (key == "creep_strength") {
-            if (auto f = parse_float(value); f && *f >= 0.2f && *f <= 2.0f) r.config.creep_strength = *f;
-            else bad();
-        }
-        else if (key == "shift_throttle_cut") set_bool(r.config.shift_throttle_cut);
-        else if (key == "shift_throttle_cut_ms") {
-            std::uint32_t ms = 0;
-            const auto* end = value.data() + value.size();
-            const auto [ptr, ec] = std::from_chars(value.data(), end, ms);
-            if (ec == std::errc{} && ptr == end && ms >= 20u && ms <= 500u) r.config.shift_throttle_cut_ms = ms;
-            else bad();
-        }
-        else if (key == "auto_clutch_when_armed") set_bool(r.config.auto_clutch_when_armed);
-        else if (key == "stall_engine") set_bool(r.config.stall_engine);
-        else if (key == "engine_damage") set_bool(r.config.engine_damage);
-        else if (key == "engine_damage_scale") {
-            if (auto f = parse_float(value); f && *f >= 0.1f && *f <= 5.0f) r.config.engine_damage_scale = *f;
-            else bad();
-        }
-        else if (key == "check_updates") set_bool(r.config.check_updates);
-        else if (key == "warn_outdated_vise") set_bool(r.config.warn_outdated_vise);
-        else if (key == "log") set_bool(r.config.log);
-        else if (key == "hud_size") {
-            if (auto f = parse_float(value); f && *f >= 75.0f && *f <= 400.0f) r.config.hud_size = *f;
-            else bad();
-        }
-        else if (key == "hud_x" || key == "hud_y") {
-            float& field = key == "hud_x" ? r.config.hud_x : r.config.hud_y;
-            if (auto f = parse_float(value); f && *f >= 0.0f && *f <= 100.0f) field = *f;
-            else bad();
-        }
-        else if (key == "hud_speed_x" || key == "hud_speed_y" ||
-                 key == "hud_speed_unit_x" || key == "hud_speed_unit_y" ||
-                 key == "hud_shift_light_x" || key == "hud_shift_light_y" ||
-                 key == "hud_pedals_x" || key == "hud_pedals_y" ||
-                 key == "hud_boost_x" || key == "hud_boost_y" ||
-                 key == "hud_fuel_x" || key == "hud_fuel_y" ||
-                 key == "hud_preview_x" || key == "hud_preview_y" ||
-                 key == "hud_sensors_x" || key == "hud_sensors_y" ||
-                 key == "hud_drift_x" || key == "hud_drift_y" ||
-                 key == "hud_gforce_x" || key == "hud_gforce_y" ||
-                 key == "hud_drag_x" || key == "hud_drag_y") {
-            float* field = nullptr;
-            if (key == "hud_speed_x") field = &r.config.hud_speed_x;
-            else if (key == "hud_speed_y") field = &r.config.hud_speed_y;
-            else if (key == "hud_speed_unit_x") field = &r.config.hud_speed_unit_x;
-            else if (key == "hud_speed_unit_y") field = &r.config.hud_speed_unit_y;
-            else if (key == "hud_shift_light_x") field = &r.config.hud_shift_light_x;
-            else if (key == "hud_shift_light_y") field = &r.config.hud_shift_light_y;
-            else if (key == "hud_pedals_x") field = &r.config.hud_pedals_x;
-            else if (key == "hud_pedals_y") field = &r.config.hud_pedals_y;
-            else if (key == "hud_boost_x") field = &r.config.hud_boost_x;
-            else if (key == "hud_boost_y") field = &r.config.hud_boost_y;
-            else if (key == "hud_fuel_x") field = &r.config.hud_fuel_x;
-            else if (key == "hud_fuel_y") field = &r.config.hud_fuel_y;
-            else if (key == "hud_preview_x") field = &r.config.hud_preview_x;
-            else if (key == "hud_preview_y") field = &r.config.hud_preview_y;
-            else if (key == "hud_sensors_x") field = &r.config.hud_sensors_x;
-            else if (key == "hud_sensors_y") field = &r.config.hud_sensors_y;
-            else if (key == "hud_drift_x") field = &r.config.hud_drift_x;
-            else if (key == "hud_drift_y") field = &r.config.hud_drift_y;
-            else if (key == "hud_gforce_x") field = &r.config.hud_gforce_x;
-            else if (key == "hud_gforce_y") field = &r.config.hud_gforce_y;
-            else if (key == "hud_drag_x") field = &r.config.hud_drag_x;
-            else if (key == "hud_drag_y") field = &r.config.hud_drag_y;
-            if (lower(value) == "auto") *field = -1.0f;
-            else if (auto f = parse_float(value); f && *f >= -1.0f && *f <= 100.0f) *field = *f;
-            else bad();
-        }
-        else if (key == "hud_widgets_x" || key == "hud_widgets_y" ||
-                 key == "hud_perf_x" || key == "hud_perf_y") {
-            // Deprecated group keys replaced by per-widget coordinates; ignore silently.
-        }
-        else if (key == "gauge_toggle") set_button(r.config.gauge_toggle, true);
-        else if (key == "over_rev_limit") {
-            if (lower(value) == "off" || value == "0") r.config.over_rev_limit = 0.0f;
-            else if (auto f = parse_float(value); f && *f >= 1.0f && *f <= 2.0f) r.config.over_rev_limit = *f;
-            else bad();
-        } else {
-            r.warnings.push_back(where + "unknown key '" + key + "'");
+        switch (apply_config_key(r.config, key, value)) {
+            case KeyMatch::Ok:
+                break;
+            case KeyMatch::BadValue:
+                r.warnings.push_back(make_bad_value_warning(where, key, value));
+                break;
+            case KeyMatch::NotMatched:
+                r.warnings.push_back(make_unknown_key_warning(where, key));
+                break;
         }
     }
 
-    if (r.config.shift_up == r.config.shift_down) {
-        r.warnings.push_back("shift_up and shift_down are the same button; using X up and B down");
-        r.config.shift_up = button::kX;
-        r.config.shift_down = button::kB;
-    }
-    {
-        const auto& k = r.config.keys;
-        const std::uint8_t all[] = {k.up, k.down, k.clutch, k.toggle, k.gauge};
-        bool clash = false;
-        for (std::size_t i = 0; i < std::size(all); ++i)
-            for (std::size_t j = i + 1; j < std::size(all); ++j) clash |= all[i] != 0 && all[i] == all[j];
-        if (clash) {
-            r.warnings.push_back("key_up, key_down, key_clutch, key_toggle and key_gauge share a key; using [ ] - = 0");
-            r.config.keys = KeyBindings{};
-        }
-    }
-    const auto& c = r.config;
-    if (c.hands_off != 0 && (c.hands_off == c.shift_up || c.hands_off == c.shift_down || c.hands_off == c.clutch)) {
-        r.warnings.push_back("hands_off is also a shift or clutch button; hands_off is off");
-        r.config.hands_off = 0;
-    }
-    if (c.gauge_toggle != 0 && c.gauge_toggle == c.hands_off) {
-        r.warnings.push_back("gauge_toggle is the hands_off button; gauge_toggle is off");
-        r.config.gauge_toggle = 0;
-    }
+    validate_config_bindings(r);
     return r;
 }
 
@@ -784,13 +886,7 @@ constexpr IniTemplateEntry kIniTemplate[] = {
 // Explicitly retired keys pruned automatically from outdated NativeTransmission.ini files.
 // Unknown/custom user keys not listed here are never removed.
 constexpr std::string_view kDeprecatedIniKeys[] = {
-    "enabled",
-    "prompt_x",
-    "prompt_y",
-    "hud_widgets_x",
-    "hud_widgets_y",
-    "hud_perf_x",
-    "hud_perf_y",
+    "enabled", "prompt_x", "prompt_y", "hud_widgets_x", "hud_widgets_y", "hud_perf_x", "hud_perf_y",
 };
 
 bool is_section_divider_comment(std::string_view trimmed) {
@@ -834,6 +930,77 @@ std::vector<std::string> split_lines(std::string_view text) {
     return lines;
 }
 
+std::optional<std::size_t> find_ini_key(const std::vector<std::string>& lines, std::string_view key) {
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (auto k = key_on_line(lines[i]); k && *k == key) return i;
+    }
+    return std::nullopt;
+}
+
+std::size_t rewind_attached_comments(const std::vector<std::string>& lines, std::size_t pos) {
+    std::size_t start = pos;
+    while (start > 0) {
+        const auto prev = trim(lines[start - 1]);
+        if (!prev.empty() && (prev.front() == ';' || prev.front() == '#') && !is_section_divider_comment(prev)) {
+            --start;
+        } else {
+            break;
+        }
+    }
+    return start;
+}
+
+void strip_deprecated_ini_keys(std::vector<std::string>& lines, IniAppendResult& res) {
+    for (const auto dep : kDeprecatedIniKeys) {
+        bool removed_this = false;
+        while (auto pos = find_ini_key(lines, dep)) {
+            std::size_t start = rewind_attached_comments(lines, *pos);
+            // Never strip a file-header comment block anchored at line 0.
+            if (start == 0 && start < *pos) start = *pos;
+            lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(start),
+                        lines.begin() + static_cast<std::ptrdiff_t>(*pos + 1));
+            removed_this = true;
+        }
+        if (removed_this) res.removed_keys.push_back(dep);
+    }
+    if (!res.removed_keys.empty()) collapse_duplicate_blank_lines(lines);
+}
+
+void insert_missing_ini_key(std::vector<std::string>& lines, std::size_t idx, IniAppendResult& res) {
+    constexpr std::size_t kCount = std::size(kIniTemplate);
+    const auto& entry = kIniTemplate[idx];
+    if (find_ini_key(lines, entry.key)) return;
+
+    std::optional<std::size_t> anchor;
+    for (std::size_t j = idx + 1; j < kCount; ++j) {
+        if (auto pos = find_ini_key(lines, kIniTemplate[j].key)) {
+            anchor = pos;
+            break;
+        }
+    }
+
+    std::vector<std::string> block_lines = split_lines(entry.block);
+    if (anchor) {
+        std::size_t insert_at = rewind_attached_comments(lines, *anchor);
+        while (insert_at > 0 && trim(lines[insert_at - 1]).empty()) {
+            --insert_at;
+            lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(insert_at));
+        }
+        std::vector<std::string> to_insert;
+        to_insert.reserve(block_lines.size() + 2);
+        if (insert_at > 0) to_insert.emplace_back();
+        for (auto& bl : block_lines) to_insert.push_back(std::move(bl));
+        to_insert.emplace_back();
+        lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(insert_at), std::make_move_iterator(to_insert.begin()),
+                     std::make_move_iterator(to_insert.end()));
+    } else {
+        while (!lines.empty() && trim(lines.back()).empty()) lines.pop_back();
+        if (!lines.empty()) lines.emplace_back();
+        for (auto& bl : block_lines) lines.push_back(std::move(bl));
+    }
+    res.added_keys.push_back(entry.key);
+}
+
 }  // namespace
 
 std::string default_ini_text() {
@@ -848,106 +1015,21 @@ std::string default_ini_text() {
 
 std::optional<IniAppendResult> append_missing_ini_keys(std::string_view existing) {
     const bool has_bom = existing.starts_with("\xEF\xBB\xBF");
-    std::string_view body = has_bom ? existing.substr(3) : existing;
+    const std::string_view body = has_bom ? existing.substr(3) : existing;
     const std::string_view eol = (body.find("\r\n") != std::string_view::npos) ? "\r\n" : "\n";
 
     std::vector<std::string> lines = split_lines(body);
 
-    auto find_key = [&](std::string_view key) -> std::optional<std::size_t> {
-        for (std::size_t i = 0; i < lines.size(); ++i) {
-            if (auto k = key_on_line(lines[i]); k && *k == key) return i;
-        }
-        return std::nullopt;
-    };
-
-    bool any_missing = false;
-    for (const auto& entry : kIniTemplate) {
-        if (!find_key(entry.key)) {
-            any_missing = true;
-            break;
-        }
-    }
-    bool any_deprecated = false;
-    for (const auto dep : kDeprecatedIniKeys) {
-        if (find_key(dep)) {
-            any_deprecated = true;
-            break;
-        }
-    }
+    const bool any_missing = std::ranges::any_of(
+        kIniTemplate, [&](const IniTemplateEntry& entry) { return !find_ini_key(lines, entry.key); });
+    const bool any_deprecated = std::ranges::any_of(
+        kDeprecatedIniKeys, [&](std::string_view dep) { return find_ini_key(lines, dep).has_value(); });
     if (!any_missing && !any_deprecated) return std::nullopt;
 
     IniAppendResult res;
-    for (const auto dep : kDeprecatedIniKeys) {
-        bool removed_this = false;
-        while (auto pos = find_key(dep)) {
-            std::size_t start = *pos;
-            while (start > 0) {
-                const auto prev = trim(lines[start - 1]);
-                if (!prev.empty() && (prev.front() == ';' || prev.front() == '#') &&
-                    !is_section_divider_comment(prev)) {
-                    --start;
-                } else {
-                    break;
-                }
-            }
-            // Never strip a file-header comment block anchored at line 0.
-            if (start == 0 && start < *pos) {
-                start = *pos;
-            }
-            lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(start),
-                        lines.begin() + static_cast<std::ptrdiff_t>(*pos + 1));
-            removed_this = true;
-        }
-        if (removed_this) res.removed_keys.push_back(dep);
-    }
-    if (!res.removed_keys.empty()) {
-        collapse_duplicate_blank_lines(lines);
-    }
-
-    constexpr std::size_t kCount = std::size(kIniTemplate);
-    for (std::size_t idx = 0; idx < kCount; ++idx) {
-        const auto& entry = kIniTemplate[idx];
-        if (find_key(entry.key)) continue;
-
-        std::optional<std::size_t> anchor;
-        for (std::size_t j = idx + 1; j < kCount; ++j) {
-            if (auto pos = find_key(kIniTemplate[j].key)) {
-                anchor = pos;
-                break;
-            }
-        }
-
-        std::vector<std::string> block_lines = split_lines(entry.block);
-
-        if (anchor) {
-            std::size_t insert_at = *anchor;
-            while (insert_at > 0) {
-                const auto prev = trim(lines[insert_at - 1]);
-                if (!prev.empty() && (prev.front() == ';' || prev.front() == '#') &&
-                    !is_section_divider_comment(prev)) {
-                    --insert_at;
-                } else {
-                    break;
-                }
-            }
-            while (insert_at > 0 && trim(lines[insert_at - 1]).empty()) {
-                --insert_at;
-                lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(insert_at));
-            }
-            std::vector<std::string> to_insert;
-            to_insert.reserve(block_lines.size() + 2);
-            if (insert_at > 0) to_insert.emplace_back();
-            for (auto& bl : block_lines) to_insert.push_back(std::move(bl));
-            to_insert.emplace_back();
-            lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(insert_at),
-                         std::make_move_iterator(to_insert.begin()),
-                         std::make_move_iterator(to_insert.end()));
-        } else {
-            while (!lines.empty() && trim(lines.back()).empty()) lines.pop_back();
-            if (!lines.empty()) lines.emplace_back();
-            for (auto& bl : block_lines) lines.push_back(std::move(bl));
-        }
-        res.added_keys.push_back(entry.key);
+    strip_deprecated_ini_keys(lines, res);
+    for (std::size_t idx = 0; idx < std::size(kIniTemplate); ++idx) {
+        insert_missing_ini_key(lines, idx, res);
     }
 
     while (!lines.empty() && trim(lines.back()).empty()) lines.pop_back();
@@ -967,8 +1049,8 @@ std::wstring ini_path_for_module(std::wstring_view module_path) {
     auto is_sep = [](wchar_t c) { return c == L'\\' || c == L'/'; };
     auto parent = [&](std::wstring_view p) {
         auto end = p.size();
-        while (end > 0 && !is_sep(p[end - 1])) --end;   // drop the last name
-        while (end > 0 && is_sep(p[end - 1])) --end;    // and the separator(s) before it
+        while (end > 0 && !is_sep(p[end - 1])) --end;  // drop the last name
+        while (end > 0 && is_sep(p[end - 1])) --end;   // and the separator(s) before it
         return p.substr(0, end);
     };
     auto last_name = [&](std::wstring_view p) {

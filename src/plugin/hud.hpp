@@ -7,9 +7,9 @@
 // SharedState's atomics only and never calls the game.
 #pragma once
 
-#include <string>
-
 #include <vise.h>
+
+#include <string>
 
 #include "core/config.hpp"
 

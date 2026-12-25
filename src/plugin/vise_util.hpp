@@ -1,14 +1,16 @@
 // Small helpers for talking to the VISE host, shared by the plugin's parts.
 #pragma once
 
+#include <vise.h>
+
 #include <cstdint>
 #include <string_view>
 
-#include <vise.h>
-
 namespace mt::plugin {
 
-constexpr vise_str_view_t sv(std::string_view s) { return {s.data(), s.size()}; }
+constexpr vise_str_view_t sv(std::string_view s) {
+    return {s.data(), s.size()};
+}
 
 // Calls a game native by hash with the arguments already in `c`. False when
 // the call failed; on success `c.returns` holds `c.return_count` cells.

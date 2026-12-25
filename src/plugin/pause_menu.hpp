@@ -2,9 +2,9 @@
 // NativeFirstPerson's two-column native Settings UI.
 #pragma once
 
-#include <string>
-
 #include <vise.h>
+
+#include <string>
 
 namespace mt::plugin {
 

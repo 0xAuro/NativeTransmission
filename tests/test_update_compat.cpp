@@ -36,10 +36,9 @@ TEST_CASE("extracts top-level string fields from vise-bundle.json and vise-compa
     CHECK(min_v == "0.9.0");
     CHECK(rec_v == "0.9.2");
 
-    CHECK(evaluate_vise_compat("0.8.5", min_v, rec_v) ==
-          UpdateNotice{NoticeKind::ViseRequired, "0.8.5", "0.9.0"});
+    CHECK(evaluate_vise_compat("0.8.5", min_v, rec_v) == UpdateNotice{NoticeKind::ViseRequired, "0.8.5", "0.9.0", {}});
     CHECK(evaluate_vise_compat("0.9.1", min_v, rec_v) ==
-          UpdateNotice{NoticeKind::ViseRecommended, "0.9.1", "0.9.2"});
+          UpdateNotice{NoticeKind::ViseRecommended, "0.9.1", "0.9.2", {}});
     CHECK_FALSE(evaluate_vise_compat("0.9.2", min_v, rec_v).has_value());
 }
 

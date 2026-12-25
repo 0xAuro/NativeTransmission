@@ -4,9 +4,9 @@
 // shoulder buttons and connection state for PlayStation icon auto-detection.
 #pragma once
 
-#include <windows.h>
 #include <hidsdi.h>
 #include <setupapi.h>
+#include <windows.h>
 
 #include <algorithm>
 #include <array>
@@ -45,10 +45,13 @@ inline std::optional<Kind> classify(std::uint16_t vendor, std::uint16_t product)
     switch (product) {
         case 0x05C4u:
         case 0x09CCu:
-        case 0x0BA0u: return Kind::DualShock4;
+        case 0x0BA0u:
+            return Kind::DualShock4;
         case 0x0CE6u:
-        case 0x0DF2u: return Kind::DualSense;
-        default: return std::nullopt;
+        case 0x0DF2u:
+            return Kind::DualSense;
+        default:
+            return std::nullopt;
     }
 }
 
@@ -72,15 +75,32 @@ inline std::optional<std::uint16_t> parse_report(Kind pad, const std::uint8_t* d
     const std::uint8_t b1 = data[at + 1];
     std::uint16_t out = 0;
     switch (b0 & 0x0Fu) {
-        case 0: out = kPadUp; break;
-        case 1: out = kPadUp | kPadRight; break;
-        case 2: out = kPadRight; break;
-        case 3: out = kPadRight | kPadDown; break;
-        case 4: out = kPadDown; break;
-        case 5: out = kPadDown | kPadLeft; break;
-        case 6: out = kPadLeft; break;
-        case 7: out = kPadLeft | kPadUp; break;
-        default: break;
+        case 0:
+            out = kPadUp;
+            break;
+        case 1:
+            out = kPadUp | kPadRight;
+            break;
+        case 2:
+            out = kPadRight;
+            break;
+        case 3:
+            out = kPadRight | kPadDown;
+            break;
+        case 4:
+            out = kPadDown;
+            break;
+        case 5:
+            out = kPadDown | kPadLeft;
+            break;
+        case 6:
+            out = kPadLeft;
+            break;
+        case 7:
+            out = kPadLeft | kPadUp;
+            break;
+        default:
+            break;
     }
     if (b0 & 0x10u) out |= kPadX;   // Square
     if (b0 & 0x20u) out |= kPadA;   // Cross

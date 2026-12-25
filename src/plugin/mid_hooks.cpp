@@ -6,7 +6,6 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
-
 #include <safetyhook.hpp>
 
 #include "core/game_facts.hpp"
@@ -67,20 +66,21 @@ constexpr ExhaustRoute kExhaustRoutes[19] = {
     {0x123468u, 0x12350eu}, {0x123622u, 0x12376fu}, {0x1237d7u, 0x123943u},
 };
 constexpr std::uint32_t kLiftClips[32] = {
-    0x121884u, 0x121885u, 0x121886u, 0x121887u, 0x121888u, 0x121889u, 0x12188au,
-    0x12187fu, 0x121880u, 0x121881u, 0x121882u, 0x121883u,
-    0x121866u, 0x121867u, 0x121868u, 0x121869u,
-    0x1218f6u, 0x1218f7u,
-    0x1218a8u, 0x1218a9u, 0x1218aau, 0x1218abu, 0x1218acu,
-    0x12190eu, 0x12190fu,
-    0x121878u, 0x121879u, 0x12187au, 0x12187bu, 0x12187cu, 0x12187du, 0x12187eu,
+    0x121884u, 0x121885u, 0x121886u, 0x121887u, 0x121888u, 0x121889u, 0x12188au, 0x12187fu,
+    0x121880u, 0x121881u, 0x121882u, 0x121883u, 0x121866u, 0x121867u, 0x121868u, 0x121869u,
+    0x1218f6u, 0x1218f7u, 0x1218a8u, 0x1218a9u, 0x1218aau, 0x1218abu, 0x1218acu, 0x12190eu,
+    0x12190fu, 0x121878u, 0x121879u, 0x12187au, 0x12187bu, 0x12187cu, 0x12187du, 0x12187eu,
 };
-struct LiftSpan { std::uint8_t first, count; };
+struct LiftSpan {
+    std::uint8_t first, count;
+};
 constexpr LiftSpan kLiftSpans[19] = {
-    {0, 7}, {0, 7}, {7, 5}, {0, 7}, {12, 4}, {0, 7}, {7, 5}, {0, 7}, {16, 2}, {7, 5},
-    {0, 7}, {7, 5}, {18, 5}, {18, 5}, {7, 5}, {23, 2}, {25, 7}, {18, 5}, {7, 5},
+    {0, 7}, {0, 7}, {7, 5},  {0, 7},  {12, 4}, {0, 7},  {7, 5},  {0, 7},  {16, 2}, {7, 5},
+    {0, 7}, {7, 5}, {18, 5}, {18, 5}, {7, 5},  {23, 2}, {25, 7}, {18, 5}, {7, 5},
 };
-constexpr std::uint64_t voice_id(std::uint32_t id) { return 0x001fffff00000000ull | id; }
+constexpr std::uint64_t voice_id(std::uint32_t id) {
+    return 0x001fffff00000000ull | id;
+}
 
 // Active vehicle targeting
 std::atomic<std::uint32_t> g_target_ecs{0};
@@ -107,7 +107,9 @@ std::atomic_flag g_dash_lock = ATOMIC_FLAG_INIT;
 DashboardTelemetry g_dash{};
 std::uint64_t g_dash_ms = 0;
 
-bool ptr_ok(std::uintptr_t p) { return p >= 0x10000ull && (p >> 47) == 0 && (p & 7) == 0; }
+bool ptr_ok(std::uintptr_t p) {
+    return p >= 0x10000ull && (p >> 47) == 0 && (p & 7) == 0;
+}
 
 template <typename T>
 T rd(std::uintptr_t base, std::size_t off) {
@@ -168,8 +170,8 @@ bool brake_layout_ok() {
     __try {
         return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kWheelBrakeMidRva),
                            "\xc5\xf8\x28\x74\x24\x20\xc5\xf8\x28\x7c\x24\x30", 12) == 0 &&
-               std::memcmp(reinterpret_cast<const void*>(g_base + 0x519118c),
-                           "\x4b\x8b\xbc\xfc\x70\x12\x00\x00", 8) == 0;
+               std::memcmp(reinterpret_cast<const void*>(g_base + 0x519118c), "\x4b\x8b\xbc\xfc\x70\x12\x00\x00", 8) ==
+                   0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -247,7 +249,8 @@ bool turbo_layout_ok() {
     __try {
         return std::memcmp(reinterpret_cast<const void*>(g_base + kTurboSiteRva - 8),
                            "\xc5\xfa\x10\x88\x40\x02\x00\x00\x48\x8d\x8e\xa0\x00\x00\x00"
-                           "\xe8\xbf\x0a\x30\x04\xc5\xaa\x59\xc8", 24) == 0;
+                           "\xe8\xbf\x0a\x30\x04\xc5\xaa\x59\xc8",
+                           24) == 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -300,8 +303,8 @@ bool mix_layout_ok() {
     __try {
         return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kAudioMixMidRva),
                            "\xe8\x9f\x01\x00\x00\x48\x85\xc0", 8) == 0 &&
-               std::memcmp(reinterpret_cast<const void*>(g_base + 0x50061f0),
-                           "\x41\x56\x56\x57\x53\x48\x83\xec\x28", 9) == 0;
+               std::memcmp(reinterpret_cast<const void*>(g_base + 0x50061f0), "\x41\x56\x56\x57\x53\x48\x83\xec\x28",
+                           9) == 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -337,11 +340,13 @@ void mid_hooks_install(std::uintptr_t image_base) {
 
     int ok_wheel = 0, ok_brake = 0, ok_rpm = 0, ok_turbo = 0, ok_dash = 0, ok_mix = 0;
     if (wheel_layout_ok()) {
-        g_wheel_hook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + game::ecs::kWheelReadMidRva), on_wheel_read);
+        g_wheel_hook =
+            safetyhook::create_mid(reinterpret_cast<void*>(g_base + game::ecs::kWheelReadMidRva), on_wheel_read);
         ok_wheel = static_cast<bool>(g_wheel_hook) ? 1 : 0;
     }
     if (brake_layout_ok()) {
-        g_brake_hook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + game::ecs::kWheelBrakeMidRva), on_wheel_brake);
+        g_brake_hook =
+            safetyhook::create_mid(reinterpret_cast<void*>(g_base + game::ecs::kWheelBrakeMidRva), on_wheel_brake);
         ok_brake = static_cast<bool>(g_brake_hook) ? 1 : 0;
     }
     if (rpm_layout_ok()) {
@@ -353,7 +358,8 @@ void mid_hooks_install(std::uintptr_t image_base) {
         ok_turbo = static_cast<bool>(g_turbo_hook) ? 1 : 0;
     }
     if (dash_layout_ok()) {
-        g_dash_hook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + game::ecs::kDashboardMidRva), on_dashboard);
+        g_dash_hook =
+            safetyhook::create_mid(reinterpret_cast<void*>(g_base + game::ecs::kDashboardMidRva), on_dashboard);
         ok_dash = static_cast<bool>(g_dash_hook) ? 1 : 0;
     }
     if (mix_layout_ok()) {
@@ -379,8 +385,7 @@ void mid_hooks_install(std::uintptr_t image_base) {
     };
     if (hash_matches(game::ecs::kDisableCtrlHashRva, 0xF863094301664992ull)) {
         g_disable_ctrl_hook = safetyhook::create_mid(
-            reinterpret_cast<void*>(g_base + game::ecs::kDisableCtrlImplRva),
-            [](SafetyHookContext& ctx) {
+            reinterpret_cast<void*>(g_base + game::ecs::kDisableCtrlImplRva), [](SafetyHookContext& ctx) {
                 if (g_stopping.load(std::memory_order_relaxed)) return;
                 if (static_cast<std::uint32_t>(ctx.rcx) != 0u) return;
                 const std::uint32_t act = static_cast<std::uint32_t>(ctx.rdx);
@@ -392,24 +397,22 @@ void mid_hooks_install(std::uintptr_t image_base) {
     }
     if (hash_matches(game::ecs::kOpenListMenuHashRva, 0x99E3B31A96BBCDB7ull) &&
         hash_matches(game::ecs::kCloseListMenuHashRva, 0x147BAA06E0592E15ull)) {
-        g_open_list_hook = safetyhook::create_mid(
-            reinterpret_cast<void*>(g_base + game::ecs::kOpenListMenuImplRva),
-            [](SafetyHookContext&) {
-                if (!g_stopping.load(std::memory_order_relaxed)) {
-                    g_list_menu_open.store(true, std::memory_order_relaxed);
-                }
-            });
-        g_close_list_hook = safetyhook::create_mid(
-            reinterpret_cast<void*>(g_base + game::ecs::kCloseListMenuImplRva),
-            [](SafetyHookContext&) {
-                if (!g_stopping.load(std::memory_order_relaxed)) {
-                    g_list_menu_open.store(false, std::memory_order_relaxed);
-                }
-            });
+        g_open_list_hook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + game::ecs::kOpenListMenuImplRva),
+                                                  [](SafetyHookContext&) {
+                                                      if (!g_stopping.load(std::memory_order_relaxed)) {
+                                                          g_list_menu_open.store(true, std::memory_order_relaxed);
+                                                      }
+                                                  });
+        g_close_list_hook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + game::ecs::kCloseListMenuImplRva),
+                                                   [](SafetyHookContext&) {
+                                                       if (!g_stopping.load(std::memory_order_relaxed)) {
+                                                           g_list_menu_open.store(false, std::memory_order_relaxed);
+                                                       }
+                                                   });
         ok_list = (static_cast<bool>(g_open_list_hook) && static_cast<bool>(g_close_list_hook)) ? 1 : 0;
     }
-    MT_INFO("mid_hooks: wheel=%d brake=%d rpm=%d turbo=%d dash=%d mix=%d ctrl=%d list=%d",
-            ok_wheel, ok_brake, ok_rpm, ok_turbo, ok_dash, ok_mix, ok_ctrl, ok_list);
+    MT_INFO("mid_hooks: wheel=%d brake=%d rpm=%d turbo=%d dash=%d mix=%d ctrl=%d list=%d", ok_wheel, ok_brake, ok_rpm,
+            ok_turbo, ok_dash, ok_mix, ok_ctrl, ok_list);
 }
 
 void mid_hooks_remove() {
@@ -432,9 +435,8 @@ void mid_hooks_remove() {
     g_close_list_hook.reset();
 }
 
-void mid_hooks_set_target(std::uint32_t ecs_id, std::uintptr_t gearbox, std::uintptr_t engine,
-                          bool free_rev_active, float free_rev_pitch, bool launch_spool_active,
-                          std::uint64_t /*now_ms*/) {
+void mid_hooks_set_target(std::uint32_t ecs_id, std::uintptr_t gearbox, std::uintptr_t engine, bool free_rev_active,
+                          float free_rev_pitch, bool launch_spool_active, std::uint64_t /*now_ms*/) {
     g_target_ecs.store(ecs_id, std::memory_order_relaxed);
     g_target_box.store(gearbox, std::memory_order_relaxed);
     g_target_engine.store(engine, std::memory_order_relaxed);
@@ -487,7 +489,9 @@ DashboardTelemetry mid_hooks_poll_dashboard() {
     return out;
 }
 
-bool mid_hooks_exhaust_router_ready() { return g_mix_ready.load(std::memory_order_acquire); }
+bool mid_hooks_exhaust_router_ready() {
+    return g_mix_ready.load(std::memory_order_acquire);
+}
 
 void mid_hooks_arm_exhaust_router(std::uint32_t route_mask, bool lift_mode) {
     g_mix_mask.store(route_mask, std::memory_order_relaxed);
@@ -508,6 +512,8 @@ bool mid_hooks_veh_accel_disabled() {
     return now >= stamp && (now - stamp) <= 200u;
 }
 
-bool mid_hooks_list_menu_open() { return g_list_menu_open.load(std::memory_order_relaxed); }
+bool mid_hooks_list_menu_open() {
+    return g_list_menu_open.load(std::memory_order_relaxed);
+}
 
 }  // namespace mt::plugin

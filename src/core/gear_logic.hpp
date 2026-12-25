@@ -43,8 +43,8 @@ bool is_trusted(const EngineReading& e, float engaged_ratio);
 // Revs in gear `to` at the present road speed, as a share of top: they scale
 // with the ratio (the wheels turn as fast in either gear). nullopt when the
 // numbers are untrusted, `to` is out of range or its ratio is not forward.
-std::optional<float> revs_share_after(const GearboxView& b, std::span<const float> ratios,
-                                      const EngineReading& e, std::int32_t to);
+std::optional<float> revs_share_after(const GearboxView& b, std::span<const float> ratios, const EngineReading& e,
+                                      std::int32_t to);
 
 struct GearChoice {
     std::int32_t gear = 0;     // index to hold
@@ -58,18 +58,16 @@ struct GearChoice {
 // above `over_rev_limit` x top revs is refused. `revs(g)` gives gear g's revs
 // share (std::optional<float>, nullopt = unknown = allowed).
 template <class RevsFn>
-GearChoice decide(const GearboxView& b, std::int32_t held, std::int32_t pending, float over_rev_limit,
-                  RevsFn&& revs) {
+GearChoice decide(const GearboxView& b, std::int32_t held, std::int32_t pending, float over_rev_limit, RevsFn&& revs) {
     const bool has_rev = b.reverse >= 0 && b.reverse < b.first;
-    auto valid_gear = [&](std::int32_t g) {
-        return (has_rev && g == b.reverse) || (g >= b.first && g <= b.top());
-    };
+    auto valid_gear = [&](std::int32_t g) { return (has_rev && g == b.reverse) || (g >= b.first && g <= b.top()); };
     GearChoice c;
-    c.gear = valid_gear(held) ? held
-                              : (valid_gear(b.engaged) ? b.engaged : b.first);
+    c.gear = valid_gear(held) ? held : (valid_gear(b.engaged) ? b.engaged : b.first);
     for (; pending > 0; --pending) {
-        if (has_rev && c.gear == b.reverse) c.gear = b.first;
-        else if (c.gear < b.top()) ++c.gear;
+        if (has_rev && c.gear == b.reverse)
+            c.gear = b.first;
+        else if (c.gear < b.top())
+            ++c.gear;
     }
     for (; pending < 0; ++pending) {
         if (has_rev && c.gear == b.reverse) continue;

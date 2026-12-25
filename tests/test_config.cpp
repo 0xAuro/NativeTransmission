@@ -213,7 +213,8 @@ TEST_CASE("append_missing_ini_keys preserves order, values, comments, BOM, and C
     CHECK_FALSE(append_missing_ini_keys(updated->text).has_value());
 }
 
-TEST_CASE("append_missing_ini_keys prunes explicitly deprecated keys without touching section headers or custom lines") {
+TEST_CASE(
+    "append_missing_ini_keys prunes explicitly deprecated keys without touching section headers or custom lines") {
     std::string old = default_ini_text();
     old +=
         "\n; --- Legacy Section ---\n"

@@ -12,11 +12,21 @@ constexpr ShiftContext kAuto{true, true, false};
 constexpr ShiftContext kParked{false, true, true};  // in a car, gearbox not found (yet)
 constexpr ShiftContext kOnFoot{false, false, true};
 
-KeysDown up() { return {true, false, false, false}; }
-KeysDown down() { return {false, true, false, false}; }
-KeysDown clutch() { return {false, false, true, false}; }
-KeysDown toggle() { return {false, false, false, true}; }
-KeysDown gauge() { return {false, false, false, false, true}; }
+KeysDown up() {
+    return {true, false, false, false};
+}
+KeysDown down() {
+    return {false, true, false, false};
+}
+KeysDown clutch() {
+    return {false, false, true, false};
+}
+KeysDown toggle() {
+    return {false, false, false, true};
+}
+KeysDown gauge() {
+    return {false, false, false, false, true};
+}
 
 constexpr ShiftContext kInCarGauge{false, true, false, true};  // in a car, automatic, gearbox not found
 constexpr ShiftContext kOnFootGauge{false, false, false, true};
@@ -134,7 +144,7 @@ TEST_CASE("ini: keys that share a key fall back to [ ] - = 0") {
 
 TEST_CASE("the gauge key shows/hides the gauge once per press, whenever the player sits in a car") {
     KeyboardInput k;
-    CHECK(k.update(gauge(), kInCarGauge).gauge_toggled);  // no hold-DOWN needed, any mode
+    CHECK(k.update(gauge(), kInCarGauge).gauge_toggled);        // no hold-DOWN needed, any mode
     CHECK_FALSE(k.update(gauge(), kInCarGauge).gauge_toggled);  // held
     CHECK_FALSE(k.update({}, kInCarGauge).gauge_toggled);
     CHECK(k.update(gauge(), kManual).gauge_toggled == false);  // kManual: no gauge registered

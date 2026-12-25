@@ -35,10 +35,8 @@ constexpr std::uint32_t kFxSmoke = joaat("veh_exhaust_start");
 
 // Vehicle skeleton exhaust bone hashes in 1.0.2.1: exhaust, exhaust_2 .. exhaust_16.
 constexpr std::array<std::uint32_t, 16> kExhaustBoneHashes = {
-    0x80116E55u, 0xB5A13FD0u, 0xFEE4D256u, 0x111776BBu,
-    0x63571B31u, 0x7594BFACu, 0xBF06529Au, 0xD0CCF627u,
-    0x1A618947u, 0x9AFE161Au, 0xD6838D20u, 0xE841B09Cu,
-    0xB228C46Bu, 0xC5EBEBF1u, 0x1F8B1F36u, 0x31134246u,
+    0x80116E55u, 0xB5A13FD0u, 0xFEE4D256u, 0x111776BBu, 0x63571B31u, 0x7594BFACu, 0xBF06529Au, 0xD0CCF627u,
+    0x1A618947u, 0x9AFE161Au, 0xD6838D20u, 0xE841B09Cu, 0xB228C46Bu, 0xC5EBEBF1u, 0x1F8B1F36u, 0x31134246u,
 };
 
 struct Outlet {
@@ -130,8 +128,8 @@ OutletList find_exhaust_outlets(const vise_host_api_v1* host, std::uint64_t veh_
     return list;
 }
 
-void spawn_on_outlets(const vise_host_api_v1* host, std::uint64_t veh_lo, std::uint64_t veh_hi,
-                      std::uint32_t fx_hash, float scale, float clearance_m) {
+void spawn_on_outlets(const vise_host_api_v1* host, std::uint64_t veh_lo, std::uint64_t veh_hi, std::uint32_t fx_hash,
+                      float scale, float clearance_m) {
     if (!host || (veh_lo == 0 && veh_hi == 0)) return;
     if (!ensure_ptfx_loaded(host)) return;
 

@@ -6,12 +6,15 @@ project(NativeTransmission
     LANGUAGES CXX)
 
 option(MT_BUILD_TESTS "Build the core unit tests" ON)
+option(MT_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
+option(MT_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer (non-MSVC)" OFF)
 set(MT_VISE_SDK_DIR "" CACHE PATH "Use a local VISE sdk/include folder instead of downloading the SDK")
 set(MT_VISE_TAG "v0.9.5" CACHE STRING "VISE release whose SDK headers we build against")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # Static CRT: the .asi must not depend on whichever runtime DLLs sit beside the runner.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
@@ -77,9 +80,33 @@ endif()
 # ---- Warnings ----------------------------------------------------------------
 add_library(mt_warnings INTERFACE)
 if(MSVC)
-    target_compile_options(mt_warnings INTERFACE /W4 /permissive- /utf-8 /Zc:__cplusplus)
+    target_compile_options(mt_warnings INTERFACE
+        /W4
+        /permissive-
+        /utf-8
+        /Zc:__cplusplus
+        $<$<BOOL:${MT_WARNINGS_AS_ERRORS}>:/WX>)
 else()
-    target_compile_options(mt_warnings INTERFACE -Wall -Wextra -Wpedantic)
+    target_compile_options(mt_warnings INTERFACE
+        -Wall
+        -Wextra
+        -Wpedantic
+        -Wconversion
+        -Wsign-conversion
+        -Wshadow
+        -Wnull-dereference
+        -Wformat=2
+        $<$<BOOL:${MT_WARNINGS_AS_ERRORS}>:-Werror>)
+endif()
+
+add_library(mt_sanitizers INTERFACE)
+if(MT_ENABLE_SANITIZERS AND NOT MSVC)
+    target_compile_options(mt_sanitizers INTERFACE
+        -fsanitize=address,undefined
+        -fno-omit-frame-pointer)
+    target_link_options(mt_sanitizers INTERFACE
+        -fsanitize=address,undefined
+        -fno-omit-frame-pointer)
 endif()
 
 # ---- core: pure logic, no Windows / VISE / game memory -----------------------
@@ -99,7 +126,7 @@ add_library(mt_core STATIC
     src/core/telemetry_logic.cpp
     src/core/update_compat.cpp)
 target_include_directories(mt_core PUBLIC src)
-target_link_libraries(mt_core PRIVATE mt_warnings)
+target_link_libraries(mt_core PRIVATE mt_warnings mt_sanitizers)
 
 # ---- plugin: the .asi VISE loads ---------------------------------------------
 if(WIN32)
@@ -148,6 +175,10 @@ if(MT_BUILD_TESTS)
     target_include_directories(mt_doctest SYSTEM INTERFACE "${doctest_SOURCE_DIR}")
     # Real <ostream> instead of doctest's forward declarations (needed for string_view on MSVC 17.14).
     target_compile_definitions(mt_doctest INTERFACE DOCTEST_CONFIG_USE_STD_HEADERS)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        # doctest 2.4.12 includes <ciso646>, which triggers #warning on libstdc++ 15 under C++20.
+        target_compile_options(mt_doctest INTERFACE "-Wno-#warnings")
+    endif()
 
     add_executable(mt_tests
         tests/test_main.cpp
@@ -164,6 +195,6 @@ if(MT_BUILD_TESTS)
         tests/test_shared_state.cpp
         tests/test_shift_input.cpp
         tests/test_update_compat.cpp)
-    target_link_libraries(mt_tests PRIVATE mt_core doctest::doctest mt_warnings)
+    target_link_libraries(mt_tests PRIVATE mt_core doctest::doctest mt_warnings mt_sanitizers)
     add_test(NAME core COMMAND mt_tests)
 endif()

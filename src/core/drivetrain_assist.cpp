@@ -2,10 +2,9 @@
 
 namespace mt {
 
-LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_spool,
-                                    bool in_first_or_auto, bool parked, bool neutral,
-                                    float road_speed_ms, float raw_rt, float raw_lt, bool clutch_held,
-                                    float rpm, float top_rpm, std::uint64_t now_ms) {
+LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_spool, bool in_first_or_auto,
+                                    bool parked, bool neutral, float road_speed_ms, float raw_rt, float raw_lt,
+                                    bool clutch_held, float rpm, float top_rpm, std::uint64_t now_ms) {
     LaunchOutput out{};
     if (mode == LaunchMode::Off || parked || neutral || !in_first_or_auto || top_rpm <= 100.0f) {
         staged = false;
@@ -41,27 +40,27 @@ LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_s
         // Released brake/clutch while on gas -> enter controlled launch ramp
         staged = false;
         std::uint64_t ramp_ms = 1100;
-        if (mode == LaunchMode::Sport) ramp_ms = 750;
-        else if (mode == LaunchMode::Aggressive) ramp_ms = 400;
+        if (mode == LaunchMode::Sport)
+            ramp_ms = 750;
+        else if (mode == LaunchMode::Aggressive)
+            ramp_ms = 400;
         ramp_until_ms = now_ms + ramp_ms;
     } else if (staged) {
         staged = false;
     }
 
     if (now_ms < ramp_until_ms && raw_rt >= 0.25f) {
-        const float rem = static_cast<float>(ramp_until_ms - now_ms);
-        const float total = mode == LaunchMode::Classic ? 1100.0f
-                          : (mode == LaunchMode::Sport ? 750.0f : 400.0f);
+        const auto rem = static_cast<float>(ramp_until_ms - now_ms);
+        const float total = mode == LaunchMode::Classic ? 1100.0f : (mode == LaunchMode::Sport ? 750.0f : 400.0f);
         const float progress = 1.0f - std::clamp(rem / total, 0.0f, 1.0f);
-        const float floor_cap = mode == LaunchMode::Classic ? 0.55f
-                              : (mode == LaunchMode::Sport ? 0.72f : 0.88f);
+        const float floor_cap = mode == LaunchMode::Classic ? 0.55f : (mode == LaunchMode::Sport ? 0.72f : 0.88f);
         out.throttle_cap = floor_cap + (1.0f - floor_cap) * progress;
     }
     return out;
 }
 
-BurnoutOutput evaluate_burnout(BurnoutMode mode, bool parked, bool neutral, bool in_reverse,
-                               float road_speed_ms, float raw_rt, float raw_lt, bool clutch_held) {
+BurnoutOutput evaluate_burnout(BurnoutMode mode, bool parked, bool neutral, bool in_reverse, float road_speed_ms,
+                               float raw_rt, float raw_lt, bool clutch_held) {
     BurnoutOutput out{};
     if (mode == BurnoutMode::Off || parked || neutral || in_reverse || clutch_held) return out;
     const bool both_pedals = raw_rt >= 0.65f && raw_lt >= 0.55f;
@@ -75,8 +74,7 @@ BurnoutOutput evaluate_burnout(BurnoutMode mode, bool parked, bool neutral, bool
     return out;
 }
 
-RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm, float raw_rt,
-                                  std::uint64_t now_ms) {
+RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm, float raw_rt, std::uint64_t now_ms) {
     RevLimiterOutput out{};
     if (mode == RevLimiterMode::Stock || top_rpm <= 100.0f || raw_rt < 0.15f) {
         cut_phase = false;
@@ -108,10 +106,9 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
     return out;
 }
 
-EngineBrakeOutput evaluate_engine_braking(EngineBrakeMode mode, bool jake_enabled, bool is_heavy_truck,
-                                          bool manual, bool clutch, bool parked, bool neutral,
-                                          bool in_reverse, float raw_rt, float raw_lt,
-                                          float road_speed_ms, float rpm, float top_rpm,
+EngineBrakeOutput evaluate_engine_braking(EngineBrakeMode mode, bool jake_enabled, bool is_heavy_truck, bool manual,
+                                          bool clutch, bool parked, bool neutral, bool in_reverse, float raw_rt,
+                                          float raw_lt, float road_speed_ms, float rpm, float top_rpm,
                                           std::uint64_t now_ms) {
     EngineBrakeOutput out{};
     if (parked || neutral || clutch || in_reverse || raw_rt >= 0.06f || raw_lt >= 0.08f) return out;
@@ -132,15 +129,14 @@ EngineBrakeOutput evaluate_engine_braking(EngineBrakeMode mode, bool jake_enable
     return out;
 }
 
-void ClutchBiteState::step(bool clutch_held, bool neutral, float bite_point, bool rev_retention,
-                           float /*raw_rt*/, float engine_rpm, float top_rpm, float dt_sec) {
+void ClutchBiteState::step(bool clutch_held, bool neutral, float bite_point, bool rev_retention, float /*raw_rt*/,
+                           float engine_rpm, float top_rpm, float dt_sec) {
     const float dt = std::clamp(dt_sec, 0.001f, 0.1f);
     const float bite = std::clamp(bite_point, 0.10f, 0.90f);
     // Match the game's engine audio mixer: 0.0 = idle, 1.0 = redline.
     const float idle_rpm = (top_rpm > 100.0f) ? std::min(850.0f, top_rpm * 0.15f) : 800.0f;
-    const float live_norm = (top_rpm > idle_rpm + 100.0f)
-                                ? std::clamp((engine_rpm - idle_rpm) / (top_rpm - idle_rpm), 0.0f, 1.0f)
-                                : 0.0f;
+    const float live_norm =
+        (top_rpm > idle_rpm + 100.0f) ? std::clamp((engine_rpm - idle_rpm) / (top_rpm - idle_rpm), 0.0f, 1.0f) : 0.0f;
     if (clutch_held || neutral) {
         // Fast disengagement
         engagement = std::max(0.0f, engagement - dt * 10.0f);
@@ -160,9 +156,8 @@ void ClutchBiteState::step(bool clutch_held, bool neutral, float bite_point, boo
     }
 }
 
-AssistOutput evaluate_driving_assists(AssistLevel tcs, AssistLevel esc, bool power_slide_protect,
-                                      bool burnout_active, float road_speed_ms, float raw_rt,
-                                      float drift_angle_deg, float lateral_vel,
+AssistOutput evaluate_driving_assists(AssistLevel tcs, AssistLevel esc, bool power_slide_protect, bool burnout_active,
+                                      float road_speed_ms, float raw_rt, float drift_angle_deg, float lateral_vel,
                                       const WheelSpeeds& wheels) {
     AssistOutput out{};
     if (burnout_active) return out;
@@ -208,8 +203,8 @@ AssistOutput evaluate_driving_assists(AssistLevel tcs, AssistLevel esc, bool pow
 }
 
 std::int32_t AutoTempManual::step(bool enabled, bool is_manual_mode, std::int32_t shift_delta,
-                                  std::int32_t current_gear, std::int32_t max_gear,
-                                  float road_speed_ms, float raw_rt, std::uint64_t now_ms) {
+                                  std::int32_t current_gear, std::int32_t max_gear, float road_speed_ms, float raw_rt,
+                                  std::uint64_t now_ms) {
     if (!enabled || is_manual_mode) {
         gear = 0;
         return 0;

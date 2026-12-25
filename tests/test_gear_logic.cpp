@@ -27,7 +27,9 @@ GearboxView gearbox() {
 
 // Typical road car: 750 / 6000 rpm, ratios R, 1..6.
 constexpr std::array<float, 7> kRatios = {-3.5f, 3.2f, 1.9f, 1.3f, 1.0f, 0.8f, 0.65f};
-EngineReading engine(float speed) { return {0.5f, 78.54f, 628.3f, speed}; }
+EngineReading engine(float speed) {
+    return {0.5f, 78.54f, 628.3f, speed};
+}
 
 }  // namespace
 
@@ -111,11 +113,11 @@ TEST_CASE("the limit itself is allowed, just above it is not") {
 TEST_CASE("untrusted numbers predict nothing") {
     auto b = gearbox();
     b.engaged = 3;
-    CHECK_FALSE(revs_share_after(b, kRatios, {0.5f, 0.0f, 628.3f, 300.0f}, 2));  // no idle
+    CHECK_FALSE(revs_share_after(b, kRatios, {0.5f, 0.0f, 628.3f, 300.0f}, 2));   // no idle
     CHECK_FALSE(revs_share_after(b, kRatios, {0.5f, 78.54f, 50.0f, 300.0f}, 2));  // top below idle
     CHECK_FALSE(revs_share_after(b, kRatios, engine(-1.0f), 2));                  // negative speed
     CHECK_FALSE(revs_share_after(b, kRatios, engine(628.3f * 1.6f), 2));          // past 1.5 x top
-    b.engaged = 0;                                                                 // in reverse
+    b.engaged = 0;                                                                // in reverse
     CHECK_FALSE(revs_share_after(b, kRatios, engine(300.0f), 1));
     b.engaged = 3;
     CHECK_FALSE(revs_share_after(b, kRatios, engine(300.0f), 0));  // to reverse

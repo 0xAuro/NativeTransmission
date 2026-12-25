@@ -44,8 +44,8 @@ TEST_CASE("the clutch only replaces drive states the game uses") {
 TEST_CASE("DriveStateTable restores multiple cars independently and refuses invalid writes or overflow") {
     DriveStateTable<2> t;
     CHECK(t.empty());
-    CHECK_FALSE(t.save(0, 1));      // null gearbox pointer ignored
-    CHECK_FALSE(t.save(0x1000, 5)); // kDriveStateNone never saved over real state
+    CHECK_FALSE(t.save(0, 1));       // null gearbox pointer ignored
+    CHECK_FALSE(t.save(0x1000, 5));  // kDriveStateNone never saved over real state
     CHECK_FALSE(t.save(0x1000, -1));
     CHECK(t.empty());
 
@@ -517,14 +517,14 @@ TEST_CASE("should_hold_auto_brake_lights illuminates when stopped in automatic m
     CHECK(should_hold_auto_brake_lights(true, true, false, true, false, kAutoBrakeLightEnterSpeedMs, 0.0f, 0.0f, 0.0f));
 
     // Does not engage while still rolling above enter threshold.
-    CHECK_FALSE(should_hold_auto_brake_lights(true, true, false, true, false, kAutoBrakeLightEnterSpeedMs + 0.05f,
-                                              0.0f, 0.0f, 0.0f));
+    CHECK_FALSE(should_hold_auto_brake_lights(true, true, false, true, false, kAutoBrakeLightEnterSpeedMs + 0.05f, 0.0f,
+                                              0.0f, 0.0f));
 
     // Once active, hysteresis holds until rolling past exit threshold.
     CHECK(should_hold_auto_brake_lights(true, true, false, true, true, 0.25f, 0.0f, 0.0f, 0.0f));
     CHECK(should_hold_auto_brake_lights(true, true, false, true, true, kAutoBrakeLightExitSpeedMs, 0.0f, 0.0f, 0.0f));
-    CHECK_FALSE(should_hold_auto_brake_lights(true, true, false, true, true, kAutoBrakeLightExitSpeedMs + 0.05f,
-                                              0.0f, 0.0f, 0.0f));
+    CHECK_FALSE(should_hold_auto_brake_lights(true, true, false, true, true, kAutoBrakeLightExitSpeedMs + 0.05f, 0.0f,
+                                              0.0f, 0.0f));
 
     // Releases immediately when pressing gas (RT), brake/reverse (LT), or gearbox throttle.
     CHECK_FALSE(should_hold_auto_brake_lights(true, true, false, true, true, 0.0f, 0.1f, 0.0f, 0.0f));
@@ -554,4 +554,49 @@ TEST_CASE("resolve_display_gear avoids Neutral and stale Park in automatic mode 
     CHECK(resolve_display_gear(true, false, false, true, 0) == -1);
     CHECK(resolve_display_gear(true, true, false, false, 0) == 0);
     CHECK(resolve_display_gear(true, true, false, false, 4) == 4);
+}
+
+TEST_CASE("route_manual_triggers uses signed forward velocity so LT always brakes regardless of direction") {
+    // Forward gear (D / 1st) while moving backward (e.g. rolling back on a hill or switching
+    // from Native Auto reverse): LT must NEVER pass through to game LT (which would reverse-accelerate).
+    CHECK(route_manual_triggers(22000, 0, false, 4.0f, 0, false, false, -4.0f) == TriggerOut{0, 22000});
+    CHECK(route_manual_triggers(22000, 10000, false, 4.0f, 0, false, false, -4.0f) == TriggerOut{0, 22000});
+    CHECK(route_manual_triggers(10000, 25000, false, 4.0f, 0, false, false, -4.0f) == TriggerOut{0, 25000});
+    // Sub-deadzone LT noise while rolling backward in a forward gear never leaks to game LT.
+    CHECK(route_manual_triggers(kBrakeCancelRawLt, 0, false, 4.0f, 0, false, false, -4.0f) == TriggerOut{0, 0});
+    // Reverse gear while moving forward (e.g. rolling forward downhill in R): LT brakes on game LT, never RT.
+    CHECK(route_manual_triggers(22000, 0, true, 4.0f, 0, false, false, 4.0f) == TriggerOut{22000, 0});
+    CHECK(route_manual_triggers(0, 18000, true, 4.0f, 0, false, false, 4.0f) == TriggerOut{18000, 0});
+    // Reverse gear while moving backward: LT brakes on game RT as expected.
+    CHECK(route_manual_triggers(22000, 0, true, 4.0f, 0, false, false, -4.0f) == TriggerOut{0, 22000});
+    // Stopped (signed velocity within [-kStoppedSpeedMs, +kStoppedSpeedMs]) even if lateral speed is non-zero.
+    CHECK(route_manual_triggers(32767, 0, false, 2.0f, 0, false, false, -0.2f) == TriggerOut{0, 0});
+    CHECK(route_manual_triggers(32767, 0, true, 2.0f, 0, false, false, 0.2f) == TriggerOut{kReverseLightBrakeLt, 0});
+}
+
+TEST_CASE("toggling from Native Auto to Real Auto while reversing stays in Reverse and turns LT into brakes") {
+    SharedState s;
+    s.live_real_auto_mode = true;
+    s.in_vehicle = static_cast<std::int8_t>(InVehicle::Yes);
+    s.drive_mode = static_cast<std::uint8_t>(DriveMode::Stock);
+    s.road_speed.store(5.0f);
+    s.forward_speed.store(-5.0f);
+    s.forward_speed_valid = true;
+
+    s.toggle();  // Stock -> RealAuto while actively reversing
+    CHECK(s.current_drive_mode() == DriveMode::RealAuto);
+    CHECK(s.prnd_sel == static_cast<std::int8_t>(PrndPos::Reverse));
+    CHECK(s.in_reverse);
+    CHECK_FALSE(s.parked);
+    CHECK(s.gear == -1);
+
+    // Holding LT now routes to RT (backward brake), never LT (reverse throttle).
+    CHECK(route_manual_triggers(28000, 0, s.in_reverse, s.road_speed.load(), 0, s.parked, false,
+                                s.signed_forward_speed()) == TriggerOut{0, 28000});
+
+    // Toggling RealAuto -> Manual while in Reverse preserves Reverse instead of dropping it for a frame.
+    s.toggle();
+    CHECK(s.current_drive_mode() == DriveMode::Manual);
+    CHECK(s.in_reverse);
+    CHECK(s.gear == -1);
 }
