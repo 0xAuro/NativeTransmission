@@ -84,6 +84,17 @@ float ped_speed(std::uint64_t lo, std::uint64_t hi) {
 }
 
 // A native with no arguments that returns a bool; false when the call fails.
+bool is_player_control_on() {
+    vise_native_ctx_v1 pid{};
+    if (!call(native::kPlayerId, pid) || pid.return_count < 1) return true;
+    vise_native_ctx_v1 c{};
+    c.arg_count = pid.return_count >= 2 ? 2u : 1u;
+    c.args[0] = pid.returns[0];
+    if (pid.return_count >= 2) c.args[1] = pid.returns[1];
+    if (!call(native::kIsPlayerControlOn, c) || c.return_count < 1) return true;
+    return static_cast<std::uint32_t>(c.returns[0]) != 0;
+}
+
 bool ask_flag(std::uint64_t hash, bool& out) {
     vise_native_ctx_v1 c{};
     if (!call(hash, c) || c.return_count < 1) return false;
@@ -571,22 +582,34 @@ InVehicle probe(double dt) {
     // - HUD::_OPEN_LIST_MENU_AT_COORDS / _CLOSE_LIST_MENU observer
     // Never forcibly lock Park here so transient scripts can never freeze the car at a pump.
     bool gameplay_cam = true;
+    bool player_control_on = true;
+    bool cutscene_playing = false;
     if (in_veh == InVehicle::Yes && has_veh) {
         (void)ask_flag(native::kIsGameplayCamRendering, gameplay_cam);
+        player_control_on = is_player_control_on();
+        (void)ask_flag(native::kIsCutscenePlaying, cutscene_playing);
     }
     const bool accel_disabled = mid_hooks_veh_accel_disabled();
     const bool list_menu_open = mid_hooks_list_menu_open();
+    // Mod shops, scripted garages, and cutscenes take player control or switch off the gameplay
+    // camera; release every button, trigger, brake-hold, and gearbox override completely.
+    // Keep the speed <= 2.5 m/s gate on !gameplay_cam so cinematic camera while driving never trips.
+    const bool shop_or_cutscene =
+        (in_veh == InVehicle::Yes && has_veh &&
+         (!player_control_on || cutscene_playing || (speed <= 2.5f && !gameplay_cam)));
     const bool service_menu =
-        (in_veh == InVehicle::Yes && has_veh && speed <= 2.5f &&
-         (!gameplay_cam || accel_disabled || list_menu_open));
+        shop_or_cutscene ||
+        (in_veh == InVehicle::Yes && has_veh && speed <= 2.5f && (accel_disabled || list_menu_open));
+    s.in_shop_or_cutscene.store(shop_or_cutscene, std::memory_order_relaxed);
     s.in_service_menu.store(service_menu, std::memory_order_relaxed);
     if (service_menu != g_last_service_menu && s.live_log.load(std::memory_order_relaxed)) {
-        MT_INFO("vehicle probe: service menu %s (cam=%d accel_dis=%d list_menu=%d)",
-                service_menu ? "open" : "closed", gameplay_cam ? 1 : 0,
+        MT_INFO("vehicle probe: service menu %s (shop=%d cam=%d ctrl_on=%d cut=%d accel_dis=%d list_menu=%d)",
+                service_menu ? "open" : "closed", shop_or_cutscene ? 1 : 0, gameplay_cam ? 1 : 0,
+                player_control_on ? 1 : 0, cutscene_playing ? 1 : 0,
                 accel_disabled ? 1 : 0, list_menu_open ? 1 : 0);
     }
     if (service_menu && !g_last_service_menu) {
-        if (speed <= 0.5f && s.live_auto_park_service_menu.load(std::memory_order_relaxed)) {
+        if (!shop_or_cutscene && speed <= 0.5f && s.live_auto_park_service_menu.load(std::memory_order_relaxed)) {
             if (s.current_drive_mode() == DriveMode::RealAuto) {
                 s.prnd_sel.store(static_cast<std::int8_t>(PrndPos::Park), std::memory_order_relaxed);
                 s.parked.store(true, std::memory_order_relaxed);
@@ -656,6 +679,7 @@ InVehicle probe(double dt) {
         // 3. ECS inspection, engine/climate/voltage sensors, turbo boost, and mid-hook targeting
         const EcsVehicleInfo ecs = ecs_inspect_vehicle(veh_lo, veh_hi);
         s.veh_ecs_id.store(ecs.ecs_id, std::memory_order_relaxed);
+        s.veh_ecs_gearbox.store(ecs.valid ? ecs.gearbox : 0, std::memory_order_relaxed);
         s.is_electric.store(ecs.is_electric, std::memory_order_relaxed);
 
         if (ecs.valid) {
@@ -695,7 +719,7 @@ InVehicle probe(double dt) {
                                  launch_spool, now_t);
 
             // 4. Burnout / Line-Lock, TCS / ESC / Power-Slide Protection & Engine/Jake Braking (driver only)
-            if (driver_seat) {
+            if (driver_seat && !service_menu) {
                 // Launch Control takes priority over Burnout so staging never spins the rear wheels.
                 const bool staged_lc = s.launch_staged.load(std::memory_order_relaxed);
                 const auto bmode = static_cast<BurnoutMode>(s.live_burnout_mode.load(std::memory_order_relaxed));
@@ -754,6 +778,10 @@ InVehicle probe(double dt) {
                     ecs_write_pedal(ecs.control, game::ecs::kPedalBrakeAction, eb.brake_force, 45);
                 }
             } else {
+                s.burnout_active.store(false, std::memory_order_relaxed);
+                s.tcs_active.store(false, std::memory_order_relaxed);
+                s.esc_active.store(false, std::memory_order_relaxed);
+                s.jake_active.store(false, std::memory_order_relaxed);
                 s.yield_gear_lock.store(false, std::memory_order_relaxed);
                 mid_hooks_set_wheel_brake({});
             }
@@ -809,6 +837,8 @@ InVehicle probe(double dt) {
         g_drag.reset();
         g_exhaust.reset();
         g_last_fuel_ms = 0;
+        s.veh_ecs_id.store(0, std::memory_order_relaxed);
+        s.veh_ecs_gearbox.store(0, std::memory_order_relaxed);
         s.yield_gear_lock.store(false, std::memory_order_relaxed);
         mid_hooks_set_target(0, 0, 0, false, 0.0f, false, now_t);
         mid_hooks_set_wheel_brake({});
@@ -817,15 +847,17 @@ InVehicle probe(double dt) {
         in_veh == InVehicle::Yes && s.input_ready.load(std::memory_order_relaxed) &&
         (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto);
     const bool controlled_driving = controlled_in_car && driving_now;
-    const bool parked = controlled_in_car && s.parked.load(std::memory_order_relaxed);
+    const bool parked = controlled_in_car && !shop_or_cutscene && s.parked.load(std::memory_order_relaxed);
     const bool lt_held = s.lt.load() > kBrakeCancelNorm;
     const bool rt_held = s.rt.load() >= 0.05f;
     const bool brake_only = lt_held && !rt_held;
     const float stop_thresh = g_brake_hold_active ? 1.5f : (kStoppedSpeedMs + 0.1f);
-    const bool want_stopped_brake = controlled_driving && brake_only && speed <= stop_thresh;
-    const bool launch_staged_hold = in_veh == InVehicle::Yes && has_veh && s.launch_staged.load(std::memory_order_relaxed);
+    const bool want_stopped_brake = controlled_driving && !service_menu && brake_only && speed <= stop_thresh;
+    const bool launch_staged_hold =
+        in_veh == InVehicle::Yes && has_veh && !service_menu && s.launch_staged.load(std::memory_order_relaxed);
     const bool neutral_stopped_rev =
-        controlled_in_car && s.neutral_gear.load(std::memory_order_relaxed) && speed <= 0.35f && rt_held;
+        controlled_in_car && !service_menu && s.neutral_gear.load(std::memory_order_relaxed) &&
+        speed <= 0.35f && rt_held;
     const bool user_hb_held =
         s.user_handbrake.load(std::memory_order_relaxed) || ((GetAsyncKeyState(VK_SPACE) & 0x8000) != 0);
     const bool native_auto_hb_rev_lights =

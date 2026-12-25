@@ -190,13 +190,15 @@ std::int16_t axis_detour(void* gamepad, int axis) {
     }
 
     const bool paused = s.is_paused(now);
+    const bool in_menu_or_shop = s.in_service_menu.load(std::memory_order_relaxed);
     const bool remap = s.input_ready.load(std::memory_order_relaxed) &&
                        (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto) &&
                        !paused &&
+                       !in_menu_or_shop &&
                        (s.driving(now) || (s.vehicle() == InVehicle::Yes && s.probe_fresh(now))) &&
                        s.vehicle() != InVehicle::No;
     if (!remap) {
-        if (axis == kSdlAxisRightTrigger && s.vehicle() == InVehicle::Yes && !paused &&
+        if (axis == kSdlAxisRightTrigger && s.vehicle() == InVehicle::Yes && !paused && !in_menu_or_shop &&
             s.input_ready.load(std::memory_order_relaxed)) {
             const float lim_cut = s.limiter_throttle_cut.load();
             if (lim_cut > 0.001f && v > 0) {
