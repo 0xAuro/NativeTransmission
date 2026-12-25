@@ -377,6 +377,9 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                 s.gear.store(driver_gear(b), kRelaxed);
             }
             s.in_top_gear.store(is_sane(b) && b.engaged >= b.count - 1, kRelaxed);
+            if (is_sane(b)) {
+                s.has_reverse_gear.store(b.reverse >= 0 && b.reverse < b.first, kRelaxed);
+            }
             s.rpm.store(speed * kRadPerSecToRpm);
             s.top_rpm.store(top * kRadPerSecToRpm);
             s.engine_throttle.store(throttle);
@@ -438,7 +441,8 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                 // Real Automatic (R / N / D tap + Hold Shift Down for Park) selector!
                 const float spd = s.road_speed.load();
                 const float fwd_spd = s.effective_forward_speed();
-                const bool rev_lock = s.live_reverse_lockout_moving.load(kRelaxed) && fwd_spd > 1.35f;
+                const bool rev_lock =
+                    (b.reverse < 0) || (s.live_reverse_lockout_moving.load(kRelaxed) && fwd_spd > 1.35f);
                 const std::int8_t sel =
                     SharedState::step_real_auto_prnd(s.prnd_sel.load(kRelaxed), shift_delta, req_park, spd, rev_lock);
                 s.prnd_sel.store(sel, kRelaxed);
@@ -647,7 +651,8 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         if (player && s.current_drive_mode() == DriveMode::RealAuto) {
             const bool ra_rev_now = s.in_reverse.load(kRelaxed);
             const bool ra_bwd_brake = !ra_rev_now && s.effective_forward_speed() < -kStoppedSpeedMs;
-            const bool ra_brake_decouple = raw_brake_only && (s.road_speed.load() <= kStoppedSpeedMs || ra_bwd_brake) &&
+            const bool ra_brake_decouple = s.has_reverse_gear.load(kRelaxed) && raw_brake_only &&
+                                           (s.road_speed.load() <= kStoppedSpeedMs || ra_bwd_brake) &&
                                            !s.burnout_active.load(kRelaxed);
             clutch_after(gearbox, key,
                          s.parked.load(kRelaxed) || s.neutral_gear.load(kRelaxed) || s.launch_staged.load(kRelaxed) ||
@@ -903,7 +908,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     // Decouple drivetrain when clutch is held, when in Neutral or Park, when Launch Control
     // is staged, when stopped and holding the brake, or when braking backward motion in a forward gear.
     const bool bwd_brake_decouple = !in_rev && fwd_spd_manual < -kStoppedSpeedMs;
-    const bool stopped_brake_decouple = raw_brake_only &&
+    const bool stopped_brake_decouple = s.has_reverse_gear.load(kRelaxed) && raw_brake_only &&
                                         (s.road_speed.load() <= kStoppedSpeedMs || bwd_brake_decouple) &&
                                         !s.burnout_active.load(kRelaxed);
     clutch_after(gearbox, key,

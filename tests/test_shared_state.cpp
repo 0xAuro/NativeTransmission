@@ -754,3 +754,11 @@ TEST_CASE("toggling from Native Auto to Real Auto while reversing stays in Rever
     CHECK(s.in_reverse);
     CHECK(s.gear == -1);
 }
+
+TEST_CASE("route_manual_triggers passes LT through when vehicle has no reverse gear") {
+    // Motorcycles without a reverse gear let LT brake and foot-reverse at a stop,
+    // while Park still suppresses LT so the bike stays parked.
+    CHECK(route_manual_triggers(24000, 0, false, 0.0f, 0, false, false, 0.0f, false, false) == TriggerOut{24000, 0});
+    CHECK(route_manual_triggers(24000, 0, false, 1.0f, 0, false, false, -1.0f, false, false) == TriggerOut{24000, 0});
+    CHECK(route_manual_triggers(24000, 8000, false, 0.0f, 0, true, false, 0.0f, false, false) == TriggerOut{0, 8000});
+}

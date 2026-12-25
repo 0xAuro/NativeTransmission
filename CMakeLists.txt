@@ -124,7 +124,8 @@ add_library(mt_core STATIC
     src/core/player_detect.cpp
     src/core/shift_input.cpp
     src/core/telemetry_logic.cpp
-    src/core/update_compat.cpp)
+    src/core/update_compat.cpp
+    src/core/vehicle_filter.cpp)
 target_include_directories(mt_core PUBLIC src)
 target_link_libraries(mt_core PRIVATE mt_warnings mt_sanitizers)
 
@@ -194,7 +195,8 @@ if(MT_BUILD_TESTS)
         tests/test_player_detect.cpp
         tests/test_shared_state.cpp
         tests/test_shift_input.cpp
-        tests/test_update_compat.cpp)
+        tests/test_update_compat.cpp
+        tests/test_vehicle_filter.cpp)
     target_link_libraries(mt_tests PRIVATE mt_core doctest::doctest mt_warnings mt_sanitizers)
     add_test(NAME core COMMAND mt_tests)
 endif()

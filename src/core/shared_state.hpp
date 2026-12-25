@@ -206,7 +206,7 @@ struct TriggerOut {
 inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt, bool in_reverse, float road_speed_ms,
                                         std::int16_t creep_trigger = 0, bool parked = false, bool clutch = false,
                                         std::optional<float> forward_speed_ms = std::nullopt,
-                                        bool burnout_two_pedal = false) {
+                                        bool burnout_two_pedal = false, bool has_reverse_gear = true) {
     const float signed_spd =
         forward_speed_ms.has_value() ? *forward_speed_ms : (in_reverse ? -road_speed_ms : road_speed_ms);
     const bool moving_fwd = signed_spd > kStoppedSpeedMs;
@@ -235,6 +235,8 @@ inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt
         // Two-Pedal standing burnout: pass both brake (LT) and gas (RT) through while
         // gearbox_hook locks out Reverse so RAGE performs a native brake-stand burnout.
         if (burnout_two_pedal && raw_rt >= 19000) return {raw_lt, raw_rt};
+        // Vehicles without a reverse gear (e.g. motorcycles) use LT to brake and walk back.
+        if (!has_reverse_gear) return {raw_lt, raw_rt};
         if (moving_fwd) return {raw_lt, raw_rt};
         if (moving_bwd) {
             // Moving backward while in a forward gear or Neutral (e.g. rolling back on a hill
@@ -528,6 +530,7 @@ struct SharedState {
     std::atomic<std::uint64_t> player_seen_ms{0};  // when it was last updated
     std::atomic<std::int32_t> held{-1};            // gear index held in manual, -1 = none yet
     std::atomic<bool> in_reverse{false};           // manual mode is currently holding reverse
+    std::atomic<bool> has_reverse_gear{true};      // current vehicle gearbox exposes a reverse gear
     std::atomic<bool> parked{false};               // manual mode is currently in Park (P)
     std::atomic<bool> in_top_gear{false};          // currently engaged in the gearbox's highest forward gear
     std::atomic<std::int32_t> gear{0};             // the player's driver gear (-2 P, -1 R, 0 N, 1..), for the HUD
@@ -839,6 +842,7 @@ struct SharedState {
     void new_player(std::uint64_t gearbox) {
         player.store(gearbox, std::memory_order_relaxed);
         held.store(-1, std::memory_order_relaxed);
+        has_reverse_gear.store(true, std::memory_order_relaxed);
         engine_throttle.store(0.0f);
         if (!manual.load(std::memory_order_relaxed)) {
             in_reverse.store(false, std::memory_order_relaxed);
@@ -1017,6 +1021,7 @@ struct SharedState {
         player_seen_ms.store(0, std::memory_order_relaxed);
         player_reset_seq.fetch_add(1, std::memory_order_relaxed);
         held.store(-1, std::memory_order_relaxed);
+        has_reverse_gear.store(true, std::memory_order_relaxed);
         apply_start_gear(mode, sg, true);
         in_top_gear.store(false, std::memory_order_relaxed);
         rpm.store(0.0f);
