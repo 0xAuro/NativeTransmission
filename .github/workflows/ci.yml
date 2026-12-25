@@ -19,7 +19,10 @@ jobs:
     name: Detect changed paths
     runs-on: ubuntu-latest
     outputs:
-      code: ${{ steps.filter.outputs.code }}
+      build: ${{ steps.filter.outputs.build }}
+      core: ${{ steps.filter.outputs.core }}
+      lint: ${{ steps.filter.outputs.lint }}
+      tidy: ${{ steps.filter.outputs.tidy }}
       scripts: ${{ steps.filter.outputs.scripts }}
     steps:
       - name: Checkout
@@ -34,27 +37,63 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.event.after }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT" != "pull_request" ]]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
+          ZERO_SHA="0000000000000000000000000000000000000000"
+          run_all() {
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "core=true" >> "$GITHUB_OUTPUT"
+            echo "lint=true" >> "$GITHUB_OUTPUT"
+            echo "tidy=true" >> "$GITHUB_OUTPUT"
             echo "scripts=true" >> "$GITHUB_OUTPUT"
+            echo "Running all jobs (event=${EVENT})"
             exit 0
+          }
+          if [[ "$EVENT" == "pull_request" ]]; then
+            CHECK_A="$BASE_SHA"
+            CHECK_B="$HEAD_SHA"
+            RANGE="${BASE_SHA}...${HEAD_SHA}"
+          elif [[ "$EVENT" == "push" && -n "$BEFORE_SHA" && "$BEFORE_SHA" != "$ZERO_SHA" && -n "$AFTER_SHA" ]]; then
+            CHECK_A="$BEFORE_SHA"
+            CHECK_B="$AFTER_SHA"
+            RANGE="${BEFORE_SHA}..${AFTER_SHA}"
+          else
+            run_all
           fi
-          RANGE="${BASE_SHA}...${HEAD_SHA}"
-          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            echo "scripts=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          if ! git cat-file -e "${CHECK_A}^{commit}" 2>/dev/null || ! git cat-file -e "${CHECK_B}^{commit}" 2>/dev/null; then
+            run_all
           fi
           CHANGED="$(git -c core.quotepath=false diff --name-only "$RANGE" || true)"
-          CODE=false
+          BUILD=false
+          CORE=false
+          LINT=false
+          TIDY=false
           SCRIPTS=false
           while IFS= read -r path; do
             [ -z "$path" ] && continue
             case "$path" in
-              src/*|tests/*|CMakeLists.txt|CMakePresets.json|cmake/*|third_party/*|.clang-format|.clang-tidy|scripts/*|.github/workflows/ci.yml)
-                CODE=true
+              src/*|tests/*|CMakeLists.txt|CMakePresets.json|cmake/*|third_party/*|.github/workflows/ci.yml)
+                BUILD=true
+                LINT=true
+                ;;
+            esac
+            case "$path" in
+              src/core/*|tests/*|CMakeLists.txt|CMakePresets.json|cmake/*|third_party/*|.github/workflows/ci.yml)
+                CORE=true
+                TIDY=true
+                ;;
+            esac
+            case "$path" in
+              .clang-format)
+                LINT=true
+                ;;
+            esac
+            case "$path" in
+              .clang-tidy)
+                LINT=true
+                TIDY=true
                 ;;
             esac
             case "$path" in
@@ -63,9 +102,12 @@ jobs:
                 ;;
             esac
           done <<< "$CHANGED"
-          echo "code=${CODE}" >> "$GITHUB_OUTPUT"
+          echo "build=${BUILD}" >> "$GITHUB_OUTPUT"
+          echo "core=${CORE}" >> "$GITHUB_OUTPUT"
+          echo "lint=${LINT}" >> "$GITHUB_OUTPUT"
+          echo "tidy=${TIDY}" >> "$GITHUB_OUTPUT"
           echo "scripts=${SCRIPTS}" >> "$GITHUB_OUTPUT"
-          echo "Detected code=${CODE}, scripts=${SCRIPTS}"
+          echo "Detected build=${BUILD}, core=${CORE}, lint=${LINT}, tidy=${TIDY}, scripts=${SCRIPTS}"
 
   scripts:
     name: Test release scripts
@@ -145,7 +187,7 @@ jobs:
   ci:
     name: CI (Windows x64)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.build == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -163,14 +205,19 @@ jobs:
   lint:
     name: Lint (clang-format & clang-tidy)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.lint == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Install clang tools
+      - name: Install clang tools (full)
+        if: needs.changes.outputs.tidy == 'true'
         run: sudo apt-get update && sudo apt-get install -y clang clang-format clang-tidy
+
+      - name: Install clang-format
+        if: needs.changes.outputs.tidy != 'true'
+        run: sudo apt-get update && sudo apt-get install -y clang-format
 
       - name: Reject bare or unjustified NOLINT comments
         shell: bash
@@ -196,6 +243,7 @@ jobs:
           find src tests -type f \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
 
       - name: Configure CMake (Clang)
+        if: needs.changes.outputs.tidy == 'true'
         env:
           CXX: clang++
         run: |
@@ -206,9 +254,11 @@ jobs:
             -DMT_WARNINGS_AS_ERRORS=ON
 
       - name: Build core unit tests (Clang strict warnings)
+        if: needs.changes.outputs.tidy == 'true'
         run: cmake --build build-lint --target mt_tests --parallel
 
       - name: Run clang-tidy on src/core/
+        if: needs.changes.outputs.tidy == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -217,7 +267,7 @@ jobs:
   sanitizers:
     name: Sanitizers (ASan + UBSan)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -243,7 +293,7 @@ jobs:
   coverage:
     name: Coverage
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
