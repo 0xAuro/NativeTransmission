@@ -63,12 +63,19 @@ struct OutletList {
     }
 };
 
+bool g_ptfx_core_loaded = false;
+std::uint64_t g_cached_outlets_lo = 0;
+std::uint64_t g_cached_outlets_hi = 0;
+OutletList g_cached_outlets{};
+
 bool ensure_ptfx_loaded(const vise_host_api_v1* host) {
+    if (g_ptfx_core_loaded) return true;
     vise_native_ctx_v1 c{};
     c.arg_count = 1;
     c.args[0] = kPtfxCoreAsset;
     if (call_native(host, game::native::kHasNamedPtfxAssetLoaded, c) && c.return_count >= 1 &&
         static_cast<std::uint32_t>(c.returns[0]) != 0) {
+        g_ptfx_core_loaded = true;
         return true;
     }
     vise_native_ctx_v1 req{};
@@ -128,12 +135,21 @@ OutletList find_exhaust_outlets(const vise_host_api_v1* host, std::uint64_t veh_
     return list;
 }
 
+const OutletList& get_cached_exhaust_outlets(const vise_host_api_v1* host, std::uint64_t veh_lo, std::uint64_t veh_hi) {
+    if (g_cached_outlets_lo != veh_lo || g_cached_outlets_hi != veh_hi) {
+        g_cached_outlets = find_exhaust_outlets(host, veh_lo, veh_hi);
+        g_cached_outlets_lo = veh_lo;
+        g_cached_outlets_hi = veh_hi;
+    }
+    return g_cached_outlets;
+}
+
 void spawn_on_outlets(const vise_host_api_v1* host, std::uint64_t veh_lo, std::uint64_t veh_hi, std::uint32_t fx_hash,
                       float scale, float clearance_m) {
     if (!host || (veh_lo == 0 && veh_hi == 0)) return;
     if (!ensure_ptfx_loaded(host)) return;
 
-    const OutletList outlets = find_exhaust_outlets(host, veh_lo, veh_hi);
+    const OutletList& outlets = get_cached_exhaust_outlets(host, veh_lo, veh_hi);
     if (outlets.count == 0) return;
 
     const float clamped_scale = std::clamp(scale, 0.25f, 2.5f);
@@ -169,6 +185,12 @@ void spawn_on_outlets(const vise_host_api_v1* host, std::uint64_t veh_lo, std::u
 void exhaust_fx_preload(const vise_host_api_v1* host) {
     if (!host) return;
     (void)ensure_ptfx_loaded(host);
+}
+
+void exhaust_fx_invalidate_cache() {
+    g_cached_outlets_lo = 0;
+    g_cached_outlets_hi = 0;
+    g_cached_outlets = {};
 }
 
 void exhaust_fx_trigger_flame(const vise_host_api_v1* host, std::uint64_t veh_lo, std::uint64_t veh_hi,

@@ -14,6 +14,9 @@ namespace mt::plugin {
 // Pre-requests the core PTFX asset so exhaust flames fire immediately on first trigger.
 void exhaust_fx_preload(const vise_host_api_v1* host);
 
+// Clears cached vehicle exhaust bone sockets (call on vehicle exit/switch or mod-shop close).
+void exhaust_fx_invalidate_cache();
+
 // Fires a non-looped exhaust flame pulse on the vehicle's active exhaust outlets.
 void exhaust_fx_trigger_flame(const vise_host_api_v1* host, std::uint64_t veh_lo, std::uint64_t veh_hi,
                               ExhaustFlameMode mode, float scale);

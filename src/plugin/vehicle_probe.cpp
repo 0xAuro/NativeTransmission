@@ -64,6 +64,38 @@ ExhaustController g_exhaust;
 std::uint64_t g_last_fuel_ms = 0;
 std::uint32_t g_seen_pop_seq = 0;
 
+// Throttled probe & ECS caches (reset on vehicle switch/exit or mod-shop close).
+std::uint64_t g_last_seat_ms = 0;
+bool g_cached_driver_seat = true;
+std::uint64_t g_last_armed_ms = 0;
+bool g_cached_ped_armed = false;
+std::uint64_t g_last_phone_ms = 0;
+bool g_cached_phone_open = false;
+std::uint64_t g_last_struggle_ms = 0;
+bool g_cached_raw_struggle = false;
+std::uint64_t g_last_ecs_ms = 0;
+std::uint64_t g_cached_ecs_lo = 0;
+std::uint64_t g_cached_ecs_hi = 0;
+EcsVehicleInfo g_cached_ecs_info{};
+std::uint64_t g_last_eng_probe_ms = 0;
+
+void reset_vehicle_caches() {
+    g_last_seat_ms = 0;
+    g_cached_driver_seat = true;
+    g_last_armed_ms = 0;
+    g_cached_ped_armed = false;
+    g_last_phone_ms = 0;
+    g_cached_phone_open = false;
+    g_last_struggle_ms = 0;
+    g_cached_raw_struggle = false;
+    g_last_ecs_ms = 0;
+    g_cached_ecs_lo = 0;
+    g_cached_ecs_hi = 0;
+    g_cached_ecs_info = {};
+    g_last_eng_probe_ms = 0;
+    exhaust_fx_invalidate_cache();
+}
+
 bool call(std::uint64_t hash, vise_native_ctx_v1& c) {
     return call_native(g_host, hash, c);
 }
@@ -522,6 +554,7 @@ InVehicle probe(double dt) {
         g_cached_veh_is_land = true;
         g_redline_sec = 0.0f;
         g_accum_damage_hp = 0.0f;
+        reset_vehicle_caches();
     };
     auto absorb_transient_exit = []() -> bool {
         if (g_last == InVehicle::Yes && ++g_exit_ticks < 3) {
@@ -576,13 +609,27 @@ InVehicle probe(double dt) {
         g_cached_veh_lo = 0;
         g_cached_veh_hi = 0;
         g_cached_veh_is_land = true;
+        reset_vehicle_caches();
     }
 
     // While in Park (P) or stopped in manual mode holding LT (brake), SDL3 suppresses LT so the
     // game does not enter reverse mode. Hold the brakes natively; light brake lights only when LT
     // is actually pressed. Use speed hysteresis on stopped brake-hold so it never flickers at 0.5 m/s.
     SharedState& s = shared();
-    const bool driver_seat = (in_veh == InVehicle::Yes && has_veh) ? is_ped_driver_seat(lo, hi, veh_lo, veh_hi) : true;
+    const std::uint64_t now_t = now_ms();
+    const bool veh_switched =
+        in_veh == InVehicle::Yes && has_veh && (veh_lo != g_last_veh_lo || veh_hi != g_last_veh_hi);
+    if (veh_switched) {
+        reset_vehicle_caches();
+    }
+    bool driver_seat = true;
+    if (in_veh == InVehicle::Yes && has_veh) {
+        if (g_last_seat_ms == 0 || now_t >= g_last_seat_ms + 100u) {
+            g_last_seat_ms = now_t;
+            g_cached_driver_seat = is_ped_driver_seat(lo, hi, veh_lo, veh_hi);
+        }
+        driver_seat = g_cached_driver_seat;
+    }
     s.is_driver.store(driver_seat, std::memory_order_relaxed);
     if (in_veh == InVehicle::Yes && has_veh && driver_seat != g_last_is_driver) {
         MT_INFO("vehicle probe: seat changed -> %s", driver_seat ? "driver" : "passenger (yielding controls)");
@@ -593,7 +640,7 @@ InVehicle probe(double dt) {
 
     bool engine_on = true;
     if (in_veh == InVehicle::Yes && has_veh) {
-        if ((g_last_veh_lo != 0 || g_last_veh_hi != 0) && (veh_lo != g_last_veh_lo || veh_hi != g_last_veh_hi)) {
+        if ((g_last_veh_lo != 0 || g_last_veh_hi != 0) && veh_switched) {
             s.player.store(0, std::memory_order_relaxed);
             s.player_seen_ms.store(0, std::memory_order_relaxed);
             s.veh_engine_was_on.store(false, std::memory_order_relaxed);
@@ -622,7 +669,7 @@ InVehicle probe(double dt) {
         s.veh_engine_was_on.store(false, std::memory_order_relaxed);
     }
 
-    const bool driving_now = s.driving(now_ms());
+    const bool driving_now = s.driving(now_t);
     const bool shift_mode_in_car =
         in_veh == InVehicle::Yes && driver_seat && s.input_ready.load(std::memory_order_relaxed) &&
         (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto);
@@ -633,8 +680,26 @@ InVehicle probe(double dt) {
     if (shift_mode_in_car && !driving_now && (engine_on || s.stalled.load(std::memory_order_relaxed))) {
         s.step_pre_drive_shift(speed);
     }
-    s.ped_armed.store(in_veh == InVehicle::Yes && is_ped_armed(lo, hi), std::memory_order_relaxed);
-    const bool phone_open = in_veh == InVehicle::Yes && is_ped_using_phone(lo, hi);
+    if (in_veh == InVehicle::Yes && s.live_auto_clutch_when_armed.load(std::memory_order_relaxed)) {
+        if (g_last_armed_ms == 0 || now_t >= g_last_armed_ms + 100u) {
+            g_last_armed_ms = now_t;
+            g_cached_ped_armed = is_ped_armed(lo, hi);
+        }
+        s.ped_armed.store(g_cached_ped_armed, std::memory_order_relaxed);
+    } else {
+        g_cached_ped_armed = false;
+        g_last_armed_ms = 0;
+        s.ped_armed.store(false, std::memory_order_relaxed);
+    }
+
+    bool phone_open = false;
+    if (in_veh == InVehicle::Yes) {
+        if (g_last_phone_ms == 0 || now_t >= g_last_phone_ms + 80u) {
+            g_last_phone_ms = now_t;
+            g_cached_phone_open = is_ped_using_phone(lo, hi);
+        }
+        phone_open = g_cached_phone_open;
+    }
     s.phone_open.store(phone_open, std::memory_order_relaxed);
     if (phone_open != g_last_phone_open) {
         if (s.live_log.load(std::memory_order_relaxed)) {
@@ -643,8 +708,14 @@ InVehicle probe(double dt) {
         g_last_phone_open = phone_open;
     }
 
-    const std::uint64_t now_t = now_ms();
-    const bool raw_struggle = (in_veh == InVehicle::Yes) && is_ped_in_struggle(lo, hi);
+    bool raw_struggle = false;
+    if (in_veh == InVehicle::Yes) {
+        if (g_last_struggle_ms == 0 || now_t >= g_last_struggle_ms + 50u) {
+            g_last_struggle_ms = now_t;
+            g_cached_raw_struggle = is_ped_in_struggle(lo, hi);
+        }
+        raw_struggle = g_cached_raw_struggle;
+    }
     s.in_struggle.store(g_struggle_grace.update(now_t, raw_struggle, 300u), std::memory_order_relaxed);
 
     // Detect in-vehicle service/shop/scripted menus (e.g. Xero Gas REFUEL / REPAIR / BACK, mod shop):
@@ -719,6 +790,10 @@ InVehicle probe(double dt) {
         // Knock out of Temp Manual in D immediately when entering a service/shop menu.
         s.temp_manual_gear.store(0, std::memory_order_relaxed);
         s.pending.store(0, std::memory_order_relaxed);
+    } else if (!service_menu && g_last_service_menu) {
+        // Mod shops can swap exhaust tips or turbo kits on the same vehicle handle.
+        exhaust_fx_invalidate_cache();
+        g_last_ecs_ms = 0;
     }
     g_last_service_menu = service_menu;
 
@@ -771,35 +846,56 @@ InVehicle probe(double dt) {
             }
         }
 
-        // 3. ECS inspection, engine/climate/voltage sensors, turbo boost, and mid-hook targeting
-        const EcsVehicleInfo ecs = ecs_inspect_vehicle(veh_lo, veh_hi);
+        // 3. ECS inspection (cached per vehicle, refreshed every 1 s), engine/climate/voltage
+        // sensors, turbo boost, and mid-hook targeting
+        if (!g_cached_ecs_info.valid || g_cached_ecs_lo != veh_lo || g_cached_ecs_hi != veh_hi || g_last_ecs_ms == 0 ||
+            now_t >= g_last_ecs_ms + 1000u) {
+            g_cached_ecs_info = ecs_inspect_vehicle(veh_lo, veh_hi);
+            g_cached_ecs_lo = veh_lo;
+            g_cached_ecs_hi = veh_hi;
+            g_last_ecs_ms = now_t;
+        }
+        const EcsVehicleInfo& ecs = g_cached_ecs_info;
         s.veh_ecs_id.store(ecs.ecs_id, std::memory_order_relaxed);
         s.veh_ecs_gearbox.store(ecs.valid ? ecs.gearbox : 0, std::memory_order_relaxed);
         s.is_electric.store(ecs.is_electric, std::memory_order_relaxed);
 
         if (ecs.valid) {
-            const DirectEngineProbe eng_probe = ecs_probe_engine(ecs);
-            const DashboardTelemetry dash = mid_hooks_poll_dashboard();
-            if (eng_probe.valid) {
-                s.coolant_temp_c.store(eng_probe.coolant_c);
-                s.outside_temp_c.store(eng_probe.outside_c);
-                s.engine_load_pct.store(eng_probe.load_pct);
-                s.battery_volts.store(dash.valid && std::isfinite(dash.voltage) ? dash.voltage : eng_probe.voltage);
-            }
-            if (dash.valid) {
-                s.oil_temp_c.store(dash.oil_temp_c);
+            const bool want_sensors = s.live_hud_engine_sensors.load(std::memory_order_relaxed);
+            const bool want_boost = s.live_hud_boost_gauge.load(std::memory_order_relaxed);
+            const bool want_dmg = s.live_engine_damage.load(std::memory_order_relaxed);
+            if (want_sensors || want_boost || want_dmg) {
+                const std::uint64_t eng_interval_ms = want_boost ? 50u : 100u;
+                if (g_last_eng_probe_ms == 0 || now_t >= g_last_eng_probe_ms + eng_interval_ms) {
+                    g_last_eng_probe_ms = now_t;
+                    const DirectEngineProbe eng_probe = ecs_probe_engine(ecs);
+                    const DashboardTelemetry dash = mid_hooks_poll_dashboard();
+                    if (eng_probe.valid) {
+                        s.coolant_temp_c.store(eng_probe.coolant_c);
+                        s.outside_temp_c.store(eng_probe.outside_c);
+                        s.engine_load_pct.store(eng_probe.load_pct);
+                        s.battery_volts.store(dash.valid && std::isfinite(dash.voltage) ? dash.voltage
+                                                                                        : eng_probe.voltage);
+                    }
+                    if (dash.valid) {
+                        s.oil_temp_c.store(dash.oil_temp_c);
+                    }
+                }
             }
 
-            const TurboProbe turbo = ecs_probe_turbo(ecs);
-            if (!ecs.is_electric && turbo.fitted && turbo.signal > 0.02f) {
-                g_cached_veh_turbo_seen = true;
+            if (want_boost && !ecs.is_electric) {
+                const TurboProbe turbo = ecs_probe_turbo(ecs);
+                if (turbo.fitted && turbo.signal > 0.02f) {
+                    g_cached_veh_turbo_seen = true;
+                }
+                const bool has_turbo = turbo.fitted && (g_cached_veh_factory_turbo || g_cached_veh_turbo_seen);
+                s.turbo_fitted.store(has_turbo, std::memory_order_relaxed);
+                g_boost.update(has_turbo, turbo.signal, s.engine_load_pct.load(), dt_f);
+                s.boost_psi.store(g_boost.psi);
+                s.boost_peak_psi.store(g_boost.peak_psi);
+            } else {
+                s.turbo_fitted.store(false, std::memory_order_relaxed);
             }
-            const bool has_turbo =
-                !ecs.is_electric && turbo.fitted && (g_cached_veh_factory_turbo || g_cached_veh_turbo_seen);
-            s.turbo_fitted.store(has_turbo, std::memory_order_relaxed);
-            g_boost.update(has_turbo, turbo.signal, s.engine_load_pct.load(), dt_f);
-            s.boost_psi.store(g_boost.psi);
-            s.boost_peak_psi.store(g_boost.peak_psi);
 
             const bool free_rev_on =
                 s.live_free_rev_audio.load(std::memory_order_relaxed) && driver_seat && !ecs.is_electric &&

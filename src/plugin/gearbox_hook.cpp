@@ -141,19 +141,31 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
         return;
     }
-    note_thread();
 
     // The game's own drive state back first, if the clutch replaced it last step.
     if (const auto restored = g_saved_states.take(key)) {
         set_field<std::int32_t>(gearbox, gb::kDriveState, *restored);
     }
 
+    SharedState& s = shared();
+    // Fast-path NPC gearboxes out before touching thread IDs, QPC, or PlayerDetect state.
+    const std::uintptr_t fast_ecs_box = s.veh_ecs_gearbox.load(kRelaxed);
+    if (fast_ecs_box != 0 && key != fast_ecs_box) {
+        g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+        return;
+    }
+    if (s.vehicle() == InVehicle::No && s.player.load(kRelaxed) == 0) {
+        g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+        return;
+    }
+
+    note_thread();
+
     const GearboxView b{field<std::int32_t>(gearbox, gb::kEngaged), field<std::int32_t>(gearbox, gb::kWanted),
                         field<std::int32_t>(gearbox, gb::kCount),   field<std::int32_t>(gearbox, gb::kHighest),
                         field<std::int32_t>(gearbox, gb::kLowest),  field<std::int32_t>(gearbox, gb::kReverse),
                         field<std::int32_t>(gearbox, gb::kFirst)};
     const EngineReading e{throttle, idle, top, speed};
-    SharedState& s = shared();
     const std::uint64_t now = now_ms();
 
     // Reset PlayerDetect whenever the player exits or switches vehicles, and never
