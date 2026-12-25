@@ -344,10 +344,15 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
         const std::int16_t creep = compute_creep_trigger(
             s.live_idle_creep.load(std::memory_order_relaxed) && !stalled, clutch_or_neutral, raw_lt, speed,
             s.creep_target_ms.load(), s.creep_torque_scale.load(), parked, s.live_creep_strength.load());
-        const TriggerOut routed = route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral,
-                                                        s.signed_forward_speed());
+        const TriggerOut routed =
+            route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral,
+                                  s.signed_forward_speed(), s.burnout_two_pedal.load(std::memory_order_relaxed));
         out->left_trigger = static_cast<float>(routed.lt) / 32767.0f;
         out->right_trigger = static_cast<float>(routed.rt) / 32767.0f;
+    } else if (s.vehicle() == InVehicle::Yes && !paused && !in_menu_or_shop &&
+               s.input_ready.load(std::memory_order_relaxed) && s.burnout_line_lock.load(std::memory_order_relaxed)) {
+        // Line-Lock in Native Auto: release rear brakes while mid_hooks clamps FL+FR.
+        out->left_trigger = 0.0f;
     }
 
     if (s.vehicle() == InVehicle::Yes && !paused && !in_menu_or_shop && s.input_ready.load(std::memory_order_relaxed)) {

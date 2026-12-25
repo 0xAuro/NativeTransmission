@@ -548,8 +548,8 @@ void flush_state_to_live_and_schedule_ini(PauseMenuState& st) {
     Config updated = config();
     const GaugeMode prev_hud_start = updated.hud_start_mode;
     st.apply_to(updated);
-    set_config(updated);
     hud_apply_live_config(updated);
+    set_config(updated);
     if (updated.hud_start_mode != prev_hud_start) {
         shared().gauge_mode.store(static_cast<std::int8_t>(updated.hud_start_mode), std::memory_order_relaxed);
     }

@@ -108,21 +108,41 @@ TEST_CASE("RevLimiter, EngineBraking, ClutchBite, AutoTempManual, and BoostTrack
     CHECK(hard2.pop_trigger);
     CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6000.0f, 7000.0f, 1.0f, 1200).cutting);
 
-    const auto jake = evaluate_engine_braking(EngineBrakeMode::Off, true, true, true, false, false, false, false, 0.0f,
-                                              0.0f, 20.0f, 3500.0f, 5000.0f, 130);
-    CHECK(jake.jake_active);
-    CHECK(jake.brake_force > 0.0f);
+    const auto jake_hi = evaluate_engine_braking(EngineBrakeMode::Off, true, true, true, false, false, false, false,
+                                                 0.0f, 0.0f, 20.0f, 3500.0f, 5000.0f, 130);
+    const auto jake_lo = evaluate_engine_braking(EngineBrakeMode::Off, true, true, true, false, false, false, false,
+                                                 0.0f, 0.0f, 20.0f, 3500.0f, 5000.0f, 195);
+    CHECK(jake_hi.jake_active);
+    CHECK(jake_hi.jake_pulse);
+    CHECK_FALSE(jake_lo.jake_pulse);
+    CHECK(jake_hi.brake_force > jake_lo.brake_force);
     const auto eng_brk = evaluate_engine_braking(EngineBrakeMode::Strong, false, false, true, false, false, false,
                                                  false, 0.0f, 0.0f, 20.0f, 4500.0f, 7000.0f, 200);
     CHECK_FALSE(eng_brk.jake_active);
     CHECK(eng_brk.brake_force > 0.0f);
 
-    ClutchBiteState cb;
-    cb.step(true, false, 0.35f, true, 0.5f, 3500.0f, 7000.0f, 0.05f);
-    CHECK(cb.engagement < 1.0f);
-    CHECK(cb.free_rev_norm > 0.2f);
-    cb.step(false, false, 0.35f, false, 0.5f, 3500.0f, 7000.0f, 0.05f);
-    CHECK(cb.engagement > 0.5f);
+    // Clutch Bite Point: lower bite point (0.10) catches much faster than high bite point (0.90).
+    ClutchBiteState snappy, smooth;
+    snappy.step(true, false, 0.10f, true, 0.5f, 4500.0f, 7000.0f, 0.10f);
+    smooth.step(true, false, 0.90f, true, 0.5f, 4500.0f, 7000.0f, 0.10f);
+    CHECK(snappy.clutch_slip_scale() == 0.0f);
+    CHECK(smooth.clutch_slip_scale() == 0.0f);
+    snappy.step(false, false, 0.10f, true, 0.5f, 3500.0f, 7000.0f, 0.08f);
+    smooth.step(false, false, 0.90f, true, 0.5f, 3500.0f, 7000.0f, 0.08f);
+    CHECK(snappy.clutch_slip_scale() > smooth.clutch_slip_scale());
+    CHECK(smooth.clutch_slip_scale() > 0.10f);
+    CHECK(smooth.clutch_slip_scale() < 0.50f);
+
+    // Rev Retention: shift hang provides bounded throttle floor when RPM drops, 0 when off or braking.
+    ClutchBiteState rr;
+    rr.on_shift(5500.0f, 1000u);
+    const float floor_on = rr.rev_retention_throttle_floor(true, false, false, 15.0f, 3500.0f, 7000.0f, 1100u);
+    CHECK(floor_on > 0.10f);
+    CHECK(floor_on <= 0.38f);
+    CHECK(rr.rev_retention_throttle_floor(false, false, false, 15.0f, 3500.0f, 7000.0f, 1100u) == 0.0f);
+    CHECK(rr.rev_retention_throttle_floor(true, false, true, 15.0f, 3500.0f, 7000.0f, 1100u) == 0.0f);
+    CHECK(rr.rev_retention_throttle_floor(true, false, false, 15.0f, 5500.0f, 7000.0f, 1100u) == 0.0f);
+    CHECK(rr.rev_retention_throttle_floor(true, false, false, 15.0f, 3500.0f, 7000.0f, 1500u) == 0.0f);
 
     AutoTempManual tm;
     CHECK(tm.step(true, false, 1, 2, 6, 15.0f, 0.5f, 1000) == 3);

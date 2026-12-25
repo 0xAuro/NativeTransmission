@@ -65,6 +65,7 @@ TEST_CASE("PauseMenuState navigates 5 tabs, applies progressive disclosure, and 
 
     REQUIRE(select_row_in_tab(st, PauseTab::Transmission, PauseRow::AutoBrakeLights));
     CHECK(st.value_label(PauseRow::AutoBrakeLights, false) == "On");
+    CHECK(pause_row_meta(PauseRow::AutoParkServiceMenu).label == "Auto-Park at Gas Station");
     st.apply(PauseAction{PauseActionKind::Accept, false});
     CHECK_FALSE(st.cfg.auto_brake_lights);
     CHECK(st.value_label(PauseRow::AutoBrakeLights, false) == "Off");

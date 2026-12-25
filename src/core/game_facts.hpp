@@ -43,7 +43,8 @@ inline constexpr std::uint32_t kReverse = 0xe4;         // i32, -1 = none
 inline constexpr std::uint32_t kFirst = 0xe8;           // i32
 inline constexpr std::uint32_t kCvtFlag = 0xf5;         // u8
 
-inline constexpr std::int32_t kDriveStateNone = 3;  // no torque to the wheels (the clutch)
+inline constexpr std::int32_t kDriveStateNone = 3;    // no torque to the wheels (the clutch)
+inline constexpr std::int32_t kDriveStateClutch = 4;  // wheel torque scaled by kClutchNow
 }  // namespace gearbox
 
 // ---- ECS component accessors & mid-function hook RVAs (1.0.2.1, MIT Kerosene) ----

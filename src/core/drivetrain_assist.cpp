@@ -106,9 +106,9 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
     return out;
 }
 
-EngineBrakeOutput evaluate_engine_braking(EngineBrakeMode mode, bool jake_enabled, bool is_heavy_truck, bool manual,
-                                          bool clutch, bool parked, bool neutral, bool in_reverse, float raw_rt,
-                                          float raw_lt, float road_speed_ms, float rpm, float top_rpm,
+EngineBrakeOutput evaluate_engine_braking(EngineBrakeMode mode, bool jake_enabled, bool is_heavy_truck,
+                                          bool controlled_mode, bool clutch, bool parked, bool neutral, bool in_reverse,
+                                          float raw_rt, float raw_lt, float road_speed_ms, float rpm, float top_rpm,
                                           std::uint64_t now_ms) {
     EngineBrakeOutput out{};
     if (parked || neutral || clutch || in_reverse || raw_rt >= 0.06f || raw_lt >= 0.08f) return out;
@@ -117,12 +117,13 @@ EngineBrakeOutput evaluate_engine_braking(EngineBrakeMode mode, bool jake_enable
     const float rpm_share = std::clamp(rpm / top_rpm, 0.0f, 1.2f);
     if (jake_enabled && is_heavy_truck && road_speed_ms >= 5.0f && rpm_share >= 0.30f) {
         out.jake_active = true;
-        out.brake_force = std::clamp(0.18f + 0.25f * rpm_share, 0.0f, 0.45f);
         out.jake_pulse = ((now_ms / 65u) % 2u) == 0u;
+        const float base_force = std::clamp(0.18f + 0.25f * rpm_share, 0.0f, 0.45f);
+        out.brake_force = out.jake_pulse ? base_force : (base_force * 0.72f);
         return out;
     }
 
-    if (mode == EngineBrakeMode::Off || !manual) return out;
+    if (mode == EngineBrakeMode::Off || !controlled_mode) return out;
     if (rpm_share < 0.28f) return out;
     const float base = (mode == EngineBrakeMode::Strong) ? 0.24f : 0.11f;
     out.brake_force = std::clamp(base * ((rpm_share - 0.25f) / 0.75f), 0.0f, 0.32f);
@@ -139,21 +140,65 @@ void ClutchBiteState::step(bool clutch_held, bool neutral, float bite_point, boo
         (top_rpm > idle_rpm + 100.0f) ? std::clamp((engine_rpm - idle_rpm) / (top_rpm - idle_rpm), 0.0f, 1.0f) : 0.0f;
     if (clutch_held || neutral) {
         // Fast disengagement
-        engagement = std::max(0.0f, engagement - dt * 10.0f);
+        engagement = std::max(0.0f, engagement - dt * 12.0f);
         // Track actual engine RPM so Park/Neutral/Clutch/Launch rev audio matches the tachometer 1:1
         // instead of jumping straight to redline on pedal input.
-        const float rate = (live_norm > free_rev_norm) ? 14.0f : (rev_retention ? 6.0f : 10.0f);
+        const float rate = (live_norm > free_rev_norm) ? 14.0f : (rev_retention ? 4.5f : 11.0f);
         free_rev_norm += (live_norm - free_rev_norm) * std::min(1.0f, dt * rate);
         if (top_rpm > 100.0f) {
-            retained_rpm = std::max(engine_rpm, idle_rpm + free_rev_norm * (top_rpm - idle_rpm));
+            if (rev_retention) {
+                const float decayed = std::max(idle_rpm, retained_rpm - top_rpm * 0.35f * dt);
+                retained_rpm = std::max(engine_rpm, decayed);
+            } else {
+                retained_rpm = engine_rpm;
+            }
         }
     } else {
-        // Progressive re-engagement scaled by bite point (lower bite = quicker catch, higher = smoother slip)
-        const float engage_rate = 2.0f + (1.0f - bite) * 8.0f;
+        // Progressive re-engagement scaled by bite point:
+        // bite=0.10 -> crisp ~0.08 s lockup (rate 12.5/s); bite=0.35 -> ~0.22 s; bite=0.90 -> ~0.56 s slip.
+        const float t = (bite - 0.10f) / 0.80f;
+        const float catch_sec = 0.08f + t * 0.48f;
+        const float engage_rate = 1.0f / catch_sec;
         engagement = std::min(1.0f, engagement + dt * engage_rate);
         free_rev_norm += (live_norm - free_rev_norm) * std::min(1.0f, dt * 12.0f);
-        if (!rev_retention) retained_rpm = engine_rpm;
+        if (rev_retention && top_rpm > 100.0f) {
+            const float decayed = std::max(idle_rpm, retained_rpm - top_rpm * 0.55f * dt);
+            retained_rpm = std::max(engine_rpm, decayed);
+        } else {
+            retained_rpm = engine_rpm;
+        }
     }
+}
+
+void ClutchBiteState::on_shift(float engine_rpm, std::uint64_t now_ms) {
+    if (std::isfinite(engine_rpm) && engine_rpm > 0.0f) {
+        retained_rpm = std::max(retained_rpm, engine_rpm);
+    }
+    shift_hang_until_ms = now_ms + 350u;
+}
+
+float ClutchBiteState::clutch_slip_scale() const {
+    if (engagement >= 0.995f) return 1.0f;
+    if (engagement <= 0.005f) return 0.0f;
+    // Smooth friction-zone S-curve (starts biting gently at 0.12 and locks cleanly at 1.0).
+    const float u = std::clamp(engagement, 0.0f, 1.0f);
+    const float s = u * u * (3.0f - 2.0f * u);
+    return std::clamp(0.12f + 0.88f * s, 0.0f, 1.0f);
+}
+
+float ClutchBiteState::rev_retention_throttle_floor(bool rev_retention, bool clutch_held, bool braking,
+                                                    float road_speed_ms, float engine_rpm, float top_rpm,
+                                                    std::uint64_t now_ms) const {
+    if (!rev_retention || braking || top_rpm <= 100.0f || !std::isfinite(engine_rpm)) return 0.0f;
+    const bool in_shift_hang = now_ms < shift_hang_until_ms;
+    const bool slipping_catch = !clutch_held && engagement < 0.95f;
+    const bool active = in_shift_hang || slipping_catch || (clutch_held && road_speed_ms > 0.5f);
+    if (!active) return 0.0f;
+    const float target = std::min(retained_rpm, top_rpm * 0.90f);
+    const float deficit = target - engine_rpm;
+    if (deficit <= 150.0f) return 0.0f;
+    const float frac = std::clamp(deficit / (top_rpm * 0.45f), 0.0f, 1.0f);
+    return std::clamp(0.08f + 0.30f * frac, 0.0f, 0.38f);
 }
 
 AssistOutput evaluate_driving_assists(AssistLevel tcs, AssistLevel esc, bool power_slide_protect, bool burnout_active,

@@ -130,9 +130,11 @@ TEST_CASE("toggling into manual while seated with engine off engages Park only b
     CHECK(s.gear == 2);
 }
 
-TEST_CASE("exiting a vehicle in manual mode shifts into Park and clears stale reverse/shift/player state") {
+TEST_CASE("exiting a vehicle applies configured Start Gear and clears stale reverse/shift/player state") {
     SharedState s;
+    s.drive_mode = static_cast<std::uint8_t>(DriveMode::Manual);
     s.manual = true;
+    s.live_start_gear = 2u;  // Park
     s.player = 0x1000;
     s.held = 0;
     s.in_reverse = true;
@@ -142,6 +144,7 @@ TEST_CASE("exiting a vehicle in manual mode shifts into Park and clears stale re
     const auto seq_before = s.player_reset_seq.load();
     s.on_exit_vehicle();
     CHECK(s.parked);
+    CHECK(s.gear == -2);
     CHECK(s.player == 0u);
     CHECK(s.player_reset_seq.load() == seq_before + 1u);
     CHECK_FALSE(s.in_reverse);
@@ -150,11 +153,39 @@ TEST_CASE("exiting a vehicle in manual mode shifts into Park and clears stale re
     CHECK(s.held == -1);
     CHECK(s.pending == 0);
 
-    // In automatic mode, exiting does not engage Park.
+    // Start Gear = Neutral starts in Neutral (gear 0, unparked) on re-entry.
+    s.live_start_gear = 1u;
+    s.on_exit_vehicle();
+    CHECK_FALSE(s.parked);
+    CHECK(s.neutral_gear);
+    CHECK(s.gear == 0);
+
+    // Start Gear = First starts ready in 1st gear (unparked, not neutral).
+    s.live_start_gear = 0u;
+    s.on_exit_vehicle();
+    CHECK_FALSE(s.parked);
+    CHECK_FALSE(s.neutral_gear);
+    CHECK(s.gear == 1);
+
+    // Real Auto respects Start Gear too (Park / Neutral / Drive).
     s.manual = false;
+    s.drive_mode = static_cast<std::uint8_t>(DriveMode::RealAuto);
+    s.live_start_gear = 2u;
+    s.on_exit_vehicle();
+    CHECK(s.parked);
+    CHECK(s.prnd_sel == static_cast<std::int8_t>(PrndPos::Park));
+    s.live_start_gear = 1u;
+    s.on_exit_vehicle();
+    CHECK_FALSE(s.parked);
+    CHECK(s.neutral_gear);
+    CHECK(s.prnd_sel == static_cast<std::int8_t>(PrndPos::Neutral));
+
+    // In Native Auto (Stock) mode, exiting clears Park and Neutral.
+    s.drive_mode = static_cast<std::uint8_t>(DriveMode::Stock);
     s.in_reverse = true;
     s.on_exit_vehicle();
     CHECK_FALSE(s.parked);
+    CHECK_FALSE(s.neutral_gear);
     CHECK_FALSE(s.in_reverse);
 }
 
@@ -185,10 +216,14 @@ TEST_CASE("manual trigger routing suppresses brake-as-reverse in forward gears a
     CHECK(route_manual_triggers(20000, 0, false, 5.0f) == TriggerOut{20000, 0});
     CHECK(route_manual_triggers(0, 15000, false, 5.0f) == TriggerOut{0, 15000});
 
-    // Forward gear, stopped: suppress LT so game does not trigger reverse lights / revving.
+    // Forward gear, stopped: suppress LT normally, but pass both LT+RT during Two-Pedal standing burnout.
     CHECK(route_manual_triggers(32767, 0, false, 0.0f) == TriggerOut{0, 0});
     CHECK(route_manual_triggers(32767, 0, false, kStoppedSpeedMs) == TriggerOut{0, 0});
     CHECK(route_manual_triggers(0, 18000, false, 0.0f) == TriggerOut{0, 18000});
+    CHECK(route_manual_triggers(24000, 26000, false, 0.0f, 0, false, false, std::nullopt, true) ==
+          TriggerOut{24000, 26000});
+    CHECK(route_manual_triggers(24000, 10000, false, 0.0f, 0, false, false, std::nullopt, true) ==
+          TriggerOut{0, 10000});
 
     // Reverse gear, moving backward: RT drives reverse (sent as LT), LT brakes (sent as RT).
     CHECK(route_manual_triggers(0, 25000, true, 4.0f) == TriggerOut{25000, 0});

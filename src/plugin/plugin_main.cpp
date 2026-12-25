@@ -54,6 +54,7 @@ void ensure_start_mode_initialized() {
             : (g_config.start_mode == StartMode::RealAuto ? DriveMode::RealAuto : DriveMode::Stock);
     s.manual.store(init_mode == DriveMode::Manual, std::memory_order_relaxed);
     s.drive_mode.store(static_cast<std::uint8_t>(init_mode), std::memory_order_relaxed);
+    s.apply_start_gear(init_mode, static_cast<std::uint8_t>(g_config.start_gear), true);
 }
 
 using plugin::sv;
