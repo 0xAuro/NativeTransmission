@@ -175,6 +175,10 @@ if(MT_BUILD_TESTS)
     target_include_directories(mt_doctest SYSTEM INTERFACE "${doctest_SOURCE_DIR}")
     # Real <ostream> instead of doctest's forward declarations (needed for string_view on MSVC 17.14).
     target_compile_definitions(mt_doctest INTERFACE DOCTEST_CONFIG_USE_STD_HEADERS)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        # doctest 2.4.12 includes <ciso646>, which triggers #warning on libstdc++ 15 under C++20.
+        target_compile_options(mt_doctest INTERFACE "-Wno-#warnings")
+    endif()
 
     add_executable(mt_tests
         tests/test_main.cpp

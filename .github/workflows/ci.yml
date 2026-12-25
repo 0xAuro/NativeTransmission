@@ -270,8 +270,9 @@ jobs:
         run: |
           set +e
           OUT=$(gcovr --root . --filter 'src/core/' --exclude-unreachable-branches --txt-metric line --fail-under-line 85)
-          CODE=$?
-          BRANCH_OUT=$(gcovr --root . --filter 'src/core/' --exclude-unreachable-branches --txt-metric branch)
+          LINE_CODE=$?
+          BRANCH_OUT=$(gcovr --root . --filter 'src/core/' --exclude-unreachable-branches --txt-metric branch --fail-under-branch 60)
+          BRANCH_CODE=$?
           set -e
           printf '%s\n\n%s\n' "$OUT" "$BRANCH_OUT"
           {
@@ -287,4 +288,5 @@ jobs:
             printf '%s\n' "$BRANCH_OUT"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          exit "$CODE"
+          if [ "$LINE_CODE" -ne 0 ]; then exit "$LINE_CODE"; fi
+          exit "$BRANCH_CODE"
