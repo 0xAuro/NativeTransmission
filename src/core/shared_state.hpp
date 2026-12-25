@@ -512,7 +512,12 @@ struct SharedState {
     std::atomic<std::uint64_t> hands_off_since_ms{0};  // when hands-off transitioned false -> true
 
     // HUD → input thread.
-    std::atomic<bool> gauge_ready{false};  // a gauge is registered, so the gauge button has a job
+    std::atomic<bool> gauge_ready{false};      // a gauge is registered, so the gauge button has a job
+    std::atomic<bool> pause_menu_open{false};  // NT's Pause Menu overlay is visible: passthrough all pad/kb hooks
+
+    // GameInput hook → Pause Menu (render thread): latest raw GameInput navigation mask + timestamp.
+    std::atomic<std::uint16_t> gi_pause_mask{0};
+    std::atomic<std::uint64_t> gi_pause_seen_ms{0};
 
     // Physics thread → everyone.
     std::atomic<std::uint64_t> player{0};          // the player's gearbox (its address), 0 = none

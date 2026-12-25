@@ -60,11 +60,22 @@ void ShiftInput::step_single_shift_button(KeyState& s, std::uint32_t mask, std::
     }
 }
 
+void ShiftInput::reset() {
+    state_ = {};
+    hands_off_since_ = 0;
+    hands_off_was_down_ = false;
+    gauge_was_down_ = false;
+    gauge_ours_ = false;
+    down_hold_since_ = 0;
+    down_hold_active_ = false;
+    down_park_fired_ = false;
+}
+
 void ShiftInput::update_park_hold(std::uint32_t buttons, std::uint64_t now, const ShiftContext& ctx, ShiftOutput& out) {
     // Holding shift-down alone in manual mode for kParkHoldMs engages Park (P).
     const bool down_only = keys_.down != 0 && (buttons & keys_.down) != 0 &&
                            (keys_.up == 0 || (buttons & keys_.up) == 0) && state_[1].key != Key::Switch &&
-                           state_[1].key != Key::Passed && ctx.manual && !out.toggled;
+                           state_[1].key != Key::Passed && ctx.manual && !ctx.clutch_bypass && !out.toggled;
     if (!down_only) {
         down_hold_active_ = false;
         down_park_fired_ = false;

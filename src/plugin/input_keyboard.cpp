@@ -44,15 +44,18 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     }
 
     const std::uint64_t now = now_ms();
-    const bool paused = s.is_paused(now);
+    const bool paused = s.is_paused(now) || s.pause_menu_open.load(std::memory_order_relaxed);
     const bool driving = !paused && s.driving(now);
-    const bool live_in_car = s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
+    const bool live_in_car = !paused && s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
     const bool suppressed =
         s.phone_open.load(std::memory_order_relaxed) || s.in_struggle.load(std::memory_order_relaxed) ||
         s.in_service_menu.load(std::memory_order_relaxed) || !s.is_driver.load(std::memory_order_relaxed);
+    const bool shift_active = s.manual.load(std::memory_order_relaxed) ||
+                              s.current_drive_mode() == DriveMode::RealAuto ||
+                              s.live_auto_temp_manual.load(std::memory_order_relaxed);
     const ShiftContext ctx{driving || live_in_car,
                            is_in_car(s.vehicle(), driving) && (driving || live_in_car),
-                           s.manual.load(std::memory_order_relaxed),
+                           shift_active,
                            s.gauge_ready.load(std::memory_order_relaxed),
                            false,
                            suppressed};

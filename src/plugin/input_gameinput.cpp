@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstring>
+#include <string>
 
 #include "core/pad.hpp"
 #include "core/shift_input.hpp"
@@ -47,6 +48,7 @@ void* g_target = nullptr;
 bool g_hooked = false;
 
 std::atomic<std::uint32_t> g_watched{0};
+std::atomic<std::uint32_t> g_hands_off{0};
 std::atomic<std::uint32_t> g_seen_gen{0};
 ShiftInput g_shift{ShiftKeys{}};
 bool g_pad_shifts = false;
@@ -63,6 +65,7 @@ void apply_gi_bindings(const Config& c) {
     const bool gauge_elsewhere = c.input != InputMode::Gamepad && c.keys.gauge != 0;
     g_shift = ShiftInput(ShiftKeys{up, down, clutch, c.hands_off, gauge, gauge_elsewhere});
     g_watched.store(up | down | clutch | c.hands_off | gauge, std::memory_order_relaxed);
+    g_hands_off.store(c.hands_off, std::memory_order_relaxed);
     g_out.store(0, std::memory_order_relaxed);
 }
 
@@ -143,6 +146,27 @@ GameInputCreateFn resolve_gameinput_create(std::uintptr_t base, std::size_t size
         return fn;
     }
     if (HMODULE mod = GetModuleHandleW(L"gameinput.dll"); mod != nullptr) {
+        wchar_t path_w[MAX_PATH * 2]{};
+        const DWORD path_len = GetModuleFileNameW(mod, path_w, static_cast<DWORD>(std::size(path_w)));
+        std::string path_utf8;
+        if (path_len > 0) {
+            const int n =
+                WideCharToMultiByte(CP_UTF8, 0, path_w, static_cast<int>(path_len), nullptr, 0, nullptr, nullptr);
+            if (n > 0) {
+                path_utf8.resize(static_cast<std::size_t>(n));
+                WideCharToMultiByte(CP_UTF8, 0, path_w, static_cast<int>(path_len), path_utf8.data(), n, nullptr,
+                                    nullptr);
+            }
+        }
+        const bool sdl3_loaded = GetModuleHandleW(L"SDL3.dll") != nullptr;
+        if (should_skip_non_iat_gameinput(path_utf8, sdl3_loaded)) {
+            static bool logged_skip = false;
+            if (!logged_skip) {
+                logged_skip = true;
+                MT_INFO("input: ignoring system gameinput.dll (not in game IAT, SDL3.dll present); trying SDL3");
+            }
+            return nullptr;
+        }
         if (auto* fn = reinterpret_cast<GameInputCreateFn>(GetProcAddress(mod, "GameInputCreate"))) {
             if (out_origin != nullptr) *out_origin = "gameinput.dll";
             return fn;
@@ -210,8 +234,17 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
     const std::uint64_t now = now_ms();
     SharedState& s = shared();
 
-    const float raw_lt_f = std::clamp(out->left_trigger, 0.0f, 1.0f);
-    const float raw_rt_f = std::clamp(out->right_trigger, 0.0f, 1.0f);
+    // Always publish raw navigation state for NT's Pause Menu so all GameInput pads
+    // (including Switch Pro, 8BitDo, DirectInput/HID) work natively while paused.
+    s.gi_pause_mask.store(gameinput_to_pause_mask(out->buttons, out->left_thumbstick_x, out->left_thumbstick_y),
+                          std::memory_order_relaxed);
+    s.gi_pause_seen_ms.store(now, std::memory_order_relaxed);
+    if (s.pause_menu_open.load(std::memory_order_relaxed)) {
+        return true;
+    }
+
+    const float raw_lt_f = normalize_unit_trigger(out->left_trigger);
+    const float raw_rt_f = normalize_unit_trigger(out->right_trigger);
     s.lt.store(raw_lt_f);
     s.rt.store(raw_rt_f);
 
@@ -224,12 +257,14 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
         }
     }
     const std::uint32_t watched = g_watched.load(std::memory_order_relaxed);
+    const std::uint32_t hands_off_mask = g_hands_off.load(std::memory_order_relaxed);
     const std::uint32_t raw_pad = gameinput_to_pad_buttons(out->buttons);
     const std::uint32_t raw_watched = raw_pad & watched;
+    s.user_handbrake.store((raw_pad & button::kA) != 0, std::memory_order_relaxed);
 
     const bool paused = s.is_paused(now);
     const bool driving = !paused && s.driving(now);
-    const bool live_in_car = s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
+    const bool live_in_car = !paused && s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
     std::uint32_t out_pad = raw_watched;
     if (watched != 0) {
         if (!g_busy.test_and_set(std::memory_order_acquire)) {
@@ -252,7 +287,7 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
                 if (fg != nullptr) GetWindowThreadProcessId(fg, &fg_pid);
                 if (fg_pid == GetCurrentProcessId()) s.cycle_gauge_mode();
             }
-            const bool hands_off_now = config().hands_off != 0 && (raw_watched & config().hands_off) != 0;
+            const bool hands_off_now = hands_off_mask != 0 && (raw_watched & hands_off_mask) != 0;
             const bool was_hands_off = s.hands_off_held.exchange(hands_off_now, std::memory_order_relaxed);
             if (hands_off_now && !was_hands_off) {
                 s.hands_off_since_ms.store(now, std::memory_order_relaxed);
@@ -276,13 +311,12 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
     // leave A completely free so in-game menus (gas stations, shops, prompts) work normally;
     // vehicle_probe.cpp already holds native SET_VEHICLE_HANDBRAKE while parked.
     if ((watched & button::kA) == 0) {
-        s.user_handbrake.store((raw_pad & button::kA) != 0, std::memory_order_relaxed);
-        const bool hands_off_held = config().hands_off != 0 && (raw_pad & config().hands_off) != 0;
+        const bool hands_off_held = hands_off_mask != 0 && (raw_pad & hands_off_mask) != 0;
         const bool hold_hb_pad = s.launch_staged.load(std::memory_order_relaxed) ||
                                  ((s.parked.load(std::memory_order_relaxed) ||
                                    (s.neutral_gear.load(std::memory_order_relaxed) && s.road_speed.load() <= 0.35f)) &&
                                   s.rt.load() >= 0.05f);
-        if (s.input_ready.load(std::memory_order_relaxed) &&
+        if (s.input_ready.load(std::memory_order_relaxed) && !paused &&
             (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto ||
              s.launch_staged.load(std::memory_order_relaxed)) &&
             hold_hb_pad && s.vehicle() == InVehicle::Yes && s.is_driver.load(std::memory_order_relaxed) &&

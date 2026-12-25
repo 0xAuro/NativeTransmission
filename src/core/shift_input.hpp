@@ -65,6 +65,9 @@ public:
     // One pad reading. `now_ms` is any monotonic millisecond clock.
     ShiftOutput update(std::uint32_t buttons, std::uint64_t now_ms, const ShiftContext& ctx);
 
+    // Resets all latched button/hold/gauge states (e.g., when a controller disconnects or switches).
+    void reset();
+
 private:
     enum class Key : std::uint8_t {
         Up,

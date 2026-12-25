@@ -1,6 +1,8 @@
 #include "core/pad.hpp"
 
 #include <array>
+#include <cmath>
+#include <string>
 #include <utility>
 
 namespace mt {
@@ -129,6 +131,45 @@ std::uint32_t pad_to_gameinput_buttons(std::uint32_t pad) {
     if (pad & button::kLS) out |= gi_b::kLS;
     if (pad & button::kRS) out |= gi_b::kRS;
     return out;
+}
+
+std::uint16_t gameinput_to_pause_mask(std::uint32_t gi_buttons, float lx, float ly) {
+    constexpr std::uint32_t kPauseButtons = button::kUp | button::kDown | button::kLeft | button::kRight | button::kLB |
+                                            button::kRB | button::kA | button::kB | button::kX | button::kY;
+    constexpr float kStickDeadzone = 0.49f;  // matches ~16000 / 32767 used by XInput / SDL3 pause pollers
+    std::uint32_t mask = gameinput_to_pad_buttons(gi_buttons) & kPauseButtons;
+    if (std::isfinite(ly)) {
+        if (ly > kStickDeadzone)
+            mask |= button::kUp;
+        else if (ly < -kStickDeadzone)
+            mask |= button::kDown;
+    }
+    if (std::isfinite(lx)) {
+        if (lx < -kStickDeadzone)
+            mask |= button::kLeft;
+        else if (lx > kStickDeadzone)
+            mask |= button::kRight;
+    }
+    return static_cast<std::uint16_t>(mask);
+}
+
+bool is_windows_system_dll_path(std::string_view path) {
+    std::string norm;
+    norm.reserve(path.size());
+    for (char c : path) {
+        if (c == '/')
+            norm.push_back('\\');
+        else if (c >= 'A' && c <= 'Z')
+            norm.push_back(static_cast<char>(c - 'A' + 'a'));
+        else
+            norm.push_back(c);
+    }
+    return norm.find(R"(\windows\system32\)") != std::string::npos ||
+           norm.find(R"(\windows\syswow64\)") != std::string::npos;
+}
+
+bool should_skip_non_iat_gameinput(std::string_view module_path, bool sdl3_loaded) {
+    return sdl3_loaded && is_windows_system_dll_path(module_path);
 }
 
 }  // namespace mt

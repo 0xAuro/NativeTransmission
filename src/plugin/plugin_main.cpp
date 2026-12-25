@@ -42,6 +42,19 @@ plugin::Sdl3InputSource g_sdl3;
 plugin::InputSource* const g_inputs[] = {&g_gameinput, &g_sdl3};
 plugin::InputSource* g_input = nullptr;  // the one installed
 bool g_input_settled = true;             // true: nothing left to try
+bool g_mode_initialized = false;
+
+void ensure_start_mode_initialized() {
+    if (g_mode_initialized) return;
+    g_mode_initialized = true;
+    SharedState& s = plugin::shared();
+    const DriveMode init_mode =
+        g_config.start_mode == StartMode::Manual
+            ? DriveMode::Manual
+            : (g_config.start_mode == StartMode::RealAuto ? DriveMode::RealAuto : DriveMode::Stock);
+    s.manual.store(init_mode == DriveMode::Manual, std::memory_order_relaxed);
+    s.drive_mode.store(static_cast<std::uint8_t>(init_mode), std::memory_order_relaxed);
+}
 
 using plugin::sv;
 
@@ -185,7 +198,12 @@ bool check_target_image() {
     plugin::pause_menu_install(g_host, overlay_draw, ini_path());
     plugin::update_check_start(g_host, overlay_draw, ini_path());
     plugin::game_prompt_install(g_host);
-    if (g_config.input == InputMode::Keyboard || g_config.input == InputMode::Auto) plugin::keyboard_install(g_host);
+    ensure_start_mode_initialized();
+    if (g_config.input == InputMode::Keyboard || g_config.input == InputMode::Auto) {
+        plugin::keyboard_install(g_host);
+        // Enable keyboard shifting immediately even if GameInput/SDL3 is still waiting for a controller.
+        plugin::shared().input_ready.store(true, std::memory_order_release);
+    }
     g_input_settled = false;  // the input path next, from try_inputs()
     return true;
 }
@@ -199,13 +217,9 @@ void try_inputs() {
             case plugin::InstallResult::Installed: {
                 g_input = in;
                 g_input_settled = true;
+                ensure_start_mode_initialized();
                 SharedState& s = plugin::shared();
-                const DriveMode init_mode =
-                    g_config.start_mode == StartMode::Manual
-                        ? DriveMode::Manual
-                        : (g_config.start_mode == StartMode::RealAuto ? DriveMode::RealAuto : DriveMode::Stock);
-                s.manual.store(init_mode == DriveMode::Manual, std::memory_order_relaxed);
-                s.drive_mode.store(static_cast<std::uint8_t>(init_mode), std::memory_order_relaxed);
+                const DriveMode cur_mode = s.current_drive_mode();
                 s.input_ready.store(true, std::memory_order_release);
                 const std::string how =
                     g_config.input == InputMode::Keyboard
@@ -216,9 +230,9 @@ void try_inputs() {
                            std::string(button_name(g_config.shift_down)) + " or " + key_name(g_config.keys.toggle))
                         : "press " + std::string(button_name(g_config.shift_up)) + " + " +
                               std::string(button_name(g_config.shift_down)) + " together";
-                const char* mode_label = init_mode == DriveMode::Manual
+                const char* mode_label = cur_mode == DriveMode::Manual
                                              ? "MANUAL"
-                                             : (init_mode == DriveMode::RealAuto ? "Real Auto (PRND)" : "Native Auto");
+                                             : (cur_mode == DriveMode::RealAuto ? "Real Auto (PRND)" : "Native Auto");
                 MT_INFO("input: %s%s; starting in %s (%s to switch)", in->name(),
                         g_config.input != InputMode::Gamepad ? " + keyboard" : "", mode_label, how.c_str());
                 return;
@@ -230,7 +244,11 @@ void try_inputs() {
         }
     }
     g_input_settled = true;
-    MT_WARN("input: no way to read the pad and hide buttons here; staying in automatic");
+    if (g_config.input == InputMode::Gamepad) {
+        MT_WARN("input: no way to read the pad and hide buttons here; staying in automatic");
+    } else {
+        MT_INFO("input: no gamepad hook found; keyboard shifting active");
+    }
 }
 
 void VISE_CALL startup_tick(void* /*user*/, double /*dt*/) {
