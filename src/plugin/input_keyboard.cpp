@@ -34,7 +34,14 @@ bool held(std::uint8_t vk) {
 void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     SharedState& s = shared();
     if (!s.input_ready.load(std::memory_order_acquire)) return;
-    const KeyBindings k = config().keys;
+    static std::uint32_t seen_gen = 0;
+    static KeyBindings cached_keys{};
+    const std::uint32_t gen = s.config_gen.load(std::memory_order_acquire);
+    if (gen != seen_gen) {
+        cached_keys = config().keys;
+        seen_gen = gen;
+    }
+    const KeyBindings& k = cached_keys;
     const bool focused = game_has_focus();
     const bool modifier_held =
         (GetAsyncKeyState(VK_MENU) & 0x8000) != 0 || (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;

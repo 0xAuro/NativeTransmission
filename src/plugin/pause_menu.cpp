@@ -211,13 +211,23 @@ std::uint16_t poll_sdl3_mask(bool& any_connected) {
     return mask;
 }
 
+constexpr std::uint64_t kXInputEmptyRetryMs = 2000u;
+std::array<std::atomic<std::uint64_t>, 4> g_xinput_next_probe_ms{};
+
 std::uint16_t poll_xinput_mask(bool& any_connected) {
     auto fn = resolve_xinput();
     if (!fn) return 0;
+    const std::uint64_t now = monotonic_ms();
     std::uint16_t mask = 0;
     for (std::uint32_t u = 0; u < 4; ++u) {
+        const std::uint64_t next = g_xinput_next_probe_ms[u].load(std::memory_order_relaxed);
+        if (next != 0 && now < next) continue;
         XInputState st{};
-        if (fn(u, &st) != 0) continue;
+        if (fn(u, &st) != 0) {
+            g_xinput_next_probe_ms[u].store(now + kXInputEmptyRetryMs, std::memory_order_relaxed);
+            continue;
+        }
+        g_xinput_next_probe_ms[u].store(0, std::memory_order_relaxed);
         any_connected = true;
         mask |= st.gamepad.buttons &
                 (kPadUp | kPadDown | kPadLeft | kPadRight | kPadLB | kPadRB | kPadA | kPadB | kPadX | kPadY);
@@ -495,19 +505,12 @@ struct MouseTracker {
 
 // ---- Config persistence & live application -----------------------------------
 
-void flush_state_to_live_and_ini(PauseMenuState& st) {
-    if (!st.dirty) return;
-    st.dirty = false;
+constexpr std::uint64_t kIniFlushDebounceMs = 300u;
+bool g_ini_flush_pending = false;
+std::uint64_t g_ini_flush_deadline_ms = 0;
+PauseMenuState g_pending_ini_state{};
 
-    Config updated = config();
-    const GaugeMode prev_hud_start = updated.hud_start_mode;
-    st.apply_to(updated);
-    set_config(updated);
-    hud_apply_live_config(updated);
-    if (updated.hud_start_mode != prev_hud_start) {
-        shared().gauge_mode.store(static_cast<std::int8_t>(updated.hud_start_mode), std::memory_order_relaxed);
-    }
-
+void write_pause_state_to_ini_file(const PauseMenuState& st) {
     if (g_ini_path.empty()) return;
     const auto existing = read_text_file(g_ini_path);
     const std::string next =
@@ -536,6 +539,43 @@ void flush_state_to_live_and_ini(PauseMenuState& st) {
     }
 }
 
+// Applies dirty changes live to atomics immediately and schedules a debounced INI disk write.
+// Must be called with `g_mu` held.
+void flush_state_to_live_and_schedule_ini(PauseMenuState& st) {
+    if (!st.dirty) return;
+    st.dirty = false;
+
+    Config updated = config();
+    const GaugeMode prev_hud_start = updated.hud_start_mode;
+    st.apply_to(updated);
+    set_config(updated);
+    hud_apply_live_config(updated);
+    if (updated.hud_start_mode != prev_hud_start) {
+        shared().gauge_mode.store(static_cast<std::int8_t>(updated.hud_start_mode), std::memory_order_relaxed);
+    }
+
+    g_pending_ini_state = st;
+    g_ini_flush_deadline_ms = monotonic_ms() + kIniFlushDebounceMs;
+    g_ini_flush_pending = true;
+}
+
+// Flushes any pending debounced INI snapshot to disk outside `g_mu`.
+void flush_pending_ini_if_due(bool force) {
+    PauseMenuState snapshot{};
+    bool should_write = false;
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        if (g_ini_flush_pending && (force || monotonic_ms() >= g_ini_flush_deadline_ms)) {
+            snapshot = g_pending_ini_state;
+            g_ini_flush_pending = false;
+            should_write = true;
+        }
+    }
+    if (should_write) {
+        write_pause_state_to_ini_file(snapshot);
+    }
+}
+
 void sync_pause_entry();
 
 void release_pause_page_to_host() {
@@ -545,6 +585,7 @@ void release_pause_page_to_host() {
 }
 
 void close_pause_page_now() {
+    flush_pending_ini_if_due(true);
     g_open.store(false, std::memory_order_release);
     g_visible.store(false, std::memory_order_release);
     shared().pause_menu_open.store(false, std::memory_order_release);
@@ -1161,7 +1202,7 @@ void VISE_CALL on_key(void* /*user*/, uint32_t vk_code, int32_t down, uint32_t m
     g_input_is_gamepad.store(false, std::memory_order_release);
     if (auto act = action_from_vk(vk_code, modifiers)) {
         g_state.apply(*act);
-        flush_state_to_live_and_ini(g_state);
+        flush_state_to_live_and_schedule_ini(g_state);
     }
 }
 
@@ -1317,7 +1358,7 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                     }
                 }
             }
-            flush_state_to_live_and_ini(g_state);
+            flush_state_to_live_and_schedule_ini(g_state);
             st = g_state;
             if (g_state.close_requested) {
                 g_state.close();
@@ -1373,6 +1414,8 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
             return;
         }
     }
+
+    flush_pending_ini_if_due(finish_fade_out || !g_open.load(std::memory_order_acquire));
 
     if (finish_fade_out) {
         shared().pause_menu_open.store(false, std::memory_order_release);
@@ -1867,6 +1910,8 @@ void VISE_CALL sync_tick(void* /*user*/, double /*dt*/) {
     g_last_tick_ms.store(monotonic_ms(), std::memory_order_relaxed);
     if (g_visible.load(std::memory_order_acquire)) {
         close_pause_page_now();
+    } else {
+        flush_pending_ini_if_due(false);
     }
     sync_pause_entry();
 }
@@ -1897,6 +1942,7 @@ void pause_menu_install(const vise_host_api_v1* host, bool overlay_draw, const s
 }
 
 void pause_menu_shutdown(const vise_host_api_v1* host) {
+    flush_pending_ini_if_due(true);
     g_open.store(false, std::memory_order_release);
     g_visible.store(false, std::memory_order_release);
     shared().pause_menu_open.store(false, std::memory_order_release);
