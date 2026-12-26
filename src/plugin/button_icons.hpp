@@ -4,6 +4,7 @@
 #pragma once
 
 #include <vise.h>
+#include <windows.h>
 
 #include <array>
 #include <cmath>
@@ -7807,6 +7808,7 @@ inline constexpr std::array<IconSlice, static_cast<std::size_t>(IconId::Count)> 
 // is open, and releases it immediately when the page closes (0 slots during gameplay).
 struct AtlasState {
     std::uint32_t cid = 0;
+    std::uint64_t retry_after_ms = 0;
 };
 
 inline AtlasState& atlas_state() {
@@ -7815,6 +7817,10 @@ inline AtlasState& atlas_state() {
 }
 
 inline void begin_frame() {}
+
+inline std::uint32_t current_cid() noexcept {
+    return atlas_state().cid;
+}
 
 inline bool has_live_canvases() {
     return atlas_state().cid != 0u;
@@ -7827,6 +7833,7 @@ inline void release_all(const vise_draw_api_v1* d) {
         d->destroy_canvas(d->ctx, st.cid);
     }
     st.cid = 0u;
+    st.retry_after_ms = 0u;
 }
 
 inline void decode_atlas_rgba(std::vector<std::uint8_t>& rgba) {
@@ -7855,18 +7862,28 @@ inline void decode_atlas_rgba(std::vector<std::uint8_t>& rgba) {
     }
 }
 
-inline bool ensure_atlas(const vise_draw_api_v1* d) {
+inline bool ensure_atlas(const vise_draw_api_v1* d, bool* fresh_out) {
     AtlasState& st = atlas_state();
-    if (st.cid != 0u) return true;
+    if (st.cid != 0u) {
+        if (fresh_out != nullptr) *fresh_out = false;
+        return true;
+    }
+    const std::uint64_t now = GetTickCount64();
+    if (now < st.retry_after_ms) return false;
     const std::uint32_t cid = d->create_canvas(d->ctx, kAtlasWidth, kAtlasHeight);
-    if (cid == 0u) return false;
+    if (cid == 0u) {
+        st.retry_after_ms = now + 2000u;
+        return false;
+    }
     std::vector<std::uint8_t> rgba;
     decode_atlas_rgba(rgba);
     if (d->update_canvas(d->ctx, cid, rgba.data(), rgba.size(), kAtlasWidth * 4u) == 0) {
         if (d->destroy_canvas != nullptr) d->destroy_canvas(d->ctx, cid);
+        st.retry_after_ms = now + 2000u;
         return false;
     }
     st.cid = cid;
+    if (fresh_out != nullptr) *fresh_out = true;
     return true;
 }
 
@@ -7879,7 +7896,8 @@ inline bool draw_icon(const vise_draw_api_v1* d, IconId id, float x, float y, fl
     }
     const auto idx = static_cast<std::size_t>(id);
     if (idx >= static_cast<std::size_t>(IconId::Count)) return false;
-    if (!ensure_atlas(d)) return false;
+    bool fresh = false;
+    if (!ensure_atlas(d, &fresh)) return false;
 
     const std::size_t col = idx % kAtlasCols;
     const std::size_t row = idx / kAtlasCols;
@@ -7898,13 +7916,33 @@ inline bool draw_icon(const vise_draw_api_v1* d, IconId id, float x, float y, fl
     d->pop_clip_rect(d->ctx);
     if (ok != 0) return true;
 
-    // Stale canvas ID after a DX12 overlay reset: rebuild once and retry.
+    // Always destroy the canvas before dropping cid so we never leak a global VISE canvas slot.
+    if (d->destroy_canvas != nullptr && st.cid != 0u) {
+        d->destroy_canvas(d->ctx, st.cid);
+    }
     st.cid = 0u;
-    if (!ensure_atlas(d)) return false;
+
+    // If create_canvas just succeeded in this callback and draw_canvas returned 0 (e.g. external
+    // Frame Gen overlay capture), back off immediately instead of re-decoding 1.32 MB per icon.
+    if (fresh) {
+        st.retry_after_ms = GetTickCount64() + 2000u;
+        return false;
+    }
+
+    // Previously working canvas became stale (DX12 device reset): rebuild once and retry.
+    bool retry_fresh = false;
+    if (!ensure_atlas(d, &retry_fresh)) return false;
     d->push_clip_rect(d->ctx, rx, ry, rsz, rsz);
     ok = d->draw_canvas(d->ctx, st.cid, draw_x, draw_y, draw_w, draw_h, r, g, b, a);
     d->pop_clip_rect(d->ctx);
-    return ok != 0;
+    if (ok != 0) return true;
+
+    if (d->destroy_canvas != nullptr && st.cid != 0u) {
+        d->destroy_canvas(d->ctx, st.cid);
+    }
+    st.cid = 0u;
+    st.retry_after_ms = GetTickCount64() + 2000u;
+    return false;
 }
 
 }  // namespace mt::plugin::icons

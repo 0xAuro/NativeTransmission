@@ -173,4 +173,15 @@ TEST_CASE("gear_logic rejects non-finite engine speeds and gear ratios cleanly")
     CHECK_FALSE(revs_share_after(b, bad_ratios, e_nan, 2).has_value());
     const EngineReading e_ok{0.5f, 100.0f, 700.0f, 500.0f};
     CHECK_FALSE(revs_share_after(b, bad_ratios, e_ok, 2).has_value());
+
+    // is_sane validates final_drive bounds and finiteness.
+    CHECK(is_sane(b));
+    b.final_drive = nan;
+    CHECK_FALSE(is_sane(b));
+    b.final_drive = 0.005f;
+    CHECK_FALSE(is_sane(b));
+    b.final_drive = 60.0f;
+    CHECK_FALSE(is_sane(b));
+    b.final_drive = 3.73f;
+    CHECK(is_sane(b));
 }

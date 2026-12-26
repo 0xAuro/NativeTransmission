@@ -349,6 +349,10 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Auto Fast Shifts", "REAL AUTO FAST SHIFTS", "Snappier shift timing when driving in Real Auto (D) mode.",
       "Eliminates sluggish stock upshift pauses without altering Native Auto.", "REAL AUTO UPGRADES", false, true,
       false}},
+    {PauseRow::AutoTempManual,
+     {"Temp Manual in Auto", "TEMPORARY MANUAL OVERRIDE (STOCK AUTO)",
+      "Tap Shift Up or Shift Down while in Native Auto to temporarily hold a chosen gear (D-MAN).",
+      "Returns to automatic shifting after 6 seconds of steady cruising or coming to a stop.", "", false, true, false}},
     {PauseRow::AutoHoldGear,
      {"Hold Gear on Coast", "HOLD GEAR ON COAST (REAL AUTO)",
       "Prevents Real Auto (D) from upshifting early when you lift off the gas.",
@@ -906,6 +910,7 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::AutoParkServiceMenu, &Config::auto_park_service_menu},
     {PauseRow::RevRetention, &Config::rev_retention},
     {PauseRow::AutoFastShifts, &Config::auto_fast_shifts},
+    {PauseRow::AutoTempManual, &Config::auto_temp_manual},
     {PauseRow::AutoHoldGear, &Config::auto_hold_gear},
     {PauseRow::IdleCreep, &Config::idle_creep},
     {PauseRow::ShiftThrottleCut, &Config::shift_throttle_cut},
@@ -997,7 +1002,7 @@ void append_transmission_rows(const Config& cfg, std::vector<PauseRow>& rows) {
                 {PauseRow::StartManual, PauseRow::RealAutoMode, PauseRow::StartGear, PauseRow::RequireClutchToShift,
                  PauseRow::AutoDownshiftFirst, PauseRow::ReverseLockoutMoving, PauseRow::AutoParkServiceMenu,
                  PauseRow::ClutchBite, PauseRow::RevRetention, PauseRow::OverRevLimit, PauseRow::AutoFastShifts,
-                 PauseRow::AutoHoldGear, PauseRow::IdleCreep});
+                 PauseRow::AutoTempManual, PauseRow::AutoHoldGear, PauseRow::IdleCreep});
     if (cfg.idle_creep) rows.push_back(PauseRow::CreepStrength);
     rows.push_back(PauseRow::ShiftThrottleCut);
     if (cfg.shift_throttle_cut) rows.push_back(PauseRow::ShiftThrottleCutMs);
@@ -1766,6 +1771,8 @@ bool PauseMenuState::toggle_value(PauseRow row) const {
             return cfg.rev_retention;
         case PauseRow::AutoFastShifts:
             return cfg.auto_fast_shifts;
+        case PauseRow::AutoTempManual:
+            return cfg.auto_temp_manual;
         case PauseRow::AutoHoldGear:
             return cfg.auto_hold_gear;
         case PauseRow::IdleCreep:

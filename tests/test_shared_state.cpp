@@ -973,7 +973,7 @@ TEST_CASE("transform_gameinput_keys prevents stop-revving and gives W=gas / S=br
         CHECK(run({kS}, r).empty());
     }
 
-    // Active standing burnout: preserves both W and S.
+    // Active standing burnout (two-pedal): preserves both W and S.
     {
         KbKeyRoute r{};
         r.active = true;
@@ -981,6 +981,18 @@ TEST_CASE("transform_gameinput_keys prevents stop-revving and gives W=gas / S=br
         r.road_speed_ms = 0.0f;
         r.forward_speed_ms = 0.0f;
         CHECK(run({kW, kS}, r) == std::vector<GameInputKeyEntry>{kW, kS});
+    }
+
+    // Active Line-Lock burnout: drops S while keeping W so rear wheels spin freely while front wheels lock.
+    {
+        KbKeyRoute r{};
+        r.active = true;
+        r.burnout_active = true;
+        r.burnout_line_lock = true;
+        r.road_speed_ms = 0.0f;
+        r.forward_speed_ms = 0.0f;
+        CHECK(run({kW, kS}, r) == std::vector<GameInputKeyEntry>{kW});
+        CHECK(run({kA, kW, kS}, r) == std::vector<GameInputKeyEntry>{kA, kW});
     }
 
     // Park: drops S while keeping W for free-revving.
@@ -1030,4 +1042,44 @@ TEST_CASE("transform_gameinput_keys prevents stop-revving and gives W=gas / S=br
         CHECK(buf[1] == GameInputKeyEntry{});
         CHECK(buf[2] == GameInputKeyEntry{});
     }
+}
+
+TEST_CASE("soft throttle cap applies after burnout detection so 45% cap never blocks burnout staging") {
+    // Line-Lock with 45% soft throttle active: full raw_rt >= 19000 still stages Line-Lock at full gas and drops LT.
+    const TriggerOut ll =
+        route_manual_triggers(32767, 32767, false, 0.0f, 0, false, false, 0.0f, false, true, true, 0.45f);
+    CHECK(ll == TriggerOut{0, 32767});
+
+    // Two-Pedal burnout with 45% soft throttle active: passes both LT and full RT through.
+    const TriggerOut tp =
+        route_manual_triggers(32767, 32767, false, 0.0f, 0, false, false, 0.0f, true, true, false, 0.45f);
+    CHECK(tp == TriggerOut{32767, 32767});
+
+    // Normal forward driving with 45% soft throttle active (no burnout): caps RT to ~45%.
+    const TriggerOut normal =
+        route_manual_triggers(0, 32767, false, 5.0f, 0, false, false, 5.0f, false, true, false, 0.45f);
+    CHECK(normal.lt == 0);
+    CHECK(normal.rt == static_cast<std::int16_t>(0.45f * 32767.0f + 0.5f));
+}
+
+TEST_CASE("resolve_display_gear DriveMode overload matches HUD and NativeTransmission_GetDriverGear parity") {
+    // Stock Auto: normalizes Neutral (0) and stale Park (-2) to 1; preserves Reverse and forward gears.
+    CHECK(resolve_display_gear(DriveMode::Stock, true, false, false, false, 0) == 1);
+    CHECK(resolve_display_gear(DriveMode::Stock, false, true, false, false, -2) == 1);
+    CHECK(resolve_display_gear(DriveMode::Stock, true, false, true, false, -1) == -1);
+    CHECK(resolve_display_gear(DriveMode::Stock, true, false, false, false, 4) == 4);
+
+    // Real Auto (PRND): reports Park (-2), Neutral (0), Reverse (-1), and Drive (1..N), including when stalled.
+    CHECK(resolve_display_gear(DriveMode::RealAuto, false, true, false, false, 1) == -2);
+    CHECK(resolve_display_gear(DriveMode::RealAuto, false, false, false, true, 1) == 0);
+    CHECK(resolve_display_gear(DriveMode::RealAuto, false, false, true, false, 0) == -1);
+    CHECK(resolve_display_gear(DriveMode::RealAuto, false, false, false, false, 0) == 1);
+    CHECK(resolve_display_gear(DriveMode::RealAuto, true, false, false, false, 5) == 5);
+
+    // Manual: reports Park (-2), Neutral (0) even when engine off / !driving, Reverse (-1), and forward gears.
+    CHECK(resolve_display_gear(DriveMode::Manual, false, true, false, false, 1) == -2);
+    CHECK(resolve_display_gear(DriveMode::Manual, false, false, false, true, 0) == 0);
+    CHECK(resolve_display_gear(DriveMode::Manual, false, false, true, false, 0) == -1);
+    CHECK(resolve_display_gear(DriveMode::Manual, false, false, false, false, 3) == 3);
+    CHECK(resolve_display_gear(DriveMode::Manual, false, false, false, false, 0) == 1);
 }

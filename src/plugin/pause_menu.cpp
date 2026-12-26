@@ -25,6 +25,7 @@
 #include "plugin/hud.hpp"
 #include "plugin/plugin_state.hpp"
 #include "plugin/sony_hid.hpp"
+#include "plugin/vise_ui_bridge.hpp"
 #include "plugin/vise_util.hpp"
 
 namespace mt::plugin {
@@ -265,65 +266,13 @@ std::uint16_t poll_gameinput_mask(bool& any_connected) {
 constexpr std::array<std::uint32_t, 16> kPolledVks = {
     VK_UP, 'W', VK_DOWN, 'S', VK_LEFT, 'A', VK_RIGHT, 'D', 'Q', 'E', 'X', 'R', VK_RETURN, VK_SPACE, VK_ESCAPE, VK_BACK};
 
-std::atomic<std::uintptr_t> g_game_hwnd{0};
 std::atomic<std::uintptr_t> g_opened_fg{0};
+std::atomic<std::uint64_t> g_last_kb_mouse_ms{0};
+constexpr std::uint64_t kKbMouseGiHoldoffMs = 250u;
 
 bool is_overlay_ex_style(DWORD ex_style) {
     constexpr DWORD kOverlayMask = WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
     return (ex_style & kOverlayMask) != 0u;
-}
-
-HWND foreground_own_window() {
-    HWND fg = GetForegroundWindow();
-    if (!fg) return nullptr;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(fg, &pid);
-    return pid == GetCurrentProcessId() ? fg : nullptr;
-}
-
-HWND find_game_window() {
-    const auto cached = reinterpret_cast<HWND>(g_game_hwnd.load(std::memory_order_relaxed));
-    if (cached && IsWindow(cached)) {
-        DWORD pid = 0;
-        GetWindowThreadProcessId(cached, &pid);
-        if (pid == GetCurrentProcessId()) return cached;
-    }
-    if (HWND fg = foreground_own_window()) {
-        g_game_hwnd.store(reinterpret_cast<std::uintptr_t>(fg), std::memory_order_relaxed);
-        return fg;
-    }
-    struct FindCtx {
-        DWORD pid = 0;
-        HWND best = nullptr;
-        long long best_area = -1;
-    } ctx{GetCurrentProcessId(), nullptr, -1};
-    EnumWindows(
-        [](HWND hwnd, LPARAM lparam) -> BOOL {
-            auto* c = reinterpret_cast<FindCtx*>(lparam);
-            DWORD pid = 0;
-            GetWindowThreadProcessId(hwnd, &pid);
-            if (pid != c->pid || !IsWindowVisible(hwnd)) return TRUE;
-            const DWORD style = static_cast<DWORD>(GetWindowLongW(hwnd, GWL_STYLE));
-            const DWORD ex = static_cast<DWORD>(GetWindowLongW(hwnd, GWL_EXSTYLE));
-            if ((style & WS_CHILD) != 0u || (ex & WS_EX_TOOLWINDOW) != 0u) return TRUE;
-            RECT rc{};
-            if (!GetWindowRect(hwnd, &rc)) return TRUE;
-            const long long area = static_cast<long long>(std::max<long>(0, rc.right - rc.left)) *
-                                   static_cast<long long>(std::max<long>(0, rc.bottom - rc.top));
-            if (area > c->best_area) {
-                c->best_area = area;
-                c->best = hwnd;
-            }
-            return TRUE;
-        },
-        reinterpret_cast<LPARAM>(&ctx));
-    if (ctx.best) g_game_hwnd.store(reinterpret_cast<std::uintptr_t>(ctx.best), std::memory_order_relaxed);
-    return ctx.best;
-}
-
-bool game_window_visible_unminimized() {
-    HWND hwnd = find_game_window();
-    return hwnd != nullptr && IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0;
 }
 
 bool modal_input_focus_allowed() {
@@ -341,12 +290,27 @@ std::uintptr_t capture_open_external_fg() {
     return reinterpret_cast<std::uintptr_t>(GetForegroundWindow());
 }
 
+void note_kb_mouse_activity() {
+    g_last_kb_mouse_ms.store(monotonic_ms(), std::memory_order_relaxed);
+}
+
 bool any_tracked_key_or_modifier_down() {
     if ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0 || (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) return true;
     for (std::uint32_t vk : kPolledVks) {
         if ((GetAsyncKeyState(static_cast<int>(vk)) & 0x8000) != 0) return true;
     }
     return false;
+}
+
+bool kb_mouse_holdoff_active() {
+    if (any_tracked_key_or_modifier_down()) {
+        note_kb_mouse_activity();
+        return true;
+    }
+    const std::uint64_t last = g_last_kb_mouse_ms.load(std::memory_order_relaxed);
+    if (last == 0u) return false;
+    const std::uint64_t now = monotonic_ms();
+    return now >= last && (now - last) < kKbMouseGiHoldoffMs;
 }
 
 bool is_back_input_held() {
@@ -356,12 +320,12 @@ bool is_back_input_held() {
     const std::uint16_t sdl_mask = poll_sdl3_mask(sdl_connected);
     const std::uint16_t xi_mask = poll_xinput_mask(xi_connected);
     const auto [sony_mask, sony_connected] = sony_hid::buttons();
-    const bool physical_connected = sdl_connected || xi_connected || sony_connected;
-    const bool mods_or_kb = any_tracked_key_or_modifier_down();
+    const bool physical_active = (sdl_mask | xi_mask | sony_mask) != 0u;
+    const bool kb_holdoff = kb_mouse_holdoff_active();
     bool raw_gi_connected = false;
-    const std::uint16_t raw_gi_mask = (!physical_connected && !mods_or_kb) ? poll_gameinput_mask(raw_gi_connected) : 0u;
+    const std::uint16_t raw_gi_mask = (!physical_active && !kb_holdoff) ? poll_gameinput_mask(raw_gi_connected) : 0u;
     const auto [gi_mask, gi_connected] =
-        filter_gameinput_fallback(physical_connected, mods_or_kb, raw_gi_mask, raw_gi_connected);
+        filter_gameinput_fallback(physical_active, kb_holdoff, raw_gi_mask, raw_gi_connected);
     (void)gi_connected;
     const std::uint16_t pad_mask = sdl_mask | xi_mask | gi_mask | sony_mask;
     if ((pad_mask & kPadB) != 0) return true;
@@ -404,13 +368,13 @@ struct PadPoller {
         const std::uint16_t sdl_mask = poll_sdl3_mask(sdl_connected);
         const std::uint16_t xi_mask = poll_xinput_mask(xi_connected);
         const auto [sony_mask, sony_connected] = sony_hid::buttons();
-        const bool physical_connected = sdl_connected || xi_connected || sony_connected;
-        const bool mods_or_kb = any_tracked_key_or_modifier_down();
+        const bool physical_active = (sdl_mask | xi_mask | sony_mask) != 0u;
+        const bool kb_holdoff = kb_mouse_holdoff_active();
         bool raw_gi_connected = false;
         const std::uint16_t raw_gi_mask =
-            (!physical_connected && !mods_or_kb) ? poll_gameinput_mask(raw_gi_connected) : 0u;
+            (!physical_active && !kb_holdoff) ? poll_gameinput_mask(raw_gi_connected) : 0u;
         const auto [gi_mask, gi_connected] =
-            filter_gameinput_fallback(physical_connected, mods_or_kb, raw_gi_mask, raw_gi_connected);
+            filter_gameinput_fallback(physical_active, kb_holdoff, raw_gi_mask, raw_gi_connected);
         (void)gi_connected;
         if (sony_mask != 0 || (sony_connected && !sdl_connected && !xi_connected)) {
             g_gamepad_kind.store(1, std::memory_order_relaxed);
@@ -618,15 +582,14 @@ struct MouseTracker {
             dragging_row = -1;
             return std::nullopt;
         };
-        HWND fg = GetForegroundWindow();
-        if (!fg) return reset_lost_focus();
-        DWORD pid = 0;
-        GetWindowThreadProcessId(fg, &pid);
-        if (pid != GetCurrentProcessId()) return reset_lost_focus();
+        if (!modal_input_focus_allowed() && !game_input_focus_allowed()) return reset_lost_focus();
+        HWND target = foreground_own_window();
+        if (!target) target = find_game_window();
+        if (!target) return reset_lost_focus();
         POINT pt{};
-        if (!GetCursorPos(&pt) || !ScreenToClient(fg, &pt)) return reset_lost_focus();
+        if (!GetCursorPos(&pt) || !ScreenToClient(target, &pt)) return reset_lost_focus();
         RECT rc{};
-        if (!GetClientRect(fg, &rc)) return reset_lost_focus();
+        if (!GetClientRect(target, &rc)) return reset_lost_focus();
         const float cw = static_cast<float>(rc.right - rc.left);
         const float ch = static_cast<float>(rc.bottom - rc.top);
         if (!(cw > 0.0f && ch > 0.0f)) return std::nullopt;
@@ -635,6 +598,7 @@ struct MouseTracker {
         const bool down = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
         const bool just_pressed = down && !prev_down;
         const bool moved = (last_x >= 0.0f) && (std::fabs(mx - last_x) > 1.5f || std::fabs(my - last_y) > 1.5f);
+        if (just_pressed || moved) note_kb_mouse_activity();
         last_x = mx;
         last_y = my;
         prev_down = down;
@@ -963,7 +927,7 @@ void draw_badge_glyph(const vise_draw_api_v1* d, float cx, float cy, float cap_h
             return;
         }
     }
-    const std::string_view display = (keycap == "DPAD_LR") ? "L/R" : (keycap == "DPAD_DOWN" ? "D-Down" : keycap);
+    const std::string_view display = (keycap == "DPAD_LR") ? "D-L/R" : (keycap == "DPAD_DOWN" ? "D-Down" : keycap);
     const float cap_text_size = (is_circle_badge ? 13.5f : 12.5f) * s;
     draw_crisp_text(d, cx, cy - cap_text_size * 0.5f - 0.5f * s, display, cap_text_size, kWeightBold, kr, kg, kb, alpha,
                     VISE_TEXT_ALIGN_CENTER);
@@ -1182,9 +1146,10 @@ float draw_inline_badge(const vise_draw_api_v1* d, float x, float line_y, float 
             return icon_sz;
         }
     }
+    const std::string_view fallback_cap = (keycap == "DPAD_LR") ? "D-L/R" : (keycap == "DPAD_DOWN" ? "D-Down" : keycap);
     const float cap_h = std::round(21.0f * s);
     const float pad_x = is_circle_badge ? 0.0f : std::round(7.0f * s);
-    const float text_w = measure_crisp_text_w(d, keycap, 12.5f * s, kWeightBold);
+    const float text_w = measure_crisp_text_w(d, fallback_cap, 12.5f * s, kWeightBold);
     const float cap_w = is_circle_badge ? cap_h : std::max(cap_h, std::round(text_w + pad_x * 2.0f));
     const float cap_y = std::round(line_y + (text_size - cap_h) * 0.5f + 0.5f * s);
     const float radius = is_circle_badge ? cap_h * 0.5f : 4.0f * s;
@@ -1198,8 +1163,8 @@ float draw_inline_badge(const vise_draw_api_v1* d, float x, float line_y, float 
     const float kr = is_circle_badge ? 0.10f : 0.96f;
     const float kg = is_circle_badge ? 0.08f : 0.96f;
     const float kb = is_circle_badge ? 0.14f : 0.99f;
-    draw_badge_glyph(d, x + cap_w * 0.5f, cap_y + cap_h * 0.5f, cap_h, keycap, is_circle_badge, ps_symbols, kr, kg, kb,
-                     s, alpha);
+    draw_badge_glyph(d, x + cap_w * 0.5f, cap_y + cap_h * 0.5f, cap_h, fallback_cap, is_circle_badge, ps_symbols, kr,
+                     kg, kb, s, alpha);
     return cap_w;
 }
 
@@ -1397,8 +1362,15 @@ float draw_footer_prompt(const vise_draw_api_v1* d, float right_x, float y, floa
         }
     }
 
+    const std::string_view fallback_cap =
+        (keycap == "FAST_STEP_COMBO") ? (!is_pad ? "Shift+L/R" : (gk == 1 ? "X+L/R" : (gk == 2 ? "B+L/R" : "A+L/R")))
+                                      : ((keycap == "DPAD_LR") ? "D-L/R" : (keycap == "DPAD_DOWN" ? "D-Down" : keycap));
     const float cap_h = std::round(24.0f * s);
-    const float cap_w = is_circle_badge ? cap_h : std::round(keycap_w);
+    const float cap_w =
+        is_circle_badge
+            ? cap_h
+            : std::max(std::round(keycap_w),
+                       std::round(measure_crisp_text_w(d, fallback_cap, 12.5f * s, kWeightBold) + 14.0f * s));
     const float cap_x = std::round(right_x - cap_w);
     const float cap_y = std::round(y + (h - cap_h) * 0.5f);
     const float radius = is_circle_badge ? cap_h * 0.5f : 4.0f * s;
@@ -1416,8 +1388,8 @@ float draw_footer_prompt(const vise_draw_api_v1* d, float right_x, float y, floa
     const float kr = dark_glyph ? 0.10f : 0.96f;
     const float kg = dark_glyph ? 0.08f : 0.96f;
     const float kb = dark_glyph ? 0.14f : 0.99f;
-    draw_badge_glyph(d, cap_x + cap_w * 0.5f, cap_y + cap_h * 0.5f, cap_h, keycap, is_circle_badge, ps_symbols, kr, kg,
-                     kb, s, alpha);
+    draw_badge_glyph(d, cap_x + cap_w * 0.5f, cap_y + cap_h * 0.5f, cap_h, fallback_cap, is_circle_badge, ps_symbols,
+                     kr, kg, kb, s, alpha);
     return label_x - measure_crisp_text_w(d, label, label_size, kWeightBold);
 }
 
@@ -1469,16 +1441,17 @@ int32_t VISE_CALL on_pause_select(void* /*user*/, vise_handle_t entry) {
     const bool open_kb_mouse = modal_input_focus_allowed() && ((GetAsyncKeyState(VK_RETURN) & 0x8000) != 0 ||
                                                                (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0 ||
                                                                (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
+    if (open_kb_mouse) note_kb_mouse_activity();
     bool sdl_conn = false;
     bool xi_conn = false;
     const std::uint16_t sdl_mask = poll_sdl3_mask(sdl_conn);
     const std::uint16_t xi_mask = poll_xinput_mask(xi_conn);
     const auto [sony_mask, sony_conn] = sony_hid::buttons();
-    const bool physical_connected = sdl_conn || xi_conn || sony_conn;
-    const bool mods_or_kb = open_kb_mouse || any_tracked_key_or_modifier_down();
+    const bool physical_active = (sdl_mask | xi_mask | sony_mask) != 0u;
+    const bool kb_holdoff = open_kb_mouse || kb_mouse_holdoff_active();
     bool raw_gi_conn = false;
-    const std::uint16_t raw_gi_mask = (!physical_connected && !mods_or_kb) ? poll_gameinput_mask(raw_gi_conn) : 0u;
-    const auto [gi_mask, gi_conn] = filter_gameinput_fallback(physical_connected, mods_or_kb, raw_gi_mask, raw_gi_conn);
+    const std::uint16_t raw_gi_mask = (!physical_active && !kb_holdoff) ? poll_gameinput_mask(raw_gi_conn) : 0u;
+    const auto [gi_mask, gi_conn] = filter_gameinput_fallback(physical_active, kb_holdoff, raw_gi_mask, raw_gi_conn);
     const std::uint16_t open_pad_mask = sdl_mask | xi_mask | gi_mask | sony_mask;
     if (sony_mask != 0 || (sony_conn && !sdl_conn && !xi_conn)) {
         g_gamepad_kind.store(1, std::memory_order_relaxed);
@@ -1508,6 +1481,7 @@ int32_t VISE_CALL on_pause_command(void* /*user*/, vise_handle_t /*entry*/, cons
 
 void VISE_CALL on_key(void* /*user*/, uint32_t vk_code, int32_t down, uint32_t modifiers) {
     if (down == 0 || !g_open.load(std::memory_order_acquire)) return;
+    note_kb_mouse_activity();
     if ((modifiers & (VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT)) != 0u) return;
     std::lock_guard<std::mutex> lock(g_mu);
     if (!g_key_poller.accept_from_vise(vk_code)) return;
@@ -2245,6 +2219,95 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
         case PauseRow::ResetDefaults:
             desc2 = is_pad ? "Press {accept} to reset immediately." : "Press {accept} or click to reset immediately.";
             break;
+        case PauseRow::AutoTempManual:
+            desc1 = is_pad ? "Tap {shift_up} / {shift_down} in Native Auto to temporarily hold a gear (D-MAN)."
+                           : "Tap {key_up} / {key_down} in Native Auto to temporarily hold a gear (D-MAN).";
+            break;
+        case PauseRow::InputModeRow:
+            desc2 = "Use {dpad_lr} to switch between Auto, Gamepad, or Keyboard.";
+            break;
+        case PauseRow::EngineBraking:
+            desc2 = "Use {dpad_lr} to choose Off, Normal, or Strong off-throttle braking.";
+            break;
+        case PauseRow::RevLimiter:
+            desc2 = "Use {dpad_lr} to choose Stock, Soft, or Hard bouncing fuel cut.";
+            break;
+        case PauseRow::ExhaustFlames:
+            desc2 = "Use {dpad_lr} to choose Off, Quickshift, or Backfire supplemental flames.";
+            break;
+        case PauseRow::ExhaustSmoke:
+            desc2 = "Use {dpad_lr} to choose Off, Free Rev, or Under Heavy Load smoke.";
+            break;
+        case PauseRow::TcsMode:
+            desc2 = "Use {dpad_lr} to choose Off, Sport, or Full traction control.";
+            break;
+        case PauseRow::EscMode:
+            desc2 = "Use {dpad_lr} to choose Off, Sport, or Full stability control.";
+            break;
+        case PauseRow::TempUnitRow:
+            desc2 = "Use {dpad_lr} to switch between Celsius and Fahrenheit.";
+            break;
+        case PauseRow::PosSpeedMode:
+        case PauseRow::PosSpeedUnitMode:
+        case PauseRow::PosShiftLightMode:
+        case PauseRow::PosPedalsMode:
+        case PauseRow::PosBoostMode:
+        case PauseRow::PosFuelMode:
+        case PauseRow::PosPreviewMode:
+        case PauseRow::PosSensorsMode:
+        case PauseRow::PosDriftMode:
+        case PauseRow::PosGforceMode:
+        case PauseRow::PosDragMode:
+            desc2 = "Use {dpad_lr} to switch between Auto and Custom X/Y placement.";
+            break;
+        case PauseRow::ClutchBite:
+            desc2 = "Lower values snap quickly; higher slip smoothly. Hold {fast_step} + {dpad_lr} for fast step.";
+            break;
+        case PauseRow::LaunchRpmPct:
+            desc2 = "Range 30%-90% (default 55%). Hold {fast_step} + {dpad_lr} for fast step.";
+            break;
+        case PauseRow::ExhaustPopMin:
+            desc2 = "Range 0..Max pops per burst. Hold {fast_step} + {dpad_lr} for fast step.";
+            break;
+        case PauseRow::ExhaustPopMax:
+            desc2 = "Range 1..6 pops per shift. Hold {fast_step} + {dpad_lr} for fast step.";
+            break;
+        case PauseRow::ExhaustPopIntervalMs:
+            desc2 = "Default 110 ms (50-300 ms). Hold {fast_step} + {dpad_lr} for fast step.";
+            break;
+        case PauseRow::ExhaustPopMinRpm:
+            desc2 = "Range 30%-95% of redline. Hold {fast_step} + {dpad_lr} for fast step.";
+            break;
+        case PauseRow::ExhaustPopChance:
+            desc2 = "Default 80% (10%-100%). Hold {fast_step} + {dpad_lr} for fast step.";
+            break;
+        case PauseRow::BurbleMaxPops:
+            desc2 = "Default 6 (1-12 pops per lift). Hold {fast_step} + {dpad_lr} for fast step.";
+            break;
+        case PauseRow::BurbleIntensity:
+            desc2 = "Range 10%-100% crackle density. Hold {fast_step} + {dpad_lr} for fast step.";
+            break;
+        case PauseRow::BurbleDurationMs:
+            desc2 = "Default 1200 ms (200-3000 ms). Hold {fast_step} + {dpad_lr} for fast step.";
+            break;
+        case PauseRow::BurbleMinRpmPct:
+            desc2 = "Range 20%-85% of redline. Hold {fast_step} + {dpad_lr} for fast step.";
+            break;
+        case PauseRow::BurbleMinSpeedMph:
+            desc2 = "Range 0-80 MPH (0 = stationary). Hold {fast_step} + {dpad_lr} for fast step.";
+            break;
+        case PauseRow::ExhaustFlameScale:
+            desc2 = "Default 100% (25%-200%). Hold {fast_step} + {dpad_lr} for fast step.";
+            break;
+        case PauseRow::ExhaustFlameIntervalMs:
+            desc2 = "Default 320 ms (100-1200 ms). Hold {fast_step} + {dpad_lr} for fast step.";
+            break;
+        case PauseRow::HudWidgetScale:
+            desc2 = "Range 0.75x-2.00x (default 1.35x). Hold {fast_step} + {dpad_lr} for fast step.";
+            break;
+        case PauseRow::HudFuelWarnPct:
+            desc2 = "Range 5%-40% (default 15%). Hold {fast_step} + {dpad_lr} for fast step.";
+            break;
         default:
             break;
     }
@@ -2418,6 +2481,16 @@ void pause_menu_shutdown(const vise_host_api_v1* host) {
         if (vise_handle_valid(g_pause_entry) && host->unregister_pause_entry)
             host->unregister_pause_entry(host->ctx, g_pause_entry);
         if (vise_handle_valid(g_hud) && host->unregister_hud) host->unregister_hud(host->ctx, g_hud);
+    }
+    if (const std::uint32_t cid = icons::current_cid(); cid != 0u) {
+        const HMODULE core = GetModuleHandleW(L"vise_core.dll");
+        const auto get =
+            core ? reinterpret_cast<GetUiBridgeFn>(GetProcAddress(core, "vise_core_get_ui_bridge")) : nullptr;
+        ViseUiBridge b{};
+        if (get != nullptr && get(&b, sizeof(b)) != 0 && b.size >= kUiBridgeCanvasNeeded &&
+            b.destroy_canvas != nullptr) {
+            b.destroy_canvas(b.ctx, cid);
+        }
     }
     icons::release_all(nullptr);
     g_tick = {};

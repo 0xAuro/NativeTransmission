@@ -22,9 +22,9 @@ void ShiftInput::update_shift_buttons(std::uint32_t buttons, std::uint64_t now, 
             out.toggled = true;
         }
     }
-    // In manual mode (unless bypassed while armed), shift buttons belong exclusively
-    // to the gearbox so X/B never leak to the game (door hit, headlight modes, etc.).
-    const bool suppress_shift = ctx.manual && !ctx.clutch_bypass;
+    // In manual mode or temporary manual override (unless bypassed while armed), shift buttons
+    // belong exclusively to the gearbox so X/B never leak to the game (door hit, headlight modes, etc.).
+    const bool suppress_shift = (ctx.manual || ctx.temp_manual) && !ctx.clutch_bypass;
     for (std::size_t i = 0; i < 2; ++i) {
         const std::int32_t dir = i == 0 ? 1 : -1;
         const bool down = (buttons & masks[i]) != 0;

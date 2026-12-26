@@ -13,6 +13,7 @@
 #include "core/shift_input.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/plugin_state.hpp"
+#include "plugin/vise_util.hpp"
 
 namespace mt::plugin {
 namespace {
@@ -21,8 +22,15 @@ constexpr auto kRelaxed = std::memory_order_relaxed;
 constexpr std::uint64_t kPadQuietMs = 1000;
 constexpr float kPadClaimTrigger = 0.12f;
 
+using PadSetButtonFn = void(__fastcall*)(void* pad, std::uint32_t number, std::uint32_t pressed);
+using PadSetTriggerFn = void(__fastcall*)(void* pad, std::uint32_t idx, float pull, float rest, float end);
+
 SafetyHookInline g_button_hook;
 SafetyHookInline g_trigger_hook;
+std::atomic<PadSetButtonFn> g_btn_trampoline{nullptr};
+std::atomic<PadSetTriggerFn> g_trg_trampoline{nullptr};
+std::uintptr_t g_btn_target_addr = 0;
+std::uintptr_t g_trg_target_addr = 0;
 std::atomic<bool> g_stopping{false};
 std::atomic<std::uint32_t> g_inflight{0};
 bool g_hooked = false;
@@ -131,6 +139,10 @@ bool is_player_pad(void* pad, std::uint64_t now, bool active) {
         g_raw.store(0, kRelaxed);
         g_out.store(0, kRelaxed);
         g_pause_raw.store(0, kRelaxed);
+        g_raw_lt.store(0.0f);
+        g_raw_rt.store(0.0f);
+        shared().lt.store(0.0f);
+        shared().rt.store(0.0f);
         shared().set_pad_clutch(false);
         g_pad_switched.store(true, std::memory_order_release);
     }
@@ -139,23 +151,35 @@ bool is_player_pad(void* pad, std::uint64_t now, bool active) {
     return true;
 }
 
+void call_btn_orig(void* pad, std::uint32_t number, std::uint32_t pressed) noexcept {
+    if (const auto orig = g_btn_trampoline.load(std::memory_order_acquire)) {
+        orig(pad, number, pressed);
+    }
+}
+
+void call_trg_orig(void* pad, std::uint32_t idx, float pull, float rest, float end) noexcept {
+    if (const auto orig = g_trg_trampoline.load(std::memory_order_acquire)) {
+        orig(pad, idx, pull, rest, end);
+    }
+}
+
 void __fastcall pad_set_button_detour(void* pad, std::uint32_t number, std::uint32_t pressed) {
     InflightGuard guard;
     if (g_stopping.load(std::memory_order_acquire) || pad == nullptr) {
-        g_button_hook.call(pad, number, pressed);
+        call_btn_orig(pad, number, pressed);
         return;
     }
 
     const std::uint32_t bit = engine_button_bit(number);
     if (bit == 0u) {
-        g_button_hook.call(pad, number, pressed);
+        call_btn_orig(pad, number, pressed);
         return;
     }
 
     const bool down = pressed != 0u;
     const std::uint64_t now = now_ms();
     if (!is_player_pad(pad, now, down)) {
-        g_button_hook.call(pad, number, pressed);
+        call_btn_orig(pad, number, pressed);
         return;
     }
 
@@ -167,7 +191,7 @@ void __fastcall pad_set_button_detour(void* pad, std::uint32_t number, std::uint
         s.gi_pause_seen_ms.store(now, kRelaxed);
     }
     if (s.pause_menu_open.load(kRelaxed)) {
-        g_button_hook.call(pad, number, pressed);
+        call_btn_orig(pad, number, pressed);
         return;
     }
 
@@ -197,16 +221,16 @@ void __fastcall pad_set_button_detour(void* pad, std::uint32_t number, std::uint
                 s.vehicle() == InVehicle::Yes && s.is_driver.load(kRelaxed) && s.probe_fresh(now) &&
                 !s.screen_hidden.load(kRelaxed) && !s.phone_open.load(kRelaxed) && !s.in_service_menu.load(kRelaxed) &&
                 !hands_off_held) {
-                g_button_hook.call(pad, number, 1u);
+                call_btn_orig(pad, number, 1u);
                 return;
             }
-            g_button_hook.call(pad, number, pressed);
+            call_btn_orig(pad, number, pressed);
             return;
         }
     }
 
     if ((bit & watched) == 0u) {
-        g_button_hook.call(pad, number, pressed);
+        call_btn_orig(pad, number, pressed);
         return;
     }
 
@@ -226,12 +250,15 @@ void __fastcall pad_set_button_detour(void* pad, std::uint32_t number, std::uint
             s.in_plane.load(kRelaxed) && s.live_plane_throttle_hold.load(kRelaxed) && !paused && !suppressed;
         const bool shift_active = in_plane ? s.plane_hold_active.load(kRelaxed)
                                            : (s.manual.load(kRelaxed) || s.current_drive_mode() == DriveMode::RealAuto);
+        const bool temp_manual =
+            !in_plane && s.current_drive_mode() == DriveMode::Stock && s.live_auto_temp_manual.load(kRelaxed);
         const ShiftContext ctx{in_plane || driving || live_in_car,
                                !in_plane && is_in_car(s.vehicle(), driving) && (driving || live_in_car),
                                shift_active,
                                !in_plane && s.gauge_ready.load(kRelaxed),
                                !in_plane && clutch_bypass,
-                               suppressed};
+                               suppressed,
+                               temp_manual};
         const ShiftOutput o = g_shift.update(raw, now, ctx);
         if (in_plane) {
             if (o.toggled) s.plane_toggle_req.store(true, kRelaxed);
@@ -240,11 +267,8 @@ void __fastcall pad_set_button_detour(void* pad, std::uint32_t number, std::uint
             if (g_pad_shifts) s.set_pad_clutch(false);
         } else {
             if (o.toggled) s.toggle();
-            if (o.gauge_toggled) {
-                HWND fg = GetForegroundWindow();
-                DWORD fg_pid = 0;
-                if (fg != nullptr) GetWindowThreadProcessId(fg, &fg_pid);
-                if (fg_pid == GetCurrentProcessId()) s.cycle_gauge_mode();
+            if (o.gauge_toggled && game_input_focus_allowed()) {
+                s.cycle_gauge_mode();
             }
             const bool hands_off_now = hands_off_mask != 0u && (raw & hands_off_mask) != 0u;
             const bool was_hands_off = s.hands_off_held.exchange(hands_off_now, kRelaxed);
@@ -264,35 +288,37 @@ void __fastcall pad_set_button_detour(void* pad, std::uint32_t number, std::uint
     }
 
     const std::uint32_t eff_pressed = ((out & bit) != 0u) ? (pressed != 0u ? pressed : 1u) : 0u;
-    g_button_hook.call(pad, number, eff_pressed);
+    call_btn_orig(pad, number, eff_pressed);
 }
 
 void __fastcall pad_set_trigger_detour(void* pad, std::uint32_t idx, float pull, float rest, float end) {
     InflightGuard guard;
     if (g_stopping.load(std::memory_order_acquire) || pad == nullptr || (idx != 0u && idx != 1u)) {
-        g_trigger_hook.call(pad, idx, pull, rest, end);
+        call_trg_orig(pad, idx, pull, rest, end);
         return;
     }
 
     SharedState& s = shared();
-    if (s.pause_menu_open.load(kRelaxed)) {
-        g_trigger_hook.call(pad, idx, pull, rest, end);
-        return;
-    }
-
     const float norm = normalize_unit_trigger(pull);
     const std::uint64_t now = now_ms();
     if (!is_player_pad(pad, now, norm > kPadClaimTrigger)) {
-        g_trigger_hook.call(pad, idx, pull, rest, end);
+        call_trg_orig(pad, idx, pull, rest, end);
         return;
     }
 
+    // Record live trigger pull even while NT's Pause Menu is open so releasing RT/LT
+    // while paused never leaves stuck throttle/brake on unpause.
     if (idx == 0u) {
         g_raw_lt.store(norm);
         s.lt.store(norm);
     } else {
         g_raw_rt.store(norm);
         s.rt.store(norm);
+    }
+
+    if (s.pause_menu_open.load(kRelaxed)) {
+        call_trg_orig(pad, idx, pull, rest, end);
+        return;
     }
 
     const bool paused = s.is_paused(now);
@@ -304,12 +330,11 @@ void __fastcall pad_set_trigger_detour(void* pad, std::uint32_t idx, float pull,
     float eff_pull = pull;
     if (remap) {
         const float raw_lt_f = (idx == 0u) ? norm : g_raw_lt.load();
-        float eff_rt_f = (idx == 1u) ? norm : g_raw_rt.load();
-        if (s.kb_soft_active.load(kRelaxed)) {
-            eff_rt_f = std::min(eff_rt_f, std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f));
-        }
+        const float raw_rt_f = (idx == 1u) ? norm : g_raw_rt.load();
         const auto raw_lt = static_cast<std::int16_t>(raw_lt_f * 32767.0f + 0.5f);
-        const auto raw_rt = static_cast<std::int16_t>(eff_rt_f * 32767.0f + 0.5f);
+        const auto raw_rt = static_cast<std::int16_t>(raw_rt_f * 32767.0f + 0.5f);
+        const float throttle_cap =
+            s.kb_soft_active.load(kRelaxed) ? std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f) : 1.0f;
         const bool in_rev = s.in_reverse.load(kRelaxed);
         const bool parked = s.parked.load(kRelaxed);
         const bool stalled = s.stalled.load(kRelaxed);
@@ -322,9 +347,10 @@ void __fastcall pad_set_trigger_detour(void* pad, std::uint32_t idx, float pull,
             const std::int16_t creep = compute_creep_trigger(
                 s.live_idle_creep.load(kRelaxed) && !stalled && !kb_pedal_active, clutch_or_neutral, raw_lt, speed,
                 s.creep_target_ms.load(), s.creep_torque_scale.load(), parked, s.live_creep_strength.load());
-            const TriggerOut routed = route_manual_triggers(
-                raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral, s.signed_forward_speed(),
-                s.burnout_two_pedal.load(kRelaxed), s.uses_reverse_gear(), s.burnout_line_lock.load(kRelaxed));
+            const TriggerOut routed =
+                route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral,
+                                      s.signed_forward_speed(), s.burnout_two_pedal.load(kRelaxed),
+                                      s.uses_reverse_gear(), s.burnout_line_lock.load(kRelaxed), throttle_cap);
             eff_pull = static_cast<float>(idx == 0u ? routed.lt : routed.rt) / 32767.0f;
             if (idx == 1u) {
                 const float lim_cut = s.limiter_throttle_cut.load();
@@ -339,7 +365,7 @@ void __fastcall pad_set_trigger_detour(void* pad, std::uint32_t idx, float pull,
         if (eff_pull < hold) eff_pull = hold;
     }
 
-    g_trigger_hook.call(pad, idx, eff_pull, rest, end);
+    call_trg_orig(pad, idx, eff_pull, rest, end);
 }
 
 void drain_inflight() {
@@ -376,13 +402,17 @@ InstallResult EnginePadInputSource::install() {
     apply_engine_pad_bindings(config());
     g_seen_gen.store(shared().config_gen.load(std::memory_order_acquire), kRelaxed);
 
-    auto btn_res = safetyhook::InlineHook::create(btn_target, reinterpret_cast<void*>(&pad_set_button_detour));
+    pin_self_module();
+
+    auto btn_res = safetyhook::InlineHook::create(btn_target, reinterpret_cast<void*>(&pad_set_button_detour),
+                                                  safetyhook::InlineHook::StartDisabled);
     if (!btn_res) {
         MT_WARN("input: EnginePad button hook failed (err=%d); trying next input source",
                 static_cast<int>(btn_res.error().type));
         return InstallResult::Failed;
     }
-    auto trg_res = safetyhook::InlineHook::create(trg_target, reinterpret_cast<void*>(&pad_set_trigger_detour));
+    auto trg_res = safetyhook::InlineHook::create(trg_target, reinterpret_cast<void*>(&pad_set_trigger_detour),
+                                                  safetyhook::InlineHook::StartDisabled);
     if (!trg_res) {
         MT_WARN("input: EnginePad trigger hook failed (err=%d); trying next input source",
                 static_cast<int>(trg_res.error().type));
@@ -390,8 +420,20 @@ InstallResult EnginePadInputSource::install() {
         return InstallResult::Failed;
     }
 
+    g_btn_trampoline.store(btn_res->original<PadSetButtonFn>(), std::memory_order_release);
+    g_trg_trampoline.store(trg_res->original<PadSetTriggerFn>(), std::memory_order_release);
     g_button_hook = std::move(*btn_res);
     g_trigger_hook = std::move(*trg_res);
+    g_btn_target_addr = reinterpret_cast<std::uintptr_t>(btn_target);
+    g_trg_target_addr = reinterpret_cast<std::uintptr_t>(trg_target);
+    if (!g_button_hook.enable() || !g_trigger_hook.enable()) {
+        MT_WARN("input: EnginePad hook enable failed; trying next input source");
+        g_button_hook.reset();
+        g_trigger_hook.reset();
+        g_btn_target_addr = 0;
+        g_trg_target_addr = 0;
+        return InstallResult::Failed;
+    }
     g_hooked = true;
     MT_INFO("input: EnginePad hooked at base+0x%llx / base+0x%llx",
             static_cast<unsigned long long>(game::kPadSetButtonRva),
@@ -402,9 +444,18 @@ InstallResult EnginePadInputSource::install() {
 void EnginePadInputSource::uninstall() {
     if (!g_hooked) return;
     g_stopping.store(true, std::memory_order_release);
-    g_button_hook.reset();
-    g_trigger_hook.reset();
     drain_inflight();
+    const std::uintptr_t targets[2] = {g_btn_target_addr, g_trg_target_addr};
+    const bool cleaned = safe_reset_hooks_under_pause(g_inflight, targets, [] {
+        g_button_hook.reset();
+        g_trigger_hook.reset();
+    });
+    if (!cleaned) {
+        MT_WARN("input: EnginePad hooks left pinned as pass-through during teardown");
+    } else {
+        g_btn_target_addr = 0;
+        g_trg_target_addr = 0;
+    }
     g_hooked = false;
     g_pad.store(nullptr, kRelaxed);
     g_pause_raw.store(0, kRelaxed);

@@ -14,6 +14,7 @@
 #include "core/shift_input.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/plugin_state.hpp"
+#include "plugin/vise_util.hpp"
 
 namespace mt::plugin {
 namespace {
@@ -43,6 +44,7 @@ constexpr std::size_t kVtblGetGamepadState = 22;   // IGameInputReading::GetGame
 constexpr std::uint64_t kProbeIntervalMs = 250;
 constexpr std::uint64_t kLogWaitMs = 5000;
 constexpr std::uint64_t kFallbackGiveUpMs = 3000;
+constexpr std::uint64_t kIatKbGiveUpMs = 30000;
 constexpr std::uint64_t kDeviceQuietMs = 1000;
 constexpr float kDeviceClaimTrigger = 0.12f;
 
@@ -409,6 +411,7 @@ KbKeyRoute build_kb_key_route(const SharedState& s, std::uint64_t now) {
     r.in_reverse = s.in_reverse.load(std::memory_order_relaxed);
     r.parked = s.parked.load(std::memory_order_relaxed);
     r.burnout_active = s.burnout_active.load(std::memory_order_relaxed);
+    r.burnout_line_lock = s.burnout_line_lock.load(std::memory_order_relaxed);
     r.road_speed_ms = s.road_speed.load();
     r.forward_speed_ms = s.signed_forward_speed();
     r.stop_thresh_ms = s.brake_hold_active.load(std::memory_order_relaxed) ? 1.5f : kKbStopThreshMs;
@@ -423,7 +426,7 @@ std::uint32_t WINAPI key_count_detour(void* reading) {
     if (g_stopping.load(std::memory_order_acquire) || raw_n == 0u || g_orig_key_state == nullptr) return raw_n;
     const KbKeyRoute route = build_kb_key_route(shared(), now_ms());
     if (!route.active) return raw_n;
-    constexpr std::uint32_t kMaxStackKeys = 32u;
+    constexpr std::uint32_t kMaxStackKeys = 64u;
     GameInputKeyEntry tmp[kMaxStackKeys]{};
     const std::uint32_t ask = std::min(raw_n, kMaxStackKeys);
     const std::uint32_t got = g_orig_key_state(reading, ask, tmp);
@@ -502,6 +505,8 @@ bool is_player_device(void* dev, std::uint64_t now, bool active) {
         g_device.compare_exchange_strong(owner, dev, std::memory_order_relaxed);
         if (g_device.load(std::memory_order_relaxed) != dev) return false;
         g_out.store(0, std::memory_order_relaxed);
+        shared().lt.store(0.0f);
+        shared().rt.store(0.0f);
         shared().set_pad_clutch(false);
         g_device_switched.store(true, std::memory_order_release);
     }
@@ -526,17 +531,16 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
         return true;
     }
 
-    // Always publish raw navigation state for NT's Pause Menu so all GameInput pads
-    // (including Switch Pro, 8BitDo, DirectInput/HID) work natively while paused.
+    // Always publish raw navigation state and trigger pull so releasing RT/LT while paused
+    // never leaves stuck throttle/brake on unpause.
+    s.lt.store(raw_lt_f);
+    s.rt.store(raw_rt_f);
     s.gi_pause_mask.store(gameinput_to_pause_mask(out->buttons, out->left_thumbstick_x, out->left_thumbstick_y),
                           std::memory_order_relaxed);
     s.gi_pause_seen_ms.store(now, std::memory_order_relaxed);
     if (s.pause_menu_open.load(std::memory_order_relaxed)) {
         return true;
     }
-
-    s.lt.store(raw_lt_f);
-    s.rt.store(raw_rt_f);
 
     const std::uint32_t gen = s.config_gen.load(std::memory_order_acquire);
     if (gen != g_seen_gen.load(std::memory_order_relaxed)) {
@@ -571,12 +575,15 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
             const bool shift_active =
                 in_plane ? s.plane_hold_active.load(std::memory_order_relaxed)
                          : (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto);
+            const bool temp_manual = !in_plane && s.current_drive_mode() == DriveMode::Stock &&
+                                     s.live_auto_temp_manual.load(std::memory_order_relaxed);
             const ShiftContext ctx{in_plane || driving || live_in_car,
                                    !in_plane && is_in_car(s.vehicle(), driving) && (driving || live_in_car),
                                    shift_active,
                                    !in_plane && s.gauge_ready.load(std::memory_order_relaxed),
                                    !in_plane && clutch_bypass,
-                                   suppressed};
+                                   suppressed,
+                                   temp_manual};
             const ShiftOutput o = g_shift.update(raw_watched, now, ctx);
             if (in_plane) {
                 if (o.toggled) s.plane_toggle_req.store(true, std::memory_order_relaxed);
@@ -585,11 +592,8 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
                 if (g_pad_shifts) s.set_pad_clutch(false);
             } else {
                 if (o.toggled) s.toggle();
-                if (o.gauge_toggled) {
-                    HWND fg = GetForegroundWindow();
-                    DWORD fg_pid = 0;
-                    if (fg != nullptr) GetWindowThreadProcessId(fg, &fg_pid);
-                    if (fg_pid == GetCurrentProcessId()) s.cycle_gauge_mode();
+                if (o.gauge_toggled && game_input_focus_allowed()) {
+                    s.cycle_gauge_mode();
                 }
                 const bool hands_off_now = hands_off_mask != 0 && (raw_watched & hands_off_mask) != 0;
                 const bool was_hands_off = s.hands_off_held.exchange(hands_off_now, std::memory_order_relaxed);
@@ -638,11 +642,9 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
                        !paused && !in_menu_or_shop && (driving || live_in_car) && s.vehicle() != InVehicle::No;
     if (remap) {
         const auto raw_lt = static_cast<std::int16_t>(raw_lt_f * 32767.0f + 0.5f);
-        float eff_rt_f = raw_rt_f;
-        if (s.kb_soft_active.load(std::memory_order_relaxed)) {
-            eff_rt_f = std::min(eff_rt_f, std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f));
-        }
-        const auto raw_rt = static_cast<std::int16_t>(eff_rt_f * 32767.0f + 0.5f);
+        const auto raw_rt = static_cast<std::int16_t>(raw_rt_f * 32767.0f + 0.5f);
+        const float throttle_cap =
+            s.kb_soft_active.load(std::memory_order_relaxed) ? std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f) : 1.0f;
         const bool in_rev = s.in_reverse.load(std::memory_order_relaxed);
         const bool parked = s.parked.load(std::memory_order_relaxed);
         const bool stalled = s.stalled.load(std::memory_order_relaxed);
@@ -660,10 +662,10 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
                 compute_creep_trigger(s.live_idle_creep.load(std::memory_order_relaxed) && !stalled && !kb_pedal_active,
                                       clutch_or_neutral, raw_lt, speed, s.creep_target_ms.load(),
                                       s.creep_torque_scale.load(), parked, s.live_creep_strength.load());
-            const TriggerOut routed =
-                route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral,
-                                      s.signed_forward_speed(), s.burnout_two_pedal.load(std::memory_order_relaxed),
-                                      s.uses_reverse_gear(), s.burnout_line_lock.load(std::memory_order_relaxed));
+            const TriggerOut routed = route_manual_triggers(
+                raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral, s.signed_forward_speed(),
+                s.burnout_two_pedal.load(std::memory_order_relaxed), s.uses_reverse_gear(),
+                s.burnout_line_lock.load(std::memory_order_relaxed), throttle_cap);
             out->left_trigger = static_cast<float>(routed.lt) / 32767.0f;
             out->right_trigger = static_cast<float>(routed.rt) / 32767.0f;
             const float lim_cut = s.limiter_throttle_cut.load();
@@ -739,6 +741,7 @@ InstallResult GameInputInputSource::install() {
     apply_gi_bindings(config());
     g_seen_gen.store(shared().config_gen.load(std::memory_order_acquire), std::memory_order_relaxed);
 
+    pin_self_module();
     MH_STATUS st = MH_Initialize();
     if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) {
         MT_WARN("input: MinHook init failed (%s)", MH_StatusToString(st));
@@ -787,11 +790,12 @@ InstallResult GameInputInputSource::install_keyboard_only() {
         if (kb_first_wait_ms_ == 0) kb_first_wait_ms_ = now;
         const std::uint64_t waited = now >= kb_first_wait_ms_ ? (now - kb_first_wait_ms_) : 0;
         const bool from_iat = std::strcmp(create_origin_, "game IAT") == 0;
-        if (!from_iat && waited >= kFallbackGiveUpMs) return InstallResult::Failed;
+        if ((!from_iat && waited >= kFallbackGiveUpMs) || waited >= kIatKbGiveUpMs) return InstallResult::Failed;
         return InstallResult::NotYet;
     }
     if (probe != InstallResult::Installed) return InstallResult::Failed;
 
+    pin_self_module();
     g_stopping.store(false, std::memory_order_release);
     MH_STATUS st = MH_Initialize();
     if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) {
@@ -806,43 +810,51 @@ InstallResult GameInputInputSource::install_keyboard_only() {
 void GameInputInputSource::uninstall_keyboard_only() {
     if (!g_kb_hooked || g_hooked) return;
     g_stopping.store(true, std::memory_order_release);
-    if (g_key_count_target != nullptr) {
-        MH_DisableHook(g_key_count_target);
-        MH_RemoveHook(g_key_count_target);
-        g_key_count_target = nullptr;
-    }
-    if (g_key_state_target != nullptr) {
-        MH_DisableHook(g_key_state_target);
-        MH_RemoveHook(g_key_state_target);
-        g_key_state_target = nullptr;
-    }
+    if (g_key_count_target != nullptr) MH_DisableHook(g_key_count_target);
+    if (g_key_state_target != nullptr) MH_DisableHook(g_key_state_target);
     drain_inflight();
-    g_orig_key_count = nullptr;
-    g_orig_key_state = nullptr;
+    if (g_inflight.load(std::memory_order_acquire) == 0u) {
+        if (g_key_count_target != nullptr) {
+            MH_RemoveHook(g_key_count_target);
+            g_key_count_target = nullptr;
+        }
+        if (g_key_state_target != nullptr) {
+            MH_RemoveHook(g_key_state_target);
+            g_key_state_target = nullptr;
+        }
+    } else {
+        minhook_hooks_retained().store(true, std::memory_order_release);
+        MT_WARN("input: GameInput keyboard hooks left pinned as pass-through during teardown");
+    }
+    // Never null g_orig_* pointers so any late in-flight caller stays safe.
     g_kb_hooked = false;
 }
 
 void GameInputInputSource::uninstall() {
     if (!g_hooked && !g_kb_hooked) return;
     g_stopping.store(true, std::memory_order_release);
-    if (g_key_count_target != nullptr) {
-        MH_DisableHook(g_key_count_target);
-        MH_RemoveHook(g_key_count_target);
-        g_key_count_target = nullptr;
-    }
-    if (g_key_state_target != nullptr) {
-        MH_DisableHook(g_key_state_target);
-        MH_RemoveHook(g_key_state_target);
-        g_key_state_target = nullptr;
-    }
-    if (g_target != nullptr) {
-        MH_DisableHook(g_target);
-        MH_RemoveHook(g_target);
-        g_target = nullptr;
-    }
+    if (g_key_count_target != nullptr) MH_DisableHook(g_key_count_target);
+    if (g_key_state_target != nullptr) MH_DisableHook(g_key_state_target);
+    if (g_target != nullptr) MH_DisableHook(g_target);
     drain_inflight();
-    g_orig_key_count = nullptr;
-    g_orig_key_state = nullptr;
+    if (g_inflight.load(std::memory_order_acquire) == 0u) {
+        if (g_key_count_target != nullptr) {
+            MH_RemoveHook(g_key_count_target);
+            g_key_count_target = nullptr;
+        }
+        if (g_key_state_target != nullptr) {
+            MH_RemoveHook(g_key_state_target);
+            g_key_state_target = nullptr;
+        }
+        if (g_target != nullptr) {
+            MH_RemoveHook(g_target);
+            g_target = nullptr;
+        }
+    } else {
+        minhook_hooks_retained().store(true, std::memory_order_release);
+        MT_WARN("input: GameInput hooks left pinned as pass-through during teardown");
+    }
+    // Never null g_original / g_orig_* pointers so any late in-flight caller stays safe.
     g_hooked = false;
     g_kb_hooked = false;
     g_device.store(nullptr, std::memory_order_relaxed);

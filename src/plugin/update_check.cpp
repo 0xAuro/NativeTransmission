@@ -419,15 +419,11 @@ vise_handle_t g_toast_hud{};
 
 std::vector<std::filesystem::path> vise_manifest_candidates(const std::wstring& ini_path) {
     namespace fs = std::filesystem;
+    const fs::path plugin_dir = ini_path.empty() ? fs::path{} : fs::path(ini_path).parent_path();
     std::vector<fs::path> out;
-    if (!ini_path.empty()) {
-        const fs::path plugin_dir = fs::path(ini_path).parent_path();
-        if (plugin_dir.has_parent_path()) out.push_back(plugin_dir.parent_path() / L"vise-bundle.json");
-        out.push_back(plugin_dir / L"vise-bundle.json");
+    for (const auto& root : vise_root_candidates(plugin_dir)) {
+        out.push_back(root / L"vise-bundle.json");
     }
-    wchar_t exe[MAX_PATH * 2]{};
-    const DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
-    if (n > 0) out.push_back(fs::path(std::wstring_view(exe, n)).parent_path() / L"vise-bundle.json");
     return out;
 }
 

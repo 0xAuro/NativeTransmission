@@ -199,5 +199,6 @@ if(MT_BUILD_TESTS)
         tests/test_update_compat.cpp
         tests/test_vehicle_filter.cpp)
     target_link_libraries(mt_tests PRIVATE mt_core doctest::doctest mt_warnings mt_sanitizers)
+    target_compile_definitions(mt_tests PRIVATE MT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME core COMMAND mt_tests)
 endif()

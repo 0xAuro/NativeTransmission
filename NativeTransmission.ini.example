@@ -93,6 +93,7 @@ exhaust_pop_chance = 0.80
 
 ; Overrun exhaust burble crackles on throttle lift.
 overrun_burble = false
+burble_max_pops = 6
 burble_intensity = 0.65
 burble_duration_ms = 1200
 burble_min_rpm_pct = 0.45

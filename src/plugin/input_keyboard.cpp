@@ -28,19 +28,12 @@ bool is_bound_vk(const KeyBindings& k, std::uint8_t vk) {
 }
 
 bool vise_menu_open() {
-    int32_t open = 0;
-    return g_host != nullptr && g_host->is_menu_open != nullptr &&
-           g_host->is_menu_open(g_host->ctx, &open) == VISE_OK && open != 0;
+    return host_is_menu_open(g_host);
 }
 
-// Whether the foreground window is one of this process's (the game's): keys
-// pressed in another window are not ours.
+// Whether the game window (or an external click-through overlay over it) owns focus.
 bool game_has_focus() {
-    HWND fg = GetForegroundWindow();
-    if (fg == nullptr) return false;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(fg, &pid);
-    return pid == GetCurrentProcessId();
+    return game_input_focus_allowed();
 }
 
 bool held(std::uint8_t vk) {
@@ -133,12 +126,15 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     const bool controlled_mode =
         s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto;
     const bool shift_active = controlled_mode;
+    const bool temp_manual =
+        s.current_drive_mode() == DriveMode::Stock && s.live_auto_temp_manual.load(std::memory_order_relaxed);
     const ShiftContext ctx{driving || live_in_car,
                            is_in_car(s.vehicle(), driving) && (driving || live_in_car),
                            shift_active,
                            s.gauge_ready.load(std::memory_order_relaxed),
                            false,
-                           suppressed};
+                           suppressed,
+                           temp_manual};
     const ShiftOutput o = g_keys.update(down, ctx, now);
     // Ignore edge triggers on the exact focus-regain tick (e.g. returning from Alt+Tab)
     // and never fire keyboard bindings while Alt or Ctrl is held.

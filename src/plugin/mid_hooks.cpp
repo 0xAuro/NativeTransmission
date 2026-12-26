@@ -10,6 +10,7 @@
 
 #include "core/game_facts.hpp"
 #include "plugin/host_log.hpp"
+#include "plugin/vise_util.hpp"
 
 namespace mt::plugin {
 namespace {
@@ -417,6 +418,7 @@ void mid_hooks_install(std::uintptr_t image_base) {
     g_base = image_base;
     g_stopping.store(false, std::memory_order_release);
     if (!g_base) return;
+    pin_self_module();
 
     int ok_wheel = 0, ok_brake = 0, ok_rpm = 0, ok_turbo = 0, ok_dash = 0, ok_mix = 0;
     if (wheel_layout_ok()) {
@@ -492,18 +494,34 @@ void mid_hooks_remove() {
     g_target_audio_owner.store(0, std::memory_order_relaxed);
     g_veh_accel_disabled_ms.store(0, std::memory_order_relaxed);
     g_list_menu_open.store(false, std::memory_order_relaxed);
-    g_wheel_hook.reset();
-    g_brake_hook.reset();
-    g_rpm_hook.reset();
-    g_turbo_hook.reset();
-    g_dash_hook.reset();
-    g_mix_hook.reset();
-    g_disable_ctrl_hook.reset();
-    g_open_list_hook.reset();
-    g_close_list_hook.reset();
     const std::uint64_t deadline = GetTickCount64() + 500u;
     while (g_inflight.load(std::memory_order_acquire) != 0u && GetTickCount64() < deadline) {
         Sleep(1);
+    }
+    const std::uintptr_t targets[9] = {
+        g_wheel_hook ? g_wheel_hook.target_address() : 0u,
+        g_brake_hook ? g_brake_hook.target_address() : 0u,
+        g_rpm_hook ? g_rpm_hook.target_address() : 0u,
+        g_turbo_hook ? g_turbo_hook.target_address() : 0u,
+        g_dash_hook ? g_dash_hook.target_address() : 0u,
+        g_mix_hook ? g_mix_hook.target_address() : 0u,
+        g_disable_ctrl_hook ? g_disable_ctrl_hook.target_address() : 0u,
+        g_open_list_hook ? g_open_list_hook.target_address() : 0u,
+        g_close_list_hook ? g_close_list_hook.target_address() : 0u,
+    };
+    const bool cleaned = safe_reset_hooks_under_pause(g_inflight, targets, [] {
+        g_wheel_hook.reset();
+        g_brake_hook.reset();
+        g_rpm_hook.reset();
+        g_turbo_hook.reset();
+        g_dash_hook.reset();
+        g_mix_hook.reset();
+        g_disable_ctrl_hook.reset();
+        g_open_list_hook.reset();
+        g_close_list_hook.reset();
+    });
+    if (!cleaned) {
+        MT_WARN("mid_hooks: hooks left pinned as pass-through during teardown");
     }
 }
 

@@ -1,10 +1,21 @@
 // Small helpers for talking to the VISE host, shared by the plugin's parts.
 #pragma once
 
+// clang-format off
+#include <windows.h>
+#include <tlhelp32.h>
+// clang-format on
 #include <vise.h>
 
+#include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace mt::plugin {
 
@@ -19,6 +30,225 @@ inline bool call_native(const vise_host_api_v1* host, std::uint64_t hash, vise_n
     c.size = sizeof(c);
     c.return_count = 0;
     return host->invoke_native(host->ctx, hash, &c) == VISE_OK;
+}
+
+// Size-checked wrapper for ABI 1.2+ host->is_menu_open (safe across all ABI minors).
+inline bool host_is_menu_open(const vise_host_api_v1* host) noexcept {
+    constexpr std::size_t kReq = offsetof(vise_host_api_v1, is_menu_open) + sizeof(vise_host_api_v1::is_menu_open);
+    if (host == nullptr || host->size < kReq || host->is_menu_open == nullptr) return false;
+    int32_t open = 0;
+    return host->is_menu_open(host->ctx, &open) == VISE_OK && open != 0;
+}
+
+// Pins this plugin DLL in process memory once before installing any inline/mid hook so
+// hot-reload or host teardown can never unmap code while an external thread is in-flight.
+inline void pin_self_module() noexcept {
+    static std::atomic<bool> pinned{false};
+    if (pinned.exchange(true, std::memory_order_acq_rel)) return;
+    HMODULE self = nullptr;
+    (void)GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                             reinterpret_cast<LPCWSTR>(&pin_self_module), &self);
+}
+
+// Set when any MinHook detour still had an in-flight thread on teardown so plugin_main
+// leaves MinHook's trampoline heap allocated (safe because the DLL is pinned).
+inline std::atomic<bool>& minhook_hooks_retained() noexcept {
+    static std::atomic<bool> flag{false};
+    return flag;
+}
+
+// Coordinates with VISE's process-wide hook-patch mutex, suspends all other threads using
+// a zero-heap stack buffer, verifies inflight == 0 and no thread RIP sits within
+// [target, target + 16) for any hook site, and runs `reset_fn()` while paused.
+// Returns true if the hooks were cleanly reset; false if left armed (safe while DLL is pinned).
+template <typename ResetFn>
+inline bool safe_reset_hooks_under_pause(const std::atomic<std::uint32_t>& inflight,
+                                         std::span<const std::uintptr_t> targets, ResetFn&& reset_fn) noexcept {
+    wchar_t mtx_name[64]{};
+    std::swprintf(mtx_name, std::size(mtx_name), L"Local\\VISE.HookPatch.%08X",
+                  static_cast<unsigned>(GetCurrentProcessId()));
+    HANDLE mtx = CreateMutexW(nullptr, FALSE, mtx_name);
+    if (mtx == nullptr) return false;
+
+    const DWORD wait_rc = WaitForSingleObject(mtx, 2000u);
+    if (wait_rc != WAIT_OBJECT_0 && wait_rc != WAIT_ABANDONED) {
+        CloseHandle(mtx);
+        return false;
+    }
+
+    constexpr std::size_t kMaxThreads = 1024u;
+    HANDLE handles[kMaxThreads]{};
+    std::size_t count = 0;
+    bool ok = true;
+
+    const DWORD self_pid = GetCurrentProcessId();
+    const DWORD self_tid = GetCurrentThreadId();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE) {
+        ok = false;
+    } else {
+        THREADENTRY32 te{};
+        te.dwSize = sizeof(te);
+        if (Thread32First(snap, &te)) {
+            do {
+                if (te.th32OwnerProcessID != self_pid || te.th32ThreadID == self_tid) continue;
+                if (count >= kMaxThreads) {
+                    ok = false;
+                    break;
+                }
+                HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, te.th32ThreadID);
+                if (th == nullptr) continue;
+                if (SuspendThread(th) == static_cast<DWORD>(-1)) {
+                    CloseHandle(th);
+                    continue;
+                }
+                handles[count++] = th;
+            } while (Thread32Next(snap, &te));
+        }
+        CloseHandle(snap);
+    }
+
+    if (ok && inflight.load(std::memory_order_acquire) != 0u) {
+        ok = false;
+    }
+
+    if (ok && !targets.empty()) {
+        for (std::size_t i = 0; i < count && ok; ++i) {
+            CONTEXT ctx{};
+            ctx.ContextFlags = CONTEXT_CONTROL;
+            if (!GetThreadContext(handles[i], &ctx)) {
+                ok = false;
+                break;
+            }
+            const auto rip = static_cast<std::uintptr_t>(ctx.Rip);
+            for (const std::uintptr_t target : targets) {
+                if (target != 0u && rip >= target && rip < target + 16u) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (ok) {
+        reset_fn();
+    }
+
+    for (std::size_t i = 0; i < count; ++i) {
+        ResumeThread(handles[i]);
+        CloseHandle(handles[i]);
+    }
+    ReleaseMutex(mtx);
+    CloseHandle(mtx);
+    return ok;
+}
+
+inline HWND foreground_own_window() noexcept {
+    HWND fg = GetForegroundWindow();
+    if (!fg) return nullptr;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    return pid == GetCurrentProcessId() ? fg : nullptr;
+}
+
+inline HWND find_game_window() noexcept {
+    static std::atomic<std::uintptr_t> cached_hwnd{0};
+    const auto cached = reinterpret_cast<HWND>(cached_hwnd.load(std::memory_order_relaxed));
+    if (cached && IsWindow(cached)) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(cached, &pid);
+        if (pid == GetCurrentProcessId()) return cached;
+    }
+    if (HWND fg = foreground_own_window()) {
+        cached_hwnd.store(reinterpret_cast<std::uintptr_t>(fg), std::memory_order_relaxed);
+        return fg;
+    }
+    struct FindCtx {
+        DWORD pid = 0;
+        HWND best = nullptr;
+        long long best_area = -1;
+    } ctx{GetCurrentProcessId(), nullptr, -1};
+    EnumWindows(
+        [](HWND hwnd, LPARAM lparam) -> BOOL {
+            auto* c = reinterpret_cast<FindCtx*>(lparam);
+            DWORD pid = 0;
+            GetWindowThreadProcessId(hwnd, &pid);
+            if (pid != c->pid || !IsWindowVisible(hwnd)) return TRUE;
+            const DWORD style = static_cast<DWORD>(GetWindowLongW(hwnd, GWL_STYLE));
+            const DWORD ex = static_cast<DWORD>(GetWindowLongW(hwnd, GWL_EXSTYLE));
+            if ((style & WS_CHILD) != 0u || (ex & WS_EX_TOOLWINDOW) != 0u) return TRUE;
+            RECT rc{};
+            if (!GetWindowRect(hwnd, &rc)) return TRUE;
+            const long long w = rc.right > rc.left ? static_cast<long long>(rc.right - rc.left) : 0LL;
+            const long long h = rc.bottom > rc.top ? static_cast<long long>(rc.bottom - rc.top) : 0LL;
+            const long long area = w * h;
+            if (area > c->best_area) {
+                c->best_area = area;
+                c->best = hwnd;
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&ctx));
+    if (ctx.best) cached_hwnd.store(reinterpret_cast<std::uintptr_t>(ctx.best), std::memory_order_relaxed);
+    return ctx.best;
+}
+
+inline bool game_window_visible_unminimized() noexcept {
+    HWND hwnd = find_game_window();
+    return hwnd != nullptr && IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0;
+}
+
+// Allows gameplay & overlay input when our process owns foreground OR when a click-through
+// non-activating external overlay window (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE) owns
+// foreground over our visible, unminimized game window.
+inline bool game_input_focus_allowed() noexcept {
+    if (foreground_own_window() != nullptr) return true;
+    HWND fg = GetForegroundWindow();
+    if (fg == nullptr) return false;
+    const DWORD ex = static_cast<DWORD>(GetWindowLongW(fg, GWL_EXSTYLE));
+    constexpr DWORD kExternalOverlayMask = WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
+    if ((ex & kExternalOverlayMask) != kExternalOverlayMask) return false;
+    return game_window_visible_unminimized();
+}
+
+// Resolves candidate VISE installation root directories from vise_core.dll's own directory,
+// a 4-level ancestor walk from plugin_dir (covering packages\<id>\plugins\), and the host exe.
+inline std::vector<std::filesystem::path> vise_root_candidates(const std::filesystem::path& plugin_dir) {
+    namespace fs = std::filesystem;
+    std::vector<fs::path> out;
+    auto add_unique = [&](const fs::path& p) {
+        if (p.empty()) return;
+        for (const auto& existing : out) {
+            if (existing == p) return;
+        }
+        out.push_back(p);
+    };
+
+    if (const HMODULE core = GetModuleHandleW(L"vise_core.dll"); core != nullptr) {
+        wchar_t core_path[MAX_PATH * 2]{};
+        const DWORD n = GetModuleFileNameW(core, core_path, static_cast<DWORD>(std::size(core_path)));
+        if (n > 0) {
+            const fs::path dir = fs::path(std::wstring_view(core_path, n)).parent_path();
+            add_unique(dir);
+            if (dir.has_parent_path() && dir.parent_path() != dir) add_unique(dir.parent_path());
+        }
+    }
+
+    if (!plugin_dir.empty()) {
+        fs::path cur = plugin_dir;
+        for (int depth = 0; depth <= 4; ++depth) {
+            add_unique(cur);
+            if (!cur.has_parent_path() || cur.parent_path() == cur) break;
+            cur = cur.parent_path();
+        }
+    }
+
+    wchar_t exe[MAX_PATH * 2]{};
+    const DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
+    if (n > 0) {
+        add_unique(fs::path(std::wstring_view(exe, n)).parent_path());
+    }
+    return out;
 }
 
 }  // namespace mt::plugin

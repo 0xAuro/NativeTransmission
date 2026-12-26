@@ -210,22 +210,26 @@ inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt
                                         std::int16_t creep_trigger = 0, bool parked = false, bool clutch = false,
                                         std::optional<float> forward_speed_ms = std::nullopt,
                                         bool burnout_two_pedal = false, bool has_reverse_gear = true,
-                                        bool burnout_line_lock = false) {
+                                        bool burnout_line_lock = false, float throttle_cap = 1.0f) {
     const float signed_spd =
         forward_speed_ms.has_value() ? *forward_speed_ms : (in_reverse ? -road_speed_ms : road_speed_ms);
     const bool moving_fwd = signed_spd > kStoppedSpeedMs;
     const bool moving_bwd = signed_spd < -kStoppedSpeedMs;
     const bool braking = raw_lt > kBrakeCancelRawLt;
+    const std::int16_t cap_rt = (throttle_cap < 0.999f)
+                                    ? static_cast<std::int16_t>(std::clamp(throttle_cap, 0.0f, 1.0f) * 32767.0f + 0.5f)
+                                    : std::int16_t{32767};
+    const std::int16_t eff_rt = std::min(raw_rt, cap_rt);
     if (parked) {
         // In Park: suppress LT so the game never reverses; always pass RT so the engine
         // revs freely even while pressing the brake pedal, while gearbox_hook decouples
         // the drivetrain and native handbrake holds the car in place.
-        return {0, raw_rt};
+        return {0, eff_rt};
     }
     if (in_reverse) {
         const std::int16_t light_floor = braking ? kReverseLightBrakeLt : kReverseLightLt;
         const std::int16_t idle_floor = (!braking && creep_trigger > light_floor) ? creep_trigger : light_floor;
-        const std::int16_t rev_lt = raw_rt > idle_floor ? raw_rt : idle_floor;
+        const std::int16_t rev_lt = eff_rt > idle_floor ? eff_rt : idle_floor;
         if (braking) {
             if (moving_bwd) return {std::int16_t{0}, raw_lt};
             if (moving_fwd) return {raw_lt, std::int16_t{0}};
@@ -236,25 +240,27 @@ inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt
     const std::int16_t coast_floor = (clutch && !braking) ? kClutchCoastRt : std::int16_t{0};
     const std::int16_t floor_rt = creep_trigger > coast_floor ? creep_trigger : coast_floor;
     if (braking) {
-        // Line-Lock burnout: suppress rear brake trigger while mid_hooks clamps front wheels.
+        // Line-Lock burnout: check uncapped raw_rt before soft-throttle capping so 45% soft
+        // throttle never disables burnout staging, and suppress rear brake trigger while
+        // mid_hooks clamps front wheels.
         if (burnout_line_lock && raw_rt >= 19000) return {std::int16_t{0}, raw_rt};
         // Two-Pedal standing burnout: pass both brake (LT) and gas (RT) through while
         // gearbox_hook locks out Reverse so RAGE performs a native brake-stand burnout.
         if (burnout_two_pedal && raw_rt >= 19000) return {raw_lt, raw_rt};
         // Vehicles without a reverse gear (e.g. motorcycles) use LT to brake and walk back.
-        if (!has_reverse_gear) return {raw_lt, raw_rt};
-        if (moving_fwd) return {raw_lt, raw_rt};
+        if (!has_reverse_gear) return {raw_lt, eff_rt};
+        if (moving_fwd) return {raw_lt, eff_rt};
         if (moving_bwd) {
             // Moving backward while in a forward gear or Neutral (e.g. rolling back on a hill
             // or switching from Native Auto reverse into Real Auto Drive): never pass LT through
             // because the game treats LT as reverse throttle whenever local_vy <= 0. Route the
             // brake pedal to RT (the game's backward-motion brake) while gearbox_hook zeroes
             // engine throttle and decouples the drivetrain on brake-only.
-            return {std::int16_t{0}, raw_lt > raw_rt ? raw_lt : raw_rt};
+            return {std::int16_t{0}, raw_lt > eff_rt ? raw_lt : eff_rt};
         }
-        return {std::int16_t{0}, raw_rt};
+        return {std::int16_t{0}, eff_rt};
     }
-    const std::int16_t fwd_rt = raw_rt > floor_rt ? raw_rt : floor_rt;
+    const std::int16_t fwd_rt = eff_rt > floor_rt ? eff_rt : floor_rt;
     return {std::int16_t{0}, fwd_rt};
 }
 
@@ -363,6 +369,7 @@ struct KbKeyRoute {
     bool in_reverse = false;
     bool parked = false;
     bool burnout_active = false;
+    bool burnout_line_lock = false;
     float road_speed_ms = 0.0f;
     std::optional<float> forward_speed_ms = std::nullopt;
     float stop_thresh_ms = kKbStopThreshMs;
@@ -413,6 +420,8 @@ inline std::size_t transform_gameinput_keys(GameInputKeyEntry* keys, std::size_t
         } else if (has_w) {
             w_act = KeyAction::SwapToS;
         }
+    } else if (r.burnout_line_lock && has_w && has_s) {
+        s_act = KeyAction::Drop;
     } else if (has_s && !r.burnout_active && (stopped || moving_bwd)) {
         s_act = KeyAction::Drop;
     }
@@ -647,6 +656,24 @@ private:
 
 // Transmission driving mode: Stock (game default), RealAuto (PRND selector), Manual (sequential).
 enum class DriveMode : std::uint8_t { Stock = 0, RealAuto = 1, Manual = 2 };
+
+// Full mode-aware display gear shared by the HUD and NativeTransmission_GetDriverGear().
+// Returns -2 (Park), -1 (Reverse), 0 (Neutral), or 1..N (Forward).
+inline std::int32_t resolve_display_gear(DriveMode mode, bool driving, bool parked, bool in_reverse, bool neutral,
+                                         std::int32_t raw_gear) {
+    if (mode == DriveMode::RealAuto) {
+        if (parked) return -2;
+        if (neutral) return 0;
+        if (in_reverse) return -1;
+        return raw_gear > 0 ? raw_gear : 1;
+    }
+    if (mode == DriveMode::Manual) {
+        if (parked) return -2;
+        if (neutral) return 0;
+        return resolve_display_gear(true, driving, false, in_reverse, raw_gear);
+    }
+    return resolve_display_gear(false, driving, false, in_reverse, raw_gear);
+}
 
 // Real Automatic PRND selector positions.
 enum class PrndPos : std::int8_t { Park = 0, Reverse = 1, Neutral = 2, Drive = 3 };

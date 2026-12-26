@@ -69,6 +69,7 @@ ExhaustController g_exhaust;
 std::uint64_t g_last_fuel_ms = 0;
 std::uint32_t g_seen_pop_seq = 0;
 bool g_last_jake_pulse = false;
+bool g_startup_unlatch_done = false;
 
 // Throttled probe & ECS caches (reset on vehicle switch/exit or mod-shop close).
 std::uint64_t g_last_seat_ms = 0;
@@ -550,6 +551,16 @@ InVehicle probe(double dt) {
 
     bool engine_on = true;
     if (in_veh == InVehicle::Yes && has_veh) {
+        if (driver_seat && !g_startup_unlatch_done) {
+            g_startup_unlatch_done = true;
+            // One-shot clean unlatch on first live driven tick so hot-reloading while stopped
+            // (when shutdown invoke_native returned VISE_ERR_UNAVAILABLE) never leaves a latched handbrake.
+            if (!s.parked.load(std::memory_order_relaxed)) {
+                set_vehicle_brake_amount(veh_lo, veh_hi, 0.0f);
+                set_vehicle_flag(native::kSetVehicleHandbrake, veh_lo, veh_hi, false);
+                set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, false);
+            }
+        }
         if ((g_last_veh_lo != 0 || g_last_veh_hi != 0) && veh_switched) {
             s.player.store(0, std::memory_order_relaxed);
             s.player_seen_ms.store(0, std::memory_order_relaxed);
@@ -867,7 +878,7 @@ InVehicle probe(double dt) {
 
                 const float lim_cut = s.limiter_throttle_cut.load();
                 const float lim_cap = (lim_cut > 0.001f) ? std::clamp(1.0f - lim_cut, 0.0f, 1.0f) : 1.0f;
-                const float kb_cap = s.kb_soft_active.load(std::memory_order_relaxed)
+                const float kb_cap = (s.kb_soft_active.load(std::memory_order_relaxed) && !bo.active)
                                          ? std::clamp(s.kb_throttle_cap.load(), 0.20f, 1.0f)
                                          : 1.0f;
                 const float gas_cap = std::min({assist.throttle_cap, lim_cap, kb_cap});
@@ -900,9 +911,13 @@ InVehicle probe(double dt) {
                     controlled_now && s.uses_reverse_gear() && speed_vec_ok && eff_brake > kBrakeCancelNorm &&
                     eff_gas < 0.05f &&
                     ((!cur_rev_state && local_vy < -kStoppedSpeedMs) || (cur_rev_state && local_vy > kStoppedSpeedMs));
+                const bool want_brake_zero = bo.active && bo.lock_front_wheels && s.kb_brake.load() > kBrakeCancelNorm;
                 const float ecs_brake =
                     std::max(eb.brake_force, mismatch_brake_ecs ? std::clamp(eff_brake, 0.0f, 1.0f) : 0.0f);
-                if (ecs_brake > 0.01f) {
+                if (want_brake_zero) {
+                    write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalBrakeKey, 0.0f, 45);
+                    g_brake_override_active = true;
+                } else if (ecs_brake > 0.01f) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalBrakeKey, ecs_brake, 45);
                     g_brake_override_active = true;
                 } else if (g_brake_override_active) {
@@ -1022,17 +1037,8 @@ InVehicle probe(double dt) {
     const bool neutral_stopped_rev = controlled_in_car && !service_menu &&
                                      s.neutral_gear.load(std::memory_order_relaxed) && speed <= 0.35f && rt_held;
     auto game_window_focused = []() -> bool {
-        if (g_host != nullptr && g_host->is_menu_open != nullptr) {
-            int32_t open = 0;
-            if (g_host->is_menu_open(g_host->ctx, &open) == VISE_OK && open != 0) {
-                return false;
-            }
-        }
-        HWND fg = GetForegroundWindow();
-        if (fg == nullptr) return false;
-        DWORD pid = 0;
-        GetWindowThreadProcessId(fg, &pid);
-        return pid == GetCurrentProcessId();
+        if (host_is_menu_open(g_host)) return false;
+        return game_input_focus_allowed();
     };
     const bool user_hb_held = s.user_handbrake.load(std::memory_order_relaxed) ||
                               (game_window_focused() && (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0);
@@ -1243,6 +1249,7 @@ void vehicle_probe_install(const vise_host_api_v1* host) {
     g_natives_live = false;
     g_last = InVehicle::Unknown;
     g_exit_ticks = 0;
+    g_startup_unlatch_done = false;
     if (const vise_status_t st = host->register_tick(host->ctx, &tick, nullptr, &g_tick); st != VISE_OK) {
         MT_WARN("vehicle probe: register_tick failed (%s); finding the car from the throttle alone",
                 vise_status_name(st));
@@ -1266,6 +1273,7 @@ void vehicle_probe_shutdown(const vise_host_api_v1* host) {
     g_last_veh_lo = 0;
     g_last_veh_hi = 0;
     g_exit_ticks = 0;
+    g_startup_unlatch_done = false;
     if (vise_handle_valid(g_tick) && host != nullptr && host->unregister_tick != nullptr) {
         host->unregister_tick(host->ctx, g_tick);
     }

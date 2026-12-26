@@ -261,3 +261,26 @@ TEST_CASE("Telemetry trackers reject NaN and Infinity inputs without poisoning s
     CHECK(std::isfinite(d.brake_dist_m));
     CHECK(std::isfinite(d.last_brake_m));
 }
+
+TEST_CASE("AutoTempManual transitions cleanly Stock -> D-MAN -> Stock on shift, timeout, stop, or mode change") {
+    AutoTempManual tm;
+    // Disabled: stays in Stock (0).
+    CHECK(tm.step(false, false, 1, 3, 6, 15.0f, 0.5f, 1000u) == 0);
+    // Stock -> D-MAN on downshift tap from 3rd -> holds 2nd.
+    CHECK(tm.step(true, false, -1, 3, 6, 15.0f, 0.5f, 1000u) == 2);
+    // Subsequent upshift taps step D-MAN 2 -> 3 -> 4 (clamped to max_gear).
+    CHECK(tm.step(true, false, 1, 2, 6, 18.0f, 0.6f, 2000u) == 3);
+    CHECK(tm.step(true, false, 1, 3, 6, 22.0f, 0.6f, 3000u) == 4);
+    // Steady cruising inside 6s window holds 4th.
+    CHECK(tm.step(true, false, 0, 4, 6, 22.0f, 0.4f, 8999u) == 4);
+    // After 6s without shift input, releases cleanly back to Stock (0).
+    CHECK(tm.step(true, false, 0, 4, 6, 22.0f, 0.4f, 9000u) == 0);
+
+    // Coming to a stop off-throttle also releases D-MAN back to Stock (0).
+    CHECK(tm.step(true, false, 1, 1, 6, 10.0f, 0.5f, 10000u) == 2);
+    CHECK(tm.step(true, false, 0, 2, 6, 0.2f, 0.0f, 10500u) == 0);
+
+    // Switching to Manual mode resets D-MAN immediately.
+    CHECK(tm.step(true, false, 1, 2, 6, 12.0f, 0.5f, 12000u) == 3);
+    CHECK(tm.step(true, true, 0, 3, 6, 12.0f, 0.5f, 12100u) == 0);
+}
