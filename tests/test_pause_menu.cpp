@@ -377,6 +377,7 @@ TEST_CASE("BurbleMaxPops is exposed under OverrunBurble and every PauseRow enum 
     all_on.launch_control = LaunchMode::Aggressive;
     all_on.exhaust_pops = true;
     all_on.exhaust_pop_max = 3;
+    all_on.exhaust_pop_interval_random = true;
     all_on.overrun_burble = true;
     all_on.exhaust_flames = ExhaustFlameMode::Backfire;
     all_on.engine_damage = true;
@@ -417,6 +418,19 @@ TEST_CASE("BurbleMaxPops is exposed under OverrunBurble and every PauseRow enum 
     st.hud_layout_mode = true;
     const auto pos_rows = st.visible_rows();
     seen.insert(seen.end(), pos_rows.begin(), pos_rows.end());
+
+    // Fixed-interval branch hides min/max and exposes ExhaustPopIntervalMs.
+    Config fixed_gap = all_on;
+    fixed_gap.exhaust_pop_interval_random = false;
+    PauseMenuState st_fixed;
+    st_fixed.open_with(fixed_gap);
+    st_fixed.select_tab(1);
+    const auto fixed_rows = st_fixed.visible_rows();
+    CHECK(std::find(fixed_rows.begin(), fixed_rows.end(), PauseRow::ExhaustPopIntervalMs) != fixed_rows.end());
+    CHECK(std::find(fixed_rows.begin(), fixed_rows.end(), PauseRow::ExhaustPopIntervalRandom) != fixed_rows.end());
+    CHECK(std::find(fixed_rows.begin(), fixed_rows.end(), PauseRow::ExhaustPopIntervalMinMs) == fixed_rows.end());
+    CHECK(std::find(fixed_rows.begin(), fixed_rows.end(), PauseRow::ExhaustPopIntervalMaxMs) == fixed_rows.end());
+    seen.insert(seen.end(), fixed_rows.begin(), fixed_rows.end());
 
     CHECK(std::find(seen.begin(), seen.end(), PauseRow::BurbleMaxPops) != seen.end());
     for (std::size_t i = 0; i <= static_cast<std::size_t>(PauseRow::ResetDefaults); ++i) {

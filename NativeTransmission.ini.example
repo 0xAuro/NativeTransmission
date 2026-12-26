@@ -88,6 +88,9 @@ exhaust_pops = false
 exhaust_pop_min = 1
 exhaust_pop_max = 2
 exhaust_pop_interval_ms = 110
+exhaust_pop_interval_random = false
+exhaust_pop_interval_min_ms = 60
+exhaust_pop_interval_max_ms = 160
 exhaust_pop_min_rpm_pct = 0.62
 exhaust_pop_chance = 0.80
 

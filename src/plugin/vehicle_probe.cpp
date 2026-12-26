@@ -955,6 +955,12 @@ InVehicle probe(double dt) {
                 const bool limiter_pop = (pop_seq != g_seen_pop_seq);
                 g_seen_pop_seq = pop_seq;
                 const float burble_int = s.live_burble_intensity.load();
+                const bool rand_gap = s.live_exhaust_pop_interval_random.load(std::memory_order_relaxed);
+                const std::uint32_t pop_gap_lo =
+                    rand_gap ? s.live_exhaust_pop_interval_min_ms.load(std::memory_order_relaxed)
+                             : s.live_exhaust_pop_interval_ms.load(std::memory_order_relaxed);
+                const std::uint32_t pop_gap_hi =
+                    rand_gap ? s.live_exhaust_pop_interval_max_ms.load(std::memory_order_relaxed) : 0u;
                 const ExhaustOutput ex = g_exhaust.step(
                     s.live_exhaust_pops.load(std::memory_order_relaxed),
                     s.live_overrun_burble.load(std::memory_order_relaxed), burble_int,
@@ -967,9 +973,8 @@ InVehicle probe(double dt) {
                     s.clutch.load(std::memory_order_relaxed) || s.neutral_gear.load(std::memory_order_relaxed), now_t,
                     s.live_exhaust_pop_min_rpm_pct.load(), s.live_exhaust_pop_chance.load(),
                     s.live_exhaust_pop_min.load(std::memory_order_relaxed),
-                    s.live_exhaust_pop_max.load(std::memory_order_relaxed),
-                    s.live_exhaust_pop_interval_ms.load(std::memory_order_relaxed),
-                    s.live_burble_max_pops.load(std::memory_order_relaxed));
+                    s.live_exhaust_pop_max.load(std::memory_order_relaxed), pop_gap_lo,
+                    s.live_burble_max_pops.load(std::memory_order_relaxed), pop_gap_hi);
                 bool played_bang = false;
                 if (ex.trigger_pop) {
                     ecs_trigger_exhaust_pop(ecs.ecs_id, false, std::max(0.65f, burble_int));

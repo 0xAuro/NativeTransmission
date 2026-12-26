@@ -304,3 +304,27 @@ TEST_CASE("NativeTransmission.ini.example parses with zero warnings and zero mis
     const auto synced = append_missing_ini_keys(text);
     CHECK_FALSE(synced.has_value());
 }
+
+TEST_CASE("exhaust pop interval random range parses and clamps min <= max") {
+    const auto def = parse_config("");
+    CHECK_FALSE(def.config.exhaust_pop_interval_random);
+    CHECK(def.config.exhaust_pop_interval_min_ms == 60u);
+    CHECK(def.config.exhaust_pop_interval_max_ms == 160u);
+
+    const auto r = parse_config(
+        "exhaust_pop_interval_random = true\n"
+        "exhaust_pop_interval_min_ms = 180\n"
+        "exhaust_pop_interval_max_ms = 90\n");
+    CHECK(r.warnings.empty());
+    CHECK(r.config.exhaust_pop_interval_random);
+    CHECK(r.config.exhaust_pop_interval_max_ms == 90u);
+    CHECK(r.config.exhaust_pop_interval_min_ms == 90u);
+
+    const auto r2 = parse_config("exhaust_pop_interval_max_ms = 80\nexhaust_pop_interval_min_ms = 220\n");
+    CHECK(r2.warnings.empty());
+    CHECK(r2.config.exhaust_pop_interval_min_ms == 220u);
+    CHECK(r2.config.exhaust_pop_interval_max_ms == 220u);
+
+    const auto bad = parse_config("exhaust_pop_interval_min_ms = 10\nexhaust_pop_interval_max_ms = 999\n");
+    CHECK(bad.warnings.size() == 2u);
+}

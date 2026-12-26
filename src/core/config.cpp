@@ -87,6 +87,7 @@ KeyMatch apply_bool_key(Config& cfg, std::string_view key, std::string_view valu
         {"launch_turbo_spool", &Config::launch_turbo_spool},
         {"free_rev_audio", &Config::free_rev_audio},
         {"exhaust_pops", &Config::exhaust_pops},
+        {"exhaust_pop_interval_random", &Config::exhaust_pop_interval_random},
         {"overrun_burble", &Config::overrun_burble},
         {"power_slide_protection", &Config::power_slide_protection},
         {"jake_brake", &Config::jake_brake},
@@ -230,6 +231,15 @@ KeyMatch apply_widget_pos_key(Config& cfg, std::string_view key, std::string_vie
     return KeyMatch::NotMatched;
 }
 
+KeyMatch apply_u32_bound_key(std::uint32_t& target, std::uint32_t& peer, bool is_min, std::string_view value,
+                             std::uint32_t lo, std::uint32_t hi) {
+    const auto parsed = parse_u32(value);
+    if (!parsed || *parsed < lo || *parsed > hi) return KeyMatch::BadValue;
+    target = *parsed;
+    peer = is_min ? std::max(peer, *parsed) : std::min(peer, *parsed);
+    return KeyMatch::Ok;
+}
+
 KeyMatch apply_u32_key(Config& cfg, std::string_view key, std::string_view value) {
     struct U32Field {
         std::string_view name;
@@ -261,20 +271,18 @@ KeyMatch apply_u32_key(Config& cfg, std::string_view key, std::string_view value
         return KeyMatch::BadValue;
     }
     if (key == "exhaust_pop_min") {
-        if (const auto cnt = parse_u32(value); cnt && *cnt <= 6u) {
-            cfg.exhaust_pop_min = *cnt;
-            cfg.exhaust_pop_max = std::max(cfg.exhaust_pop_max, *cnt);
-            return KeyMatch::Ok;
-        }
-        return KeyMatch::BadValue;
+        return apply_u32_bound_key(cfg.exhaust_pop_min, cfg.exhaust_pop_max, true, value, 0u, 6u);
     }
     if (key == "exhaust_pop_max") {
-        if (const auto cnt = parse_u32(value); cnt && *cnt >= 1u && *cnt <= 6u) {
-            cfg.exhaust_pop_max = *cnt;
-            cfg.exhaust_pop_min = std::min(cfg.exhaust_pop_min, *cnt);
-            return KeyMatch::Ok;
-        }
-        return KeyMatch::BadValue;
+        return apply_u32_bound_key(cfg.exhaust_pop_max, cfg.exhaust_pop_min, false, value, 1u, 6u);
+    }
+    if (key == "exhaust_pop_interval_min_ms") {
+        return apply_u32_bound_key(cfg.exhaust_pop_interval_min_ms, cfg.exhaust_pop_interval_max_ms, true, value, 50u,
+                                   300u);
+    }
+    if (key == "exhaust_pop_interval_max_ms") {
+        return apply_u32_bound_key(cfg.exhaust_pop_interval_max_ms, cfg.exhaust_pop_interval_min_ms, false, value, 50u,
+                                   300u);
     }
     return KeyMatch::NotMatched;
 }
@@ -634,6 +642,15 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"exhaust_pop_interval_ms",
      "; Milliseconds between pops inside a multi-pop shift burst (50 to 300).\n"
      "exhaust_pop_interval_ms = 110"},
+    {"exhaust_pop_interval_random",
+     "; Randomize burst pop spacing between exhaust_pop_interval_min_ms and max_ms.\n"
+     "exhaust_pop_interval_random = false"},
+    {"exhaust_pop_interval_min_ms",
+     "; Minimum milliseconds between pops when exhaust_pop_interval_random = true (50 to 300).\n"
+     "exhaust_pop_interval_min_ms = 60"},
+    {"exhaust_pop_interval_max_ms",
+     "; Maximum milliseconds between pops when exhaust_pop_interval_random = true (50 to 300).\n"
+     "exhaust_pop_interval_max_ms = 160"},
     {"exhaust_pop_min_rpm_pct",
      "; Minimum redline share required for high-RPM shift pops (0.30 to 0.95).\n"
      "exhaust_pop_min_rpm_pct = 0.62"},
