@@ -425,3 +425,27 @@ TEST_CASE("BurbleMaxPops is exposed under OverrunBurble and every PauseRow enum 
         CHECK(std::find(seen.begin(), seen.end(), row) != seen.end());
     }
 }
+
+TEST_CASE("is_menu_input_focused supports overlays while blocking alt-tab and minimized windows") {
+    // Own game window foreground is always accepted.
+    CHECK(is_menu_input_focused(true, 0x100u, 0u, false, false));
+    // Alt-tabbed to an unrelated desktop window is blocked even when game is visible.
+    CHECK_FALSE(is_menu_input_focused(false, 0x200u, 0u, false, true));
+    // Minimized game window is blocked even behind an overlay or null foreground.
+    CHECK_FALSE(is_menu_input_focused(false, 0x200u, 0x200u, true, false));
+    CHECK_FALSE(is_menu_input_focused(false, 0u, 0u, false, false));
+    // Visible unminimized game window behind a click-through/tool-window overlay or launch wrapper is accepted.
+    CHECK(is_menu_input_focused(false, 0x300u, 0u, true, true));
+    CHECK(is_menu_input_focused(false, 0x400u, 0x400u, false, true));
+    CHECK(is_menu_input_focused(false, 0u, 0u, false, true));
+    // Switching from the launch wrapper to a different non-overlay window is blocked.
+    CHECK_FALSE(is_menu_input_focused(false, 0x500u, 0x400u, false, true));
+}
+
+TEST_CASE("filter_gameinput_fallback suppresses virtual keyboard mirrors when physical pad or keys are active") {
+    using Pair = std::pair<std::uint16_t, bool>;
+    CHECK(filter_gameinput_fallback(false, false, std::uint16_t{0x1000}, true) == Pair{std::uint16_t{0x1000}, true});
+    CHECK(filter_gameinput_fallback(true, false, std::uint16_t{0x1000}, true) == Pair{std::uint16_t{0}, false});
+    CHECK(filter_gameinput_fallback(false, true, std::uint16_t{0x1000}, true) == Pair{std::uint16_t{0}, false});
+    CHECK(filter_gameinput_fallback(true, true, std::uint16_t{0x1000}, true) == Pair{std::uint16_t{0}, false});
+}

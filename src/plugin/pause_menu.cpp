@@ -262,12 +262,108 @@ std::uint16_t poll_gameinput_mask(bool& any_connected) {
     return s.gi_pause_mask.load(std::memory_order_relaxed);
 }
 
+constexpr std::array<std::uint32_t, 16> kPolledVks = {
+    VK_UP, 'W', VK_DOWN, 'S', VK_LEFT, 'A', VK_RIGHT, 'D', 'Q', 'E', 'X', 'R', VK_RETURN, VK_SPACE, VK_ESCAPE, VK_BACK};
+
+std::atomic<std::uintptr_t> g_game_hwnd{0};
+std::atomic<std::uintptr_t> g_opened_fg{0};
+
+bool is_overlay_ex_style(DWORD ex_style) {
+    constexpr DWORD kOverlayMask = WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
+    return (ex_style & kOverlayMask) != 0u;
+}
+
+HWND foreground_own_window() {
+    HWND fg = GetForegroundWindow();
+    if (!fg) return nullptr;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    return pid == GetCurrentProcessId() ? fg : nullptr;
+}
+
+HWND find_game_window() {
+    const auto cached = reinterpret_cast<HWND>(g_game_hwnd.load(std::memory_order_relaxed));
+    if (cached && IsWindow(cached)) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(cached, &pid);
+        if (pid == GetCurrentProcessId()) return cached;
+    }
+    if (HWND fg = foreground_own_window()) {
+        g_game_hwnd.store(reinterpret_cast<std::uintptr_t>(fg), std::memory_order_relaxed);
+        return fg;
+    }
+    struct FindCtx {
+        DWORD pid = 0;
+        HWND best = nullptr;
+        long long best_area = -1;
+    } ctx{GetCurrentProcessId(), nullptr, -1};
+    EnumWindows(
+        [](HWND hwnd, LPARAM lparam) -> BOOL {
+            auto* c = reinterpret_cast<FindCtx*>(lparam);
+            DWORD pid = 0;
+            GetWindowThreadProcessId(hwnd, &pid);
+            if (pid != c->pid || !IsWindowVisible(hwnd)) return TRUE;
+            const DWORD style = static_cast<DWORD>(GetWindowLongW(hwnd, GWL_STYLE));
+            const DWORD ex = static_cast<DWORD>(GetWindowLongW(hwnd, GWL_EXSTYLE));
+            if ((style & WS_CHILD) != 0u || (ex & WS_EX_TOOLWINDOW) != 0u) return TRUE;
+            RECT rc{};
+            if (!GetWindowRect(hwnd, &rc)) return TRUE;
+            const long long area = static_cast<long long>(std::max<long>(0, rc.right - rc.left)) *
+                                   static_cast<long long>(std::max<long>(0, rc.bottom - rc.top));
+            if (area > c->best_area) {
+                c->best_area = area;
+                c->best = hwnd;
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&ctx));
+    if (ctx.best) g_game_hwnd.store(reinterpret_cast<std::uintptr_t>(ctx.best), std::memory_order_relaxed);
+    return ctx.best;
+}
+
+bool game_window_visible_unminimized() {
+    HWND hwnd = find_game_window();
+    return hwnd != nullptr && IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0;
+}
+
+bool modal_input_focus_allowed() {
+    if (foreground_own_window() != nullptr) return true;
+    HWND fg = GetForegroundWindow();
+    const bool fg_is_overlay =
+        fg != nullptr && is_overlay_ex_style(static_cast<DWORD>(GetWindowLongW(fg, GWL_EXSTYLE)));
+    const bool visible = game_window_visible_unminimized();
+    return is_menu_input_focused(false, reinterpret_cast<std::uintptr_t>(fg),
+                                 g_opened_fg.load(std::memory_order_relaxed), fg_is_overlay, visible);
+}
+
+std::uintptr_t capture_open_external_fg() {
+    if (foreground_own_window() != nullptr || !game_window_visible_unminimized()) return 0u;
+    return reinterpret_cast<std::uintptr_t>(GetForegroundWindow());
+}
+
+bool any_tracked_key_or_modifier_down() {
+    if ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0 || (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) return true;
+    for (std::uint32_t vk : kPolledVks) {
+        if ((GetAsyncKeyState(static_cast<int>(vk)) & 0x8000) != 0) return true;
+    }
+    return false;
+}
+
 bool is_back_input_held() {
-    bool connected = false;
+    if (!modal_input_focus_allowed()) return false;
+    bool sdl_connected = false;
+    bool xi_connected = false;
+    const std::uint16_t sdl_mask = poll_sdl3_mask(sdl_connected);
+    const std::uint16_t xi_mask = poll_xinput_mask(xi_connected);
     const auto [sony_mask, sony_connected] = sony_hid::buttons();
-    (void)sony_connected;
-    const std::uint16_t pad_mask =
-        poll_sdl3_mask(connected) | poll_xinput_mask(connected) | poll_gameinput_mask(connected) | sony_mask;
+    const bool physical_connected = sdl_connected || xi_connected || sony_connected;
+    const bool mods_or_kb = any_tracked_key_or_modifier_down();
+    bool raw_gi_connected = false;
+    const std::uint16_t raw_gi_mask = (!physical_connected && !mods_or_kb) ? poll_gameinput_mask(raw_gi_connected) : 0u;
+    const auto [gi_mask, gi_connected] =
+        filter_gameinput_fallback(physical_connected, mods_or_kb, raw_gi_mask, raw_gi_connected);
+    (void)gi_connected;
+    const std::uint16_t pad_mask = sdl_mask | xi_mask | gi_mask | sony_mask;
     if ((pad_mask & kPadB) != 0) return true;
     if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) return true;
     if ((GetAsyncKeyState(VK_BACK) & 0x8000) != 0) return true;
@@ -284,30 +380,49 @@ std::optional<PauseAction> action_from_dir(std::uint16_t dir) {
 
 struct PadPoller {
     std::uint16_t prev_mask = 0;
+    bool was_focused = true;
     std::uint16_t repeat_dir = 0;
     bool has_repeat = false;
     TimePoint next_repeat{};
 
     void reset_on_open() {
         prev_mask = kPadA | kPadB;
+        was_focused = modal_input_focus_allowed();
         repeat_dir = 0;
         has_repeat = false;
     }
 
     std::optional<PauseAction> poll() {
+        if (!modal_input_focus_allowed()) {
+            was_focused = false;
+            repeat_dir = 0;
+            has_repeat = false;
+            return std::nullopt;
+        }
         bool sdl_connected = false;
         bool xi_connected = false;
-        bool gi_connected = false;
         const std::uint16_t sdl_mask = poll_sdl3_mask(sdl_connected);
         const std::uint16_t xi_mask = poll_xinput_mask(xi_connected);
-        const std::uint16_t gi_mask = poll_gameinput_mask(gi_connected);
         const auto [sony_mask, sony_connected] = sony_hid::buttons();
+        const bool physical_connected = sdl_connected || xi_connected || sony_connected;
+        const bool mods_or_kb = any_tracked_key_or_modifier_down();
+        bool raw_gi_connected = false;
+        const std::uint16_t raw_gi_mask =
+            (!physical_connected && !mods_or_kb) ? poll_gameinput_mask(raw_gi_connected) : 0u;
+        const auto [gi_mask, gi_connected] =
+            filter_gameinput_fallback(physical_connected, mods_or_kb, raw_gi_mask, raw_gi_connected);
+        (void)gi_connected;
         if (sony_mask != 0 || (sony_connected && !sdl_connected && !xi_connected)) {
             g_gamepad_kind.store(1, std::memory_order_relaxed);
         } else if ((xi_mask != 0 || gi_mask != 0) && sdl_mask == 0 && !sony_connected) {
             g_gamepad_kind.store(0, std::memory_order_relaxed);
         }
         const std::uint16_t mask = sdl_mask | xi_mask | gi_mask | sony_mask;
+        if (!was_focused) {
+            was_focused = true;
+            prev_mask = mask;
+            return std::nullopt;
+        }
         const std::uint16_t pressed = static_cast<std::uint16_t>(mask & ~prev_mask);
         prev_mask = mask;
 
@@ -359,6 +474,7 @@ struct PadPoller {
 } g_pad_poller;
 
 std::optional<PauseAction> action_from_vk(std::uint32_t vk, std::uint32_t mods) {
+    if ((mods & (VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT)) != 0u) return std::nullopt;
     const bool fast = (mods & VISE_KEY_MOD_SHIFT) != 0;
     switch (vk) {
         case VK_UP:
@@ -392,34 +508,39 @@ std::optional<PauseAction> action_from_vk(std::uint32_t vk, std::uint32_t mods) 
     }
 }
 
-constexpr std::array<std::uint32_t, 16> kPolledVks = {
-    VK_UP, 'W', VK_DOWN, 'S', VK_LEFT, 'A', VK_RIGHT, 'D', 'Q', 'E', 'X', 'R', VK_RETURN, VK_SPACE, VK_ESCAPE, VK_BACK};
-
 struct KeyPoller {
     std::uint16_t prev_mask = 0;
+    bool was_ready = false;
     bool ignoring = false;
     TimePoint ignore_until{};
     std::array<TimePoint, 16> last_polled{};
     std::array<bool, 16> has_polled{};
 
-    static std::pair<std::uint16_t, std::uint32_t> sample() {
-        HWND fg = GetForegroundWindow();
-        if (fg != nullptr) {
-            DWORD pid = 0;
-            GetWindowThreadProcessId(fg, &pid);
-            if (pid != GetCurrentProcessId()) return {0, 0};
-        }
+    struct Sample {
+        std::uint16_t mask = 0;
+        std::uint32_t mods = 0;
+        bool ready = false;
+    };
+
+    static Sample sample() {
+        if (!modal_input_focus_allowed()) return {0u, 0u, false};
+        const bool mods_down =
+            (GetAsyncKeyState(VK_MENU) & 0x8000) != 0 || (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
         std::uint16_t mask = 0;
         for (std::size_t i = 0; i < kPolledVks.size(); ++i) {
             if ((GetAsyncKeyState(static_cast<int>(kPolledVks[i])) & 0x8000) != 0)
                 mask |= static_cast<std::uint16_t>(1u << i);
         }
-        const std::uint32_t mods = (GetAsyncKeyState(VK_SHIFT) & 0x8000) ? VISE_KEY_MOD_SHIFT : 0u;
-        return {mask, mods};
+        std::uint32_t mods = (GetAsyncKeyState(VK_SHIFT) & 0x8000) ? VISE_KEY_MOD_SHIFT : 0u;
+        if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) mods |= VISE_KEY_MOD_CTRL;
+        if ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0) mods |= VISE_KEY_MOD_ALT;
+        return {mask, mods, !mods_down};
     }
 
     void reset_on_open() {
-        prev_mask = sample().first;
+        const Sample s = sample();
+        prev_mask = s.mask;
+        was_ready = s.ready;
         ignoring = true;
         ignore_until = Clock::now() + std::chrono::milliseconds(160);
         has_polled.fill(false);
@@ -440,18 +561,28 @@ struct KeyPoller {
     }
 
     void poll(std::vector<PauseAction>& out) {
-        const auto [mask, mods] = sample();
+        const Sample s = sample();
+        if (!s.ready) {
+            prev_mask = s.mask;
+            was_ready = false;
+            return;
+        }
+        if (!was_ready) {
+            prev_mask = s.mask;
+            was_ready = true;
+            return;
+        }
         const auto now = Clock::now();
         if (ignoring && now < ignore_until) {
-            prev_mask = mask;
+            prev_mask = s.mask;
             return;
         }
         ignoring = false;
-        const std::uint16_t pressed = static_cast<std::uint16_t>(mask & ~prev_mask);
-        prev_mask = mask;
+        const std::uint16_t pressed = static_cast<std::uint16_t>(s.mask & ~prev_mask);
+        prev_mask = s.mask;
         for (std::size_t i = 0; i < kPolledVks.size(); ++i) {
             if (pressed & (1u << i)) {
-                if (auto act = action_from_vk(kPolledVks[i], mods)) {
+                if (auto act = action_from_vk(kPolledVks[i], s.mods)) {
                     last_polled[i] = now;
                     has_polled[i] = true;
                     out.push_back(*act);
@@ -1225,6 +1356,7 @@ float build_row_layout(const std::vector<PauseRow>& rows, std::vector<RowLayoutE
 int32_t VISE_CALL on_pause_select(void* /*user*/, vise_handle_t entry) {
     if (g_host != nullptr && g_host->abi_minor < 9u && !is_gameplay_paused()) return 0;
     shared().pause_menu_open.store(true, std::memory_order_release);
+    g_opened_fg.store(capture_open_external_fg(), std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> lock(g_mu);
         g_state.open_with(config());
@@ -1236,26 +1368,31 @@ int32_t VISE_CALL on_pause_select(void* /*user*/, vise_handle_t entry) {
         g_anim.started = Clock::now();
         g_anim.back_released = false;
     }
+    const bool open_kb_mouse = modal_input_focus_allowed() && ((GetAsyncKeyState(VK_RETURN) & 0x8000) != 0 ||
+                                                               (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0 ||
+                                                               (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
     bool sdl_conn = false;
     bool xi_conn = false;
-    bool gi_conn = false;
+    const std::uint16_t sdl_mask = poll_sdl3_mask(sdl_conn);
+    const std::uint16_t xi_mask = poll_xinput_mask(xi_conn);
     const auto [sony_mask, sony_conn] = sony_hid::buttons();
-    const std::uint16_t open_pad_mask =
-        poll_sdl3_mask(sdl_conn) | poll_xinput_mask(xi_conn) | poll_gameinput_mask(gi_conn) | sony_mask;
+    const bool physical_connected = sdl_conn || xi_conn || sony_conn;
+    const bool mods_or_kb = open_kb_mouse || any_tracked_key_or_modifier_down();
+    bool raw_gi_conn = false;
+    const std::uint16_t raw_gi_mask = (!physical_connected && !mods_or_kb) ? poll_gameinput_mask(raw_gi_conn) : 0u;
+    const auto [gi_mask, gi_conn] = filter_gameinput_fallback(physical_connected, mods_or_kb, raw_gi_mask, raw_gi_conn);
+    const std::uint16_t open_pad_mask = sdl_mask | xi_mask | gi_mask | sony_mask;
     if (sony_mask != 0 || (sony_conn && !sdl_conn && !xi_conn)) {
         g_gamepad_kind.store(1, std::memory_order_relaxed);
     } else if ((xi_conn || gi_conn) && !sdl_conn && !sony_conn) {
         g_gamepad_kind.store(0, std::memory_order_relaxed);
     }
-    const bool open_kb_mouse = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0 ||
-                               (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0 ||
-                               (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-    if (open_pad_mask != 0) {
-        g_input_device_init.store(true, std::memory_order_release);
-        g_input_is_gamepad.store(true, std::memory_order_release);
-    } else if (open_kb_mouse) {
+    if (open_kb_mouse) {
         g_input_device_init.store(true, std::memory_order_release);
         g_input_is_gamepad.store(false, std::memory_order_release);
+    } else if (open_pad_mask != 0) {
+        g_input_device_init.store(true, std::memory_order_release);
+        g_input_is_gamepad.store(true, std::memory_order_release);
     } else if (!g_input_device_init.exchange(true, std::memory_order_acq_rel)) {
         g_input_is_gamepad.store(sdl_conn || xi_conn || gi_conn || sony_conn, std::memory_order_release);
     }
@@ -1273,6 +1410,7 @@ int32_t VISE_CALL on_pause_command(void* /*user*/, vise_handle_t /*entry*/, cons
 
 void VISE_CALL on_key(void* /*user*/, uint32_t vk_code, int32_t down, uint32_t modifiers) {
     if (down == 0 || !g_open.load(std::memory_order_acquire)) return;
+    if ((modifiers & (VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT)) != 0u) return;
     std::lock_guard<std::mutex> lock(g_mu);
     if (!g_key_poller.accept_from_vise(vk_code)) return;
     g_input_is_gamepad.store(false, std::memory_order_release);
