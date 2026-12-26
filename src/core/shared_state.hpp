@@ -16,6 +16,8 @@
 #include <immintrin.h>
 #endif
 
+#include "core/pedal_routing.hpp"
+
 namespace mt {
 
 // The game's word on whether the player sits in a vehicle (spike S4), or
@@ -30,449 +32,6 @@ inline InVehicle in_vehicle_from(bool sitting, bool on_foot) {
 
 // A player gearbox not updated for this long no longer counts as driving.
 inline constexpr std::uint64_t kPlayerFreshMs = 300;
-
-// Below this road speed (m/s, ~1.8 km/h), the car counts as stopped for trigger routing.
-inline constexpr float kStoppedSpeedMs = 0.5f;
-// Tight speed hysteresis (m/s) for automatic-mode stopped brake lights:
-// engages once fully stopped (<= 0.15 m/s, ~0.3 mph) and releases once rolling (> 0.35 m/s, ~0.8 mph).
-inline constexpr float kAutoBrakeLightEnterSpeedMs = 0.15f;
-inline constexpr float kAutoBrakeLightExitSpeedMs = 0.35f;
-
-// Small LT nudge (~6.25%) sent while idle in manual reverse so the game keeps
-// the reverse lights lit; gearbox_hook zeroes engine throttle when physical RT is released
-// (unless idle creep is actively creeping backwards). While stopped and holding the brakes
-// in reverse, use a gentler floor (kReverseLightBrakeLt) so brakes hold decisively.
-inline constexpr std::int16_t kReverseLightLt = 2048;
-inline constexpr std::int16_t kReverseLightBrakeLt = 1024;
-// Tiny RT nudge (~2.7%) sent while holding clutch off the brakes/gas so the game
-// releases its built-in standstill auto-brake on slopes without nudging forward on flat ground.
-inline constexpr std::int16_t kClutchCoastRt = 900;
-inline constexpr std::int16_t kBrakeCancelRawLt = 200;
-inline constexpr float kBrakeCancelNorm = static_cast<float>(kBrakeCancelRawLt) / 32767.0f;
-
-// Idle creep tuning: base target speeds (m/s) and max gentle trigger output (~16% of 32767).
-// 1st creeps cleanly, 2nd lugs gently, Reverse creeps gently, 3rd+ does not creep.
-inline constexpr float kCreepFirstMs = 2.2f;    // ~5.0 mph in 1st gear
-inline constexpr float kCreepSecondMs = 1.8f;   // ~4.0 mph in 2nd gear (smooth, above trigger deadzone)
-inline constexpr float kCreepReverseMs = 1.8f;  // ~4.0 mph in Reverse
-inline constexpr std::int16_t kCreepMaxTrigger = 5200;
-inline constexpr std::int16_t kCreepAbsMaxTrigger = 8000;
-inline constexpr std::uint64_t kShiftThrottleCutMs = 120;
-inline constexpr float kStallHoldSec = 0.6f;
-
-// Engine wear tuning (scaled by config.engine_damage_scale).
-// Title build 1.0.2.1 GET/SET_VEHICLE_ENGINE_HEALTH uses normalized [0.0..1.0] (1.0 = pristine).
-inline constexpr float kEngineDamageFloor = 0.10f;         // 10% floor: smoking/struggling, never explodes at 0.0
-inline constexpr float kRedlineGraceSec = 4.0f;            // sustained lower-gear limiter hold before wear begins
-inline constexpr float kUnloadedRedlineGraceSec = 3.0f;    // neutral/park/clutch/handbrake rev-bomb grace
-inline constexpr float kOverRevGraceSec = 0.35f;           // mechanical over-rev (> 102% top_rpm) grace
-inline constexpr float kMechanicalOverRevShare = 1.02f;    // > 102% of top_rpm = true mechanical overspin
-inline constexpr float kRedlineWearMinThrottle = 0.35f;    // must actually be on gas (coasting/engine-braking is safe)
-inline constexpr float kRedlineBasePerSec = 0.004f;        // 0.4%/sec at scale 1.0 (~4% per 10s on limiter)
-inline constexpr float kMoneyShiftBase = 0.010f;           // 1.0% one-shot hit for an over-revving downshift
-inline constexpr float kRefusedShift = 0.002f;             // 0.2% light grind hit for slamming a refused downshift
-inline constexpr float kReverseShiftDamageSpeedMs = 2.2f;  // > ~5 mph forward when shifting into Reverse deals damage
-inline constexpr float kReverseSlamBase = 0.006f;          // 0.6% base reverse-slam hit (scales 0.5x..3.0x with speed)
-
-enum class RedlineWearCause : std::uint8_t {
-    None = 0,
-    UnloadedRev = 1,
-    SustainedRedline = 2,
-    MechanicalOverRev = 3,
-};
-
-struct RedlineWearInput {
-    bool enabled = false;
-    bool is_electric = false;
-    bool soft_limiter = false;
-    bool hard_limiter = false;
-    bool limiter_cutting = false;
-    bool in_top_gear = false;
-    bool unloaded = false;  // Park, Neutral, clutch held, or stopped with handbrake
-    float scale = 1.0f;
-    float rpm = 0.0f;
-    float top_rpm = 0.0f;
-    float throttle = 0.0f;         // raw driver throttle 0..1
-    float coolant_temp_c = 90.0f;  // ECS coolant temp C (NaN = unknown -> 1.0x)
-    float dt_sec = 0.0f;
-};
-
-struct RedlineWearResult {
-    float damage_hp = 0.0f;
-    RedlineWearCause cause = RedlineWearCause::None;
-};
-
-// Car-by-car redline wear threshold derived from each vehicle's actual top_rpm:
-// low-revving diesels/trucks (<= 5500 RPM) sit at 97.0%, high-revving sports/supercars
-// (>= 8500 RPM) scale smoothly up to 98.5%. Hard rev-limiter mode bounces at 95.5%.
-inline float redline_wear_threshold_for(float top_rpm, bool hard_limiter) {
-    if (hard_limiter) return 0.955f;
-    const float t = std::clamp((top_rpm - 5500.0f) / 3000.0f, 0.0f, 1.0f);
-    return 0.970f + 0.015f * t;
-}
-
-// Thermal wear multiplier from live ECS coolant temperature (1.0x up to 105 C, up to 1.5x at >= 130 C).
-inline float redline_thermal_multiplier(float coolant_temp_c) {
-    if (!std::isfinite(coolant_temp_c) || coolant_temp_c <= 105.0f) return 1.0f;
-    const float t = std::clamp((coolant_temp_c - 105.0f) / 25.0f, 0.0f, 1.0f);
-    return 1.0f + 0.5f * t;
-}
-
-// Smart car-aware redline wear evaluation:
-// - Normal top-gear cruising, off-throttle coasting/engine-braking, soft-limiter protection, and EVs take 0 wear.
-// - Intentional abuse (unloaded Park/N/clutch/handbrake rev-bombing, or holding a lower gear pinned on the car's
-//   redline) accumulates grace smoothly and applies light scaled wear only after sustained abuse.
-// - True mechanical over-rev (> 102% of top_rpm, e.g. money-shift) applies accelerated wear after a short grace.
-inline RedlineWearResult evaluate_redline_wear(const RedlineWearInput& in, float& redline_timer_sec) {
-    if (!in.enabled || in.is_electric || !(in.scale > 0.0f) || !(in.top_rpm > 100.0f) || !(in.dt_sec > 0.0f)) {
-        redline_timer_sec = 0.0f;
-        return {};
-    }
-    const float share = in.rpm / in.top_rpm;
-    const float thermal = redline_thermal_multiplier(in.coolant_temp_c);
-
-    if (share > kMechanicalOverRevShare) {
-        redline_timer_sec += in.dt_sec;
-        if (redline_timer_sec <= kOverRevGraceSec) return {};
-        const float over_mult = std::clamp(1.5f + (share - kMechanicalOverRevShare) * 5.0f, 1.5f, 3.0f);
-        return {kRedlineBasePerSec * in.scale * over_mult * thermal * in.dt_sec, RedlineWearCause::MechanicalOverRev};
-    }
-
-    auto cool_down = [&]() -> RedlineWearResult {
-        redline_timer_sec -= in.dt_sec * 2.5f;
-        if (redline_timer_sec < 0.0f) redline_timer_sec = 0.0f;
-        return {};
-    };
-
-    if (in.soft_limiter || (in.in_top_gear && !in.unloaded) || in.throttle < kRedlineWearMinThrottle) {
-        return cool_down();
-    }
-
-    const float threshold = redline_wear_threshold_for(in.top_rpm, in.hard_limiter);
-    const bool at_redline = share >= threshold || (in.hard_limiter && in.limiter_cutting && share >= 0.945f);
-    if (!at_redline) return cool_down();
-
-    const float grace = in.unloaded ? kUnloadedRedlineGraceSec : kRedlineGraceSec;
-    redline_timer_sec += in.dt_sec;
-    if (redline_timer_sec <= grace) return {};
-
-    const float rate_mult = in.unloaded ? 1.15f : 1.0f;
-    const RedlineWearCause cause = in.unloaded ? RedlineWearCause::UnloadedRev : RedlineWearCause::SustainedRedline;
-    return {kRedlineBasePerSec * in.scale * rate_mult * thermal * in.dt_sec, cause};
-}
-
-// Computes normalized engine health lost [0..1] when slamming from a forward gear into Reverse
-// while still moving forward faster than kReverseShiftDamageSpeedMs (~5 mph).
-inline float compute_reverse_slam_damage_hp(bool enabled, float scale, float road_speed_ms) {
-    if (!enabled || !(scale > 0.0f) || road_speed_ms <= kReverseShiftDamageSpeedMs) return 0.0f;
-    float mult = (road_speed_ms - kReverseShiftDamageSpeedMs) / 8.0f + 0.5f;
-    if (mult < 0.5f) mult = 0.5f;
-    if (mult > 3.0f) mult = 3.0f;
-    return kReverseSlamBase * mult * scale;
-}
-
-// Applies normalized engine health damage without dropping below kEngineDamageFloor.
-inline float apply_engine_damage_floor(float current_hp, float damage_hp) {
-    if (!(damage_hp > 0.0f) || current_hp <= kEngineDamageFloor) return current_hp;
-    const float next = current_hp - damage_hp;
-    return next < kEngineDamageFloor ? kEngineDamageFloor : next;
-}
-
-// Computes a smooth proportional creep trigger (0..kCreepAbsMaxTrigger) that tapers to 0
-// as road_speed_ms reaches target_ms. Returns 0 whenever disabled, parked, clutch is held,
-// brakes are held, or target_ms <= 0.
-inline std::int16_t compute_creep_trigger(bool enabled, bool clutch, std::int16_t raw_lt, float road_speed_ms,
-                                          float target_ms, float torque_scale, bool parked = false,
-                                          float strength = 1.0f) {
-    if (!enabled || parked || clutch || raw_lt > kBrakeCancelRawLt || !(target_ms > 0.0f) || road_speed_ms >= target_ms)
-        return 0;
-    const float deficit = (target_ms - (road_speed_ms > 0.0f ? road_speed_ms : 0.0f)) / target_ms;
-    const float scale = torque_scale > 0.0f ? (torque_scale < 1.0f ? torque_scale : 1.0f) : 0.0f;
-    const float mult = strength > 0.2f ? (strength < 2.0f ? strength : 2.0f) : 0.2f;
-    const float raw = static_cast<float>(kCreepMaxTrigger) * deficit * scale * mult;
-    const int v = static_cast<int>(raw + 0.5f);
-    if (v <= 0) return 0;
-    return v > kCreepAbsMaxTrigger ? kCreepAbsMaxTrigger : static_cast<std::int16_t>(v);
-}
-
-// Manual trigger routing: in forward gears, holding LT while stopped is suppressed so the
-// game does not switch into reverse mode (reverse lights / engine revving), and idle creep
-// gently drives RT when off brakes/clutch. In reverse gear, RT drives reverse (mapped to LT,
-// floored at kReverseLightLt / creep when idle so reverse lights stay on) and LT brakes
-// while moving (mapped to RT) or stays 0 when stopped so it never fights forward.
-struct TriggerOut {
-    std::int16_t lt = 0;
-    std::int16_t rt = 0;
-    bool operator==(const TriggerOut&) const = default;
-};
-
-inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt, bool in_reverse, float road_speed_ms,
-                                        std::int16_t creep_trigger = 0, bool parked = false, bool clutch = false,
-                                        std::optional<float> forward_speed_ms = std::nullopt,
-                                        bool burnout_two_pedal = false, bool has_reverse_gear = true,
-                                        bool burnout_line_lock = false, float throttle_cap = 1.0f) {
-    const float signed_spd =
-        forward_speed_ms.has_value() ? *forward_speed_ms : (in_reverse ? -road_speed_ms : road_speed_ms);
-    const bool moving_fwd = signed_spd > kStoppedSpeedMs;
-    const bool moving_bwd = signed_spd < -kStoppedSpeedMs;
-    const bool braking = raw_lt > kBrakeCancelRawLt;
-    const std::int16_t cap_rt = (throttle_cap < 0.999f)
-                                    ? static_cast<std::int16_t>(std::clamp(throttle_cap, 0.0f, 1.0f) * 32767.0f + 0.5f)
-                                    : std::int16_t{32767};
-    const std::int16_t eff_rt = std::min(raw_rt, cap_rt);
-    if (parked) {
-        // In Park: suppress LT so the game never reverses; always pass RT so the engine
-        // revs freely even while pressing the brake pedal, while gearbox_hook decouples
-        // the drivetrain and native handbrake holds the car in place.
-        return {0, eff_rt};
-    }
-    if (in_reverse) {
-        const std::int16_t light_floor = braking ? kReverseLightBrakeLt : kReverseLightLt;
-        const std::int16_t idle_floor = (!braking && creep_trigger > light_floor) ? creep_trigger : light_floor;
-        const std::int16_t rev_lt = eff_rt > idle_floor ? eff_rt : idle_floor;
-        if (braking) {
-            if (moving_bwd) return {std::int16_t{0}, raw_lt};
-            if (moving_fwd) return {raw_lt, std::int16_t{0}};
-            return {rev_lt, std::int16_t{0}};
-        }
-        return {rev_lt, std::int16_t{0}};
-    }
-    const std::int16_t coast_floor = (clutch && !braking) ? kClutchCoastRt : std::int16_t{0};
-    const std::int16_t floor_rt = creep_trigger > coast_floor ? creep_trigger : coast_floor;
-    if (braking) {
-        // Line-Lock burnout: check uncapped raw_rt before soft-throttle capping so 45% soft
-        // throttle never disables burnout staging, and suppress rear brake trigger while
-        // mid_hooks clamps front wheels.
-        if (burnout_line_lock && raw_rt >= 19000) return {std::int16_t{0}, raw_rt};
-        // Two-Pedal standing burnout: pass both brake (LT) and gas (RT) through while
-        // gearbox_hook locks out Reverse so RAGE performs a native brake-stand burnout.
-        if (burnout_two_pedal && raw_rt >= 19000) return {raw_lt, raw_rt};
-        // Vehicles without a reverse gear (e.g. motorcycles) use LT to brake and walk back.
-        if (!has_reverse_gear) return {raw_lt, eff_rt};
-        if (moving_fwd) return {raw_lt, eff_rt};
-        if (moving_bwd) {
-            // Moving backward while in a forward gear or Neutral (e.g. rolling back on a hill
-            // or switching from Native Auto reverse into Real Auto Drive): never pass LT through
-            // because the game treats LT as reverse throttle whenever local_vy <= 0. Route the
-            // brake pedal to RT (the game's backward-motion brake) while gearbox_hook zeroes
-            // engine throttle and decouples the drivetrain on brake-only.
-            return {std::int16_t{0}, raw_lt > eff_rt ? raw_lt : eff_rt};
-        }
-        return {std::int16_t{0}, eff_rt};
-    }
-    const std::int16_t fwd_rt = eff_rt > floor_rt ? eff_rt : floor_rt;
-    return {std::int16_t{0}, fwd_rt};
-}
-
-// Park state machine step: refuses Park while moving faster than kStoppedSpeedMs;
-// while parked, +shift moves into first gear and -shift moves into reverse (when available).
-struct ParkStep {
-    bool parked = false;
-    std::int32_t held = -1;
-    std::int32_t pending = 0;
-    bool operator==(const ParkStep&) const = default;
-};
-
-inline ParkStep step_park_state(bool is_parked, std::int32_t held_in, std::int32_t pending, bool req_park,
-                                float road_speed_ms, std::int32_t first_gear, std::int32_t reverse_gear) {
-    if (req_park && road_speed_ms <= kStoppedSpeedMs) {
-        return {true, held_in, 0};
-    }
-    if (is_parked && pending != 0) {
-        std::int32_t next_held = first_gear;
-        if (pending < 0 && reverse_gear >= 0 && reverse_gear < first_gear) {
-            next_held = reverse_gear;
-        }
-        return {false, next_held, 0};
-    }
-    return {is_parked, held_in, pending};
-}
-
-// True when a downshift from a forward gear into Reverse occurs while moving forward
-// faster than kReverseShiftDamageSpeedMs (~5 mph).
-inline bool is_moving_reverse_slam(bool is_parked, std::int32_t pending, std::int32_t engaged, std::int32_t next_gear,
-                                   std::int32_t first_gear, std::int32_t reverse_gear, float road_speed_ms) {
-    return !is_parked && pending < 0 && next_gear != engaged && reverse_gear >= 0 && engaged >= first_gear &&
-           next_gear == reverse_gear && road_speed_ms > kReverseShiftDamageSpeedMs;
-}
-
-// Suppresses engine throttle while only braking, during upshift throttle cut, during the
-// clutch-coast slope-roll nudge (clutch held, physical RT released), or while idle in
-// reverse when not actively creeping backwards.
-inline float compute_effective_throttle(float throttle, float raw_rt, bool raw_brake_only, bool shift_cut, bool clutch,
-                                        bool in_reverse, bool rev_creep_now) {
-    const bool clutch_coast_nudge = clutch && raw_rt < 0.05f;
-    if (raw_brake_only || shift_cut || clutch_coast_nudge || (in_reverse && raw_rt < 0.05f && !rev_creep_now)) {
-        return 0.0f;
-    }
-    return throttle;
-}
-
-// Opt-in manual engine stall & restart state machine step.
-enum class EngineCmd : std::uint8_t { None, KeepOff, Restart };
-
-struct StallStep {
-    bool stalled = false;
-    float stall_sec = 0.0f;
-    EngineCmd cmd = EngineCmd::None;
-    bool operator==(const StallStep&) const = default;
-};
-
-inline StallStep step_stall_state(bool stalled, float stall_sec, bool engine_on, bool manual_driving, bool parked,
-                                  bool clutch, std::int32_t gear, float road_speed_ms, float raw_rt, float dt_sec) {
-    if (stalled) {
-        const bool want_restart = raw_rt > 0.15f && (clutch || parked || gear <= 1);
-        if (want_restart) return {false, 0.0f, EngineCmd::Restart};
-        return {true, 0.0f, EngineCmd::KeepOff};
-    }
-    if (engine_on && manual_driving) {
-        const bool lugging = !parked && !clutch && road_speed_ms <= kStoppedSpeedMs &&
-                             ((gear >= 2 && raw_rt < 0.15f) || (gear >= 3 && raw_rt > 0.25f));
-        if (lugging) {
-            const float next_sec = stall_sec + (dt_sec > 0.0f ? dt_sec : 0.0f);
-            if (next_sec >= kStallHoldSec) return {true, 0.0f, EngineCmd::KeepOff};
-            return {false, next_sec, EngineCmd::None};
-        }
-    }
-    return {false, 0.0f, EngineCmd::None};
-}
-
-// True when Real Auto's Hold Gear on Coast should prevent early upshifting (capping kHighest
-// only — never kLowest, so natural downshifts on braking/deceleration still happen cleanly).
-inline bool should_hold_auto_gear(bool enabled, float driver_gas, float engine_throttle, float driver_brake,
-                                  float road_speed_ms, std::int32_t engaged, std::int32_t first, std::int32_t count) {
-    return enabled && driver_gas < 0.05f && engine_throttle < 0.05f && driver_brake <= kBrakeCancelNorm &&
-           road_speed_ms > 4.0f && engaged >= first && engaged < count;
-}
-
-// True when a throttle cap (TCS/ESC, rev limiter, or keyboard soft throttle) should write
-// kPedalGasKey to trim active driver gas. Never injects positive gas when off-throttle.
-inline bool should_apply_gas_cap(float gas_cap, float driver_gas) {
-    return gas_cap < 0.99f && driver_gas > gas_cap;
-}
-
-// GameInput keyboard reading entry (official GameInputKeyState ABI, 12 bytes).
-struct GameInputKeyEntry {
-    std::uint32_t scan_code = 0;
-    std::uint32_t code_point = 0;
-    std::uint8_t virtual_key = 0;
-    bool is_dead_key = false;
-    bool operator==(const GameInputKeyEntry&) const = default;
-};
-static_assert(sizeof(GameInputKeyEntry) == 12);
-
-inline constexpr float kKbStopThreshMs = 0.85f;  // ~1.9 mph; hand off S brake to native brake before RAGE reverses
-inline constexpr float kRevKbInjectBrakeMinSpeedMs = 1.5f;  // ~3.3 mph; below this native brake stops cleanly
-
-struct KbKeyRoute {
-    bool active = false;
-    bool in_reverse = false;
-    bool parked = false;
-    bool burnout_active = false;
-    bool burnout_line_lock = false;
-    float road_speed_ms = 0.0f;
-    std::optional<float> forward_speed_ms = std::nullopt;
-    float stop_thresh_ms = kKbStopThreshMs;
-    std::uint32_t w_scan_code = 0x11u;
-    std::uint32_t s_scan_code = 0x1Fu;
-};
-
-// Transforms IGameInputReading::GetKeyState entries in-place for Real Auto & Manual modes
-// (controller parity at the pre-engine hardware reading boundary):
-// - Forward / Neutral / Park: drops S below stop_thresh (or when rolling backward) so RAGE never
-//   treats S as reverse throttle or revs against the held brakes; preserves S during standing burnouts.
-// - Reverse: rewrites W -> S (gas drives backwards cleanly), rewrites S -> W while moving fast
-//   backwards (> 1.5 m/s) for native braking, and drops both W & S once slowing/stopped so native
-//   SET_VEHICLE_BRAKE brings the car to a calm idle stop with zero revving.
-// - Non-pedal keys (A/D/Space/shift keys/etc.), motorcycles, and Native Auto pass through untouched.
-inline std::size_t transform_gameinput_keys(GameInputKeyEntry* keys, std::size_t count, const KbKeyRoute& r) {
-    if (!r.active || keys == nullptr || count == 0u) return count;
-    auto is_w = [&](const GameInputKeyEntry& k) {
-        return k.virtual_key == 'W' || (k.virtual_key == 0u && r.w_scan_code != 0u && k.scan_code == r.w_scan_code);
-    };
-    auto is_s = [&](const GameInputKeyEntry& k) {
-        return k.virtual_key == 'S' || (k.virtual_key == 0u && r.s_scan_code != 0u && k.scan_code == r.s_scan_code);
-    };
-    bool has_w = false;
-    bool has_s = false;
-    for (std::size_t i = 0; i < count; ++i) {
-        if (is_w(keys[i])) has_w = true;
-        if (is_s(keys[i])) has_s = true;
-    }
-    if (!has_w && !has_s) return count;
-
-    const float signed_spd =
-        r.forward_speed_ms.has_value() ? *r.forward_speed_ms : (r.in_reverse ? -r.road_speed_ms : r.road_speed_ms);
-    const bool stopped = r.road_speed_ms <= r.stop_thresh_ms;
-    const bool moving_bwd = signed_spd < -kStoppedSpeedMs;
-
-    enum class KeyAction : std::uint8_t { Keep, Drop, SwapToW, SwapToS };
-    KeyAction w_act = KeyAction::Keep;
-    KeyAction s_act = KeyAction::Keep;
-
-    if (r.parked) {
-        if (has_s) s_act = KeyAction::Drop;
-    } else if (r.in_reverse) {
-        if (has_s) {
-            w_act = KeyAction::Drop;
-            s_act =
-                (moving_bwd && r.road_speed_ms > kRevKbInjectBrakeMinSpeedMs) ? KeyAction::SwapToW : KeyAction::Drop;
-        } else if (has_w) {
-            w_act = KeyAction::SwapToS;
-        }
-    } else if (r.burnout_line_lock && has_w && has_s) {
-        s_act = KeyAction::Drop;
-    } else if (has_s && !r.burnout_active && (stopped || moving_bwd)) {
-        s_act = KeyAction::Drop;
-    }
-
-    if (w_act == KeyAction::Keep && s_act == KeyAction::Keep) return count;
-
-    std::size_t out_n = 0;
-    bool emitted_w = false;
-    bool emitted_s = false;
-    for (std::size_t i = 0; i < count; ++i) {
-        GameInputKeyEntry e = keys[i];
-        if (is_w(e)) {
-            if (w_act == KeyAction::Drop) continue;
-            if (w_act == KeyAction::SwapToS) {
-                if (emitted_s) continue;
-                e = GameInputKeyEntry{r.s_scan_code, 0u, static_cast<std::uint8_t>('S'), false};
-                emitted_s = true;
-            } else {
-                if (emitted_w) continue;
-                emitted_w = true;
-            }
-        } else if (is_s(e)) {
-            if (s_act == KeyAction::Drop) continue;
-            if (s_act == KeyAction::SwapToW) {
-                if (emitted_w) continue;
-                e = GameInputKeyEntry{r.w_scan_code, 0u, static_cast<std::uint8_t>('W'), false};
-                emitted_w = true;
-            } else {
-                if (emitted_s) continue;
-                emitted_s = true;
-            }
-        }
-        keys[out_n++] = e;
-    }
-    for (std::size_t i = out_n; i < count; ++i) {
-        keys[i] = GameInputKeyEntry{};
-    }
-    return out_n;
-}
-
-// Whether automatic mode should keep the brake lights illuminated while the car
-// is fully stopped with the engine running (after forward driving or reversing).
-// Releases immediately on gas (RT), reverse/brake trigger (LT), gearbox throttle,
-// engine off, manual mode, or once rolling past kAutoBrakeLightExitSpeedMs.
-inline bool should_hold_auto_brake_lights(bool enabled, bool in_vehicle, bool manual, bool engine_on, bool was_active,
-                                          float road_speed_ms, float raw_rt, float raw_lt, float engine_throttle) {
-    if (!enabled || !in_vehicle || manual || !engine_on) return false;
-    if (raw_rt >= 0.05f || raw_lt >= 0.05f || engine_throttle >= 0.05f) return false;
-    const float thresh = was_active ? kAutoBrakeLightExitSpeedMs : kAutoBrakeLightEnterSpeedMs;
-    return road_speed_ms <= thresh;
-}
 
 // Normalizes the gear shown on the HUD so automatic mode never shows Neutral (0)
 // or stale Park (-2) at standstill/startup, and manual mode shows Park when parked
@@ -678,9 +237,13 @@ inline std::int32_t resolve_display_gear(DriveMode mode, bool driving, bool park
 // Real Automatic PRND selector positions.
 enum class PrndPos : std::int8_t { Park = 0, Reverse = 1, Neutral = 2, Drive = 3 };
 
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324)  // Intentional alignas(64) padding to prevent cross-thread false sharing.
+#endif
 struct SharedState {
     // Set once an input path hides buttons; without it the plugin never shifts.
-    std::atomic<bool> input_ready{false};
+    alignas(64) std::atomic<bool> input_ready{false};
 
     // Input thread → physics thread.
     std::atomic<bool> manual{false};
@@ -720,23 +283,23 @@ struct SharedState {
     std::atomic<std::uint64_t> gi_pause_seen_ms{0};
 
     // Physics thread → everyone.
-    std::atomic<std::uint64_t> player{0};          // the player's gearbox (its address), 0 = none
-    std::atomic<std::uint64_t> player_seen_ms{0};  // when it was last updated
-    std::atomic<std::int32_t> held{-1};            // gear index held in manual, -1 = none yet
-    std::atomic<bool> in_reverse{false};           // manual mode is currently holding reverse
-    std::atomic<bool> has_reverse_gear{true};      // current vehicle gearbox exposes a reverse gear
-    std::atomic<bool> parked{false};               // manual mode is currently in Park (P)
-    std::atomic<bool> in_top_gear{false};          // currently engaged in the gearbox's highest forward gear
-    std::atomic<std::int32_t> gear{0};             // the player's driver gear (-2 P, -1 R, 0 N, 1..), for the HUD
-    AtomicFloat rpm;                               // the player's engine speed, rpm, for the HUD
-    AtomicFloat top_rpm;                           // the player's limiter (top speed), rpm, for the HUD
-    AtomicFloat engine_throttle;                   // the player's live gearbox throttle (0..1)
-    AtomicFloat creep_target_ms;                   // target idle creep speed (m/s) for current gear
-    AtomicFloat creep_torque_scale;                // relative creep torque (0..1)
+    alignas(64) std::atomic<std::uint64_t> player{0};  // the player's gearbox (its address), 0 = none
+    std::atomic<std::uint64_t> player_seen_ms{0};      // when it was last updated
+    std::atomic<std::int32_t> held{-1};                // gear index held in manual, -1 = none yet
+    std::atomic<bool> in_reverse{false};               // manual mode is currently holding reverse
+    std::atomic<bool> has_reverse_gear{true};          // current vehicle gearbox exposes a reverse gear
+    std::atomic<bool> parked{false};                   // manual mode is currently in Park (P)
+    std::atomic<bool> in_top_gear{false};              // currently engaged in the gearbox's highest forward gear
+    std::atomic<std::int32_t> gear{0};                 // the player's driver gear (-2 P, -1 R, 0 N, 1..), for the HUD
+    AtomicFloat rpm;                                   // the player's engine speed, rpm, for the HUD
+    AtomicFloat top_rpm;                               // the player's limiter (top speed), rpm, for the HUD
+    AtomicFloat engine_throttle;                       // the player's live gearbox throttle (0..1)
+    AtomicFloat creep_target_ms;                       // target idle creep speed (m/s) for current gear
+    AtomicFloat creep_torque_scale;                    // relative creep torque (0..1)
     std::atomic<std::uint32_t> pending_shift_damage_mhp{0};  // accumulated bad-shift wear in milli-HP
 
     // Script tick → everyone.
-    std::atomic<std::int8_t> in_vehicle{static_cast<std::int8_t>(InVehicle::Unknown)};
+    alignas(64) std::atomic<std::int8_t> in_vehicle{static_cast<std::int8_t>(InVehicle::Unknown)};
     std::atomic<std::uint64_t> probe_seen_ms{0};  // last script tick timestamp (pauses when game is paused)
     AtomicFloat road_speed;                       // the player's speed in m/s (GET_ENTITY_SPEED), 0 when unknown
     AtomicFloat forward_speed;                    // signed local longitudinal speed in m/s (+ forward, - backward)
@@ -806,8 +369,8 @@ struct SharedState {
     std::atomic<std::uint32_t> exhaust_smoke_seq{0};  // bumped to trigger exhaust smoke puff
 
     // Live hot-reloaded gameplay & diagnostic settings (written by ini_watch, read lock-free).
-    std::atomic<std::uint32_t> config_gen{0};      // bumped on every set_config() for live input rebinding
-    std::atomic<std::uint8_t> live_input_mode{2};  // InputMode::Auto (0=Gamepad, 1=Keyboard, 2=Auto)
+    alignas(64) std::atomic<std::uint32_t> config_gen{0};  // bumped on every set_config() for live input rebinding
+    std::atomic<std::uint8_t> live_input_mode{2};          // InputMode::Auto (0=Gamepad, 1=Keyboard, 2=Auto)
     std::atomic<bool> live_hud{true};
     std::atomic<bool> live_pause_menu{false};
     std::atomic<bool> live_real_auto_mode{false};
@@ -1316,5 +879,8 @@ struct SharedState {
         pending.store(0, std::memory_order_relaxed);
     }
 };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 }  // namespace mt

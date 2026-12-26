@@ -143,13 +143,6 @@ Sdl3PadApi resolve_sdl3_pad() {
     return api;
 }
 
-std::uint8_t classify_sdl3_gamepad_type(int sdl_type) {
-    // SDL_GamepadType: 4=PS3, 5=PS4, 6=PS5; 7=Switch Pro, 8/9/10=Joy-Con.
-    if (sdl_type == 4 || sdl_type == 5 || sdl_type == 6) return 1;
-    if (sdl_type == 7 || sdl_type == 8 || sdl_type == 9 || sdl_type == 10) return 2;
-    return 0;
-}
-
 XInputGetStateFn resolve_xinput() {
     static XInputGetStateFn fn = []() -> XInputGetStateFn {
         for (const wchar_t* dll : {L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll"}) {
@@ -1168,110 +1161,6 @@ float draw_inline_badge(const vise_draw_api_v1* d, float x, float line_y, float 
     return cap_w;
 }
 
-struct InlineToken {
-    std::string keycap;
-    bool circle;
-    bool ps;
-    bool is_pad;
-};
-
-InlineToken pad_badge_for_button(std::uint32_t bit, std::uint8_t gk) {
-    const bool is_ps = gk == 1;
-    const bool is_nin = gk == 2;
-    switch (bit) {
-        case button::kA:
-            return {is_ps ? "X" : (is_nin ? "B" : "A"), true, is_ps, true};
-        case button::kB:
-            return {is_ps ? "O" : (is_nin ? "A" : "B"), true, is_ps, true};
-        case button::kX:
-            return {is_ps ? "SQ" : (is_nin ? "Y" : "X"), true, is_ps, true};
-        case button::kY:
-            return {is_ps ? "TRI" : (is_nin ? "X" : "Y"), true, is_ps, true};
-        case button::kLB:
-            return {is_ps ? "L1" : (is_nin ? "L" : "LB"), false, false, true};
-        case button::kRB:
-            return {is_ps ? "R1" : (is_nin ? "R" : "RB"), false, false, true};
-        case button::kLS:
-            return {"L3", true, false, true};
-        case button::kRS:
-            return {"R3", true, false, true};
-        case button::kDown:
-            return {"DPAD_DOWN", false, false, true};
-        case button::kUp:
-            return {"D-Up", false, false, true};
-        case button::kLeft:
-            return {"D-Left", false, false, true};
-        case button::kRight:
-            return {"D-Right", false, false, true};
-        case button::kView:
-            return {is_ps ? "Share" : (is_nin ? "-" : "View"), false, false, true};
-        case button::kMenu:
-            return {is_ps ? "Options" : (is_nin ? "+" : "Menu"), false, false, true};
-        default:
-            return {bit != 0 ? std::string(button_name(bit)) : "Off", false, false, true};
-    }
-}
-
-InlineToken key_badge_for_vk(std::uint8_t vk) {
-    return {vk != 0 ? key_name(vk) : "Off", false, false, false};
-}
-
-InlineToken resolve_inline_token(std::string_view tok, bool is_pad, std::uint8_t gk, const Config& cfg) {
-    const bool is_ps = is_pad && gk == 1;
-    const bool is_nin = is_pad && gk == 2;
-    if (tok == "accept") {
-        if (!is_pad) return {"Enter", false, false, false};
-        return {is_ps ? "X" : (is_nin ? "B" : "A"), true, is_ps, true};
-    }
-    if (tok == "back") {
-        if (!is_pad) return {"Esc", false, false, false};
-        return {is_ps ? "O" : (is_nin ? "A" : "B"), true, is_ps, true};
-    }
-    if (tok == "pos_key") {
-        if (!is_pad) return {"X", false, false, false};
-        return {is_ps ? "SQ" : (is_nin ? "Y" : "X"), true, is_ps, true};
-    }
-    if (tok == "shift_up") return pad_badge_for_button(cfg.shift_up, gk);
-    if (tok == "shift_down") return pad_badge_for_button(cfg.shift_down, gk);
-    if (tok == "pad_clutch") return pad_badge_for_button(cfg.clutch, gk);
-    if (tok == "hands_off") return pad_badge_for_button(cfg.hands_off, gk);
-    if (tok == "gauge_pad") return pad_badge_for_button(cfg.gauge_toggle, gk);
-    if (tok == "dpad_down") return {"DPAD_DOWN", false, false, true};
-    if (tok == "key_up") return key_badge_for_vk(cfg.keys.up);
-    if (tok == "key_down") return key_badge_for_vk(cfg.keys.down);
-    if (tok == "key_park") return key_badge_for_vk(cfg.keys.park);
-    if (tok == "key_clutch") return key_badge_for_vk(cfg.keys.clutch);
-    if (tok == "key_toggle") return key_badge_for_vk(cfg.keys.toggle);
-    if (tok == "key_gauge") return key_badge_for_vk(cfg.keys.gauge);
-    if (tok == "key_w") return {"W", false, false, false};
-    if (tok == "key_n") return {"N", false, false, false};
-    if (tok == "key_l") return {"L", false, false, false};
-    if (tok == "key_k") return {"K", false, false, false};
-    if (tok == "active_shift_up") {
-        return is_pad ? pad_badge_for_button(cfg.shift_up, gk) : key_badge_for_vk(cfg.keys.up);
-    }
-    if (tok == "active_shift_down") {
-        return is_pad ? pad_badge_for_button(cfg.shift_down, gk) : key_badge_for_vk(cfg.keys.down);
-    }
-    if (tok == "clutch") {
-        return is_pad ? pad_badge_for_button(cfg.clutch, gk) : key_badge_for_vk(cfg.keys.clutch);
-    }
-    if (tok == "throttle") {
-        if (!is_pad) return {"W", false, false, false};
-        return {is_ps ? "R2" : (is_nin ? "ZR" : "RT"), false, false, true};
-    }
-    if (tok == "brake") {
-        if (!is_pad) return {"S", false, false, false};
-        return {is_ps ? "L2" : (is_nin ? "ZL" : "LT"), false, false, true};
-    }
-    if (tok == "dpad_lr") return {"DPAD_LR", false, false, is_pad};
-    if (tok == "fast_step") {
-        if (!is_pad) return {"Shift", false, false, false};
-        return {is_ps ? "X" : (is_nin ? "B" : "A"), true, is_ps, true};
-    }
-    return {std::string(tok), false, false, is_pad};
-}
-
 // Draws a single description line, rendering any `{token}` markers as crisp inline button icons.
 void draw_rich_desc_line(const vise_draw_api_v1* d, float start_x, float y, std::string_view text, float size_px,
                          float r, float g, float b, float a, bool is_pad, std::uint8_t gk, const Config& cfg, float s) {
@@ -1530,8 +1419,12 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                                    90.0f * s, 170.0f * s);
     const float tabs_start_x = left_x + tab_pad_x;
 
-    std::vector<PauseRow> rows;
-    std::vector<RowLayoutEntry> layout;
+    static std::vector<PauseRow> rows;
+    static std::vector<RowLayoutEntry> layout;
+    static std::vector<PauseAction> key_acts;
+    rows.clear();
+    layout.clear();
+    key_acts.clear();
     float content_h = 0.0f;
     float max_scroll = 0.0f;
 
@@ -1569,7 +1462,6 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                 g_input_is_gamepad.store(true, std::memory_order_release);
                 g_state.apply(*pad_act);
             }
-            std::vector<PauseAction> key_acts;
             g_key_poller.poll(key_acts);
             if (!key_acts.empty()) {
                 g_input_is_gamepad.store(false, std::memory_order_release);
@@ -2048,274 +1940,12 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
 
     // Substitute input-dependent phrasing and live-bound controls so players always see their active icons.
     const Config cfg = config();
-    std::string_view desc1 = cur_meta.desc1;
-    std::string_view desc2 = cur_meta.desc2;
-    if (is_pixel_stepper_row(active_row)) {
-        desc2 = "{dpad_lr} steps 10 px; hold {fast_step} + {dpad_lr} for 50 px fast step.";
-    }
-    switch (active_row) {
-        case PauseRow::StartManual:
-            desc2 = is_pad ? "Switch modes anytime with {shift_up} + {shift_down}."
-                           : (cfg.keys.toggle != 0 ? "Switch modes anytime with {key_toggle}."
-                                                   : "Keyboard toggle key is Off (bind it in Controls).");
-            break;
-        case PauseRow::RealAutoMode:
-            desc1 = is_pad ? "Press {shift_up} + {shift_down} to cycle: Native Auto -> Real Auto (PRND) -> Manual."
-                           : (cfg.keys.toggle != 0
-                                  ? "Press {key_toggle} to cycle: Native Auto -> Real Auto (PRND) -> Manual."
-                                  : "Cycles Native Auto -> Real Auto (PRND) -> Manual (bind toggle in Controls).");
-            desc2 =
-                is_pad
-                    ? "Tap {shift_up} / {shift_down} for R/N/D, hold {shift_down} stopped for Park, {brake} brakes."
-                    : (cfg.keys.park != 0
-                           ? "Tap {key_up} / {key_down} for R/N/D, {key_park} (or hold {key_down}) for Park, {brake} "
-                             "brakes."
-                           : "Tap {key_up} / {key_down} for R/N/D, hold {key_down} stopped for Park, {brake} brakes.");
-            break;
-        case PauseRow::StartGear:
-            desc2 =
-                is_pad ? "In Neutral (N), rev freely with {throttle} on slopes; tap {shift_up} / {shift_down} to shift."
-                       : "In Neutral (N), rev freely with {throttle} and roll on slopes; press {key_n} anytime.";
-            break;
-        case PauseRow::RequireClutchToShift:
-            desc2 = is_pad ? (cfg.clutch != 0 ? "Hold {pad_clutch} while shifting with {shift_up} / {shift_down}."
-                                              : "Gamepad clutch is Off (assign a button in Controls).")
-                           : (cfg.keys.clutch != 0 ? "Hold {key_clutch} while shifting with {key_up} / {key_down}."
-                                                   : "Keyboard clutch is Off (assign a key in Controls).");
-            break;
-        case PauseRow::LaunchControl:
-            desc1 = is_pad ? (cfg.clutch != 0
-                                  ? "Hold {brake} (or {pad_clutch}) + {throttle} while stopped to stage 2-step RPM."
-                                  : "Hold {brake} + {throttle} while stopped to stage 2-step launch RPM.")
-                           : (cfg.keys.clutch != 0
-                                  ? "Hold {brake} (or {key_clutch}) + {throttle} while stopped to stage 2-step RPM."
-                                  : "Hold {brake} + {throttle} while stopped to stage 2-step launch RPM.");
-            break;
-        case PauseRow::BurnoutMode:
-            desc1 = "Two-Pedal: hold {brake} + {throttle} in gear without reversing. Line-Lock: clamps front wheels.";
-            break;
-        case PauseRow::TruckRangeSplitter:
-            desc1 = "Press {key_l} for Low/High Range (1.55x torque) and {key_k} for Splitter Lo/Hi half-steps.";
-            break;
-        case PauseRow::PlaneThrottleHold:
-            desc2 = is_pad ? "Toggle {shift_up} + {shift_down}; step +/-10% with {shift_up} / {shift_down}; 2x "
-                             "{throttle} or {brake} cancels."
-                           : (cfg.keys.toggle != 0 ? "Toggle {key_toggle}; step +/-10% with {key_up} / {key_down}; 2x "
-                                                     "{throttle} or {brake} cancels."
-                                                   : "Bind toggle in Controls; step +/-10% with {key_up} / {key_down}; "
-                                                     "2x {throttle} or {brake} cancels.");
-            break;
-        case PauseRow::PlaneThrottlePreset:
-            desc2 =
-                is_pad
-                    ? "Default 50%. Step live with {shift_up} / {shift_down}. Hold {fast_step} + {dpad_lr} for fast "
-                      "step."
-                    : "Default 50%. Step live with {key_up} / {key_down}. Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::SpeedUnit:
-            desc2 = "Use {dpad_lr} to choose. Applies live and saves to INI.";
-            break;
-        case PauseRow::HudStartMode:
-            desc2 = is_pad
-                        ? ((cfg.hands_off != 0 && cfg.gauge_toggle != 0)
-                               ? "Use {dpad_lr} here. In-game: hold {hands_off} + {gauge_pad}."
-                               : "Use {dpad_lr} here. Bind Hands-Off & Gauge Cycle in Controls.")
-                        : (cfg.keys.gauge != 0 ? "Use {dpad_lr} here. In-game: press {key_gauge} to cycle."
-                                               : "Use {dpad_lr} here. Keyboard gauge key is Off (bind in Controls).");
-            break;
-        case PauseRow::HudEditPositions:
-            desc2 = "Full pixel-accurate X/Y range clamped inside the window. Press {pos_key} or {accept} to open.";
-            break;
-        case PauseRow::PosResetAll:
-            desc2 = is_pad ? "Press {accept} to reset the entire HUD layout immediately."
-                           : "Press {accept} or click to reset the entire HUD layout immediately.";
-            break;
-        case PauseRow::CreepStrength:
-            desc2 = "Range 0.2x-2.0x (default 1.0x). Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::ShiftThrottleCutMs:
-            desc2 = "Default 120 ms. Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::AutoClutchArmed:
-            desc1 = cfg.clutch != 0 ? "Returns the gamepad clutch button ({pad_clutch}) to the game when armed."
-                                    : "Gamepad clutch button is Off (assign one in Controls).";
-            break;
-        case PauseRow::PadShiftUp:
-            desc1 = "Tap {shift_up} to shift up. Press {shift_up} + {shift_down} together to toggle Manual / Auto.";
-            desc2 = "Use {dpad_lr} to rebind live. Saves automatically to NativeTransmission.ini.";
-            break;
-        case PauseRow::PadShiftDown:
-            desc1 = "Tap {shift_down} to shift down. Hold {shift_down} while stopped for Park (P).";
-            desc2 = "Press {shift_up} + {shift_down} together to switch Manual / Auto.";
-            break;
-        case PauseRow::PadClutch:
-            desc1 = cfg.clutch != 0 ? "Hold {pad_clutch} to disengage the clutch in manual mode."
-                                    : "Gamepad clutch is currently Off. Use {dpad_lr} to assign a button.";
-            desc2 = "Applies immediately without restarting the game.";
-            break;
-        case PauseRow::PadHandsOff:
-            desc1 = cfg.hands_off != 0 ? "Hold {hands_off} to pass shift & clutch buttons through to the game."
-                                       : "Hands-Off button is currently Off. Use {dpad_lr} to assign a button.";
-            desc2 = (cfg.hands_off != 0 && cfg.gauge_toggle != 0)
-                        ? "Also reveals the Gauge Cycle prompt ({hands_off} + {gauge_pad}) while held in a car."
-                        : "Also reveals the Gauge Cycle prompt when a Gauge Cycle button is assigned.";
-            break;
-        case PauseRow::PadGaugeToggle:
-            desc1 = (cfg.hands_off != 0 && cfg.gauge_toggle != 0)
-                        ? "Hold {hands_off} + press {gauge_pad} in a car to cycle the HUD gauge."
-                        : "Use {dpad_lr} to choose a gamepad gauge cycle button (or Off).";
-            desc2 = "Applies immediately and saves to NativeTransmission.ini.";
-            break;
-        case PauseRow::KeyShiftUp:
-            desc1 = "Press {key_up} to shift up a gear (supports keyboard & Mouse3/4/5).";
-            desc2 = "Use {dpad_lr} to rebind live. Saves automatically to NativeTransmission.ini.";
-            break;
-        case PauseRow::KeyShiftDown:
-            desc1 = "Press {key_down} to shift down. Hold {key_down} while stopped for Park (P).";
-            desc2 = "Use {dpad_lr} to rebind live. Saves automatically to NativeTransmission.ini.";
-            break;
-        case PauseRow::KeyPark:
-            desc1 = cfg.keys.park != 0 ? "Press {key_park} while stopped in Manual or Real Auto to toggle Park (P)."
-                                       : "Dedicated Park key is Off. Use {dpad_lr} to assign a key.";
-            desc2 = "You can also hold {key_down} while stopped to enter Park.";
-            break;
-        case PauseRow::KeyClutch:
-            desc1 = cfg.keys.clutch != 0 ? "Hold {key_clutch} to disengage the clutch on keyboard."
-                                         : "Keyboard clutch is Off. Use {dpad_lr} to assign a key.";
-            desc2 = "Use {dpad_lr} to rebind live. Applies immediately without restarting.";
-            break;
-        case PauseRow::KeyToggle:
-            desc1 = cfg.keys.toggle != 0 ? "Press {key_toggle} to cycle transmission modes on keyboard."
-                                         : "Keyboard mode toggle is Off. Use {dpad_lr} to assign a key.";
-            desc2 = "Use {dpad_lr} to rebind live. Also toggles Plane Throttle Hold if enabled.";
-            break;
-        case PauseRow::KeyGauge:
-            desc1 = cfg.keys.gauge != 0 ? "Press {key_gauge} in a car to cycle the HUD gauge: Full -> Gear -> Off."
-                                        : "Keyboard gauge key is Off. Use {dpad_lr} to assign a key.";
-            desc2 = "Use {dpad_lr} to rebind live. Applies immediately.";
-            break;
-        case PauseRow::KbSoftThrottle:
-            desc1 = "Single {key_w} hold cruises at partial throttle; double-tap {key_w} for 100% full gas.";
-            break;
-        case PauseRow::KbSoftThrottleCap:
-            desc1 = "Throttle applied on a single {key_w} hold before double-tapping {key_w} (20% to 85%).";
-            desc2 = "Default 45%. Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::StallEngine: {
-            const bool has_clutch = is_pad ? (cfg.clutch != 0) : (cfg.keys.clutch != 0);
-            desc2 = has_clutch ? "Press {throttle} with {clutch} (or in P/1st) to restart."
-                               : "Shift to P or 1st and press {throttle} to restart.";
-            break;
-        }
-        case PauseRow::EngineDamageScale:
-            desc2 = "Range 0.1x-5.0x (default 1.0x). Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::OverRevLimit:
-            desc2 = "Default 1.15x (Off = unrestricted). Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::HudSize:
-            desc2 = "Scales with display resolution. Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::ResetDefaults:
-            desc2 = is_pad ? "Press {accept} to reset immediately." : "Press {accept} or click to reset immediately.";
-            break;
-        case PauseRow::AutoTempManual:
-            desc1 = is_pad ? "Tap {shift_up} / {shift_down} in Native Auto to temporarily hold a gear (D-MAN)."
-                           : "Tap {key_up} / {key_down} in Native Auto to temporarily hold a gear (D-MAN).";
-            break;
-        case PauseRow::InputModeRow:
-            desc2 = "Use {dpad_lr} to switch between Auto, Gamepad, or Keyboard.";
-            break;
-        case PauseRow::EngineBraking:
-            desc2 = "Use {dpad_lr} to choose Off, Normal, or Strong off-throttle braking.";
-            break;
-        case PauseRow::RevLimiter:
-            desc2 = "Use {dpad_lr} to choose Stock, Soft, or Hard bouncing fuel cut.";
-            break;
-        case PauseRow::ExhaustFlames:
-            desc2 = "Use {dpad_lr} to choose Off, Quickshift, or Backfire supplemental flames.";
-            break;
-        case PauseRow::ExhaustSmoke:
-            desc2 = "Use {dpad_lr} to choose Off, Free Rev, or Under Heavy Load smoke.";
-            break;
-        case PauseRow::TcsMode:
-            desc2 = "Use {dpad_lr} to choose Off, Sport, or Full traction control.";
-            break;
-        case PauseRow::EscMode:
-            desc2 = "Use {dpad_lr} to choose Off, Sport, or Full stability control.";
-            break;
-        case PauseRow::TempUnitRow:
-            desc2 = "Use {dpad_lr} to switch between Celsius and Fahrenheit.";
-            break;
-        case PauseRow::PosSpeedMode:
-        case PauseRow::PosSpeedUnitMode:
-        case PauseRow::PosShiftLightMode:
-        case PauseRow::PosPedalsMode:
-        case PauseRow::PosBoostMode:
-        case PauseRow::PosFuelMode:
-        case PauseRow::PosPreviewMode:
-        case PauseRow::PosSensorsMode:
-        case PauseRow::PosDriftMode:
-        case PauseRow::PosGforceMode:
-        case PauseRow::PosDragMode:
-            desc2 = "Use {dpad_lr} to switch between Auto and Custom X/Y placement.";
-            break;
-        case PauseRow::ClutchBite:
-            desc2 = "Lower values snap quickly; higher slip smoothly. Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::LaunchRpmPct:
-            desc2 = "Range 30%-90% (default 55%). Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::ExhaustPopMin:
-            desc2 = "Range 0..Max pops per burst. Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::ExhaustPopMax:
-            desc2 = "Range 1..6 pops per shift. Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::ExhaustPopIntervalMs:
-            desc2 = "Default 110 ms (50-300 ms). Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::ExhaustPopMinRpm:
-            desc2 = "Range 30%-95% of redline. Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::ExhaustPopChance:
-            desc2 = "Default 80% (10%-100%). Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::BurbleMaxPops:
-            desc2 = "Default 6 (1-12 pops per lift). Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::BurbleIntensity:
-            desc2 = "Range 10%-100% crackle density. Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::BurbleDurationMs:
-            desc2 = "Default 1200 ms (200-3000 ms). Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::BurbleMinRpmPct:
-            desc2 = "Range 20%-85% of redline. Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::BurbleMinSpeedMph:
-            desc2 = "Range 0-80 MPH (0 = stationary). Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::ExhaustFlameScale:
-            desc2 = "Default 100% (25%-200%). Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::ExhaustFlameIntervalMs:
-            desc2 = "Default 320 ms (100-1200 ms). Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::HudWidgetScale:
-            desc2 = "Range 0.75x-2.00x (default 1.35x). Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        case PauseRow::HudFuelWarnPct:
-            desc2 = "Range 5%-40% (default 15%). Hold {fast_step} + {dpad_lr} for fast step.";
-            break;
-        default:
-            break;
-    }
+    const PauseRowDesc desc = resolve_pause_row_desc(cfg, active_row, is_pad);
 
-    draw_rich_desc_line(d, right_x, desc_top + 56.0f * s, desc1, 17.5f * s, 0.96f, 0.94f, 0.98f, 0.94f * alpha, is_pad,
-                        gk, cfg, s);
-    draw_rich_desc_line(d, right_x, desc_top + 98.0f * s, desc2, 16.5f * s, 0.90f, 0.86f, 0.94f, 0.88f * alpha, is_pad,
-                        gk, cfg, s);
+    draw_rich_desc_line(d, right_x, desc_top + 56.0f * s, desc.desc1, 17.5f * s, 0.96f, 0.94f, 0.98f, 0.94f * alpha,
+                        is_pad, gk, cfg, s);
+    draw_rich_desc_line(d, right_x, desc_top + 98.0f * s, desc.desc2, 16.5f * s, 0.90f, 0.86f, 0.94f, 0.88f * alpha,
+                        is_pad, gk, cfg, s);
 
     // Live full-screen preview rendering ALL 12 real HUD elements simultaneously
     if (st.hud_layout_mode) {

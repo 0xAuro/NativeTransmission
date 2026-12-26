@@ -113,24 +113,24 @@ TEST_CASE("clutch off is only allowed for the clutch") {
 // ---- Where the ini is ---------------------------------------------------------
 
 TEST_CASE("the ini sits beside the plugin under its fixed name") {
-    CHECK(ini_path_for_module(L"C:\\runner\\plugins\\NativeTransmission.asi") ==
-          L"C:\\runner\\plugins\\NativeTransmission.ini");
+    CHECK(ini_path_for_module_utf8("C:\\runner\\plugins\\NativeTransmission.asi") ==
+          "C:\\runner\\plugins\\NativeTransmission.ini");
 }
 
 TEST_CASE("a hot-reload shadow copy looks in the real plugins folder") {
-    CHECK(ini_path_for_module(L"C:\\runner\\plugins\\.vise-hot\\NativeTransmission.1.22620.asi") ==
-          L"C:\\runner\\plugins\\NativeTransmission.ini");
-    CHECK(ini_path_for_module(L"C:/runner/plugins/.VISE-HOT/NativeTransmission.7.asi") ==
-          L"C:/runner/plugins\\NativeTransmission.ini");
+    CHECK(ini_path_for_module_utf8("C:\\runner\\plugins\\.vise-hot\\NativeTransmission.1.22620.asi") ==
+          "C:\\runner\\plugins\\NativeTransmission.ini");
+    CHECK(ini_path_for_module_utf8("C:/runner/plugins/.VISE-HOT/NativeTransmission.7.asi") ==
+          "C:/runner/plugins\\NativeTransmission.ini");
 }
 
 TEST_CASE("only a folder named exactly .vise-hot is skipped") {
-    CHECK(ini_path_for_module(L"C:\\mods\\my.vise-hot.backup\\NativeTransmission.asi") ==
-          L"C:\\mods\\my.vise-hot.backup\\NativeTransmission.ini");
+    CHECK(ini_path_for_module_utf8("C:\\mods\\my.vise-hot.backup\\NativeTransmission.asi") ==
+          "C:\\mods\\my.vise-hot.backup\\NativeTransmission.ini");
 }
 
 TEST_CASE("a bare file name gives a bare ini name") {
-    CHECK(ini_path_for_module(L"NativeTransmission.asi") == L"NativeTransmission.ini");
+    CHECK(ini_path_for_module_utf8("NativeTransmission.asi") == "NativeTransmission.ini");
 }
 
 TEST_CASE("update and VISE compat warning flags default on and parse") {

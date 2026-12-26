@@ -76,15 +76,15 @@ void ensure_start_mode_initialized() {
 
 using plugin::sv;
 
-// ManualTransmission.ini in the plugins folder, also when VISE's hot reload
-// runs us from a shadow copy in plugins\.vise-hot\ (core: ini_path_for_module).
+// NativeTransmission.ini in the plugins folder, also when VISE's hot reload
+// runs us from a shadow copy in plugins\.vise-hot\ (plugin: ini_path_for_module).
 std::wstring ini_path() {
     HMODULE self = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                        reinterpret_cast<LPCWSTR>(&ini_path), &self);
     wchar_t buf[MAX_PATH * 2]{};
     const DWORD n = GetModuleFileNameW(self, buf, static_cast<DWORD>(std::size(buf)));
-    return ini_path_for_module(std::wstring_view(buf, n));
+    return plugin::ini_path_for_module(std::wstring_view(buf, n));
 }
 
 // For the log: a wide path as UTF-8.

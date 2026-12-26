@@ -492,3 +492,54 @@ TEST_CASE("PauseRow::AutoTempManual is visible in Transmission tab and toggles c
     CHECK(st.cfg.auto_temp_manual);
     CHECK(st.toggle_value(PauseRow::AutoTempManual));
 }
+
+TEST_CASE("classify_sdl3_gamepad_type maps PlayStation and Switch families") {
+    CHECK(classify_sdl3_gamepad_type(0) == 0);
+    CHECK(classify_sdl3_gamepad_type(2) == 0);
+    CHECK(classify_sdl3_gamepad_type(4) == 1);
+    CHECK(classify_sdl3_gamepad_type(5) == 1);
+    CHECK(classify_sdl3_gamepad_type(6) == 1);
+    CHECK(classify_sdl3_gamepad_type(7) == 2);
+    CHECK(classify_sdl3_gamepad_type(10) == 2);
+}
+
+TEST_CASE("every PauseRow description uses only known live-bound inline tokens") {
+    Config cfg{};
+    for (std::size_t i = 0; i < kPauseRowCount; ++i) {
+        const auto row = static_cast<PauseRow>(i);
+        for (bool is_pad : {false, true}) {
+            const PauseRowDesc desc = resolve_pause_row_desc(cfg, row, is_pad);
+            for (std::string_view line : {desc.desc1, desc.desc2}) {
+                std::size_t pos = 0;
+                while (pos < line.size()) {
+                    const std::size_t open = line.find('{', pos);
+                    if (open == std::string_view::npos) break;
+                    const std::size_t close = line.find('}', open + 1);
+                    REQUIRE(close != std::string_view::npos);
+                    const std::string_view tok = line.substr(open + 1, close - open - 1);
+                    CAPTURE(i);
+                    CAPTURE(is_pad);
+                    CAPTURE(std::string(tok));
+                    CHECK(is_known_inline_token(tok));
+                    const InlineToken resolved = resolve_inline_token(tok, is_pad, 0, cfg);
+                    CHECK_FALSE(resolved.keycap.empty());
+                    pos = close + 1;
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("resolve_inline_token adapts face buttons and triggers across gamepad families") {
+    Config cfg{};
+    CHECK(resolve_inline_token("accept", false, 0, cfg).keycap == "Enter");
+    CHECK(resolve_inline_token("accept", true, 0, cfg).keycap == "A");
+    CHECK(resolve_inline_token("accept", true, 1, cfg).keycap == "X");
+    CHECK(resolve_inline_token("accept", true, 2, cfg).keycap == "B");
+    CHECK(resolve_inline_token("throttle", true, 0, cfg).keycap == "RT");
+    CHECK(resolve_inline_token("throttle", true, 1, cfg).keycap == "R2");
+    CHECK(resolve_inline_token("throttle", true, 2, cfg).keycap == "ZR");
+    CHECK(resolve_inline_token("brake", false, 0, cfg).keycap == "S");
+    CHECK(resolve_inline_token("fast_step", false, 0, cfg).keycap == "Shift");
+    CHECK(resolve_inline_token("fast_step", true, 1, cfg).keycap == "X");
+}

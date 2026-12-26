@@ -267,4 +267,29 @@ inline constexpr std::pair<std::uint16_t, bool> filter_gameinput_fallback(bool p
     return {gi_mask, gi_connected};
 }
 
+// Classifies SDL_GamepadType into icon kind (0=Xbox, 1=PlayStation, 2=Nintendo Switch).
+[[nodiscard]] constexpr std::uint8_t classify_sdl3_gamepad_type(int sdl_type) noexcept {
+    if (sdl_type == 4 || sdl_type == 5 || sdl_type == 6) return 1;
+    if (sdl_type == 7 || sdl_type == 8 || sdl_type == 9 || sdl_type == 10) return 2;
+    return 0;
+}
+
+struct InlineToken {
+    std::string keycap;
+    bool circle = false;
+    bool ps = false;
+    bool is_pad = false;
+};
+
+struct PauseRowDesc {
+    std::string_view desc1;
+    std::string_view desc2;
+};
+
+[[nodiscard]] InlineToken pad_badge_for_button(std::uint32_t bit, std::uint8_t gk);
+[[nodiscard]] InlineToken key_badge_for_vk(std::uint8_t vk);
+[[nodiscard]] bool is_known_inline_token(std::string_view tok) noexcept;
+[[nodiscard]] InlineToken resolve_inline_token(std::string_view tok, bool is_pad, std::uint8_t gk, const Config& cfg);
+[[nodiscard]] PauseRowDesc resolve_pause_row_desc(const Config& cfg, PauseRow row, bool is_pad);
+
 }  // namespace mt
