@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
@@ -14,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "core/hud_layout.hpp"
@@ -38,8 +40,8 @@ constexpr float kBackReleaseMaxWaitSec = 0.65f;
 constexpr std::uint64_t kPauseTickStaleMs = 120;
 
 // VISE text weights (ABI 1.8) & gradient directions (ABI 1.10).
-constexpr std::int32_t kWeightRegular = 0;
-constexpr std::int32_t kWeightBold = 1;
+constexpr std::int32_t kWeightRegular = VISE_TEXT_WEIGHT_REGULAR;
+constexpr std::int32_t kWeightBold = VISE_TEXT_WEIGHT_BOLD;
 constexpr std::int32_t kGradHorizontal = 0;
 constexpr std::int32_t kGradVertical = 1;
 
@@ -115,8 +117,6 @@ using XInputGetStateFn = std::uint32_t(WINAPI*)(std::uint32_t, XInputState*);
 struct Sdl3PadApi {
     std::uint32_t* (*get_gamepads)(int*);
     void* (*get_gamepad_from_id)(std::uint32_t);
-    void* (*open_gamepad)(std::uint32_t);
-    void (*close_gamepad)(void*);
     bool (*get_button)(void*, int);
     std::int16_t (*get_axis)(void*, int);
     int (*get_type)(void*);
@@ -132,14 +132,11 @@ Sdl3PadApi resolve_sdl3_pad() {
         a.get_gamepads = reinterpret_cast<decltype(a.get_gamepads)>(GetProcAddress(h, "SDL_GetGamepads"));
         a.get_gamepad_from_id =
             reinterpret_cast<decltype(a.get_gamepad_from_id)>(GetProcAddress(h, "SDL_GetGamepadFromID"));
-        a.open_gamepad = reinterpret_cast<decltype(a.open_gamepad)>(GetProcAddress(h, "SDL_OpenGamepad"));
-        a.close_gamepad = reinterpret_cast<decltype(a.close_gamepad)>(GetProcAddress(h, "SDL_CloseGamepad"));
         a.get_button = reinterpret_cast<decltype(a.get_button)>(GetProcAddress(h, "SDL_GetGamepadButton"));
         a.get_axis = reinterpret_cast<decltype(a.get_axis)>(GetProcAddress(h, "SDL_GetGamepadAxis"));
         a.get_type = reinterpret_cast<decltype(a.get_type)>(GetProcAddress(h, "SDL_GetGamepadType"));
         a.sdl_free = reinterpret_cast<decltype(a.sdl_free)>(GetProcAddress(h, "SDL_free"));
-        a.ready = a.get_gamepads && a.get_gamepad_from_id && a.open_gamepad && a.close_gamepad && a.get_button &&
-                  a.get_axis && a.sdl_free;
+        a.ready = a.get_gamepads && a.get_gamepad_from_id && a.get_button && a.get_axis && a.sdl_free;
         return a;
     }();
     return api;
@@ -165,6 +162,8 @@ XInputGetStateFn resolve_xinput() {
     return fn;
 }
 
+std::atomic<std::uint32_t> g_last_sdl_active_id{0};
+
 std::uint16_t poll_sdl3_mask(bool& any_connected) {
     const Sdl3PadApi api = resolve_sdl3_pad();
     if (!api.ready) return 0;
@@ -174,12 +173,14 @@ std::uint16_t poll_sdl3_mask(bool& any_connected) {
         if (ids) api.sdl_free(ids);
         return 0;
     }
-    any_connected = true;
     std::uint16_t mask = 0;
+    const std::uint32_t last_active = g_last_sdl_active_id.load(std::memory_order_relaxed);
+    std::optional<std::uint8_t> fallback_kind;
     for (int i = 0; i < count; ++i) {
-        void* existing = api.get_gamepad_from_id(ids[i]);
-        void* pad = existing ? existing : api.open_gamepad(ids[i]);
+        // Read only pads already opened by the host (never open/close SDL handles on DX12 Present).
+        void* pad = api.get_gamepad_from_id(ids[i]);
         if (!pad) continue;
+        any_connected = true;
         std::uint16_t pad_mask = 0;
         if (api.get_button(pad, 0)) pad_mask |= kPadA;
         if (api.get_button(pad, 1)) pad_mask |= kPadB;
@@ -201,11 +202,19 @@ std::uint16_t poll_sdl3_mask(bool& any_connected) {
             pad_mask |= kPadLeft;
         else if (lx > kStickDeadzone)
             pad_mask |= kPadRight;
-        if (api.get_type && (pad_mask != 0 || i == 0)) {
-            g_gamepad_kind.store(classify_sdl3_gamepad_type(api.get_type(pad)), std::memory_order_relaxed);
+        if (api.get_type) {
+            const std::uint8_t k = classify_sdl3_gamepad_type(api.get_type(pad));
+            if (pad_mask != 0) {
+                g_last_sdl_active_id.store(ids[i], std::memory_order_relaxed);
+                g_gamepad_kind.store(k, std::memory_order_relaxed);
+            } else if (ids[i] == last_active || !fallback_kind) {
+                fallback_kind = k;
+            }
         }
         mask |= pad_mask;
-        if (!existing) api.close_gamepad(pad);
+    }
+    if (mask == 0 && fallback_kind) {
+        g_gamepad_kind.store(*fallback_kind, std::memory_order_relaxed);
     }
     api.sdl_free(ids);
     return mask;
@@ -503,12 +512,17 @@ struct MouseTracker {
     }
 } g_mouse;
 
-// ---- Config persistence & live application -----------------------------------
+// ---- Config persistence & live application (background writer, never on Present) ----
 
 constexpr std::uint64_t kIniFlushDebounceMs = 300u;
-bool g_ini_flush_pending = false;
-std::uint64_t g_ini_flush_deadline_ms = 0;
-PauseMenuState g_pending_ini_state{};
+std::mutex g_ini_writer_mu;
+std::condition_variable g_ini_writer_cv;
+bool g_ini_writer_dirty = false;
+bool g_ini_writer_stop = false;
+TimePoint g_ini_writer_due{};
+PauseMenuState g_ini_writer_state{};
+std::thread g_ini_writer_thread;
+std::atomic<bool> g_need_icon_release{false};
 
 void write_pause_state_to_ini_file(const PauseMenuState& st) {
     if (g_ini_path.empty()) return;
@@ -539,7 +553,70 @@ void write_pause_state_to_ini_file(const PauseMenuState& st) {
     }
 }
 
-// Applies dirty changes live to atomics immediately and schedules a debounced INI disk write.
+void ini_writer_loop() {
+    while (true) {
+        PauseMenuState snapshot{};
+        {
+            std::unique_lock<std::mutex> lock(g_ini_writer_mu);
+            g_ini_writer_cv.wait(lock, [] { return g_ini_writer_stop || g_ini_writer_dirty; });
+            while (!g_ini_writer_stop && g_ini_writer_dirty) {
+                const auto now = Clock::now();
+                if (now >= g_ini_writer_due) break;
+                g_ini_writer_cv.wait_until(lock, g_ini_writer_due);
+            }
+            if (!g_ini_writer_dirty) {
+                if (g_ini_writer_stop) break;
+                continue;
+            }
+            snapshot = g_ini_writer_state;
+            g_ini_writer_dirty = false;
+        }
+        write_pause_state_to_ini_file(snapshot);
+    }
+}
+
+void start_ini_writer() {
+    std::lock_guard<std::mutex> lock(g_ini_writer_mu);
+    if (!g_ini_writer_thread.joinable()) {
+        g_ini_writer_stop = false;
+        g_ini_writer_thread = std::thread(ini_writer_loop);
+    }
+}
+
+void request_ini_flush_now() {
+    {
+        std::lock_guard<std::mutex> lock(g_ini_writer_mu);
+        if (!g_ini_writer_dirty) return;
+        g_ini_writer_due = Clock::now();
+    }
+    g_ini_writer_cv.notify_one();
+}
+
+void stop_ini_writer() {
+    std::thread worker;
+    {
+        std::lock_guard<std::mutex> lock(g_ini_writer_mu);
+        g_ini_writer_stop = true;
+        worker = std::move(g_ini_writer_thread);
+    }
+    g_ini_writer_cv.notify_all();
+    if (worker.joinable()) worker.join();
+    // Flush any state queued if the thread was never started.
+    PauseMenuState tail{};
+    bool has_tail = false;
+    {
+        std::lock_guard<std::mutex> lock(g_ini_writer_mu);
+        if (g_ini_writer_dirty) {
+            tail = g_ini_writer_state;
+            g_ini_writer_dirty = false;
+            has_tail = true;
+        }
+        g_ini_writer_stop = false;
+    }
+    if (has_tail) write_pause_state_to_ini_file(tail);
+}
+
+// Applies dirty changes live to atomics immediately and schedules a debounced background INI write.
 // Must be called with `g_mu` held.
 void flush_state_to_live_and_schedule_ini(PauseMenuState& st) {
     if (!st.dirty) return;
@@ -550,44 +627,35 @@ void flush_state_to_live_and_schedule_ini(PauseMenuState& st) {
     st.apply_to(updated);
     hud_apply_live_config(updated);
     set_config(updated);
+    if (updated.input != InputMode::Gamepad) {
+        shared().input_ready.store(true, std::memory_order_release);
+    }
     if (updated.hud_start_mode != prev_hud_start) {
         shared().gauge_mode.store(static_cast<std::int8_t>(updated.hud_start_mode), std::memory_order_relaxed);
     }
 
-    g_pending_ini_state = st;
-    g_ini_flush_deadline_ms = monotonic_ms() + kIniFlushDebounceMs;
-    g_ini_flush_pending = true;
-}
-
-// Flushes any pending debounced INI snapshot to disk outside `g_mu`.
-void flush_pending_ini_if_due(bool force) {
-    PauseMenuState snapshot{};
-    bool should_write = false;
     {
-        std::lock_guard<std::mutex> lock(g_mu);
-        if (g_ini_flush_pending && (force || monotonic_ms() >= g_ini_flush_deadline_ms)) {
-            snapshot = g_pending_ini_state;
-            g_ini_flush_pending = false;
-            should_write = true;
-        }
+        std::lock_guard<std::mutex> lock(g_ini_writer_mu);
+        g_ini_writer_state = st;
+        g_ini_writer_due = Clock::now() + std::chrono::milliseconds(kIniFlushDebounceMs);
+        g_ini_writer_dirty = true;
     }
-    if (should_write) {
-        write_pause_state_to_ini_file(snapshot);
-    }
+    g_ini_writer_cv.notify_one();
 }
 
 void sync_pause_entry();
 
-void release_pause_page_to_host() {
+void release_pause_page_to_host(bool restore_focus) {
     if (!g_host || !vise_handle_valid(g_pause_entry)) return;
     if (g_host->set_pause_page_active) g_host->set_pause_page_active(g_host->ctx, g_pause_entry, 0);
-    if (g_host->return_to_pause_entry) g_host->return_to_pause_entry(g_host->ctx, g_pause_entry);
+    if (restore_focus && g_host->return_to_pause_entry) g_host->return_to_pause_entry(g_host->ctx, g_pause_entry);
 }
 
-void close_pause_page_now() {
-    flush_pending_ini_if_due(true);
+void close_pause_page_now(bool restore_focus) {
+    request_ini_flush_now();
     g_open.store(false, std::memory_order_release);
     g_visible.store(false, std::memory_order_release);
+    g_need_icon_release.store(true, std::memory_order_release);
     shared().pause_menu_open.store(false, std::memory_order_release);
     {
         std::lock_guard<std::mutex> lock(g_mu);
@@ -595,7 +663,7 @@ void close_pause_page_now() {
         g_anim.kind = AnimKind::Hidden;
         g_anim.back_released = false;
     }
-    release_pause_page_to_host();
+    release_pause_page_to_host(restore_focus);
 }
 
 // ---- Native two-column Settings drawing helpers ------------------------------
@@ -910,6 +978,7 @@ struct InlineToken {
     std::string keycap;
     bool circle;
     bool ps;
+    bool is_pad;
 };
 
 InlineToken pad_badge_for_button(std::uint32_t bit, std::uint8_t gk) {
@@ -917,89 +986,96 @@ InlineToken pad_badge_for_button(std::uint32_t bit, std::uint8_t gk) {
     const bool is_nin = gk == 2;
     switch (bit) {
         case button::kA:
-            return {is_ps ? "X" : (is_nin ? "B" : "A"), true, is_ps};
+            return {is_ps ? "X" : (is_nin ? "B" : "A"), true, is_ps, true};
         case button::kB:
-            return {is_ps ? "O" : (is_nin ? "A" : "B"), true, is_ps};
+            return {is_ps ? "O" : (is_nin ? "A" : "B"), true, is_ps, true};
         case button::kX:
-            return {is_ps ? "SQ" : (is_nin ? "Y" : "X"), true, is_ps};
+            return {is_ps ? "SQ" : (is_nin ? "Y" : "X"), true, is_ps, true};
         case button::kY:
-            return {is_ps ? "TRI" : (is_nin ? "X" : "Y"), true, is_ps};
+            return {is_ps ? "TRI" : (is_nin ? "X" : "Y"), true, is_ps, true};
         case button::kLB:
-            return {is_ps ? "L1" : (is_nin ? "L" : "LB"), false, false};
+            return {is_ps ? "L1" : (is_nin ? "L" : "LB"), false, false, true};
         case button::kRB:
-            return {is_ps ? "R1" : (is_nin ? "R" : "RB"), false, false};
+            return {is_ps ? "R1" : (is_nin ? "R" : "RB"), false, false, true};
         case button::kLS:
-            return {"L3", true, false};
+            return {"L3", true, false, true};
         case button::kRS:
-            return {"R3", true, false};
+            return {"R3", true, false, true};
         case button::kDown:
-            return {"DPAD_DOWN", false, false};
+            return {"DPAD_DOWN", false, false, true};
         case button::kUp:
-            return {"D-Up", false, false};
+            return {"D-Up", false, false, true};
         case button::kLeft:
-            return {"D-Left", false, false};
+            return {"D-Left", false, false, true};
         case button::kRight:
-            return {"D-Right", false, false};
+            return {"D-Right", false, false, true};
         case button::kView:
-            return {is_ps ? "Share" : (is_nin ? "-" : "View"), false, false};
+            return {is_ps ? "Share" : (is_nin ? "-" : "View"), false, false, true};
         case button::kMenu:
-            return {is_ps ? "Options" : (is_nin ? "+" : "Menu"), false, false};
+            return {is_ps ? "Options" : (is_nin ? "+" : "Menu"), false, false, true};
         default:
-            return {bit != 0 ? std::string(button_name(bit)) : "Off", false, false};
+            return {bit != 0 ? std::string(button_name(bit)) : "Off", false, false, true};
     }
+}
+
+InlineToken key_badge_for_vk(std::uint8_t vk) {
+    return {vk != 0 ? key_name(vk) : "Off", false, false, false};
 }
 
 InlineToken resolve_inline_token(std::string_view tok, bool is_pad, std::uint8_t gk, const Config& cfg) {
     const bool is_ps = is_pad && gk == 1;
     const bool is_nin = is_pad && gk == 2;
     if (tok == "accept") {
-        if (!is_pad) return {"Enter", false, false};
-        return {is_ps ? "X" : (is_nin ? "B" : "A"), true, is_ps};
+        if (!is_pad) return {"Enter", false, false, false};
+        return {is_ps ? "X" : (is_nin ? "B" : "A"), true, is_ps, true};
     }
     if (tok == "back") {
-        if (!is_pad) return {"Esc", false, false};
-        return {is_ps ? "O" : (is_nin ? "A" : "B"), true, is_ps};
+        if (!is_pad) return {"Esc", false, false, false};
+        return {is_ps ? "O" : (is_nin ? "A" : "B"), true, is_ps, true};
     }
-    if (tok == "shift_up") {
-        return pad_badge_for_button(cfg.shift_up, gk);
+    if (tok == "pos_key") {
+        if (!is_pad) return {"X", false, false, false};
+        return {is_ps ? "SQ" : (is_nin ? "Y" : "X"), true, is_ps, true};
     }
-    if (tok == "shift_down") {
-        return pad_badge_for_button(cfg.shift_down, gk);
+    if (tok == "shift_up") return pad_badge_for_button(cfg.shift_up, gk);
+    if (tok == "shift_down") return pad_badge_for_button(cfg.shift_down, gk);
+    if (tok == "pad_clutch") return pad_badge_for_button(cfg.clutch, gk);
+    if (tok == "hands_off") return pad_badge_for_button(cfg.hands_off, gk);
+    if (tok == "gauge_pad") return pad_badge_for_button(cfg.gauge_toggle, gk);
+    if (tok == "dpad_down") return {"DPAD_DOWN", false, false, true};
+    if (tok == "key_up") return key_badge_for_vk(cfg.keys.up);
+    if (tok == "key_down") return key_badge_for_vk(cfg.keys.down);
+    if (tok == "key_park") return key_badge_for_vk(cfg.keys.park);
+    if (tok == "key_clutch") return key_badge_for_vk(cfg.keys.clutch);
+    if (tok == "key_toggle") return key_badge_for_vk(cfg.keys.toggle);
+    if (tok == "key_gauge") return key_badge_for_vk(cfg.keys.gauge);
+    if (tok == "key_w") return {"W", false, false, false};
+    if (tok == "key_n") return {"N", false, false, false};
+    if (tok == "key_l") return {"L", false, false, false};
+    if (tok == "key_k") return {"K", false, false, false};
+    if (tok == "active_shift_up") {
+        return is_pad ? pad_badge_for_button(cfg.shift_up, gk) : key_badge_for_vk(cfg.keys.up);
     }
-    if (tok == "key_toggle") {
-        return {cfg.keys.toggle != 0 ? key_name(cfg.keys.toggle) : "Off", false, false};
-    }
-    if (tok == "pad_clutch") {
-        return pad_badge_for_button(cfg.clutch, gk);
+    if (tok == "active_shift_down") {
+        return is_pad ? pad_badge_for_button(cfg.shift_down, gk) : key_badge_for_vk(cfg.keys.down);
     }
     if (tok == "clutch") {
-        if (!is_pad) return {cfg.keys.clutch != 0 ? key_name(cfg.keys.clutch) : "Off", false, false};
-        return pad_badge_for_button(cfg.clutch, gk);
+        return is_pad ? pad_badge_for_button(cfg.clutch, gk) : key_badge_for_vk(cfg.keys.clutch);
     }
     if (tok == "throttle") {
-        if (!is_pad) return {"W", false, false};
-        return {is_ps ? "R2" : (is_nin ? "ZR" : "RT"), false, false};
+        if (!is_pad) return {"W", false, false, false};
+        return {is_ps ? "R2" : (is_nin ? "ZR" : "RT"), false, false, true};
     }
-    if (tok == "hands_off") {
-        return pad_badge_for_button(cfg.hands_off, gk);
+    if (tok == "brake") {
+        if (!is_pad) return {"S", false, false, false};
+        return {is_ps ? "L2" : (is_nin ? "ZL" : "LT"), false, false, true};
     }
-    if (tok == "gauge_pad") {
-        return pad_badge_for_button(cfg.gauge_toggle, gk);
-    }
-    if (tok == "key_gauge") {
-        return {cfg.keys.gauge != 0 ? key_name(cfg.keys.gauge) : "Off", false, false};
-    }
-    if (tok == "dpad_down") {
-        return {"DPAD_DOWN", false, false};
-    }
-    if (tok == "dpad_lr") {
-        return {"DPAD_LR", false, false};
-    }
+    if (tok == "dpad_lr") return {"DPAD_LR", false, false, is_pad};
     if (tok == "fast_step") {
-        if (!is_pad) return {"Shift", false, false};
-        return {is_ps ? "X" : (is_nin ? "B" : "A"), true, is_ps};
+        if (!is_pad) return {"Shift", false, false, false};
+        return {is_ps ? "X" : (is_nin ? "B" : "A"), true, is_ps, true};
     }
-    return {std::string(tok), false, false};
+    return {std::string(tok), false, false, is_pad};
 }
 
 // Draws a single description line, rendering any `{token}` markers as crisp inline button icons.
@@ -1026,7 +1102,7 @@ void draw_rich_desc_line(const vise_draw_api_v1* d, float start_x, float y, std:
         const std::string_view tok = text.substr(open + 1, close - open - 1);
         const InlineToken badge = resolve_inline_token(tok, is_pad, gk, cfg);
         cx += 2.0f * s;
-        cx += draw_inline_badge(d, cx, y, size_px, badge.keycap, badge.circle, badge.ps, is_pad, gk, s, a);
+        cx += draw_inline_badge(d, cx, y, size_px, badge.keycap, badge.circle, badge.ps, badge.is_pad, gk, s, a);
         cx += 2.0f * s;
         pos = close + 1;
     }
@@ -1147,7 +1223,7 @@ float build_row_layout(const std::vector<PauseRow>& rows, std::vector<RowLayoutE
 // ---- VISE callbacks ----------------------------------------------------------
 
 int32_t VISE_CALL on_pause_select(void* /*user*/, vise_handle_t entry) {
-    if (!is_gameplay_paused()) return 0;
+    if (g_host != nullptr && g_host->abi_minor < 9u && !is_gameplay_paused()) return 0;
     shared().pause_menu_open.store(true, std::memory_order_release);
     {
         std::lock_guard<std::mutex> lock(g_mu);
@@ -1207,8 +1283,16 @@ void VISE_CALL on_key(void* /*user*/, uint32_t vk_code, int32_t down, uint32_t m
 }
 
 void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
-    if (!g_visible.load(std::memory_order_acquire)) return;
-    if (!d || d->size < sizeof(vise_draw_api_v1) - 7 * sizeof(void*) || !d->draw_rect || !d->draw_text) return;
+    if (!g_visible.load(std::memory_order_acquire)) {
+        if (g_need_icon_release.exchange(false, std::memory_order_acq_rel) && d != nullptr) {
+            icons::release_all(d);
+        }
+        return;
+    }
+    constexpr std::size_t kPauseDrawNeeded =
+        offsetof(vise_draw_api_v1, draw_text) + sizeof(vise_draw_api_v1::draw_text);
+    if (!d || d->size < kPauseDrawNeeded || !d->draw_rect || !d->draw_text) return;
+    icons::begin_frame();
     const float vw = d->viewport_width;
     const float vh = d->viewport_height;
     if (!(vw > 0.0f && vh > 0.0f && std::isfinite(vw) && std::isfinite(vh))) return;
@@ -1415,15 +1499,19 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
         }
     }
 
-    flush_pending_ini_if_due(finish_fade_out || !g_open.load(std::memory_order_acquire));
-
     if (finish_fade_out) {
+        request_ini_flush_now();
+        icons::release_all(d);
+        g_need_icon_release.store(false, std::memory_order_release);
         shared().pause_menu_open.store(false, std::memory_order_release);
-        release_pause_page_to_host();
+        release_pause_page_to_host(true);
         if (!shared().live_pause_menu.load(std::memory_order_relaxed)) {
             sync_pause_entry();
         }
         return;
+    }
+    if (!g_open.load(std::memory_order_acquire)) {
+        request_ini_flush_now();
     }
     if (alpha <= 0.001f) return;
 
@@ -1709,31 +1797,93 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
     draw_fading_rule(d, right_x, desc_top + 34.0f * s, std::min(right_w, 520.0f * s), 1.5f * s, 0.94f, 0.46f, 0.66f,
                      0.85f * alpha);
 
-    // Substitute input-dependent phrasing and configured bindings so players always see their active controls.
+    // Substitute input-dependent phrasing and live-bound controls so players always see their active icons.
     const Config cfg = config();
     std::string_view desc1 = cur_meta.desc1;
     std::string_view desc2 = cur_meta.desc2;
+    if (is_pixel_stepper_row(active_row)) {
+        desc2 = "{dpad_lr} steps 10 px; hold {fast_step} + {dpad_lr} for 50 px fast step.";
+    }
     switch (active_row) {
         case PauseRow::StartManual:
             desc2 = is_pad ? "Switch modes anytime with {shift_up} + {shift_down}."
-                           : (cfg.keys.toggle != 0 ? "Switch modes anytime with {key_toggle} on keyboard."
-                                                   : "Keyboard toggle key is set to Off in INI.");
+                           : (cfg.keys.toggle != 0 ? "Switch modes anytime with {key_toggle}."
+                                                   : "Keyboard toggle key is Off (bind it in Controls).");
             break;
         case PauseRow::RealAutoMode:
             desc1 = is_pad ? "Press {shift_up} + {shift_down} to cycle: Native Auto -> Real Auto (PRND) -> Manual."
                            : (cfg.keys.toggle != 0
                                   ? "Press {key_toggle} to cycle: Native Auto -> Real Auto (PRND) -> Manual."
-                                  : "Cycles Native Auto -> Real Auto (PRND) -> Manual.");
+                                  : "Cycles Native Auto -> Real Auto (PRND) -> Manual (bind toggle in Controls).");
+            desc2 =
+                is_pad
+                    ? "Tap {shift_up} / {shift_down} for R/N/D, hold {shift_down} stopped for Park, {brake} brakes."
+                    : (cfg.keys.park != 0
+                           ? "Tap {key_up} / {key_down} for R/N/D, {key_park} (or hold {key_down}) for Park, {brake} "
+                             "brakes."
+                           : "Tap {key_up} / {key_down} for R/N/D, hold {key_down} stopped for Park, {brake} brakes.");
+            break;
+        case PauseRow::StartGear:
+            desc2 =
+                is_pad ? "In Neutral (N), rev freely with {throttle} on slopes; tap {shift_up} / {shift_down} to shift."
+                       : "In Neutral (N), rev freely with {throttle} and roll on slopes; press {key_n} anytime.";
+            break;
+        case PauseRow::RequireClutchToShift:
+            desc2 = is_pad ? (cfg.clutch != 0 ? "Hold {pad_clutch} while shifting with {shift_up} / {shift_down}."
+                                              : "Gamepad clutch is Off (assign a button in Controls).")
+                           : (cfg.keys.clutch != 0 ? "Hold {key_clutch} while shifting with {key_up} / {key_down}."
+                                                   : "Keyboard clutch is Off (assign a key in Controls).");
+            break;
+        case PauseRow::AutoTempManual:
+            desc2 = is_pad ? "Tap {shift_up} / {shift_down} to hold a gear; returns to D after cruising or stopping."
+                           : "Tap {key_up} / {key_down} to hold a gear; returns to D after cruising or stopping.";
+            break;
+        case PauseRow::LaunchControl:
+            desc1 = is_pad ? (cfg.clutch != 0
+                                  ? "Hold {brake} (or {pad_clutch}) + {throttle} while stopped to stage 2-step RPM."
+                                  : "Hold {brake} + {throttle} while stopped to stage 2-step launch RPM.")
+                           : (cfg.keys.clutch != 0
+                                  ? "Hold {brake} (or {key_clutch}) + {throttle} while stopped to stage 2-step RPM."
+                                  : "Hold {brake} + {throttle} while stopped to stage 2-step launch RPM.");
+            break;
+        case PauseRow::BurnoutMode:
+            desc1 = "Two-Pedal: hold {brake} + {throttle} in gear without reversing. Line-Lock: clamps front wheels.";
+            break;
+        case PauseRow::TruckRangeSplitter:
+            desc1 = "Press {key_l} for Low/High Range (1.55x torque) and {key_k} for Splitter Lo/Hi half-steps.";
+            break;
+        case PauseRow::PlaneThrottleHold:
+            desc2 = is_pad ? "Toggle {shift_up} + {shift_down}; step +/-10% with {shift_up} / {shift_down}; 2x "
+                             "{throttle} or {brake} cancels."
+                           : (cfg.keys.toggle != 0 ? "Toggle {key_toggle}; step +/-10% with {key_up} / {key_down}; 2x "
+                                                     "{throttle} or {brake} cancels."
+                                                   : "Bind toggle in Controls; step +/-10% with {key_up} / {key_down}; "
+                                                     "2x {throttle} or {brake} cancels.");
+            break;
+        case PauseRow::PlaneThrottlePreset:
+            desc2 =
+                is_pad
+                    ? "Default 50%. Step live with {shift_up} / {shift_down}. Hold {fast_step} + {dpad_lr} for fast "
+                      "step."
+                    : "Default 50%. Step live with {key_up} / {key_down}. Hold {fast_step} + {dpad_lr} for fast step.";
             break;
         case PauseRow::SpeedUnit:
             desc2 = "Use {dpad_lr} to choose. Applies live and saves to INI.";
             break;
         case PauseRow::HudStartMode:
-            desc2 = is_pad ? ((cfg.hands_off != 0 && cfg.gauge_toggle != 0)
-                                  ? "Use {dpad_lr} here. In-game: hold {hands_off} + {gauge_pad}."
-                                  : "Use {dpad_lr} here. Gamepad gauge toggle is Off in INI.")
-                           : (cfg.keys.gauge != 0 ? "Use {dpad_lr} here. In-game: press {key_gauge} to cycle."
-                                                  : "Use {dpad_lr} here. Keyboard gauge key is Off in INI.");
+            desc2 = is_pad
+                        ? ((cfg.hands_off != 0 && cfg.gauge_toggle != 0)
+                               ? "Use {dpad_lr} here. In-game: hold {hands_off} + {gauge_pad}."
+                               : "Use {dpad_lr} here. Bind Hands-Off & Gauge Cycle in Controls.")
+                        : (cfg.keys.gauge != 0 ? "Use {dpad_lr} here. In-game: press {key_gauge} to cycle."
+                                               : "Use {dpad_lr} here. Keyboard gauge key is Off (bind in Controls).");
+            break;
+        case PauseRow::HudEditPositions:
+            desc2 = "Full pixel-accurate X/Y range clamped inside the window. Press {pos_key} or {accept} to open.";
+            break;
+        case PauseRow::PosResetAll:
+            desc2 = is_pad ? "Press {accept} to reset the entire HUD layout immediately."
+                           : "Press {accept} or click to reset the entire HUD layout immediately.";
             break;
         case PauseRow::CreepStrength:
             desc2 = "Range 0.2x-2.0x (default 1.0x). Hold {fast_step} + {dpad_lr} for fast step.";
@@ -1743,7 +1893,7 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
             break;
         case PauseRow::AutoClutchArmed:
             desc1 = cfg.clutch != 0 ? "Returns the gamepad clutch button ({pad_clutch}) to the game when armed."
-                                    : "Gamepad clutch button is currently set to Off in INI.";
+                                    : "Gamepad clutch button is Off (assign one in Controls).";
             break;
         case PauseRow::PadShiftUp:
             desc1 = "Tap {shift_up} to shift up. Press {shift_up} + {shift_down} together to toggle Manual / Auto.";
@@ -1761,13 +1911,50 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
         case PauseRow::PadHandsOff:
             desc1 = cfg.hands_off != 0 ? "Hold {hands_off} to pass shift & clutch buttons through to the game."
                                        : "Hands-Off button is currently Off. Use {dpad_lr} to assign a button.";
-            desc2 = "Also reveals the Gauge Cycle prompt while held in a vehicle.";
+            desc2 = (cfg.hands_off != 0 && cfg.gauge_toggle != 0)
+                        ? "Also reveals the Gauge Cycle prompt ({hands_off} + {gauge_pad}) while held in a car."
+                        : "Also reveals the Gauge Cycle prompt when a Gauge Cycle button is assigned.";
             break;
         case PauseRow::PadGaugeToggle:
             desc1 = (cfg.hands_off != 0 && cfg.gauge_toggle != 0)
                         ? "Hold {hands_off} + press {gauge_pad} in a car to cycle the HUD gauge."
                         : "Use {dpad_lr} to choose a gamepad gauge cycle button (or Off).";
             desc2 = "Applies immediately and saves to NativeTransmission.ini.";
+            break;
+        case PauseRow::KeyShiftUp:
+            desc1 = "Press {key_up} to shift up a gear (supports keyboard & Mouse3/4/5).";
+            desc2 = "Use {dpad_lr} to rebind live. Saves automatically to NativeTransmission.ini.";
+            break;
+        case PauseRow::KeyShiftDown:
+            desc1 = "Press {key_down} to shift down. Hold {key_down} while stopped for Park (P).";
+            desc2 = "Use {dpad_lr} to rebind live. Saves automatically to NativeTransmission.ini.";
+            break;
+        case PauseRow::KeyPark:
+            desc1 = cfg.keys.park != 0 ? "Press {key_park} while stopped in Manual or Real Auto to toggle Park (P)."
+                                       : "Dedicated Park key is Off. Use {dpad_lr} to assign a key.";
+            desc2 = "You can also hold {key_down} while stopped to enter Park.";
+            break;
+        case PauseRow::KeyClutch:
+            desc1 = cfg.keys.clutch != 0 ? "Hold {key_clutch} to disengage the clutch on keyboard."
+                                         : "Keyboard clutch is Off. Use {dpad_lr} to assign a key.";
+            desc2 = "Use {dpad_lr} to rebind live. Applies immediately without restarting.";
+            break;
+        case PauseRow::KeyToggle:
+            desc1 = cfg.keys.toggle != 0 ? "Press {key_toggle} to cycle transmission modes on keyboard."
+                                         : "Keyboard mode toggle is Off. Use {dpad_lr} to assign a key.";
+            desc2 = "Use {dpad_lr} to rebind live. Also toggles Plane Throttle Hold if enabled.";
+            break;
+        case PauseRow::KeyGauge:
+            desc1 = cfg.keys.gauge != 0 ? "Press {key_gauge} in a car to cycle the HUD gauge: Full -> Gear -> Off."
+                                        : "Keyboard gauge key is Off. Use {dpad_lr} to assign a key.";
+            desc2 = "Use {dpad_lr} to rebind live. Applies immediately.";
+            break;
+        case PauseRow::KbSoftThrottle:
+            desc1 = "Single {key_w} hold cruises at partial throttle; double-tap {key_w} for 100% full gas.";
+            break;
+        case PauseRow::KbSoftThrottleCap:
+            desc1 = "Throttle applied on a single {key_w} hold before double-tapping {key_w} (20% to 85%).";
+            desc2 = "Default 45%. Hold {fast_step} + {dpad_lr} for fast step.";
             break;
         case PauseRow::StallEngine: {
             const bool has_clutch = is_pad ? (cfg.clutch != 0) : (cfg.keys.clutch != 0);
@@ -1909,9 +2096,8 @@ void sync_pause_entry() {
 void VISE_CALL sync_tick(void* /*user*/, double /*dt*/) {
     g_last_tick_ms.store(monotonic_ms(), std::memory_order_relaxed);
     if (g_visible.load(std::memory_order_acquire)) {
-        close_pause_page_now();
-    } else {
-        flush_pending_ini_if_due(false);
+        // Game unpaused externally: clear pause-page active without trying to re-focus the pause entry.
+        close_pause_page_now(false);
     }
     sync_pause_entry();
 }
@@ -1929,9 +2115,16 @@ void pause_menu_install(const vise_host_api_v1* host, bool overlay_draw, const s
     g_has_pause_cap = true;
     g_open.store(false, std::memory_order_release);
     g_visible.store(false, std::memory_order_release);
+    g_need_icon_release.store(false, std::memory_order_release);
+    start_ini_writer();
+    sony_hid::start();
 
     if (host->register_hud(host->ctx, &draw_pause_page, nullptr, &g_hud) != VISE_OK) {
         g_hud = {};
+        stop_ini_writer();
+        sony_hid::stop();
+        g_host = nullptr;
+        g_has_pause_cap = false;
         return;
     }
     if (host->register_key != nullptr) {
@@ -1942,10 +2135,11 @@ void pause_menu_install(const vise_host_api_v1* host, bool overlay_draw, const s
 }
 
 void pause_menu_shutdown(const vise_host_api_v1* host) {
-    flush_pending_ini_if_due(true);
     g_open.store(false, std::memory_order_release);
     g_visible.store(false, std::memory_order_release);
+    g_need_icon_release.store(false, std::memory_order_release);
     shared().pause_menu_open.store(false, std::memory_order_release);
+    stop_ini_writer();
     sony_hid::stop();
     if (host) {
         if (vise_handle_valid(g_tick)) host->unregister_tick(host->ctx, g_tick);
@@ -1954,6 +2148,7 @@ void pause_menu_shutdown(const vise_host_api_v1* host) {
             host->unregister_pause_entry(host->ctx, g_pause_entry);
         if (vise_handle_valid(g_hud) && host->unregister_hud) host->unregister_hud(host->ctx, g_hud);
     }
+    icons::release_all(nullptr);
     g_tick = {};
     g_key = {};
     g_pause_entry = {};

@@ -2749,14 +2749,64 @@ inline constexpr std::array<IconRle, static_cast<std::size_t>(IconId::Count)> kI
     {kIconData_KeyW, sizeof(kIconData_KeyW)},
 }};
 
-inline std::array<std::uint32_t, static_cast<std::size_t>(IconId::Count)>& canvas_cache() {
-    static std::array<std::uint32_t, static_cast<std::size_t>(IconId::Count)> ids{};
-    return ids;
+// Bounded LRU GPU canvas pool (<= 8 slots out of VISE's process-wide 16-canvas cap).
+// All live canvases are destroyed when the settings page closes so other mods and VISE
+// Settings never run out of global canvas slots.
+inline constexpr std::size_t kMaxLiveIcons = 8u;
+
+struct IconPool {
+    struct Slot {
+        IconId icon = IconId::Count;
+        std::uint32_t cid = 0;
+        std::uint64_t last_frame = 0;
+        std::uint64_t last_use = 0;
+    };
+    std::array<Slot, kMaxLiveIcons> slots{};
+    std::uint64_t frame = 1;
+    std::uint64_t tick = 0;
+};
+
+inline IconPool& icon_pool() {
+    static IconPool pool;
+    return pool;
 }
 
-inline std::array<bool, static_cast<std::size_t>(IconId::Count)>& attempted_cache() {
-    static std::array<bool, static_cast<std::size_t>(IconId::Count)> tried{};
-    return tried;
+inline void begin_frame() {
+    ++icon_pool().frame;
+}
+
+inline bool has_live_canvases() {
+    for (const auto& s : icon_pool().slots) {
+        if (s.cid != 0u) return true;
+    }
+    return false;
+}
+
+inline void release_all(const vise_draw_api_v1* d) {
+    constexpr std::size_t kMinSize = offsetof(vise_draw_api_v1, destroy_canvas) + sizeof(void*);
+    const bool can_destroy = d != nullptr && d->size >= kMinSize && d->destroy_canvas != nullptr;
+    for (auto& s : icon_pool().slots) {
+        if (s.cid != 0u && can_destroy) {
+            d->destroy_canvas(d->ctx, s.cid);
+        }
+        s = {};
+    }
+}
+
+inline void decode_icon_rgba(IconId id, std::vector<std::uint8_t>& rgba) {
+    rgba.assign(static_cast<std::size_t>(kIconSize) * kIconSize * 4u, 0u);
+    const IconRle& src = kIconTable[static_cast<std::size_t>(id)];
+    std::size_t px = 0;
+    for (std::size_t i = 0; i + 1 < src.len && px < static_cast<std::size_t>(kIconSize) * kIconSize; i += 2) {
+        const std::uint8_t run = src.data[i];
+        const std::uint8_t val = src.data[i + 1];
+        for (std::uint8_t k = 0; k < run && px < static_cast<std::size_t>(kIconSize) * kIconSize; ++k, ++px) {
+            rgba[px * 4u + 0u] = 255u;
+            rgba[px * 4u + 1u] = 255u;
+            rgba[px * 4u + 2u] = 255u;
+            rgba[px * 4u + 3u] = val;
+        }
+    }
 }
 
 inline bool draw_icon(const vise_draw_api_v1* d, IconId id, float x, float y, float size, float r, float g, float b,
@@ -2766,35 +2816,62 @@ inline bool draw_icon(const vise_draw_api_v1* d, IconId id, float x, float y, fl
     const auto idx = static_cast<std::size_t>(id);
     if (idx >= static_cast<std::size_t>(IconId::Count)) return false;
 
-    auto& ids = canvas_cache();
-    auto& tried = attempted_cache();
-    if (!tried[idx]) {
-        tried[idx] = true;
-        const std::uint32_t cid = d->create_canvas(d->ctx, kIconSize, kIconSize);
-        if (cid != 0u) {
-            std::vector<std::uint8_t> rgba(static_cast<std::size_t>(kIconSize) * kIconSize * 4u, 0u);
-            const IconRle& src = kIconTable[idx];
-            std::size_t px = 0;
-            for (std::size_t i = 0; i + 1 < src.len && px < static_cast<std::size_t>(kIconSize) * kIconSize; i += 2) {
-                const std::uint8_t run = src.data[i];
-                const std::uint8_t val = src.data[i + 1];
-                for (std::uint8_t k = 0; k < run && px < static_cast<std::size_t>(kIconSize) * kIconSize; ++k, ++px) {
-                    rgba[px * 4u + 0u] = 255u;
-                    rgba[px * 4u + 1u] = 255u;
-                    rgba[px * 4u + 2u] = 255u;
-                    rgba[px * 4u + 3u] = val;
-                }
+    IconPool& pool = icon_pool();
+    const std::uint64_t use = ++pool.tick;
+
+    // 1. Reuse an existing live canvas for this icon.
+    for (auto& slot : pool.slots) {
+        if (slot.cid != 0u && slot.icon == id) {
+            slot.last_frame = pool.frame;
+            slot.last_use = use;
+            if (d->draw_canvas(d->ctx, slot.cid, std::round(x), std::round(y), std::round(size), std::round(size), r, g,
+                               b, a) != 0) {
+                return true;
             }
-            if (d->update_canvas(d->ctx, cid, rgba.data(), rgba.size(), kIconSize * 4u) != 0) {
-                ids[idx] = cid;
-            } else if (d->destroy_canvas) {
-                d->destroy_canvas(d->ctx, cid);
-            }
+            // Stale ID after DX12 overlay reset: evict immediately so it re-uploads cleanly.
+            slot = {};
+            break;
         }
     }
-    if (ids[idx] == 0u) return false;
-    return d->draw_canvas(d->ctx, ids[idx], std::round(x), std::round(y), std::round(size), std::round(size), r, g, b,
-                          a) != 0;
+
+    // 2. Claim a free slot or recycle the least-recently-used slot from a previous frame.
+    IconPool::Slot* victim = nullptr;
+    for (auto& slot : pool.slots) {
+        if (slot.cid == 0u) {
+            victim = &slot;
+            break;
+        }
+        if (slot.last_frame != pool.frame && (victim == nullptr || slot.last_use < victim->last_use)) {
+            victim = &slot;
+        }
+    }
+    if (victim == nullptr) return false;  // All 8 slots actively used this frame; caller draws vector badge.
+
+    std::vector<std::uint8_t> rgba;
+    decode_icon_rgba(id, rgba);
+
+    std::uint32_t cid = victim->cid;
+    if (cid == 0u) {
+        cid = d->create_canvas(d->ctx, kIconSize, kIconSize);
+        if (cid == 0u) return false;
+    }
+    if (d->update_canvas(d->ctx, cid, rgba.data(), rgba.size(), kIconSize * 4u) == 0) {
+        if (d->destroy_canvas) d->destroy_canvas(d->ctx, cid);
+        *victim = {};
+        return false;
+    }
+
+    victim->icon = id;
+    victim->cid = cid;
+    victim->last_frame = pool.frame;
+    victim->last_use = use;
+    if (d->draw_canvas(d->ctx, cid, std::round(x), std::round(y), std::round(size), std::round(size), r, g, b, a) ==
+        0) {
+        if (d->destroy_canvas) d->destroy_canvas(d->ctx, cid);
+        *victim = {};
+        return false;
+    }
+    return true;
 }
 
 }  // namespace mt::plugin::icons

@@ -156,3 +156,20 @@ TEST_CASE("the driver's gear: R, N, then 1..") {
     b.engaged = 0;
     CHECK(driver_gear(b) == 0);  // below first, not reverse: neutral
 }
+
+TEST_CASE("gear_logic rejects non-finite engine speeds and gear ratios cleanly") {
+    GearboxView b{};
+    b.engaged = 3;
+    b.wanted = 3;
+    b.count = 6;
+    b.highest = 5;
+    b.lowest = 0;
+    b.reverse = 0;
+    b.first = 1;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const std::array<float, 6> bad_ratios = {-3.0f, 3.0f, nan, 1.5f, 1.1f, 0.85f};
+    const EngineReading e_nan{0.5f, 100.0f, 700.0f, nan};
+    CHECK_FALSE(revs_share_after(b, bad_ratios, e_nan, 2).has_value());
+    const EngineReading e_ok{0.5f, 100.0f, 700.0f, 500.0f};
+    CHECK_FALSE(revs_share_after(b, bad_ratios, e_ok, 2).has_value());
+}

@@ -30,9 +30,10 @@ namespace {
 
 constexpr wchar_t kRepoHost[] = L"github.com";
 constexpr wchar_t kLatestReleasePath[] = L"/0xAuro/NativeTransmission/releases/latest";
+constexpr std::string_view kExpectedTagPrefix = "https://github.com/0xAuro/NativeTransmission/releases/tag/";
 constexpr wchar_t kRawHost[] = L"raw.githubusercontent.com";
 constexpr wchar_t kViseCompatPath[] = L"/0xAuro/NativeTransmission/main/vise-compat.json";
-constexpr int kTimeoutMs = 3000;
+constexpr int kTimeoutMs = 1800;
 constexpr std::size_t kMaxCompatBytes = 4096;
 
 struct WinHttpHandle {
@@ -45,53 +46,14 @@ struct WinHttpHandle {
     explicit WinHttpHandle(HINTERNET handle) : h(handle) {}
 };
 
-// Tracks an in-flight WinHTTP request handle so update_check_shutdown() can
-// abort a blocking WinHttpSendRequest/ReceiveResponse/ReadData call immediately
-// via WinHttpCloseHandle and join the worker thread before DLL unload.
+// Cooperative cancellation flag: WinHTTP handles are owned and closed strictly on the
+// worker thread (eliminating cross-thread WinHttpCloseHandle use-after-close races).
 struct HttpCancelToken {
-    std::mutex mu;
-    HINTERNET active_req = nullptr;
-    bool cancelled = false;
+    std::atomic<bool> cancelled{false};
 
-    bool adopt_request(HINTERNET req) {
-        std::lock_guard lock(mu);
-        if (cancelled) {
-            if (req != nullptr) WinHttpCloseHandle(req);
-            return false;
-        }
-        active_req = req;
-        return req != nullptr;
-    }
-
-    void close_request() {
-        HINTERNET r = nullptr;
-        {
-            std::lock_guard lock(mu);
-            r = std::exchange(active_req, nullptr);
-        }
-        if (r != nullptr) WinHttpCloseHandle(r);
-    }
-
-    void cancel() {
-        HINTERNET r = nullptr;
-        {
-            std::lock_guard lock(mu);
-            cancelled = true;
-            r = std::exchange(active_req, nullptr);
-        }
-        if (r != nullptr) WinHttpCloseHandle(r);
-    }
-
-    void reset() {
-        std::lock_guard lock(mu);
-        cancelled = false;
-        active_req = nullptr;
-    }
-};
-
-struct ScopedTokenRequest {
-    HttpCancelToken& token;
-    ~ScopedTokenRequest() { token.close_request(); }
+    bool is_cancelled() const noexcept { return cancelled.load(std::memory_order_acquire); }
+    void cancel() noexcept { cancelled.store(true, std::memory_order_release); }
+    void reset() noexcept { cancelled.store(false, std::memory_order_release); }
 };
 
 HttpCancelToken g_mod_http_cancel;
@@ -119,26 +81,36 @@ HINTERNET open_winhttp_session() {
     return session;
 }
 
-std::optional<std::string> fetch_latest_redirect_location(HttpCancelToken& cancel) {
+std::optional<std::string> fetch_latest_redirect_location(const HttpCancelToken& cancel) {
+    if (cancel.is_cancelled()) return std::nullopt;
     WinHttpHandle session(open_winhttp_session());
-    if (!session.h) return std::nullopt;
+    if (!session.h || cancel.is_cancelled()) return std::nullopt;
     WinHttpHandle conn(WinHttpConnect(session.h, kRepoHost, INTERNET_DEFAULT_HTTPS_PORT, 0));
-    if (!conn.h) return std::nullopt;
-    HINTERNET req = WinHttpOpenRequest(conn.h, L"HEAD", kLatestReleasePath, nullptr, WINHTTP_NO_REFERER,
-                                       WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-    if (!cancel.adopt_request(req)) return std::nullopt;
-    ScopedTokenRequest req_guard{cancel};
+    if (!conn.h || cancel.is_cancelled()) return std::nullopt;
+    WinHttpHandle req(WinHttpOpenRequest(conn.h, L"HEAD", kLatestReleasePath, nullptr, WINHTTP_NO_REFERER,
+                                         WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
+    if (!req.h || cancel.is_cancelled()) return std::nullopt;
 
     DWORD disable_redirects = WINHTTP_DISABLE_REDIRECTS;
-    if (!WinHttpSetOption(req, WINHTTP_OPTION_DISABLE_FEATURE, &disable_redirects, sizeof(disable_redirects)))
+    if (!WinHttpSetOption(req.h, WINHTTP_OPTION_DISABLE_FEATURE, &disable_redirects, sizeof(disable_redirects)))
         return std::nullopt;
-    if (!WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0))
+    if (cancel.is_cancelled()) return std::nullopt;
+    if (!WinHttpSendRequest(req.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0))
         return std::nullopt;
-    if (!WinHttpReceiveResponse(req, nullptr)) return std::nullopt;
+    if (cancel.is_cancelled()) return std::nullopt;
+    if (!WinHttpReceiveResponse(req.h, nullptr)) return std::nullopt;
+
+    DWORD status_code = 0;
+    DWORD status_len = sizeof(status_code);
+    if (!WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
+                             &status_code, &status_len, WINHTTP_NO_HEADER_INDEX) ||
+        status_code < 301 || status_code > 308) {
+        return std::nullopt;
+    }
 
     wchar_t buf[512]{};
     DWORD bytes = sizeof(buf);
-    if (!WinHttpQueryHeaders(req, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, buf, &bytes,
+    if (!WinHttpQueryHeaders(req.h, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, buf, &bytes,
                              WINHTTP_NO_HEADER_INDEX))
         return std::nullopt;
     const std::size_t chars = std::min<std::size_t>(bytes / sizeof(wchar_t), std::size(buf));
@@ -148,38 +120,41 @@ std::optional<std::string> fetch_latest_redirect_location(HttpCancelToken& cance
         if (buf[i] == L'\0') break;
         out.push_back(buf[i] < 128 ? static_cast<char>(buf[i]) : '?');
     }
+    if (!out.starts_with(kExpectedTagPrefix)) return std::nullopt;
     return out;
 }
 
-std::optional<std::pair<std::string, std::string>> fetch_remote_vise_compat(HttpCancelToken& cancel) {
+std::optional<std::pair<std::string, std::string>> fetch_remote_vise_compat(const HttpCancelToken& cancel) {
+    if (cancel.is_cancelled()) return std::nullopt;
     WinHttpHandle session(open_winhttp_session());
-    if (!session.h) return std::nullopt;
+    if (!session.h || cancel.is_cancelled()) return std::nullopt;
     WinHttpHandle conn(WinHttpConnect(session.h, kRawHost, INTERNET_DEFAULT_HTTPS_PORT, 0));
-    if (!conn.h) return std::nullopt;
-    HINTERNET req = WinHttpOpenRequest(conn.h, L"GET", kViseCompatPath, nullptr, WINHTTP_NO_REFERER,
-                                       WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-    if (!cancel.adopt_request(req)) return std::nullopt;
-    ScopedTokenRequest req_guard{cancel};
+    if (!conn.h || cancel.is_cancelled()) return std::nullopt;
+    WinHttpHandle req(WinHttpOpenRequest(conn.h, L"GET", kViseCompatPath, nullptr, WINHTTP_NO_REFERER,
+                                         WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
+    if (!req.h || cancel.is_cancelled()) return std::nullopt;
 
-    if (!WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0))
+    if (!WinHttpSendRequest(req.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0))
         return std::nullopt;
-    if (!WinHttpReceiveResponse(req, nullptr)) return std::nullopt;
+    if (cancel.is_cancelled()) return std::nullopt;
+    if (!WinHttpReceiveResponse(req.h, nullptr)) return std::nullopt;
 
     DWORD status_code = 0;
     DWORD status_len = sizeof(status_code);
-    if (!WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
+    if (!WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
                              &status_code, &status_len, WINHTTP_NO_HEADER_INDEX) ||
         status_code != 200)
         return std::nullopt;
 
     std::string body;
     char chunk[1024];
-    while (body.size() < kMaxCompatBytes) {
+    while (body.size() < kMaxCompatBytes && !cancel.is_cancelled()) {
         const DWORD to_read = static_cast<DWORD>(std::min(sizeof(chunk), kMaxCompatBytes - body.size()));
         DWORD read = 0;
-        if (!WinHttpReadData(req, chunk, to_read, &read) || read == 0) break;
+        if (!WinHttpReadData(req.h, chunk, to_read, &read) || read == 0) break;
         body.append(chunk, read);
     }
+    if (cancel.is_cancelled()) return std::nullopt;
     return parse_vise_compat_json(body);
 }
 
@@ -222,6 +197,12 @@ bool claim_vise_warning_once() {
 }
 
 std::string vise_requesters_line() {
+    static std::uint64_t cached_ms = 0;
+    static std::string cached_line;
+    const std::uint64_t now = GetTickCount64();
+    if (!cached_line.empty() && now >= cached_ms && (now - cached_ms) < 1000u) {
+        return cached_line;
+    }
     const std::wstring pid = std::to_wstring(GetCurrentProcessId());
     std::string out = "Requested by: ";
     bool any = false;
@@ -236,7 +217,9 @@ std::string vise_requesters_line() {
         }
     }
     if (!any) out += "NativeTransmission";
-    return out;
+    cached_line = out;
+    cached_ms = now;
+    return cached_line;
 }
 
 // ---- Shared cross-mod ToastBoard (exact ABI match with NQ & NFP) ------------
@@ -248,41 +231,69 @@ struct ToastBoardHandle {
     HANDLE mutex = nullptr;
     HANDLE mapping = nullptr;
     ToastBoard* board = nullptr;
+    bool initialized = false;
 };
 
+std::mutex g_board_init_mu;
+ToastBoardHandle g_board_handle;
+
 ToastBoardHandle* toast_board() {
-    static ToastBoardHandle handle = [] {
-        ToastBoardHandle h;
+    std::lock_guard<std::mutex> lock(g_board_init_mu);
+    if (!g_board_handle.initialized) {
+        g_board_handle.initialized = true;
         const std::wstring pid = std::to_wstring(GetCurrentProcessId());
         const std::wstring lock_name = L"Local\\AuroViseToastBoardLock_" + pid;
-        h.mutex = CreateMutexW(nullptr, FALSE, lock_name.c_str());
-        if (!h.mutex) return h;
-        const std::wstring map_name = L"Local\\AuroViseToastBoard_" + pid;
-        h.mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
-                                       static_cast<DWORD>(sizeof(ToastBoard)), map_name.c_str());
-        if (!h.mapping) {
-            CloseHandle(h.mutex);
-            h.mutex = nullptr;
-            return h;
+        g_board_handle.mutex = CreateMutexW(nullptr, FALSE, lock_name.c_str());
+        if (g_board_handle.mutex) {
+            const std::wstring map_name = L"Local\\AuroViseToastBoard_" + pid;
+            g_board_handle.mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                                                        static_cast<DWORD>(sizeof(ToastBoard)), map_name.c_str());
+            if (!g_board_handle.mapping) {
+                CloseHandle(g_board_handle.mutex);
+                g_board_handle.mutex = nullptr;
+            } else {
+                g_board_handle.board = static_cast<ToastBoard*>(
+                    MapViewOfFile(g_board_handle.mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(ToastBoard)));
+                if (!g_board_handle.board) {
+                    CloseHandle(g_board_handle.mapping);
+                    CloseHandle(g_board_handle.mutex);
+                    g_board_handle.mapping = nullptr;
+                    g_board_handle.mutex = nullptr;
+                }
+            }
         }
-        h.board = static_cast<ToastBoard*>(MapViewOfFile(h.mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(ToastBoard)));
-        if (!h.board) {
-            CloseHandle(h.mapping);
-            CloseHandle(h.mutex);
-            h.mapping = nullptr;
-            h.mutex = nullptr;
-        }
-        return h;
-    }();
-    return handle.board != nullptr ? &handle : nullptr;
+    }
+    return g_board_handle.board != nullptr ? &g_board_handle : nullptr;
+}
+
+void toast_board_shutdown() {
+    std::lock_guard<std::mutex> lock(g_board_init_mu);
+    if (g_board_handle.board != nullptr) {
+        UnmapViewOfFile(g_board_handle.board);
+        g_board_handle.board = nullptr;
+    }
+    if (g_board_handle.mapping != nullptr) {
+        CloseHandle(g_board_handle.mapping);
+        g_board_handle.mapping = nullptr;
+    }
+    if (g_board_handle.mutex != nullptr) {
+        CloseHandle(g_board_handle.mutex);
+        g_board_handle.mutex = nullptr;
+    }
+    g_board_handle.initialized = false;
 }
 
 template <typename Fn>
-auto with_toast_board(Fn&& fn) -> std::optional<decltype(fn(std::declval<ToastBoard&>(), std::uint64_t{}))> {
+auto with_toast_board(DWORD wait_ms, Fn&& fn)
+    -> std::optional<decltype(fn(std::declval<ToastBoard&>(), std::uint64_t{}))> {
     ToastBoardHandle* h = toast_board();
     if (!h) return std::nullopt;
-    const DWORD wait = WaitForSingleObject(h->mutex, 50);
+    const DWORD wait = WaitForSingleObject(h->mutex, wait_ms);
     if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) return std::nullopt;
+    if (h->board->version > 1u) {
+        ReleaseMutex(h->mutex);
+        return std::nullopt;
+    }
     const std::uint64_t now_ms = GetTickCount64();
     toast_board_expire_stale(*h->board, now_ms);
     auto res = fn(*h->board, now_ms);
@@ -291,21 +302,20 @@ auto with_toast_board(Fn&& fn) -> std::optional<decltype(fn(std::declval<ToastBo
 }
 
 bool board_try_acquire(std::uint64_t owner_key, std::uint32_t priority, float initial_height) {
-    auto ok = with_toast_board([&](ToastBoard& board, std::uint64_t now_ms) -> bool {
+    auto ok = with_toast_board(0u, [&](ToastBoard& board, std::uint64_t now_ms) -> bool {
         return toast_board_try_acquire(board, now_ms, owner_key, priority, initial_height);
     });
     return ok.value_or(false);
 }
 
-float board_update_and_target_y(std::uint64_t owner_key, float height_px, float base_y, float gap_px) {
-    auto y = with_toast_board([&](ToastBoard& board, std::uint64_t now_ms) -> float {
+std::optional<float> board_update_and_target_y(std::uint64_t owner_key, float height_px, float base_y, float gap_px) {
+    return with_toast_board(0u, [&](ToastBoard& board, std::uint64_t now_ms) -> float {
         return toast_board_target_y(board, now_ms, owner_key, height_px, base_y, gap_px);
     });
-    return y.value_or(base_y);
 }
 
 void board_release(std::uint64_t owner_key) {
-    (void)with_toast_board([&](ToastBoard& board, std::uint64_t) -> int {
+    (void)with_toast_board(25u, [&](ToastBoard& board, std::uint64_t) -> int {
         toast_board_release(board, owner_key);
         return 0;
     });
@@ -316,11 +326,35 @@ std::optional<UpdateNotice> g_pending_mod;
 std::optional<UpdateNotice> g_pending_vise;
 std::filesystem::path g_feature_state_path;
 std::deque<const FeatureAnnouncement*> g_feature_queue;
+std::vector<std::string> g_pending_seen_ids;
 std::atomic<bool> g_has_mod{false};
 std::atomic<bool> g_has_vise{false};
 std::atomic<bool> g_has_feature{false};
+std::atomic<bool> g_has_pending_seen{false};
 std::atomic<bool> g_shutdown{false};
 std::optional<std::chrono::steady_clock::time_point> g_hud_first_seen;
+vise_handle_t g_seen_tick{};
+
+void flush_pending_feature_seen() {
+    if (!g_has_pending_seen.exchange(false, std::memory_order_acq_rel)) return;
+    std::filesystem::path state_path;
+    std::vector<std::string> ids;
+    {
+        std::lock_guard lock(g_notice_mu);
+        state_path = g_feature_state_path;
+        ids.swap(g_pending_seen_ids);
+    }
+    if (state_path.empty()) return;
+    for (const auto& id : ids) {
+        if (!record_feature_seen(state_path, id)) {
+            MT_WARN("failed to write seen feature state");
+        }
+    }
+}
+
+void VISE_CALL seen_flush_tick(void* /*user*/, double /*dt*/) {
+    flush_pending_feature_seen();
+}
 
 struct ToastSlot {
     std::chrono::steady_clock::time_point started{};
@@ -361,7 +395,8 @@ struct ToastSlot {
     }
 
     float advance_y(float card_h, float base_y, float gap_px) {
-        const float target_y = board_update_and_target_y(owner_key, card_h, base_y, gap_px);
+        const auto polled = board_update_and_target_y(owner_key, card_h, base_y, gap_px);
+        const float target_y = polled.value_or(smooth_y.value_or(base_y));
         const auto now = std::chrono::steady_clock::now();
         const float dt = std::min(std::chrono::duration<float>(now - last_frame).count(), 0.1f);
         last_frame = now;
@@ -510,7 +545,8 @@ void draw_toast_card(const vise_draw_api_v1* d, const UpdateNotice& notice, floa
     const float rounding = 8.0f * s;
 
     d->draw_rect(d->ctx, x, y, card_w, card_h, 0.07f, 0.08f, 0.11f, 0.88f * alpha, rounding);
-    if (d->draw_rect_outline != nullptr) {
+    if (d->size >= offsetof(vise_draw_api_v1, draw_rect_outline) + sizeof(d->draw_rect_outline) &&
+        d->draw_rect_outline != nullptr) {
         d->draw_rect_outline(d->ctx, x, y, card_w, card_h, 1.0f, 1.0f, 1.0f, 0.14f * alpha, rounding, 1.0f * s);
     }
     d->draw_rect(d->ctx, x, y, accent_w, card_h, ar, ag, ab, 0.95f * alpha, 2.0f * s);
@@ -603,9 +639,9 @@ void tick_and_draw_feature(const vise_draw_api_v1* d) {
         elapsed_s = std::chrono::duration<float>(std::chrono::steady_clock::now() - g_feature_toast->started).count();
     }
     if (first_show && !state_path.empty()) {
-        if (!record_feature_seen(state_path, front->id)) {
-            MT_WARN("failed to write seen feature state");
-        }
+        std::lock_guard lock(g_notice_mu);
+        g_pending_seen_ids.emplace_back(front->id);
+        g_has_pending_seen.store(true, std::memory_order_release);
     }
     if (elapsed_s >= kFeatureToastTotalS) {
         {
@@ -630,7 +666,16 @@ void tick_and_draw_feature(const vise_draw_api_v1* d) {
 }
 
 void VISE_CALL draw_toasts(void* /*user*/, const vise_draw_api_v1* d) {
-    if (d == nullptr || d->draw_rect == nullptr || d->viewport_width <= 0.0f || d->viewport_height <= 0.0f) return;
+    if (!g_has_vise.load(std::memory_order_acquire) && !g_has_mod.load(std::memory_order_acquire) &&
+        !g_has_feature.load(std::memory_order_acquire)) {
+        return;
+    }
+    constexpr std::size_t kToastDrawNeeded =
+        offsetof(vise_draw_api_v1, draw_rect) + sizeof(vise_draw_api_v1::draw_rect);
+    if (d == nullptr || d->size < kToastDrawNeeded || d->draw_rect == nullptr || d->viewport_width <= 0.0f ||
+        d->viewport_height <= 0.0f) {
+        return;
+    }
     {
         std::lock_guard lock(g_toast_mu);
         if (!g_hud_first_seen) g_hud_first_seen = std::chrono::steady_clock::now();
@@ -684,6 +729,11 @@ void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const s
             g_feature_state_path = state_path;
             g_feature_queue = std::move(unseen);
             g_has_feature.store(true, std::memory_order_release);
+            if (!vise_handle_valid(g_seen_tick) && host != nullptr && host->register_tick != nullptr) {
+                if (host->register_tick(host->ctx, &seen_flush_tick, nullptr, &g_seen_tick) != VISE_OK) {
+                    g_seen_tick = {};
+                }
+            }
         }
     }
 
@@ -765,6 +815,11 @@ void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const s
 void update_check_shutdown(const vise_host_api_v1* host) {
     g_shutdown.store(true, std::memory_order_release);
     join_update_workers();
+    if (vise_handle_valid(g_seen_tick) && host != nullptr && host->unregister_tick != nullptr) {
+        host->unregister_tick(host->ctx, g_seen_tick);
+    }
+    g_seen_tick = {};
+    flush_pending_feature_seen();
     if (vise_handle_valid(g_toast_hud) && host != nullptr && host->unregister_hud != nullptr) {
         host->unregister_hud(host->ctx, g_toast_hud);
     }
@@ -780,11 +835,14 @@ void update_check_shutdown(const vise_host_api_v1* host) {
         g_pending_mod.reset();
         g_pending_vise.reset();
         g_feature_queue.clear();
+        g_pending_seen_ids.clear();
         g_feature_state_path.clear();
         g_has_mod.store(false, std::memory_order_release);
         g_has_vise.store(false, std::memory_order_release);
         g_has_feature.store(false, std::memory_order_release);
+        g_has_pending_seen.store(false, std::memory_order_release);
     }
+    toast_board_shutdown();
     if (HANDLE h = g_req_handle.exchange(nullptr, std::memory_order_relaxed)) CloseHandle(h);
     if (HANDLE h = g_claim_handle.exchange(nullptr, std::memory_order_relaxed)) CloseHandle(h);
 }

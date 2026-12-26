@@ -30,22 +30,42 @@ struct GameInputGamepadState {
 };
 static_assert(sizeof(GameInputGamepadState) == 28);
 
-constexpr std::uint32_t kGameInputKindKeyboard = 0x00000010u;
 constexpr std::uint32_t kGameInputKindGamepad = 0x00040000u;
 constexpr HRESULT kGameInputReadingNotFound = static_cast<HRESULT>(0x838A0003u);
 constexpr std::size_t kVtblRelease = 2;
 constexpr std::size_t kVtblGetCurrentReading = 4;  // IGameInput::GetCurrentReading (0x20)
+constexpr std::size_t kVtblGetDevice = 6;          // IGameInputReading::GetDevice (0x30)
 constexpr std::size_t kVtblGetGamepadState = 22;   // IGameInputReading::GetGamepadState (0xB0)
-constexpr int kLogWaitTicks = 300;                 // log once after ~5 s if still waiting for a reading
+constexpr std::uint64_t kProbeIntervalMs = 250;
+constexpr std::uint64_t kLogWaitMs = 5000;
+constexpr std::uint64_t kFallbackGiveUpMs = 3000;
+constexpr std::uint64_t kDeviceQuietMs = 1000;
+constexpr float kDeviceClaimTrigger = 0.12f;
 
 using GameInputCreateFn = HRESULT(WINAPI*)(void** out_input);
 using ReleaseFn = std::uint32_t(WINAPI*)(void* self);
 using GetCurrentReadingFn = HRESULT(WINAPI*)(void* self, std::uint32_t kind, void* device, void** out_reading);
+using GetDeviceFn = void(WINAPI*)(void* reading, void** out_device);
 using GetGamepadStateFn = bool(WINAPI*)(void* reading, GameInputGamepadState* out_state);
 
 GetGamepadStateFn g_original = nullptr;
 void* g_target = nullptr;
 bool g_hooked = false;
+std::atomic<bool> g_stopping{false};
+std::atomic<std::uint32_t> g_inflight{0};
+
+std::atomic<void*> g_device{nullptr};
+std::atomic<bool> g_device_set{false};
+std::atomic<std::uint64_t> g_device_seen{0};
+std::atomic<std::uint64_t> g_device_active_seen{0};
+std::atomic<bool> g_device_switched{false};
+
+struct InflightGuard {
+    InflightGuard() noexcept { g_inflight.fetch_add(1u, std::memory_order_acquire); }
+    ~InflightGuard() noexcept { g_inflight.fetch_sub(1u, std::memory_order_release); }
+    InflightGuard(const InflightGuard&) = delete;
+    InflightGuard& operator=(const InflightGuard&) = delete;
+};
 
 std::atomic<std::uint32_t> g_watched{0};
 std::atomic<std::uint32_t> g_hands_off{0};
@@ -220,7 +240,7 @@ GameInputCreateFn resolve_gameinput_create(std::uintptr_t base, std::size_t size
 }
 
 // Queries IGameInput::GetCurrentReading(GameInputKindGamepad) and extracts slot 22
-// (IGameInputReading::GetGamepadState) from the returned reading's COM vtable.
+// (IGameInputReading::GetGamepadState) from a genuine gamepad reading's COM vtable.
 InstallResult resolve_get_gamepad_state(GameInputCreateFn create_fn, void** out_fn) {
     *out_fn = nullptr;
     __try {
@@ -237,14 +257,7 @@ InstallResult resolve_get_gamepad_state(GameInputCreateFn create_fn, void** out_
         }
         auto get_reading = reinterpret_cast<GetCurrentReadingFn>(input_vtbl[kVtblGetCurrentReading]);
         void* reading = nullptr;
-        HRESULT rhr = get_reading(input, kGameInputKindGamepad, nullptr, &reading);
-        if (rhr == kGameInputReadingNotFound || reading == nullptr) {
-            // If no gamepad reading exists yet (e.g. controller still connecting or asleep),
-            // probe a keyboard reading: IGameInputReading shares the same COM vtable, so slot 22
-            // (GetGamepadState) can be hooked immediately before the first pad packet arrives.
-            reading = nullptr;
-            rhr = get_reading(input, kGameInputKindKeyboard, nullptr, &reading);
-        }
+        const HRESULT rhr = get_reading(input, kGameInputKindGamepad, nullptr, &reading);
         if (input_vtbl[kVtblRelease] != nullptr) {
             reinterpret_cast<ReleaseFn>(input_vtbl[kVtblRelease])(input);
         }
@@ -267,12 +280,67 @@ InstallResult resolve_get_gamepad_state(GameInputCreateFn create_fn, void** out_
     }
 }
 
+void* reading_device_key(void* reading) {
+    if (reading == nullptr) return nullptr;
+    __try {
+        auto** vtbl = *reinterpret_cast<void***>(reading);
+        if (vtbl == nullptr || vtbl[kVtblGetDevice] == nullptr) return nullptr;
+        void* dev = nullptr;
+        reinterpret_cast<GetDeviceFn>(vtbl[kVtblGetDevice])(reading, &dev);
+        if (dev != nullptr) {
+            auto** dev_vtbl = *reinterpret_cast<void***>(dev);
+            if (dev_vtbl != nullptr && dev_vtbl[kVtblRelease] != nullptr) {
+                reinterpret_cast<ReleaseFn>(dev_vtbl[kVtblRelease])(dev);
+            }
+        }
+        return dev;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+bool is_player_device(void* dev, std::uint64_t now, bool active) {
+    if (!g_device_set.load(std::memory_order_acquire)) {
+        g_device.store(dev, std::memory_order_relaxed);
+        g_device_seen.store(now, std::memory_order_relaxed);
+        if (active) g_device_active_seen.store(now, std::memory_order_relaxed);
+        g_device_set.store(true, std::memory_order_release);
+        return true;
+    }
+    void* owner = g_device.load(std::memory_order_relaxed);
+    if (owner != dev) {
+        const std::uint64_t seen = g_device_seen.load(std::memory_order_relaxed);
+        const std::uint64_t active_seen = g_device_active_seen.load(std::memory_order_relaxed);
+        const bool owner_gone = now >= seen && (now - seen) >= kDeviceQuietMs;
+        const bool owner_idle =
+            active && (active_seen == 0 || (now >= active_seen && (now - active_seen) >= kDeviceQuietMs));
+        if (!owner_gone && !owner_idle) return false;
+        g_device.compare_exchange_strong(owner, dev, std::memory_order_relaxed);
+        if (g_device.load(std::memory_order_relaxed) != dev) return false;
+        g_out.store(0, std::memory_order_relaxed);
+        shared().set_pad_clutch(false);
+        g_device_switched.store(true, std::memory_order_release);
+    }
+    g_device_seen.store(now, std::memory_order_relaxed);
+    if (active) g_device_active_seen.store(now, std::memory_order_relaxed);
+    return true;
+}
+
 bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
+    InflightGuard guard;
     const bool ok = g_original(reading, out);
-    if (!ok || out == nullptr) return ok;
+    if (g_stopping.load(std::memory_order_acquire) || !ok || out == nullptr) return ok;
 
     const std::uint64_t now = now_ms();
     SharedState& s = shared();
+
+    const float raw_lt_f = normalize_unit_trigger(out->left_trigger);
+    const float raw_rt_f = normalize_unit_trigger(out->right_trigger);
+    const bool pad_active = out->buttons != 0u || raw_lt_f > kDeviceClaimTrigger || raw_rt_f > kDeviceClaimTrigger ||
+                            std::fabs(out->left_thumbstick_x) > 0.35f || std::fabs(out->left_thumbstick_y) > 0.35f;
+    if (!is_player_device(reading_device_key(reading), now, pad_active)) {
+        return true;
+    }
 
     // Always publish raw navigation state for NT's Pause Menu so all GameInput pads
     // (including Switch Pro, 8BitDo, DirectInput/HID) work natively while paused.
@@ -283,8 +351,6 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
         return true;
     }
 
-    const float raw_lt_f = normalize_unit_trigger(out->left_trigger);
-    const float raw_rt_f = normalize_unit_trigger(out->right_trigger);
     s.lt.store(raw_lt_f);
     s.rt.store(raw_rt_f);
 
@@ -308,6 +374,9 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
     std::uint32_t out_pad = raw_watched;
     if (watched != 0) {
         if (!g_busy.test_and_set(std::memory_order_acquire)) {
+            if (g_device_switched.exchange(false, std::memory_order_acquire)) {
+                g_shift.reset();
+            }
             const bool clutch_bypass = s.live_auto_clutch_when_armed.load(std::memory_order_relaxed) &&
                                        s.ped_armed.load(std::memory_order_relaxed);
             const bool suppressed =
@@ -401,9 +470,10 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
         const std::int16_t creep = compute_creep_trigger(
             s.live_idle_creep.load(std::memory_order_relaxed) && !stalled, clutch_or_neutral, raw_lt, speed,
             s.creep_target_ms.load(), s.creep_torque_scale.load(), parked, s.live_creep_strength.load());
-        const TriggerOut routed = route_manual_triggers(
-            raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral, s.signed_forward_speed(),
-            s.burnout_two_pedal.load(std::memory_order_relaxed), s.uses_reverse_gear());
+        const TriggerOut routed =
+            route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral,
+                                  s.signed_forward_speed(), s.burnout_two_pedal.load(std::memory_order_relaxed),
+                                  s.uses_reverse_gear(), s.burnout_line_lock.load(std::memory_order_relaxed));
         out->left_trigger = static_cast<float>(routed.lt) / 32767.0f;
         out->right_trigger = static_cast<float>(routed.rt) / 32767.0f;
     } else if (!paused && !in_menu_or_shop && s.input_ready.load(std::memory_order_relaxed) &&
@@ -436,17 +506,41 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
 InstallResult GameInputInputSource::install() {
     if (g_hooked) return InstallResult::Installed;
 
-    const char* origin = "unknown";
-    const GameInputCreateFn create_fn = resolve_gameinput_create(image_base_, image_size_, &origin);
+    const std::uint64_t now = now_ms();
+    if (!create_resolved_) {
+        create_resolved_ = true;
+        cached_create_fn_ =
+            reinterpret_cast<void*>(resolve_gameinput_create(image_base_, image_size_, &create_origin_));
+    }
+    const auto create_fn = reinterpret_cast<GameInputCreateFn>(cached_create_fn_);
     if (create_fn == nullptr) {
         MT_INFO("input: gameinput.dll not found in process or game IAT; trying next input source");
         return InstallResult::Failed;
     }
 
+    if (next_probe_ms_ != 0 && now < next_probe_ms_) {
+        return InstallResult::NotYet;
+    }
+    next_probe_ms_ = now + kProbeIntervalMs;
+
     void* target = nullptr;
     const InstallResult probe = resolve_get_gamepad_state(create_fn, &target);
     if (probe == InstallResult::NotYet) {
-        if (++not_ready_ticks_ == kLogWaitTicks) {
+        if (first_wait_ms_ == 0) first_wait_ms_ = now;
+        const std::uint64_t waited = now >= first_wait_ms_ ? (now - first_wait_ms_) : 0;
+        const bool from_iat = std::strcmp(create_origin_, "game IAT") == 0;
+        if (!from_iat && waited >= kFallbackGiveUpMs) {
+            MT_INFO("input: no GameInput gamepad reading after %llums (non-IAT); trying next input source",
+                    static_cast<unsigned long long>(waited));
+            return InstallResult::Failed;
+        }
+        if (from_iat && GetModuleHandleW(L"SDL3.dll") != nullptr && waited >= kFallbackGiveUpMs) {
+            MT_INFO("input: no GameInput gamepad reading after %llums with SDL3.dll loaded; trying next input source",
+                    static_cast<unsigned long long>(waited));
+            return InstallResult::Failed;
+        }
+        if (!logged_wait_ && waited >= kLogWaitMs) {
+            logged_wait_ = true;
             MT_INFO("input: waiting for first GameInput reading (plug in or press a button on your controller)");
         }
         return InstallResult::NotYet;
@@ -456,6 +550,12 @@ InstallResult GameInputInputSource::install() {
         return InstallResult::Failed;
     }
 
+    g_stopping.store(false, std::memory_order_release);
+    g_device.store(nullptr, std::memory_order_relaxed);
+    g_device_set.store(false, std::memory_order_relaxed);
+    g_device_seen.store(0, std::memory_order_relaxed);
+    g_device_active_seen.store(0, std::memory_order_relaxed);
+    g_device_switched.store(false, std::memory_order_relaxed);
     apply_gi_bindings(config());
     g_seen_gen.store(shared().config_gen.load(std::memory_order_acquire), std::memory_order_relaxed);
 
@@ -478,14 +578,25 @@ InstallResult GameInputInputSource::install() {
         return InstallResult::Failed;
     }
     g_hooked = true;
-    MT_INFO("input: GameInput resolved via %s", origin);
+    MT_INFO("input: GameInput resolved via %s", create_origin_);
     return InstallResult::Installed;
 }
 
 void GameInputInputSource::uninstall() {
     if (!g_hooked) return;
-    if (g_target != nullptr) MH_DisableHook(g_target);
+    g_stopping.store(true, std::memory_order_release);
+    if (g_target != nullptr) {
+        MH_DisableHook(g_target);
+        MH_RemoveHook(g_target);
+        g_target = nullptr;
+    }
+    const std::uint64_t deadline = GetTickCount64() + 500u;
+    while (g_inflight.load(std::memory_order_acquire) != 0u && GetTickCount64() < deadline) {
+        Sleep(1);
+    }
     g_hooked = false;
+    g_device.store(nullptr, std::memory_order_relaxed);
+    g_device_set.store(false, std::memory_order_relaxed);
     shared().set_pad_clutch(false);
 }
 
