@@ -5,6 +5,27 @@ All notable changes to NativeTransmission will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0](https://github.com/0xAuro/NativeTransmission/compare/v0.6.2...v0.7.0) (2026-12-26)
+
+
+### Features
+
+* add a keyboard Park key, mouse side-button shifting (Mouse 4/5), smooth keyboard soft throttle, and plane throttle hold ([632ec3d](https://github.com/0xAuro/NativeTransmission/commit/632ec3de338996c154fffbaca49443d4f4603cc4))
+* display native button icons for keyboard keys, mouse buttons, and all controller bindings in the settings menu ([4992ef9](https://github.com/0xAuro/NativeTransmission/commit/4992ef9adebf659909be0147b165efa7315560b3))
+* let other mods read the driver's gear ([#82](https://github.com/0xAuro/NativeTransmission/issues/82)) ([f4a79cd](https://github.com/0xAuro/NativeTransmission/commit/f4a79cdcd9c14a8715d84c6a8153c2b0fd36dca4))
+* show live custom button icons in settings descriptions and add the Burble Max Pops tuning option ([f6f464a](https://github.com/0xAuro/NativeTransmission/commit/f6f464a8bf6e7645ff0a4e4a715462b53f28c052))
+
+
+### Bug Fixes
+
+* eliminate pause menu lag on external Frame Generation overlays and prevent crashes when hot-reloading plugins ([8a92ce2](https://github.com/0xAuro/NativeTransmission/commit/8a92ce2458340a3d786e50c07f3c6c5f0962fab6))
+* fix keyboard Line-Lock burnouts, temporary manual override in automatic mode, high-FPS shift timing, and external gear telemetry when stalled ([8a92ce2](https://github.com/0xAuro/NativeTransmission/commit/8a92ce2458340a3d786e50c07f3c6c5f0962fab6))
+* fix keyboard W/S braking and reversing in Manual and Real Auto modes so they match controller behavior ([4992ef9](https://github.com/0xAuro/NativeTransmission/commit/4992ef9adebf659909be0147b165efa7315560b3))
+* fix Real Auto getting stuck in 1st gear on keyboard and prevent Native Auto from creeping or getting stuck in gear ([f6f464a](https://github.com/0xAuro/NativeTransmission/commit/f6f464a8bf6e7645ff0a4e4a715462b53f28c052))
+* improve controller detection and shifting compatibility across different game setups ([911addd](https://github.com/0xAuro/NativeTransmission/commit/911addd5670af34486296220ba8adde606ee070e))
+* improve PlayStation Bluetooth controller compatibility and pause menu focus handling ([f6f464a](https://github.com/0xAuro/NativeTransmission/commit/f6f464a8bf6e7645ff0a4e4a715462b53f28c052))
+* restore the on-screen Car Gauge prompt when holding the Hands-Off button ([cc3015f](https://github.com/0xAuro/NativeTransmission/commit/cc3015f6d3b46954f6135b85be2158f73d6247f5))
+
 ## [0.6.2](https://github.com/0xAuro/NativeTransmission/compare/v0.6.1...v0.6.2) (2026-12-25)
 
 
