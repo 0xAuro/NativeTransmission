@@ -235,6 +235,8 @@ struct PauseMenuState {
     std::string value_label(PauseRow row, bool is_gamepad, std::uint8_t gamepad_kind = 0) const;
     static bool is_pad_binding_row(PauseRow row);
     std::uint32_t pad_binding_button(PauseRow row) const;
+    static bool is_key_binding_row(PauseRow row);
+    std::uint8_t key_binding_vk(PauseRow row) const;
 };
 
 // Updates existing key = value lines in-place (preserving comments, blank lines,
