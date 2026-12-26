@@ -74,7 +74,7 @@ inline std::optional<std::uint16_t> parse_report(Kind pad, const std::uint8_t* d
     // USB report 0x01 is 64 bytes (buttons at offset 8), BT simple report 0x01 is 10 bytes (offset 5).
     bool effective_bt = bluetooth;
     if (pad == Kind::DualSense && data[0] == 0x01u) {
-        if (!bluetooth && len <= 16u)
+        if (!bluetooth && len >= 10u && len <= 16u)
             effective_bt = true;
         else if (bluetooth && len >= 64u)
             effective_bt = false;
@@ -141,7 +141,8 @@ struct Pad {
     std::wstring path_key;
     HANDLE handle = INVALID_HANDLE_VALUE;
     std::unique_ptr<OVERLAPPED> ov;
-    std::unique_ptr<std::array<std::uint8_t, 128>> buf;
+    std::unique_ptr<std::uint8_t[]> buf;
+    std::size_t buf_len = 0;
     bool pending = false;
     std::uint16_t state = 0;
 
@@ -155,6 +156,7 @@ struct Pad {
           handle(std::exchange(o.handle, INVALID_HANDLE_VALUE)),
           ov(std::move(o.ov)),
           buf(std::move(o.buf)),
+          buf_len(std::exchange(o.buf_len, 0)),
           pending(std::exchange(o.pending, false)),
           state(o.state) {}
     Pad& operator=(Pad&& o) noexcept {
@@ -166,6 +168,7 @@ struct Pad {
             handle = std::exchange(o.handle, INVALID_HANDLE_VALUE);
             ov = std::move(o.ov);
             buf = std::move(o.buf);
+            buf_len = std::exchange(o.buf_len, 0);
             pending = std::exchange(o.pending, false);
             state = o.state;
         }
@@ -191,7 +194,8 @@ struct Pad {
     }
 
     bool start() {
-        const BOOL ok = ReadFile(handle, buf->data(), static_cast<DWORD>(buf->size()), nullptr, ov.get());
+        if (!buf || buf_len == 0) return false;
+        const BOOL ok = ReadFile(handle, buf.get(), static_cast<DWORD>(buf_len), nullptr, ov.get());
         if (!ok && GetLastError() != ERROR_IO_PENDING) return false;
         pending = true;
         return true;
@@ -204,20 +208,23 @@ struct Pad {
             DWORD read = 0;
             pending = false;
             if (!GetOverlappedResult(handle, ov.get(), &read, FALSE)) return false;
-            const std::size_t n = std::min<std::size_t>(read, buf->size());
-            if (auto parsed = parse_report(kind, buf->data(), n, bluetooth)) state = *parsed;
+            const std::size_t n = std::min<std::size_t>(read, buf_len);
+            if (auto parsed = parse_report(kind, buf.get(), n, bluetooth)) state = *parsed;
         }
         return true;
     }
 };
 
-inline bool is_gamepad_hid_collection(HANDLE probe) {
+inline std::optional<std::uint16_t> gamepad_hid_input_len(HANDLE probe) {
     PHIDP_PREPARSED_DATA preparsed = nullptr;
-    if (!HidD_GetPreparsedData(probe, &preparsed) || preparsed == nullptr) return false;
+    if (!HidD_GetPreparsedData(probe, &preparsed) || preparsed == nullptr) return std::nullopt;
     HIDP_CAPS caps{};
     const NTSTATUS st = HidP_GetCaps(preparsed, &caps);
     HidD_FreePreparsedData(preparsed);
-    return st == HIDP_STATUS_SUCCESS && caps.UsagePage == 0x01u && (caps.Usage == 0x05u || caps.Usage == 0x04u);
+    if (st != HIDP_STATUS_SUCCESS || caps.UsagePage != 0x01u || (caps.Usage != 0x05u && caps.Usage != 0x04u)) {
+        return std::nullopt;
+    }
+    return caps.InputReportByteLength;
 }
 
 inline std::wstring lowercase_path(const wchar_t* path) {
@@ -233,11 +240,10 @@ inline std::optional<Pad> open_pad(const wchar_t* path, const std::wstring& path
     HIDD_ATTRIBUTES attrs{};
     attrs.Size = sizeof(attrs);
     const BOOLEAN ok = HidD_GetAttributes(probe, &attrs);
-    const bool is_pad = ok && classify(attrs.VendorID, attrs.ProductID).has_value() && is_gamepad_hid_collection(probe);
+    const auto kind = ok ? classify(attrs.VendorID, attrs.ProductID) : std::nullopt;
+    const auto input_len = kind ? gamepad_hid_input_len(probe) : std::nullopt;
     CloseHandle(probe);
-    if (!is_pad) return std::nullopt;
-    const auto kind = classify(attrs.VendorID, attrs.ProductID);
-    if (!kind) return std::nullopt;
+    if (!kind || !input_len) return std::nullopt;
 
     HANDLE h = CreateFileW(path, FILE_GENERIC_READ, kShare, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
     if (h == INVALID_HANDLE_VALUE) return std::nullopt;
@@ -251,12 +257,13 @@ inline std::optional<Pad> open_pad(const wchar_t* path, const std::wstring& path
     p.path_key = path_key;
     p.bluetooth = path_key.find(L"00001124-0000-1000-8000-00805f9b34fb") != std::wstring::npos ||
                   path_key.find(L"00001812-0000-1000-8000-00805f9b34fb") != std::wstring::npos ||
-                  path_key.find(L"bthenum") != std::wstring::npos;
+                  path_key.find(L"bthenum") != std::wstring::npos || *input_len > 64u;
     p.handle = h;
     p.ov = std::make_unique<OVERLAPPED>();
     *p.ov = {};
     p.ov->hEvent = ev;
-    p.buf = std::make_unique<std::array<std::uint8_t, 128>>();
+    p.buf_len = std::max<std::size_t>(128u, static_cast<std::size_t>(*input_len));
+    p.buf = std::make_unique<std::uint8_t[]>(p.buf_len);
     return p;
 }
 

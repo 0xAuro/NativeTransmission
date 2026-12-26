@@ -242,4 +242,27 @@ struct PauseMenuState {
 // and formatting) and appends any missing keys under [NativeTransmission].
 std::string update_ini_from_pause_state(std::string_view ini_text, const PauseMenuState& st);
 
+// Overlay-aware focus policy for the Pause Menu: accepts input when our process is
+// foreground, OR when the game window is visible & unminimized behind a transparent /
+// tool-window / click-through overlay or the same external wrapper window that was
+// active when the menu opened. Blocks Alt-Tabbing to unrelated desktop apps or minimized state.
+inline constexpr bool is_menu_input_focused(bool own_foreground, std::uintptr_t fg_hwnd, std::uintptr_t opened_fg,
+                                            bool fg_is_overlay, bool game_visible_unminimized) {
+    if (own_foreground) return true;
+    if (!game_visible_unminimized) return false;
+    return fg_hwnd == 0u || fg_is_overlay || (opened_fg != 0u && fg_hwnd == opened_fg);
+}
+
+// Strict GameInput / EnginePad fallback filter for the Pause Menu: suppresses the
+// hook-mirrored mask whenever a physical controller backend (SDL3, XInput, sony_hid)
+// is already connected OR when tracked keyboard keys / Ctrl / Alt modifiers are held,
+// preventing host virtual keyboard-to-pad mirrors from double-firing keys or flickering
+// keyboard prompts to Xbox icons.
+inline constexpr std::pair<std::uint16_t, bool> filter_gameinput_fallback(bool physical_connected,
+                                                                          bool mods_or_kb_active, std::uint16_t gi_mask,
+                                                                          bool gi_connected) {
+    if (physical_connected || mods_or_kb_active) return {std::uint16_t{0}, false};
+    return {gi_mask, gi_connected};
+}
+
 }  // namespace mt
