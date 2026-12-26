@@ -413,6 +413,26 @@ void release_brake_hold() {
     g_brake_veh_hi = 0;
 }
 
+// Applies a pedal control input. Prefers the verified 45 ms ECS write when available
+// so pedal overrides stay smooth between script ticks, and falls back to the verified
+// VEHICLE::_SET_VEHICLE_CONTROL_INPUT_FLOAT native when ECS offsets are unavailable.
+void write_vehicle_pedal(std::uint64_t veh_lo, std::uint64_t veh_hi, std::uintptr_t ecs_control,
+                         std::uint32_t action_key, float value, int duration_ms) {
+    const float clamped = std::clamp(value, 0.0f, 1.0f);
+    if (ecs_layout_ok() && ecs_control != 0u) {
+        ecs_write_pedal(ecs_control, static_cast<std::uint64_t>(action_key) << 32, clamped, duration_ms);
+        return;
+    }
+    vise_native_ctx_v1 c{};
+    c.arg_count = 5;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    c.args[2] = static_cast<std::uint64_t>(action_key);
+    c.args[3] = static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(clamped));
+    c.args[4] = 0u;
+    (void)call(native::kSetVehicleControlInputFloat, c);
+}
+
 InVehicle probe(double dt) {
     auto clear_vehicle_probe_state = [] {
         release_brake_hold();
@@ -818,7 +838,7 @@ InVehicle probe(double dt) {
                 const float lim_cap = (lim_cut > 0.001f) ? std::clamp(1.0f - lim_cut, 0.0f, 1.0f) : 1.0f;
                 const float gas_cap = std::min(assist.throttle_cap, lim_cap);
                 if (gas_cap < 0.99f && (raw_rt > gas_cap || lim_cut > 0.001f)) {
-                    ecs_write_pedal(ecs.control, game::ecs::kPedalGasAction, gas_cap, 45);
+                    write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey, gas_cap, 45);
                 }
 
                 const bool eng_brk_mode_ok =
@@ -849,7 +869,7 @@ InVehicle probe(double dt) {
                 const float ecs_brake =
                     std::max(eb.brake_force, mismatch_brake_ecs ? std::clamp(raw_lt, 0.0f, 1.0f) : 0.0f);
                 if (ecs_brake > 0.01f) {
-                    ecs_write_pedal(ecs.control, game::ecs::kPedalBrakeAction, ecs_brake, 45);
+                    write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalBrakeKey, ecs_brake, 45);
                 }
             } else {
                 s.burnout_active.store(false, std::memory_order_relaxed);
