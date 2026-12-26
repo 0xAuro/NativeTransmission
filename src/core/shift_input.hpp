@@ -52,6 +52,7 @@ struct ShiftOutput {
     std::uint32_t buttons = 0;   // what the game gets
     std::int32_t shift = 0;      // shifts asked for: + up, - down
     bool park = false;           // shift-down held long enough in manual: engage Park (P)
+    bool park_toggle = false;    // dedicated Park key tapped: toggle Park (P) while stopped
     bool toggled = false;        // the switch was pressed: flip manual
     bool clutch = false;         // the clutch is held
     bool gauge_prompt = false;   // hands-off is held in a car with a gauge: show the gauge button's prompt

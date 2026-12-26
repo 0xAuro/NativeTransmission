@@ -101,8 +101,12 @@ struct Config {
     bool hud_shift_preview = false;          // next-gear projected RPM & shift latency ms
     bool hud_drag_timers = false;            // 0-60, 0-100, 60-130, 1/4-mile & braking timers
 
-    InputMode input = InputMode::Auto;  // auto (gamepad + keyboard), gamepad, or keyboard
-    KeyBindings keys;                   // input = keyboard: [ up, ] down, - clutch, = manual/auto
+    InputMode input = InputMode::Auto;    // auto (gamepad + keyboard), gamepad, or keyboard
+    KeyBindings keys;                     // input = keyboard: [ up, ] down, P park, - clutch, = manual/auto, 0 gauge
+    bool kb_soft_throttle = false;        // opt-in: single W press caps throttle; double-tap W gives 100%
+    float kb_soft_throttle_cap = 0.45f;   // 0.20..0.85 cruise throttle cap for single W hold
+    bool plane_throttle_hold = false;     // opt-in: cruise throttle hold while piloting a plane
+    float plane_throttle_preset = 0.50f;  // 0.20..0.90 default plane throttle hold %
     // input = gamepad: shift_up, shift_down, clutch (hands_off and gauge_toggle work in both modes)
     std::uint32_t shift_up = button::kX;  // VICTORY_MANUAL_KEYS=up,down (Manual-6: B up, X down)
     std::uint32_t shift_down = button::kB;

@@ -577,6 +577,37 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     const bool show = in_car_confirmed && passenger_ok && probe_fresh && !hidden && mode != GaugeMode::Off;
     if (!show) {
         g_rpm_shown = g_speed_shown = std::numeric_limits<float>::quiet_NaN();
+        // Compact cruise pill for opt-in Plane Throttle Hold (car gauge stays hidden on planes).
+        if (probe_fresh && !hidden && s.in_plane.load(kRelaxed) && s.plane_hold_active.load(kRelaxed) &&
+            d->draw_rect != nullptr && d->draw_text != nullptr && d->measure_text != nullptr) {
+            const float pct = std::clamp(s.plane_hold_level.load(), 0.0f, 1.0f) * 100.0f;
+            char pill[32]{};
+            const int n = std::snprintf(pill, sizeof(pill), "THROTTLE HOLD %d%%", static_cast<int>(std::lround(pct)));
+            if (n > 0) {
+                const float h0 = Painter::measure_digit_h(d);
+                if (h0 > 0.0f) {
+                    const float scale = std::clamp(vh / 1080.0f, 0.65f, 2.5f);
+                    const float text_scale = (18.0f * scale) / h0;
+                    float tw = 0.0f, th = 0.0f;
+                    const auto label = std::string_view(pill, static_cast<std::size_t>(n));
+                    d->measure_text(d->ctx, sv(label), text_scale, &tw, &th);
+                    const float pad_x = 12.0f * scale;
+                    const float pad_y = 6.0f * scale;
+                    const float pw = tw + pad_x * 2.0f;
+                    const float ph = th + pad_y * 2.0f;
+                    const float px = std::clamp(g_live.x.load() * 0.01f * vw, 10.0f, std::max(10.0f, vw - pw - 10.0f));
+                    const float py =
+                        std::clamp(g_live.y.load() * 0.01f * vh - ph, 10.0f, std::max(10.0f, vh - ph - 10.0f));
+                    d->draw_rect(d->ctx, px, py, pw, ph, 0.06f, 0.08f, 0.11f, 0.82f, 6.0f * scale);
+                    if (d->draw_rect_outline != nullptr) {
+                        d->draw_rect_outline(d->ctx, px, py, pw, ph, kCyan.r, kCyan.g, kCyan.b, 0.85f, 6.0f * scale,
+                                             1.5f * scale);
+                    }
+                    d->draw_text(d->ctx, px + pad_x, py + pad_y, sv(label), text_scale, kCyan.r, kCyan.g, kCyan.b,
+                                 0.98f, VISE_TEXT_ALIGN_LEFT);
+                }
+            }
+        }
         return;
     }
 
@@ -686,6 +717,7 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         if (s.tcs_active.load(kRelaxed)) w.append_badge("TCS ");
         if (s.esc_active.load(kRelaxed)) w.append_badge("ESC ");
         if (s.jake_active.load(kRelaxed)) w.append_badge("JAKE ");
+        if (s.kb_soft_active.load(kRelaxed)) w.append_badge("SOFT ");
         if (s.temp_manual_gear.load(kRelaxed) > 0) w.append_badge("D-MAN ");
         const auto tmode = static_cast<TruckMode>(s.live_truck_range_splitter.load(kRelaxed));
         if (tmode == TruckMode::Always || (tmode == TruckMode::Auto && s.is_heavy_truck.load(kRelaxed))) {

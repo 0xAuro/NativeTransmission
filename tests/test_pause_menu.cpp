@@ -258,6 +258,8 @@ TEST_CASE("All 5 tabs, dependent sub-rows, metadata, labels, sliders, and resets
     rich.overrun_burble = true;
     rich.exhaust_flames = ExhaustFlameMode::Backfire;
     rich.engine_damage = true;
+    rich.plane_throttle_hold = true;
+    rich.kb_soft_throttle = true;
     rich.hud_fuel_gauge = true;
     rich.hud_engine_sensors = true;
     rich.hud_speed_x = 40.0f;
@@ -317,4 +319,52 @@ TEST_CASE("All 5 tabs, dependent sub-rows, metadata, labels, sliders, and resets
     }
     const std::string out_ini = update_ini_from_pause_state("", st);
     CHECK_FALSE(out_ini.empty());
+}
+
+TEST_CASE("Every bindable key in Pause Menu formats cleanly without '?' and round-trips through INI") {
+    PauseMenuState st;
+    st.open_with(Config{});
+    REQUIRE(select_row_in_tab(st, PauseTab::System, PauseRow::KeyShiftUp));
+    const auto [start_pos, total] = st.selector_position(PauseRow::KeyShiftUp);
+    CHECK(total >= 15u);
+    (void)start_pos;
+    bool saw_mouse4 = false;
+    bool saw_mouse5 = false;
+    for (std::size_t i = 0; i < total; ++i) {
+        const std::string lbl = st.value_label(PauseRow::KeyShiftUp, false);
+        CHECK(lbl != "?");
+        CHECK_FALSE(lbl.empty());
+        if (lbl == "Mouse4") saw_mouse4 = true;
+        if (lbl == "Mouse5") saw_mouse5 = true;
+        const auto parsed = parse_config(update_ini_from_pause_state("", st));
+        CHECK(parsed.warnings.empty());
+        CHECK(parsed.config.keys.up == st.cfg.keys.up);
+        st.apply(PauseAction{PauseActionKind::Right, false});
+    }
+    CHECK(saw_mouse4);
+    CHECK(saw_mouse5);
+
+    // Progressive disclosure: KbSoftThrottleCap and PlaneThrottlePreset hide when Off and show when On.
+    st.open_with(Config{});
+    st.select_tab(static_cast<std::size_t>(PauseTab::System));
+    auto sys_rows = st.visible_rows();
+    CHECK(std::find(sys_rows.begin(), sys_rows.end(), PauseRow::KeyPark) != sys_rows.end());
+    CHECK(std::find(sys_rows.begin(), sys_rows.end(), PauseRow::KbSoftThrottleCap) == sys_rows.end());
+    REQUIRE(select_row_in_tab(st, PauseTab::System, PauseRow::KbSoftThrottle));
+    st.apply(PauseAction{PauseActionKind::Accept, false});
+    sys_rows = st.visible_rows();
+    CHECK(std::find(sys_rows.begin(), sys_rows.end(), PauseRow::KbSoftThrottleCap) != sys_rows.end());
+
+    st.select_tab(static_cast<std::size_t>(PauseTab::Assists));
+    auto ast_rows = st.visible_rows();
+    CHECK(std::find(ast_rows.begin(), ast_rows.end(), PauseRow::PlaneThrottlePreset) == ast_rows.end());
+    REQUIRE(select_row_in_tab(st, PauseTab::Assists, PauseRow::PlaneThrottleHold));
+    st.apply(PauseAction{PauseActionKind::Accept, false});
+    ast_rows = st.visible_rows();
+    CHECK(std::find(ast_rows.begin(), ast_rows.end(), PauseRow::PlaneThrottlePreset) != ast_rows.end());
+
+    const auto parsed = parse_config(update_ini_from_pause_state("", st));
+    CHECK(parsed.warnings.empty());
+    CHECK(parsed.config.kb_soft_throttle);
+    CHECK(parsed.config.plane_throttle_hold);
 }

@@ -108,6 +108,8 @@ KeyMatch apply_bool_key(Config& cfg, std::string_view key, std::string_view valu
         {"auto_clutch_when_armed", &Config::auto_clutch_when_armed},
         {"stall_engine", &Config::stall_engine},
         {"engine_damage", &Config::engine_damage},
+        {"kb_soft_throttle", &Config::kb_soft_throttle},
+        {"plane_throttle_hold", &Config::plane_throttle_hold},
         {"check_updates", &Config::check_updates},
         {"warn_outdated_vise", &Config::warn_outdated_vise},
         {"log", &Config::log},
@@ -151,6 +153,8 @@ KeyMatch apply_float_key(Config& cfg, std::string_view key, std::string_view val
         {"hud_fuel_warn_pct", &Config::hud_fuel_warn_pct, 5.0f, 40.0f},
         {"creep_strength", &Config::creep_strength, 0.2f, 2.0f},
         {"engine_damage_scale", &Config::engine_damage_scale, 0.1f, 5.0f},
+        {"kb_soft_throttle_cap", &Config::kb_soft_throttle_cap, 0.20f, 0.85f},
+        {"plane_throttle_preset", &Config::plane_throttle_preset, 0.20f, 0.90f},
         {"hud_size", &Config::hud_size, 75.0f, 400.0f},
         {"hud_x", &Config::hud_x, 0.0f, 100.0f},
         {"hud_y", &Config::hud_y, 0.0f, 100.0f},
@@ -282,8 +286,8 @@ KeyMatch apply_binding_key(Config& cfg, std::string_view key, std::string_view v
     };
     static constexpr KeyBindField kKeyFields[] = {
         {"key_up", &KeyBindings::up, false},        {"key_down", &KeyBindings::down, false},
-        {"key_clutch", &KeyBindings::clutch, true}, {"key_toggle", &KeyBindings::toggle, true},
-        {"key_gauge", &KeyBindings::gauge, true},
+        {"key_park", &KeyBindings::park, true},     {"key_clutch", &KeyBindings::clutch, true},
+        {"key_toggle", &KeyBindings::toggle, true}, {"key_gauge", &KeyBindings::gauge, true},
     };
     for (const auto& f : kKeyFields) {
         if (key != f.name) continue;
@@ -482,13 +486,13 @@ void validate_config_bindings(ConfigResult& r) {
     }
     {
         const auto& k = r.config.keys;
-        const std::uint8_t all[] = {k.up, k.down, k.clutch, k.toggle, k.gauge};
+        const std::uint8_t all[] = {k.up, k.down, k.park, k.clutch, k.toggle, k.gauge};
         bool clash = false;
         for (std::size_t i = 0; i < std::size(all); ++i)
             for (std::size_t j = i + 1; j < std::size(all); ++j) clash |= all[i] != 0 && all[i] == all[j];
         if (clash) {
             r.warnings.emplace_back(
-                "key_up, key_down, key_clutch, key_toggle and key_gauge share a key; using [ ] - = 0");
+                "key_up, key_down, key_park, key_clutch, key_toggle and key_gauge share a key; using [ ] P - = 0");
             r.config.keys = KeyBindings{};
         }
     }
@@ -858,11 +862,14 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Gamepad gauge cycle button (hold hands_off + press this to cycle HUD, or \"off\").\n"
      "gauge_toggle = B"},
     {"key_up",
-     "; Keyboard shift-up key.\n"
+     "; Keyboard or mouse shift-up binding (supports Mouse3/Mouse4/Mouse5, PgUp/PgDn, Num+/-).\n"
      "key_up = ["},
     {"key_down",
-     "; Keyboard shift-down key (hold ~1.2s while stopped for Park).\n"
+     "; Keyboard or mouse shift-down binding (hold ~1.2s while stopped for Park).\n"
      "key_down = ]"},
+    {"key_park",
+     "; Keyboard dedicated Park (P) toggle key while stopped in Manual or Real Auto, or \"off\".\n"
+     "key_park = P"},
     {"key_clutch",
      "; Keyboard clutch key, or \"off\".\n"
      "key_clutch = -"},
@@ -872,6 +879,18 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"key_gauge",
      "; Keyboard HUD cycle key, or \"off\".\n"
      "key_gauge = 0"},
+    {"kb_soft_throttle",
+     "; Opt-in: single W press cruises at partial throttle; double-tap W for 100% full throttle.\n"
+     "kb_soft_throttle = false"},
+    {"kb_soft_throttle_cap",
+     "; Partial throttle ceiling (0.20 to 0.85) for single W hold when kb_soft_throttle is true.\n"
+     "kb_soft_throttle_cap = 0.45"},
+    {"plane_throttle_hold",
+     "; Opt-in: cruise throttle hold in planes (toggle = / X+B, step +/-10%, double-tap gas or brake to cancel).\n"
+     "plane_throttle_hold = false"},
+    {"plane_throttle_preset",
+     "; Default plane throttle hold level (0.20 to 0.90) when engaged.\n"
+     "plane_throttle_preset = 0.50"},
     {"check_updates",
      "; One-shot startup check for newer NativeTransmission releases on GitHub.\n"
      "check_updates = true"},

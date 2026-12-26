@@ -83,6 +83,8 @@ enum class PauseRow : std::size_t {
     EngineDamageScale,
     TruckRangeSplitter,
     JakeBrake,
+    PlaneThrottleHold,
+    PlaneThrottlePreset,
 
     // Tab 3: HUD & GAUGES
     SpeedUnit,
@@ -151,9 +153,12 @@ enum class PauseRow : std::size_t {
     PadGaugeToggle,
     KeyShiftUp,
     KeyShiftDown,
+    KeyPark,
     KeyClutch,
     KeyToggle,
     KeyGauge,
+    KbSoftThrottle,
+    KbSoftThrottleCap,
     PauseMenuEntry,
     CheckUpdates,
     WarnOutdatedVise,

@@ -503,13 +503,21 @@ struct SharedState {
     std::atomic<bool> manual{false};
     std::atomic<std::uint8_t> drive_mode{static_cast<std::uint8_t>(DriveMode::Stock)};
     std::atomic<std::int8_t> prnd_sel{static_cast<std::int8_t>(PrndPos::Drive)};
-    std::atomic<std::int32_t> pending{0};  // shifts asked for and not yet applied: + up, - down
-    std::atomic<bool> park_req{false};     // hold shift-down requested Park (P)
-    std::atomic<bool> clutch{false};       // combined clutch state (pad_clutch || kb_clutch)
-    std::atomic<bool> pad_clutch{false};   // gamepad clutch button is held
-    std::atomic<bool> kb_clutch{false};    // keyboard clutch key is held
-    AtomicFloat lt;                        // left trigger 0..1 (raw physical)
-    AtomicFloat rt;                        // right trigger 0..1 (raw physical), for finding the player's car
+    std::atomic<std::int32_t> pending{0};     // shifts asked for and not yet applied: + up, - down
+    std::atomic<bool> park_req{false};        // hold shift-down or dedicated Park key requested Park (P)
+    std::atomic<bool> unpark_req{false};      // dedicated Park key requested leaving Park (P)
+    std::atomic<bool> clutch{false};          // combined clutch state (pad_clutch || kb_clutch)
+    std::atomic<bool> pad_clutch{false};      // gamepad clutch button is held
+    std::atomic<bool> kb_clutch{false};       // keyboard clutch key is held
+    std::atomic<bool> kb_soft_active{false};  // keyboard soft throttle currently capping W gas
+    AtomicFloat kb_throttle_cap;              // active soft-throttle cap [0.20..0.85] when kb_soft_active
+    std::atomic<bool> in_plane{false};        // player is piloting a plane with plane_throttle_hold enabled
+    std::atomic<bool> plane_hold_active{false};
+    AtomicFloat plane_hold_level;                 // held aircraft throttle [0.20..1.0] when plane_hold_active
+    std::atomic<bool> plane_toggle_req{false};    // gamepad X+B toggle request while in a plane
+    std::atomic<std::int32_t> plane_step_req{0};  // gamepad +/-10% step request while plane hold is active
+    AtomicFloat lt;                               // left trigger 0..1 (raw physical)
+    AtomicFloat rt;                               // right trigger 0..1 (raw physical), for finding the player's car
 
     // Input thread → HUD (overlay thread).
     std::atomic<std::int8_t> gauge_mode{static_cast<std::int8_t>(GaugeMode::Full)};  // Full -> GearOnly -> Off
@@ -700,6 +708,10 @@ struct SharedState {
     std::atomic<bool> live_engine_damage{true};
     AtomicFloat live_engine_damage_scale;
     AtomicFloat live_over_rev_limit;
+    std::atomic<bool> live_kb_soft_throttle{false};
+    AtomicFloat live_kb_soft_throttle_cap;
+    std::atomic<bool> live_plane_throttle_hold{false};
+    AtomicFloat live_plane_throttle_preset;
     std::atomic<bool> live_log{false};
 
     // Event counters for the log (the script tick logs what changed).
@@ -839,6 +851,7 @@ struct SharedState {
             gear.store(1, std::memory_order_relaxed);
         }
         park_req.store(false, std::memory_order_relaxed);
+        unpark_req.store(false, std::memory_order_relaxed);
         stalled.store(false, std::memory_order_relaxed);
         pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
         pending.store(0, std::memory_order_relaxed);
@@ -858,6 +871,7 @@ struct SharedState {
         }
         in_top_gear.store(false, std::memory_order_relaxed);
         park_req.store(false, std::memory_order_relaxed);
+        unpark_req.store(false, std::memory_order_relaxed);
         stalled.store(false, std::memory_order_relaxed);
         pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
         pending.store(0, std::memory_order_relaxed);
@@ -898,7 +912,11 @@ struct SharedState {
     // gearbox pointer (no RT press yet) or while the engine is stalled.
     void step_pre_drive_shift(float road_speed_ms) {
         const bool req_park = park_req.exchange(false, std::memory_order_relaxed);
-        const std::int32_t p = pending.exchange(0, std::memory_order_relaxed);
+        const bool req_unpark = unpark_req.exchange(false, std::memory_order_relaxed);
+        std::int32_t p = pending.exchange(0, std::memory_order_relaxed);
+        if (req_unpark && parked.load(std::memory_order_relaxed) && p == 0) {
+            p = 1;
+        }
         const bool can_rev = uses_reverse_gear();
         if (current_drive_mode() == DriveMode::RealAuto) {
             const float fwd_spd =
@@ -1040,6 +1058,9 @@ struct SharedState {
         creep_torque_scale.store(0.0f);
         pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
         park_req.store(false, std::memory_order_relaxed);
+        unpark_req.store(false, std::memory_order_relaxed);
+        kb_soft_active.store(false, std::memory_order_relaxed);
+        kb_throttle_cap.store(1.0f);
         forward_speed.store(0.0f);
         forward_speed_valid.store(false, std::memory_order_relaxed);
         gauge_prompt.store(false, std::memory_order_relaxed);
