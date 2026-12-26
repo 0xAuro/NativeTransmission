@@ -9,7 +9,7 @@ option(MT_BUILD_TESTS "Build the core unit tests" ON)
 option(MT_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 option(MT_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer (non-MSVC)" OFF)
 set(MT_VISE_SDK_DIR "" CACHE PATH "Use a local VISE sdk/include folder instead of downloading the SDK")
-set(MT_VISE_TAG "v0.9.5" CACHE STRING "VISE release whose SDK headers we build against")
+set(MT_VISE_TAG "7dfdc11b2123dc3cf6a613cf1873e6679faa2f30" CACHE STRING "VISE release commit whose SDK headers we build against") # v1.0.1
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -29,8 +29,7 @@ if(MT_VISE_SDK_DIR)
 else()
     FetchContent_Declare(vise
         GIT_REPOSITORY https://github.com/letilav0/VISE.git
-        GIT_TAG        ${MT_VISE_TAG}
-        GIT_SHALLOW    TRUE
+        GIT_TAG        ${MT_VISE_TAG} # v1.0.1
         SOURCE_SUBDIR  sdk/include)
     FetchContent_MakeAvailable(vise)
     set(_vise_include "${vise_SOURCE_DIR}/sdk/include")
@@ -54,8 +53,7 @@ if(WIN32)
     enable_language(C)
     FetchContent_Declare(minhook
         GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
-        GIT_TAG        v1.3.4
-        GIT_SHALLOW    TRUE
+        GIT_TAG        c3fcafdc10146beb5919319d0683e44e3c30d537 # v1.3.4
         SOURCE_SUBDIR  include)
     FetchContent_MakeAvailable(minhook)
     add_library(mt_minhook STATIC
@@ -72,8 +70,8 @@ if(WIN32)
     set(ZYDIS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(safetyhook
         GIT_REPOSITORY https://github.com/cursey/safetyhook.git
-        GIT_TAG        v0.6.9
-        GIT_SHALLOW    TRUE)
+        GIT_TAG        c3f3f306a0f12d1811c0b713ad2ed2a8ddc6cf55 # v0.6.9
+    )
     FetchContent_MakeAvailable(safetyhook)
 endif()
 
@@ -168,8 +166,7 @@ if(MT_BUILD_TESTS)
     # Header only; its own CMakeLists predates CMake 4, so we don't add_subdirectory it.
     FetchContent_Declare(doctest
         GIT_REPOSITORY https://github.com/doctest/doctest.git
-        GIT_TAG        v2.4.12
-        GIT_SHALLOW    TRUE
+        GIT_TAG        1da23a3e8119ec5cce4f9388e91b065e20bf06f5 # v2.4.12
         SOURCE_SUBDIR  doctest)
     FetchContent_MakeAvailable(doctest)
     add_library(mt_doctest INTERFACE)

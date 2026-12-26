@@ -154,7 +154,7 @@ XInputGetStateFn resolve_xinput() {
     static XInputGetStateFn fn = []() -> XInputGetStateFn {
         for (const wchar_t* dll : {L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll"}) {
             HMODULE h = GetModuleHandleW(dll);
-            if (!h) h = LoadLibraryW(dll);
+            if (!h) h = LoadLibraryExW(dll, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
             if (!h) continue;
             if (auto* p = reinterpret_cast<XInputGetStateFn>(GetProcAddress(h, "XInputGetState"))) return p;
         }

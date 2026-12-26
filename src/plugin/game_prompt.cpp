@@ -345,13 +345,19 @@ void ensure_atlas_prompt_observer() {
     vise_target_image_info_v1 img{};
     img.size = sizeof(img);
     if (g_host->target_image != nullptr && g_host->target_image(g_host->ctx, &img) == VISE_OK &&
-        img.base_address != 0) {
-        g_prompt_mgr_global.store(static_cast<std::uintptr_t>(img.base_address + game::kPromptMgrGlobalRva), kRelaxed);
+        img.base_address != 0 && img.image_size != 0) {
+        const auto base = static_cast<std::uintptr_t>(img.base_address);
+        const auto image_size = static_cast<std::size_t>(img.image_size);
+        const PeTextRange text = pe_find_text_section(base, image_size);
         static constexpr std::array<std::uint8_t, 12> kRegPromptPrologue = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54,
                                                                             0x56, 0x57, 0x55, 0x53, 0x48, 0x83};
-        const auto* target = reinterpret_cast<const void*>(img.base_address + game::kRegisterPromptRva);
+        if (data_rva_readable(base, image_size, game::kPromptMgrGlobalRva, sizeof(std::uintptr_t))) {
+            g_prompt_mgr_global.store(static_cast<std::uintptr_t>(base + game::kPromptMgrGlobalRva), kRelaxed);
+        }
+        const auto* target = reinterpret_cast<const void*>(base + game::kRegisterPromptRva);
         const vise::Host api(g_host);
-        if (bytes_match_prompt(target, kRegPromptPrologue.data(), kRegPromptPrologue.size()) &&
+        if (code_rva_in_text(base, text, game::kRegisterPromptRva, kRegPromptPrologue.size()) &&
+            bytes_match_prompt(target, kRegPromptPrologue.data(), kRegPromptPrologue.size()) &&
             api.register_hook<RegisterPromptFn>(game::kRegisterPromptRva, &register_prompt_detour, &g_reg_prompt_orig,
                                                 &g_reg_prompt_hook) == VISE_OK) {
             MT_INFO("hud: dynamic camera-menu prompt observer installed (prompt_mgr + register_prompt)");

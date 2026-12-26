@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <vector>
 
 namespace mt {
@@ -38,6 +39,10 @@ std::optional<std::string> read_json_string(std::string_view json, std::size_t& 
         }
     }
     return std::nullopt;
+}
+
+float sanitize_toast_height(float h) noexcept {
+    return std::isfinite(h) ? std::clamp(h, 0.0f, 1080.0f) : 0.0f;
 }
 
 }  // namespace
@@ -136,8 +141,15 @@ float toast_alpha(float elapsed_s, float total_s) {
 
 void toast_board_expire_stale(ToastBoard& board, std::uint64_t now_ms) {
     if (board.version != 1) board.version = 1;
+    constexpr std::uint64_t kMaxFutureSkewMs = 1000u;
+    if (board.high_prio_wait_until_ms > now_ms + kMaxFutureSkewMs) {
+        board.high_prio_wait_until_ms = 0;
+    }
     for (auto& e : board.entries) {
-        if (e.active != 0 && now_ms > e.heartbeat_ms && (now_ms - e.heartbeat_ms) > kToastStaleMs) {
+        if (e.active == 0) continue;
+        const bool stale = now_ms > e.heartbeat_ms && (now_ms - e.heartbeat_ms) > kToastStaleMs;
+        const bool future_poisoned = e.heartbeat_ms > now_ms + kMaxFutureSkewMs;
+        if (stale || future_poisoned) {
             e.active = 0;
         }
     }
@@ -145,6 +157,7 @@ void toast_board_expire_stale(ToastBoard& board, std::uint64_t now_ms) {
 
 bool toast_board_try_acquire(ToastBoard& board, std::uint64_t now_ms, std::uint64_t owner_key, std::uint32_t priority,
                              float initial_height) {
+    const float safe_h = sanitize_toast_height(initial_height);
     for (auto& e : board.entries) {
         if (e.active != 0 && e.owner_key == owner_key) {
             e.heartbeat_ms = now_ms;
@@ -154,7 +167,7 @@ bool toast_board_try_acquire(ToastBoard& board, std::uint64_t now_ms, std::uint6
     if (priority >= kToastPrioFeature && now_ms < board.high_prio_wait_until_ms) return false;
     for (auto& e : board.entries) {
         if (e.active == 0) {
-            e = ToastBoardEntry{1, priority, owner_key, now_ms, now_ms, initial_height, 0};
+            e = ToastBoardEntry{1, priority, owner_key, now_ms, now_ms, safe_h, 0};
             return true;
         }
     }
@@ -164,13 +177,14 @@ bool toast_board_try_acquire(ToastBoard& board, std::uint64_t now_ms, std::uint6
 
 float toast_board_target_y(ToastBoard& board, std::uint64_t now_ms, std::uint64_t owner_key, float height_px,
                            float base_y, float gap_px) {
+    const float safe_h = sanitize_toast_height(height_px);
     std::vector<ToastBoardEntry> active;
     active.reserve(kMaxVisibleToasts);
     for (auto& e : board.entries) {
         if (e.active != 0) {
             if (e.owner_key == owner_key) {
                 e.heartbeat_ms = now_ms;
-                e.height_px = height_px;
+                e.height_px = safe_h;
             }
             active.push_back(e);
         }
@@ -183,7 +197,7 @@ float toast_board_target_y(ToastBoard& board, std::uint64_t now_ms, std::uint64_
     float cur_y = base_y;
     for (const auto& e : active) {
         if (e.owner_key == owner_key) break;
-        cur_y += std::max(e.height_px, 40.0f) + gap_px;
+        cur_y += std::max(sanitize_toast_height(e.height_px), 40.0f) + gap_px;
     }
     return cur_y;
 }
@@ -192,6 +206,10 @@ void toast_board_release(ToastBoard& board, std::uint64_t owner_key) {
     for (auto& e : board.entries) {
         if (e.active != 0 && e.owner_key == owner_key) e.active = 0;
     }
+}
+
+float sanitize_toast_height(float h) noexcept {
+    return std::isfinite(h) ? std::clamp(h, 0.0f, 1080.0f) : 0.0f;
 }
 
 }  // namespace mt

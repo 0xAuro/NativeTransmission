@@ -7,6 +7,7 @@
 // Every hook validates its exact byte signature before installing.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 
@@ -30,7 +31,7 @@ struct DashboardTelemetry {
     bool valid = false;
 };
 
-void mid_hooks_install(std::uintptr_t image_base);
+void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size);
 void mid_hooks_remove();
 
 // Sets the active player vehicle target for telemetry & audio hooks.
