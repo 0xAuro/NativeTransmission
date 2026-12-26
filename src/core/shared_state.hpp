@@ -345,6 +345,114 @@ inline bool should_apply_gas_cap(float gas_cap, float driver_gas) {
     return gas_cap < 0.99f && driver_gas > gas_cap;
 }
 
+// GameInput keyboard reading entry (official GameInputKeyState ABI, 12 bytes).
+struct GameInputKeyEntry {
+    std::uint32_t scan_code = 0;
+    std::uint32_t code_point = 0;
+    std::uint8_t virtual_key = 0;
+    bool is_dead_key = false;
+    bool operator==(const GameInputKeyEntry&) const = default;
+};
+static_assert(sizeof(GameInputKeyEntry) == 12);
+
+inline constexpr float kKbStopThreshMs = 0.85f;  // ~1.9 mph; hand off S brake to native brake before RAGE reverses
+inline constexpr float kRevKbInjectBrakeMinSpeedMs = 1.5f;  // ~3.3 mph; below this native brake stops cleanly
+
+struct KbKeyRoute {
+    bool active = false;
+    bool in_reverse = false;
+    bool parked = false;
+    bool burnout_active = false;
+    float road_speed_ms = 0.0f;
+    std::optional<float> forward_speed_ms = std::nullopt;
+    float stop_thresh_ms = kKbStopThreshMs;
+    std::uint32_t w_scan_code = 0x11u;
+    std::uint32_t s_scan_code = 0x1Fu;
+};
+
+// Transforms IGameInputReading::GetKeyState entries in-place for Real Auto & Manual modes
+// (controller parity at the pre-engine hardware reading boundary):
+// - Forward / Neutral / Park: drops S below stop_thresh (or when rolling backward) so RAGE never
+//   treats S as reverse throttle or revs against the held brakes; preserves S during standing burnouts.
+// - Reverse: rewrites W -> S (gas drives backwards cleanly), rewrites S -> W while moving fast
+//   backwards (> 1.5 m/s) for native braking, and drops both W & S once slowing/stopped so native
+//   SET_VEHICLE_BRAKE brings the car to a calm idle stop with zero revving.
+// - Non-pedal keys (A/D/Space/shift keys/etc.), motorcycles, and Native Auto pass through untouched.
+inline std::size_t transform_gameinput_keys(GameInputKeyEntry* keys, std::size_t count, const KbKeyRoute& r) {
+    if (!r.active || keys == nullptr || count == 0u) return count;
+    auto is_w = [&](const GameInputKeyEntry& k) {
+        return k.virtual_key == 'W' || (k.virtual_key == 0u && r.w_scan_code != 0u && k.scan_code == r.w_scan_code);
+    };
+    auto is_s = [&](const GameInputKeyEntry& k) {
+        return k.virtual_key == 'S' || (k.virtual_key == 0u && r.s_scan_code != 0u && k.scan_code == r.s_scan_code);
+    };
+    bool has_w = false;
+    bool has_s = false;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (is_w(keys[i])) has_w = true;
+        if (is_s(keys[i])) has_s = true;
+    }
+    if (!has_w && !has_s) return count;
+
+    const float signed_spd =
+        r.forward_speed_ms.has_value() ? *r.forward_speed_ms : (r.in_reverse ? -r.road_speed_ms : r.road_speed_ms);
+    const bool stopped = r.road_speed_ms <= r.stop_thresh_ms;
+    const bool moving_bwd = signed_spd < -kStoppedSpeedMs;
+
+    enum class KeyAction : std::uint8_t { Keep, Drop, SwapToW, SwapToS };
+    KeyAction w_act = KeyAction::Keep;
+    KeyAction s_act = KeyAction::Keep;
+
+    if (r.parked) {
+        if (has_s) s_act = KeyAction::Drop;
+    } else if (r.in_reverse) {
+        if (has_s) {
+            w_act = KeyAction::Drop;
+            s_act =
+                (moving_bwd && r.road_speed_ms > kRevKbInjectBrakeMinSpeedMs) ? KeyAction::SwapToW : KeyAction::Drop;
+        } else if (has_w) {
+            w_act = KeyAction::SwapToS;
+        }
+    } else if (has_s && !r.burnout_active && (stopped || moving_bwd)) {
+        s_act = KeyAction::Drop;
+    }
+
+    if (w_act == KeyAction::Keep && s_act == KeyAction::Keep) return count;
+
+    std::size_t out_n = 0;
+    bool emitted_w = false;
+    bool emitted_s = false;
+    for (std::size_t i = 0; i < count; ++i) {
+        GameInputKeyEntry e = keys[i];
+        if (is_w(e)) {
+            if (w_act == KeyAction::Drop) continue;
+            if (w_act == KeyAction::SwapToS) {
+                if (emitted_s) continue;
+                e = GameInputKeyEntry{r.s_scan_code, 0u, static_cast<std::uint8_t>('S'), false};
+                emitted_s = true;
+            } else {
+                if (emitted_w) continue;
+                emitted_w = true;
+            }
+        } else if (is_s(e)) {
+            if (s_act == KeyAction::Drop) continue;
+            if (s_act == KeyAction::SwapToW) {
+                if (emitted_w) continue;
+                e = GameInputKeyEntry{r.w_scan_code, 0u, static_cast<std::uint8_t>('W'), false};
+                emitted_w = true;
+            } else {
+                if (emitted_s) continue;
+                emitted_s = true;
+            }
+        }
+        keys[out_n++] = e;
+    }
+    for (std::size_t i = out_n; i < count; ++i) {
+        keys[i] = GameInputKeyEntry{};
+    }
+    return out_n;
+}
+
 // Whether automatic mode should keep the brake lights illuminated while the car
 // is fully stopped with the engine running (after forward driving or reversing).
 // Releases immediately on gas (RT), reverse/brake trigger (LT), gearbox throttle,
@@ -568,6 +676,7 @@ struct SharedState {
     AtomicFloat rt;                               // right trigger 0..1 (raw physical gamepad)
     AtomicFloat kb_gas;                           // keyboard throttle (W) 0..1 when focused & driving
     AtomicFloat kb_brake;                         // keyboard brake (S) 0..1 when focused & driving
+    std::atomic<bool> brake_hold_active{false};   // vehicle_probe standstill brake hysteresis active
 
     // Input thread → HUD (overlay thread).
     std::atomic<std::int8_t> gauge_mode{static_cast<std::int8_t>(GaugeMode::Full)};  // Full -> GearOnly -> Off
@@ -1144,6 +1253,7 @@ struct SharedState {
         engine_throttle.store(0.0f);
         kb_gas.store(0.0f);
         kb_brake.store(0.0f);
+        brake_hold_active.store(false, std::memory_order_relaxed);
         pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
         park_req.store(false, std::memory_order_relaxed);
         unpark_req.store(false, std::memory_order_relaxed);

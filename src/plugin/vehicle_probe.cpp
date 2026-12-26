@@ -712,6 +712,8 @@ InVehicle probe(double dt) {
     s.is_motorcycle.store(in_veh == InVehicle::Yes && has_veh && g_cached_veh_is_motorcycle, std::memory_order_relaxed);
 
     // ---- Telemetry, ECS sensors, Driving Assists, Line-Lock & Exhaust FX ----
+    const float pad_rt = s.rt.load();
+    const float pad_lt = s.lt.load();
     const float driver_gas = s.driver_gas();
     const float driver_brake = s.driver_brake();
     const bool cur_rev_state = s.in_reverse.load(std::memory_order_relaxed);
@@ -869,11 +871,12 @@ InVehicle probe(double dt) {
                                          ? std::clamp(s.kb_throttle_cap.load(), 0.20f, 1.0f)
                                          : 1.0f;
                 const float gas_cap = std::min({assist.throttle_cap, lim_cap, kb_cap});
-                if (should_apply_gas_cap(gas_cap, eff_gas)) {
+                if (!cur_rev_state && should_apply_gas_cap(gas_cap, eff_gas)) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey, gas_cap, 45);
                     g_gas_override_active = true;
                 } else if (g_gas_override_active) {
-                    write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey, eff_gas, 1);
+                    write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey,
+                                        cur_rev_state ? 0.0f : eff_gas, 1);
                     g_gas_override_active = false;
                 }
 
@@ -1000,9 +1003,13 @@ InVehicle probe(double dt) {
     const bool rt_held = eff_gas >= 0.05f;
     const bool brake_only = lt_held && !rt_held;
     const bool has_rev_gear = s.uses_reverse_gear();
+    const bool kb_route_active = controlled_in_car && has_veh && !service_menu && !shop_or_cutscene && pad_rt < 0.05f &&
+                                 pad_lt <= kBrakeCancelNorm;
+    const bool kb_braking = kb_route_active && s.kb_brake.load() > kBrakeCancelNorm;
     const float stop_thresh = g_brake_hold_active ? 1.5f : (kStoppedSpeedMs + 0.1f);
+    const float eff_stop_thresh = kb_braking ? std::max(stop_thresh, kKbStopThreshMs) : stop_thresh;
     const bool want_stopped_brake =
-        controlled_driving && has_rev_gear && !service_menu && brake_only && speed <= stop_thresh;
+        controlled_driving && has_rev_gear && !service_menu && brake_only && speed <= eff_stop_thresh;
     const bool cur_in_rev = cur_rev_state;
     const bool fwd_valid = s.forward_speed_valid.load(std::memory_order_relaxed);
     const float fwd_spd = fwd_valid ? s.forward_speed.load() : 0.0f;
@@ -1011,6 +1018,7 @@ InVehicle probe(double dt) {
         ((!cur_in_rev && fwd_spd < -kStoppedSpeedMs) || (cur_in_rev && fwd_spd > kStoppedSpeedMs));
     const bool launch_staged_hold =
         controlled_in_car && has_veh && !service_menu && s.launch_staged.load(std::memory_order_relaxed);
+    const bool want_rev_kb_brake = kb_braking && has_rev_gear && cur_in_rev;
     const bool neutral_stopped_rev = controlled_in_car && !service_menu &&
                                      s.neutral_gear.load(std::memory_order_relaxed) && speed <= 0.35f && rt_held;
     auto game_window_focused = []() -> bool {
@@ -1049,7 +1057,9 @@ InVehicle probe(double dt) {
     // In Park, Launch Control staging, or revving at a full stop in Neutral: hold native handbrake
     // so revving never creeps forward or burns out. Keep brake lights illuminated when holding
     // brakes or when auto-brake-lights applies while stopped and revving in Neutral/handbrake.
-    if ((parked || want_stopped_brake || want_mismatch_brake || launch_staged_hold || neutral_stopped_rev) && has_veh) {
+    if ((parked || want_stopped_brake || want_mismatch_brake || want_rev_kb_brake || launch_staged_hold ||
+         neutral_stopped_rev) &&
+        has_veh) {
         if ((g_brake_hold_active || g_handbrake_active || g_auto_brake_lights_active) &&
             (g_brake_veh_lo != veh_lo || g_brake_veh_hi != veh_hi)) {
             release_brake_hold();
@@ -1060,10 +1070,12 @@ InVehicle probe(double dt) {
             g_auto_brake_lights_active = false;
             set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, false);
         }
-        if ((want_stopped_brake || want_mismatch_brake) && !parked && !launch_staged_hold && !neutral_stopped_rev) {
+        if ((want_stopped_brake || want_mismatch_brake || want_rev_kb_brake) && !parked && !launch_staged_hold &&
+            !neutral_stopped_rev) {
             g_brake_hold_active = true;
-            const float brake_amt =
-                (want_stopped_brake && !want_mismatch_brake) ? 1.0f : std::clamp(eff_brake, 0.0f, 1.0f);
+            const float brake_amt = (want_stopped_brake && !want_mismatch_brake)
+                                        ? 1.0f
+                                        : std::clamp(want_rev_kb_brake ? 1.0f : eff_brake, 0.0f, 1.0f);
             set_vehicle_brake_amount(veh_lo, veh_hi, brake_amt);
         } else if (g_brake_hold_active) {
             g_brake_hold_active = false;
@@ -1100,6 +1112,7 @@ InVehicle probe(double dt) {
     } else {
         release_brake_hold();
     }
+    s.brake_hold_active.store(g_brake_hold_active, std::memory_order_relaxed);
 
     // Car-aware engine wear from intentional sustained redlining, unloaded rev-bombing,
     // mechanical over-revving, and bad downshifts (manual mode only; normal top-gear driving

@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include <limits>
+#include <vector>
 
 #include "core/shared_state.hpp"
 
@@ -921,4 +922,112 @@ TEST_CASE("toggling into Native Auto (Stock) clears all creep, limiter, launch, 
     CHECK(s.temp_manual_gear.load() == 0);
     CHECK_FALSE(s.kb_soft_active.load());
     CHECK(s.kb_throttle_cap.load() == doctest::Approx(1.0f));
+}
+
+TEST_CASE("transform_gameinput_keys prevents stop-revving and gives W=gas / S=brake parity in reverse") {
+    const GameInputKeyEntry kW{0x11u, 0u, 'W', false};
+    const GameInputKeyEntry kS{0x1Fu, 0u, 'S', false};
+    const GameInputKeyEntry kA{0x1Eu, 0u, 'A', false};
+    const GameInputKeyEntry kSpace{0x39u, 0u, 0x20u, false};
+
+    auto run = [](std::vector<GameInputKeyEntry> in, const KbKeyRoute& r) {
+        const std::size_t n = transform_gameinput_keys(in.data(), in.size(), r);
+        in.resize(n);
+        return in;
+    };
+
+    // Inactive (Native Auto / motorcycle / paused): complete passthrough.
+    {
+        KbKeyRoute off{};
+        off.active = false;
+        CHECK(run({kA, kS}, off) == std::vector<GameInputKeyEntry>{kA, kS});
+    }
+
+    // Forward gear moving forward > stop_thresh: S passes through natively for normal braking.
+    {
+        KbKeyRoute r{};
+        r.active = true;
+        r.road_speed_ms = 5.0f;
+        r.forward_speed_ms = 5.0f;
+        CHECK(run({kA, kS}, r) == std::vector<GameInputKeyEntry>{kA, kS});
+    }
+
+    // Forward gear stopped or below stop_thresh: drops S while preserving steering/other keys.
+    {
+        KbKeyRoute r{};
+        r.active = true;
+        r.road_speed_ms = 0.0f;
+        r.forward_speed_ms = 0.0f;
+        CHECK(run({kA, kS, kSpace}, r) == std::vector<GameInputKeyEntry>{kA, kSpace});
+        r.road_speed_ms = 0.80f;
+        r.forward_speed_ms = 0.80f;
+        CHECK(run({kS}, r).empty());
+    }
+
+    // Forward gear rolling backward (slope or Native Auto R -> Real Auto D): drops S.
+    {
+        KbKeyRoute r{};
+        r.active = true;
+        r.road_speed_ms = 3.0f;
+        r.forward_speed_ms = -3.0f;
+        CHECK(run({kS}, r).empty());
+    }
+
+    // Active standing burnout: preserves both W and S.
+    {
+        KbKeyRoute r{};
+        r.active = true;
+        r.burnout_active = true;
+        r.road_speed_ms = 0.0f;
+        r.forward_speed_ms = 0.0f;
+        CHECK(run({kW, kS}, r) == std::vector<GameInputKeyEntry>{kW, kS});
+    }
+
+    // Park: drops S while keeping W for free-revving.
+    {
+        KbKeyRoute r{};
+        r.active = true;
+        r.parked = true;
+        CHECK(run({kS}, r).empty());
+        CHECK(run({kW, kS}, r) == std::vector<GameInputKeyEntry>{kW});
+    }
+
+    // Reverse gear + W: rewrites W -> S so gas drives smoothly backwards; other keys untouched.
+    {
+        KbKeyRoute r{};
+        r.active = true;
+        r.in_reverse = true;
+        r.road_speed_ms = 0.0f;
+        r.forward_speed_ms = 0.0f;
+        CHECK(run({kA, kW}, r) == std::vector<GameInputKeyEntry>{kA, kS});
+    }
+
+    // Reverse gear + S moving fast backward (> 1.5 m/s): rewrites S -> W for native braking.
+    {
+        KbKeyRoute r{};
+        r.active = true;
+        r.in_reverse = true;
+        r.road_speed_ms = 4.0f;
+        r.forward_speed_ms = -4.0f;
+        CHECK(run({kA, kS}, r) == std::vector<GameInputKeyEntry>{kA, kW});
+    }
+
+    // Reverse gear + S slowing below threshold or stopped: drops both S and W for calm idle stop,
+    // and zeroes dropped tail entries so callers bounding by a stale key count stop immediately.
+    {
+        KbKeyRoute r{};
+        r.active = true;
+        r.in_reverse = true;
+        r.road_speed_ms = 1.0f;
+        r.forward_speed_ms = -1.0f;
+        CHECK(run({kS}, r).empty());
+        r.road_speed_ms = 0.0f;
+        r.forward_speed_ms = 0.0f;
+        std::vector<GameInputKeyEntry> buf{kW, kS, kA};
+        const std::size_t kept = transform_gameinput_keys(buf.data(), buf.size(), r);
+        REQUIRE(kept == 1u);
+        CHECK(buf[0] == kA);
+        CHECK(buf[1] == GameInputKeyEntry{});
+        CHECK(buf[2] == GameInputKeyEntry{});
+    }
 }

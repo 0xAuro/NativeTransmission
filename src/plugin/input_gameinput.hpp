@@ -20,6 +20,8 @@ public:
 
     InstallResult install() override;
     void uninstall() override;
+    InstallResult install_keyboard_only();
+    void uninstall_keyboard_only();
     const char* name() const override { return "GameInput"; }
 
 private:
@@ -31,6 +33,8 @@ private:
     std::uint64_t first_wait_ms_ = 0;
     std::uint64_t next_probe_ms_ = 0;
     bool logged_wait_ = false;
+    std::uint64_t kb_first_wait_ms_ = 0;
+    std::uint64_t kb_next_probe_ms_ = 0;
 };
 
 }  // namespace mt::plugin
