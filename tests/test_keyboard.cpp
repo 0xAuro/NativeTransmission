@@ -174,3 +174,115 @@ TEST_CASE("holding key_down in manual mode engages Park once per hold and phone_
     CHECK(k.update({}, kManual, 4200).shift == 0);
     CHECK(k.update(up(), kManual, 4300).shift == 1);
 }
+
+TEST_CASE("mouse buttons and named navigation/numpad keys parse and round-trip cleanly") {
+    CHECK(parse_key("Mouse4") == key::kMouse4);
+    CHECK(parse_key("mouse5") == key::kMouse5);
+    CHECK(parse_key("MB4") == key::kMouse4);
+    CHECK(parse_key("xbutton2") == key::kMouse5);
+    CHECK(parse_key("Mouse3") == key::kMouse3);
+    CHECK(parse_key("PgUp") == key::kPgUp);
+    CHECK(parse_key("PageDown") == key::kPgDn);
+    CHECK(parse_key("Num+") == key::kNumAdd);
+    CHECK(parse_key("Num-") == key::kNumSub);
+    CHECK(parse_key("Up") == key::kUp);
+    CHECK(parse_key("Num9") == 0x69);
+
+    for (const char* n : {"Mouse3", "Mouse4", "Mouse5", "PgUp", "PgDn", "Num+",  "Num-", "Up",   "Down", "Left",
+                          "Right",  "Home",   "End",    "Ins",  "Del",  "Shift", "Tab",  "Back", "Num0", "Num9"}) {
+        const auto vk = parse_key(n);
+        REQUIRE(vk.has_value());
+        CHECK(key_name(*vk) == n);
+    }
+
+    const auto cfg = parse_config("key_up = Mouse5\nkey_down = Mouse4\nkey_park = P\n");
+    CHECK(cfg.warnings.empty());
+    CHECK(cfg.config.keys.up == key::kMouse5);
+    CHECK(cfg.config.keys.down == key::kMouse4);
+    CHECK(cfg.config.keys.park == key::kP);
+}
+
+TEST_CASE("dedicated key_park defaults to P, fires park_toggle once per press, and checks clashes") {
+    const auto def = parse_config("");
+    CHECK(def.config.keys.park == key::kP);
+    CHECK(parse_config("key_park = off\n").config.keys.park == 0u);
+    CHECK(parse_config("key_park = [\n").warnings.size() == 1u);
+
+    KeyboardInput k;
+    KeysDown park_down{};
+    park_down.park = true;
+    CHECK(k.update(park_down, kManual, 100).park_toggle);
+    CHECK_FALSE(k.update(park_down, kManual, 150).park_toggle);
+    CHECK_FALSE(k.update({}, kManual, 200).park_toggle);
+    CHECK_FALSE(k.update(park_down, kAuto, 250).park_toggle);
+    CHECK_FALSE(k.update({}, kAuto, 300).park_toggle);
+    CHECK(k.update(park_down, kManual, 350).park_toggle);
+
+    SharedState s;
+    s.manual.store(true);
+    s.drive_mode.store(static_cast<std::uint8_t>(DriveMode::Manual));
+    s.park_req.store(true);
+    s.step_pre_drive_shift(0.0f);
+    CHECK(s.parked.load());
+    s.unpark_req.store(true);
+    s.step_pre_drive_shift(0.0f);
+    CHECK_FALSE(s.parked.load());
+    CHECK(s.gear.load() == 1);
+}
+
+TEST_CASE("SoftThrottleState caps single W press and unlocks 100% on double-tap W") {
+    SoftThrottleState st;
+    CHECK(st.step(false, true, 0.45f, 100) == doctest::Approx(1.0f));
+    // First W hold: capped at soft_cap.
+    CHECK(st.step(true, true, 0.45f, 1000) == doctest::Approx(0.45f));
+    CHECK(st.step(true, true, 0.45f, 1100) == doctest::Approx(0.45f));
+    // Release and re-press within kThrottleDoubleTapMs -> 100% full throttle.
+    CHECK(st.step(true, false, 0.45f, 1150) == doctest::Approx(1.0f));
+    CHECK(st.step(true, true, 0.45f, 1250) == doctest::Approx(1.0f));
+    CHECK(st.step(true, true, 0.45f, 2000) == doctest::Approx(1.0f));
+    // Releasing from full throttle resets cleanly so the next single press is soft again.
+    CHECK(st.step(true, false, 0.45f, 2050) == doctest::Approx(1.0f));
+    CHECK(st.step(true, true, 0.45f, 2150) == doctest::Approx(0.45f));
+}
+
+TEST_CASE("PlaneThrottleHold toggles, steps +/-10%, and cancels on double-tap throttle or brake") {
+    PlaneThrottleHold ph;
+    // Disabled or not in plane stays off.
+    CHECK_FALSE(ph.step(false, true, true, 0, 0.50f, false, false, 100).active);
+    CHECK_FALSE(ph.step(true, false, true, 0, 0.50f, false, false, 100).active);
+
+    // Toggle engages at configured preset (50%).
+    auto o = ph.step(true, true, true, 0, 0.50f, false, false, 1000);
+    CHECK(o.active);
+    CHECK(o.throttle_floor == doctest::Approx(0.50f));
+
+    // Step up/down moves +/-10%.
+    o = ph.step(true, true, false, 1, 0.50f, false, false, 1100);
+    CHECK(o.active);
+    CHECK(o.throttle_floor == doctest::Approx(0.60f));
+    o = ph.step(true, true, false, -3, 0.50f, false, false, 1200);
+    CHECK(o.active);
+    CHECK(o.throttle_floor == doctest::Approx(0.30f));
+
+    // Single throttle tap keeps hold active; double-tap within window cancels back to manual.
+    o = ph.step(true, true, false, 0, 0.50f, true, false, 1300);
+    CHECK(o.active);
+    o = ph.step(true, true, false, 0, 0.50f, false, false, 1380);
+    CHECK(o.active);
+    o = ph.step(true, true, false, 0, 0.50f, true, false, 1500);
+    CHECK_FALSE(o.active);
+    CHECK(o.throttle_floor == doctest::Approx(0.0f));
+
+    // Re-engage via step up and verify brake cancels immediately.
+    o = ph.step(true, true, false, 1, 0.40f, false, false, 2000);
+    CHECK(o.active);
+    CHECK(o.throttle_floor == doctest::Approx(0.40f));
+    o = ph.step(true, true, false, 0, 0.40f, false, true, 2100);
+    CHECK_FALSE(o.active);
+
+    // Stepping below 20% turns hold off.
+    o = ph.step(true, true, true, 0, 0.20f, false, false, 2500);
+    CHECK(o.active);
+    o = ph.step(true, true, false, -1, 0.20f, false, false, 2600);
+    CHECK_FALSE(o.active);
+}

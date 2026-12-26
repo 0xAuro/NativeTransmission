@@ -48,6 +48,7 @@ std::uint64_t g_brake_veh_hi = 0;
 std::uint64_t g_cached_veh_lo = 0;
 std::uint64_t g_cached_veh_hi = 0;
 bool g_cached_veh_is_land = true;
+bool g_cached_veh_is_plane = false;
 bool g_cached_veh_is_heavy_truck = false;
 bool g_cached_veh_is_motorcycle = false;
 bool g_cached_veh_factory_turbo = false;
@@ -219,6 +220,7 @@ bool is_land_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t v
     }
 
     const VehicleEligibilityResult res = evaluate_vehicle_eligibility(in);
+    g_cached_veh_is_plane = in.is_plane || in.vehicle_class == 16;
     g_cached_veh_is_heavy_truck = res.heavy_truck;
     g_cached_veh_is_motorcycle = res.is_motorcycle;
 
@@ -439,6 +441,8 @@ InVehicle probe(double dt) {
         g_cached_veh_lo = 0;
         g_cached_veh_hi = 0;
         g_cached_veh_is_land = true;
+        g_cached_veh_is_plane = false;
+        shared().in_plane.store(false, std::memory_order_relaxed);
         g_redline_sec = 0.0f;
         g_accum_damage_hp = 0.0f;
         reset_vehicle_caches();
@@ -477,11 +481,23 @@ InVehicle probe(double dt) {
     // toggle prompt, and manual transmission stay completely out of the way on non-land vehicles.
     std::uint64_t veh_lo = 0, veh_hi = 0;
     bool has_veh = false;
+    bool piloting_plane = false;
     if (in_veh == InVehicle::Yes && get_ped_vehicle(lo, hi, veh_lo, veh_hi)) {
         has_veh = true;
         if (!is_land_vehicle(lo, hi, veh_lo, veh_hi)) {
+            if (g_cached_veh_is_plane && shared().live_plane_throttle_hold.load(std::memory_order_relaxed) &&
+                is_ped_driver_seat(lo, hi, veh_lo, veh_hi)) {
+                piloting_plane = true;
+            }
             in_veh = InVehicle::No;
             has_veh = false;
+        }
+    }
+    shared().in_plane.store(piloting_plane, std::memory_order_relaxed);
+    if (piloting_plane && shared().plane_hold_active.load(std::memory_order_relaxed)) {
+        const float hold = std::clamp(shared().plane_hold_level.load(), 0.0f, 1.0f);
+        if (hold > 0.05f && shared().rt.load() < hold) {
+            write_vehicle_pedal(veh_lo, veh_hi, 0u, game::ecs::kPedalGasKey, hold, 45);
         }
     }
 
@@ -493,9 +509,12 @@ InVehicle probe(double dt) {
     } else if (absorb_transient_exit()) {
         return InVehicle::Yes;
     } else if (in_veh == InVehicle::No) {
-        g_cached_veh_lo = 0;
-        g_cached_veh_hi = 0;
-        g_cached_veh_is_land = true;
+        if (!piloting_plane) {
+            g_cached_veh_lo = 0;
+            g_cached_veh_hi = 0;
+            g_cached_veh_is_land = true;
+            g_cached_veh_is_plane = false;
+        }
         reset_vehicle_caches();
     }
 
@@ -836,8 +855,11 @@ InVehicle probe(double dt) {
 
                 const float lim_cut = s.limiter_throttle_cut.load();
                 const float lim_cap = (lim_cut > 0.001f) ? std::clamp(1.0f - lim_cut, 0.0f, 1.0f) : 1.0f;
-                const float gas_cap = std::min(assist.throttle_cap, lim_cap);
-                if (gas_cap < 0.99f && (raw_rt > gas_cap || lim_cut > 0.001f)) {
+                const float kb_cap = s.kb_soft_active.load(std::memory_order_relaxed)
+                                         ? std::clamp(s.kb_throttle_cap.load(), 0.20f, 1.0f)
+                                         : 1.0f;
+                const float gas_cap = std::min({assist.throttle_cap, lim_cap, kb_cap});
+                if (gas_cap < 0.99f && (raw_rt > gas_cap || lim_cut > 0.001f || kb_cap < 0.99f)) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey, gas_cap, 45);
                 }
 
@@ -1191,6 +1213,8 @@ void vehicle_probe_shutdown(const vise_host_api_v1* host) {
     g_cached_veh_lo = 0;
     g_cached_veh_hi = 0;
     g_cached_veh_is_land = true;
+    g_cached_veh_is_plane = false;
+    shared().in_plane.store(false, std::memory_order_relaxed);
     g_last_veh_lo = 0;
     g_last_veh_hi = 0;
     g_exit_ticks = 0;

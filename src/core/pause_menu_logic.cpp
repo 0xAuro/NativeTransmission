@@ -78,13 +78,17 @@ constexpr std::array<std::uint32_t, 12> kBindablePadButtons = {
     button::kUp, button::kDown, button::kLeft, button::kRight, button::kLS, button::kRS,
 };
 
-// Popular keyboard VK codes available for in-game rebinding (in addition to whatever the user set in INI).
-constexpr std::array<std::uint8_t, 20> kBindableKeys = {
-    0xDBu /* [ */,
-    0xDDu /* ] */,
-    0xBDu /* - */,
-    0xBBu /* = */,
-    '0',
+// Popular keyboard & mouse VK codes available for in-game rebinding (in addition to whatever the user set in INI).
+constexpr std::array<std::uint8_t, 24> kBindableKeys = {
+    key::kLBracket /* [ */,
+    key::kRBracket /* ] */,
+    key::kP /* P */,
+    key::kMinus /* - */,
+    key::kEquals /* = */,
+    key::k0 /* 0 */,
+    key::kMouse4 /* Mouse4 */,
+    key::kMouse5 /* Mouse5 */,
+    key::kMouse3 /* Mouse3 */,
     'E',
     'Q',
     'R',
@@ -95,11 +99,11 @@ constexpr std::array<std::uint8_t, 20> kBindableKeys = {
     'V',
     'G',
     'H',
-    0x21u /* PgUp */,
-    0x22u /* PgDn */,
-    0x6Bu /* Num+ */,
-    0x6Du /* Num- */,
-    0x26u /* Up */,
+    key::kPgUp /* PgUp */,
+    key::kPgDn /* PgDn */,
+    key::kNumAdd /* Num+ */,
+    key::kNumSub /* Num- */,
+    key::kUp /* Up */,
 };
 
 std::uint32_t cycle_pad_button(std::uint32_t cur, int dir, bool allow_off, std::uint32_t forbidden_mask) {
@@ -137,7 +141,7 @@ std::pair<std::size_t, std::size_t> pad_button_pos(std::uint32_t cur, bool allow
     return {pos, total};
 }
 
-std::uint8_t cycle_key_binding(std::uint8_t cur, int dir, bool allow_off, const std::array<std::uint8_t, 4>& used) {
+std::uint8_t cycle_key_binding(std::uint8_t cur, int dir, bool allow_off, const std::array<std::uint8_t, 5>& used) {
     auto is_used = [&](std::uint8_t k) {
         return k != 0 && k != cur && std::ranges::any_of(used, [k](std::uint8_t u) { return u == k; });
     };
@@ -165,7 +169,7 @@ std::uint8_t cycle_key_binding(std::uint8_t cur, int dir, bool allow_off, const 
 }
 
 std::pair<std::size_t, std::size_t> key_binding_pos(std::uint8_t cur, bool allow_off,
-                                                    const std::array<std::uint8_t, 4>& used) {
+                                                    const std::array<std::uint8_t, 5>& used) {
     auto is_used = [&](std::uint8_t k) {
         return k != 0 && k != cur && std::ranges::any_of(used, [k](std::uint8_t u) { return u == k; });
     };
@@ -493,6 +497,15 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Jake Brake", "JAKE BRAKE ENGINE RETARDER",
       "Release the gas above ~11 mph in gear on a heavy truck to slow down via engine compression.",
       "No extra button needed: engages automatically off-throttle and shows JAKE on the HUD.", "", false, true, false}},
+    {PauseRow::PlaneThrottleHold,
+     {"Plane Throttle Hold", "AIRCRAFT THROTTLE HOLD (OPT-IN)",
+      "Holds aircraft cruise throttle at a set % while piloting a plane (car gauge stays hidden).",
+      "Toggle with = (or Shift Up+Down on pad); step +/-10% with shift keys; double-tap gas or brake to cancel.",
+      "AIRCRAFT", false, true, false}},
+    {PauseRow::PlaneThrottlePreset,
+     {"Plane Hold Level", "DEFAULT PLANE THROTTLE HOLD",
+      "Starting cruise throttle percentage when engaging Plane Throttle Hold (20% to 90%).",
+      "Default 50%. Step +/-10% live while flying with Shift Up / Shift Down.", "", true, false, false, true}},
 
     // ---- TAB 3: HUD & GAUGES ----
     {PauseRow::SpeedUnit,
@@ -728,11 +741,17 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Hold Hands-Off and press this button in a car to cycle Full -> Gear -> Off.",
       "Set to Off to disable controller gauge cycling.", "", false, false, true}},
     {PauseRow::KeyShiftUp,
-     {"Shift Up (Key)", "KEYBOARD SHIFT UP", "Keyboard key to shift up a gear in manual mode (or Temp Manual in D).",
-      "Applies immediately and saves to NativeTransmission.ini.", "KEYBOARD", false, false, true}},
+     {"Shift Up (Key)", "KEYBOARD / MOUSE SHIFT UP",
+      "Keyboard or mouse button (including Mouse4 / Mouse5) to shift up a gear.",
+      "Applies immediately and saves to NativeTransmission.ini.", "KEYBOARD & MOUSE", false, false, true}},
     {PauseRow::KeyShiftDown,
-     {"Shift Down (Key)", "KEYBOARD SHIFT DOWN", "Keyboard key to shift down. Hold ~1.2s while stopped for Park (P).",
+     {"Shift Down (Key)", "KEYBOARD / MOUSE SHIFT DOWN",
+      "Keyboard or mouse button to shift down. Hold ~1.2s while stopped for Park (P).",
       "Applies immediately and saves to NativeTransmission.ini.", "", false, false, true}},
+    {PauseRow::KeyPark,
+     {"Park Toggle (Key)", "KEYBOARD PARK (P) TOGGLE",
+      "Dedicated key to toggle Park (P) while stopped in Manual or Real Auto (default P, or Off).",
+      "Press while stopped to park; press again or shift to leave Park.", "", false, false, true}},
     {PauseRow::KeyClutch,
      {"Clutch (Key)", "KEYBOARD CLUTCH", "Hold to disengage the clutch on keyboard (or set to Off).", "Applies live.",
       "", false, false, true}},
@@ -743,6 +762,14 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::KeyGauge,
      {"Gauge Cycle (Key)", "KEYBOARD GAUGE CYCLE", "Cycles the HUD gauge between Full, Gear-Only, and Off on keyboard.",
       "Applies live.", "", false, false, true}},
+    {PauseRow::KbSoftThrottle,
+     {"Keyboard Soft Throttle", "KEYBOARD SOFT / CRUISE THROTTLE",
+      "Single W hold cruises at partial throttle like a gentle trigger press; double-tap W for 100% full gas.",
+      "Keeps 1st gear quiet and smooth on keyboard without affecting controllers.", "", false, true, false}},
+    {PauseRow::KbSoftThrottleCap,
+     {"Soft Throttle Cap", "KEYBOARD SOFT THROTTLE CEILING",
+      "Throttle percentage applied on a single W hold before double-tapping for full gas (20% to 85%).",
+      "Default 45%. Double-tap and hold W anytime for instant 100% throttle.", "", true, false, false, true}},
     {PauseRow::PauseMenuEntry,
      {"Show Pause Menu Entry", "SHOW PAUSE MENU ENTRY",
       "Controls whether Native Transmission appears in the Pause Menu.",
@@ -894,6 +921,8 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::StallEngine, &Config::stall_engine},
     {PauseRow::EngineDamage, &Config::engine_damage},
     {PauseRow::JakeBrake, &Config::jake_brake},
+    {PauseRow::PlaneThrottleHold, &Config::plane_throttle_hold},
+    {PauseRow::KbSoftThrottle, &Config::kb_soft_throttle},
     {PauseRow::HudSpeedometer, &Config::hud_speedometer},
     {PauseRow::HudPassengerMode, &Config::hud_passenger_mode},
     {PauseRow::HudBoostGauge, &Config::hud_boost_gauge},
@@ -930,6 +959,8 @@ constexpr FloatSliderRowBinding kFloatSliderRows[] = {
     {PauseRow::BurbleMinSpeedMph, &Config::burble_min_speed_mph, 5.0f, 0.0f, 80.0f},
     {PauseRow::ExhaustFlameScale, &Config::exhaust_flame_scale, 0.05f, 0.25f, 2.00f},
     {PauseRow::EngineDamageScale, &Config::engine_damage_scale, 0.1f, 0.1f, 5.0f},
+    {PauseRow::PlaneThrottlePreset, &Config::plane_throttle_preset, 0.05f, 0.20f, 0.90f},
+    {PauseRow::KbSoftThrottleCap, &Config::kb_soft_throttle_cap, 0.05f, 0.20f, 0.85f},
     {PauseRow::HudSize, &Config::hud_size, 5.0f, 75.0f, 400.0f},
     {PauseRow::HudWidgetScale, &Config::hud_widget_scale, 0.05f, 0.75f, 2.00f},
     {PauseRow::HudFuelWarnPct, &Config::hud_fuel_warn_pct, 5.0f, 5.0f, 40.0f},
@@ -1023,8 +1054,9 @@ void append_hud_and_system_rows(PauseTab tab, const Config& cfg, std::vector<Pau
                                  PauseRow::PadHandsOff, PauseRow::PadGaugeToggle});
     }
     if (cfg.input != InputMode::Gamepad) {
-        rows.insert(rows.end(), {PauseRow::KeyShiftUp, PauseRow::KeyShiftDown, PauseRow::KeyClutch, PauseRow::KeyToggle,
-                                 PauseRow::KeyGauge});
+        rows.insert(rows.end(), {PauseRow::KeyShiftUp, PauseRow::KeyShiftDown, PauseRow::KeyPark, PauseRow::KeyClutch,
+                                 PauseRow::KeyToggle, PauseRow::KeyGauge, PauseRow::KbSoftThrottle});
+        if (cfg.kb_soft_throttle) rows.push_back(PauseRow::KbSoftThrottleCap);
     }
     rows.insert(rows.end(), {PauseRow::PauseMenuEntry, PauseRow::CheckUpdates, PauseRow::WarnOutdatedVise,
                              PauseRow::DiagnosticLog, PauseRow::ResetDefaults});
@@ -1061,6 +1093,9 @@ bool reset_binding_pause_row(Config& cfg, PauseRow row, const Config& def) {
             return true;
         case PauseRow::KeyShiftDown:
             cfg.keys.down = def.keys.down;
+            return true;
+        case PauseRow::KeyPark:
+            cfg.keys.park = def.keys.park;
             return true;
         case PauseRow::KeyClutch:
             cfg.keys.clutch = def.keys.clutch;
@@ -1270,24 +1305,34 @@ bool apply_binding_action(Config& cfg, PauseRow row, int dir, bool lr, bool acce
             cfg.gauge_toggle = cycle_pad_button(cfg.gauge_toggle, dir, true, cfg.hands_off);
             return true;
         case PauseRow::KeyShiftUp:
-            cfg.keys.up = cycle_key_binding(cfg.keys.up, dir, false,
-                                            {cfg.keys.down, cfg.keys.clutch, cfg.keys.toggle, cfg.keys.gauge});
+            cfg.keys.up =
+                cycle_key_binding(cfg.keys.up, dir, false,
+                                  {cfg.keys.down, cfg.keys.park, cfg.keys.clutch, cfg.keys.toggle, cfg.keys.gauge});
             return true;
         case PauseRow::KeyShiftDown:
-            cfg.keys.down = cycle_key_binding(cfg.keys.down, dir, false,
-                                              {cfg.keys.up, cfg.keys.clutch, cfg.keys.toggle, cfg.keys.gauge});
+            cfg.keys.down =
+                cycle_key_binding(cfg.keys.down, dir, false,
+                                  {cfg.keys.up, cfg.keys.park, cfg.keys.clutch, cfg.keys.toggle, cfg.keys.gauge});
+            return true;
+        case PauseRow::KeyPark:
+            cfg.keys.park =
+                cycle_key_binding(cfg.keys.park, dir, true,
+                                  {cfg.keys.up, cfg.keys.down, cfg.keys.clutch, cfg.keys.toggle, cfg.keys.gauge});
             return true;
         case PauseRow::KeyClutch:
-            cfg.keys.clutch = cycle_key_binding(cfg.keys.clutch, dir, true,
-                                                {cfg.keys.up, cfg.keys.down, cfg.keys.toggle, cfg.keys.gauge});
+            cfg.keys.clutch =
+                cycle_key_binding(cfg.keys.clutch, dir, true,
+                                  {cfg.keys.up, cfg.keys.down, cfg.keys.park, cfg.keys.toggle, cfg.keys.gauge});
             return true;
         case PauseRow::KeyToggle:
-            cfg.keys.toggle = cycle_key_binding(cfg.keys.toggle, dir, true,
-                                                {cfg.keys.up, cfg.keys.down, cfg.keys.clutch, cfg.keys.gauge});
+            cfg.keys.toggle =
+                cycle_key_binding(cfg.keys.toggle, dir, true,
+                                  {cfg.keys.up, cfg.keys.down, cfg.keys.park, cfg.keys.clutch, cfg.keys.gauge});
             return true;
         case PauseRow::KeyGauge:
-            cfg.keys.gauge = cycle_key_binding(cfg.keys.gauge, dir, true,
-                                               {cfg.keys.up, cfg.keys.down, cfg.keys.clutch, cfg.keys.toggle});
+            cfg.keys.gauge =
+                cycle_key_binding(cfg.keys.gauge, dir, true,
+                                  {cfg.keys.up, cfg.keys.down, cfg.keys.park, cfg.keys.clutch, cfg.keys.toggle});
             return true;
         default:
             return false;
@@ -1502,6 +1547,8 @@ std::vector<PauseRow> PauseMenuState::visible_rows() const {
             if (cfg.engine_damage) rows.push_back(PauseRow::EngineDamageScale);
             rows.push_back(PauseRow::TruckRangeSplitter);
             rows.push_back(PauseRow::JakeBrake);
+            rows.push_back(PauseRow::PlaneThrottleHold);
+            if (cfg.plane_throttle_hold) rows.push_back(PauseRow::PlaneThrottlePreset);
             break;
         case PauseTab::HudGauges:
         case PauseTab::System:
@@ -1625,6 +1672,14 @@ void PauseMenuState::set_slider_fraction(PauseRow row, float frac) {
             cfg.engine_damage_scale = round_step(0.1f + f * 4.9f, 0.1f);
             dirty = true;
             break;
+        case PauseRow::PlaneThrottlePreset:
+            cfg.plane_throttle_preset = round_step(0.20f + f * 0.70f, 0.05f);
+            dirty = true;
+            break;
+        case PauseRow::KbSoftThrottleCap:
+            cfg.kb_soft_throttle_cap = round_step(0.20f + f * 0.65f, 0.05f);
+            dirty = true;
+            break;
         case PauseRow::HudSize:
             cfg.hud_size = round_step(75.0f + f * 325.0f, 5.0f);
             dirty = true;
@@ -1680,6 +1735,10 @@ float PauseMenuState::slider_fraction(PauseRow row) const {
             return clampf((static_cast<float>(cfg.exhaust_flame_interval_ms) - 100.0f) / 1100.0f, 0.0f, 1.0f);
         case PauseRow::EngineDamageScale:
             return clampf((cfg.engine_damage_scale - 0.1f) / 4.9f, 0.0f, 1.0f);
+        case PauseRow::PlaneThrottlePreset:
+            return clampf((cfg.plane_throttle_preset - 0.20f) / 0.70f, 0.0f, 1.0f);
+        case PauseRow::KbSoftThrottleCap:
+            return clampf((cfg.kb_soft_throttle_cap - 0.20f) / 0.65f, 0.0f, 1.0f);
         case PauseRow::HudSize:
             return clampf((cfg.hud_size - 75.0f) / 325.0f, 0.0f, 1.0f);
         case PauseRow::HudWidgetScale:
@@ -1737,6 +1796,10 @@ bool PauseMenuState::toggle_value(PauseRow row) const {
             return cfg.engine_damage;
         case PauseRow::JakeBrake:
             return cfg.jake_brake;
+        case PauseRow::PlaneThrottleHold:
+            return cfg.plane_throttle_hold;
+        case PauseRow::KbSoftThrottle:
+            return cfg.kb_soft_throttle;
         case PauseRow::HudSpeedometer:
             return cfg.hud_speedometer;
         case PauseRow::HudPassengerMode:
@@ -1838,19 +1901,22 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
             return pad_button_pos(cfg.gauge_toggle, true, cfg.hands_off);
         case PauseRow::KeyShiftUp:
             return key_binding_pos(cfg.keys.up, false,
-                                   {cfg.keys.down, cfg.keys.clutch, cfg.keys.toggle, cfg.keys.gauge});
+                                   {cfg.keys.down, cfg.keys.park, cfg.keys.clutch, cfg.keys.toggle, cfg.keys.gauge});
         case PauseRow::KeyShiftDown:
             return key_binding_pos(cfg.keys.down, false,
-                                   {cfg.keys.up, cfg.keys.clutch, cfg.keys.toggle, cfg.keys.gauge});
+                                   {cfg.keys.up, cfg.keys.park, cfg.keys.clutch, cfg.keys.toggle, cfg.keys.gauge});
+        case PauseRow::KeyPark:
+            return key_binding_pos(cfg.keys.park, true,
+                                   {cfg.keys.up, cfg.keys.down, cfg.keys.clutch, cfg.keys.toggle, cfg.keys.gauge});
         case PauseRow::KeyClutch:
             return key_binding_pos(cfg.keys.clutch, true,
-                                   {cfg.keys.up, cfg.keys.down, cfg.keys.toggle, cfg.keys.gauge});
+                                   {cfg.keys.up, cfg.keys.down, cfg.keys.park, cfg.keys.toggle, cfg.keys.gauge});
         case PauseRow::KeyToggle:
             return key_binding_pos(cfg.keys.toggle, true,
-                                   {cfg.keys.up, cfg.keys.down, cfg.keys.clutch, cfg.keys.gauge});
+                                   {cfg.keys.up, cfg.keys.down, cfg.keys.park, cfg.keys.clutch, cfg.keys.gauge});
         case PauseRow::KeyGauge:
             return key_binding_pos(cfg.keys.gauge, true,
-                                   {cfg.keys.up, cfg.keys.down, cfg.keys.clutch, cfg.keys.toggle});
+                                   {cfg.keys.up, cfg.keys.down, cfg.keys.park, cfg.keys.clutch, cfg.keys.toggle});
         default:
             return {0, 0};
     }
@@ -2014,6 +2080,8 @@ std::optional<std::string> format_binding_label(const Config& cfg, PauseRow row,
             return cfg.keys.up ? key_name(cfg.keys.up) : "Off";
         case PauseRow::KeyShiftDown:
             return cfg.keys.down ? key_name(cfg.keys.down) : "Off";
+        case PauseRow::KeyPark:
+            return cfg.keys.park ? key_name(cfg.keys.park) : "Off";
         case PauseRow::KeyClutch:
             return cfg.keys.clutch ? key_name(cfg.keys.clutch) : "Off";
         case PauseRow::KeyToggle:
@@ -2034,6 +2102,10 @@ std::string format_system_label(const Config& cfg, PauseRow row, bool is_gamepad
             return cfg.esc_mode == AssistLevel::Off ? "Off" : (cfg.esc_mode == AssistLevel::Sport ? "Sport" : "Full");
         case PauseRow::EngineDamageScale:
             return fmt_fixed1(cfg.engine_damage_scale) + "x";
+        case PauseRow::PlaneThrottlePreset:
+            return fmt_pct(cfg.plane_throttle_preset);
+        case PauseRow::KbSoftThrottleCap:
+            return fmt_pct(cfg.kb_soft_throttle_cap);
         case PauseRow::TruckRangeSplitter:
             return cfg.truck_range_splitter == TruckMode::Off
                        ? "Off"
@@ -2219,9 +2291,14 @@ void append_pos_and_binding_ini_updates(const Config& c, std::vector<std::pair<s
     u.emplace_back("gauge_toggle", c.gauge_toggle ? std::string(button_name(c.gauge_toggle)) : "off");
     u.emplace_back("key_up", key_name(c.keys.up));
     u.emplace_back("key_down", key_name(c.keys.down));
+    u.emplace_back("key_park", c.keys.park ? key_name(c.keys.park) : "off");
     u.emplace_back("key_clutch", c.keys.clutch ? key_name(c.keys.clutch) : "off");
     u.emplace_back("key_toggle", c.keys.toggle ? key_name(c.keys.toggle) : "off");
     u.emplace_back("key_gauge", c.keys.gauge ? key_name(c.keys.gauge) : "off");
+    u.emplace_back("kb_soft_throttle", ini_bool(c.kb_soft_throttle));
+    u.emplace_back("kb_soft_throttle_cap", fmt_fixed2(c.kb_soft_throttle_cap));
+    u.emplace_back("plane_throttle_hold", ini_bool(c.plane_throttle_hold));
+    u.emplace_back("plane_throttle_preset", fmt_fixed2(c.plane_throttle_preset));
     u.emplace_back("check_updates", ini_bool(c.check_updates));
     u.emplace_back("warn_outdated_vise", ini_bool(c.warn_outdated_vise));
     u.emplace_back("log", ini_bool(c.log));

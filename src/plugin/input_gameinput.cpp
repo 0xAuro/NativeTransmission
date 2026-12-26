@@ -313,29 +313,42 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
             const bool suppressed =
                 s.phone_open.load(std::memory_order_relaxed) || s.in_struggle.load(std::memory_order_relaxed) ||
                 s.in_service_menu.load(std::memory_order_relaxed) || !s.is_driver.load(std::memory_order_relaxed);
-            const bool shift_active = s.manual.load(std::memory_order_relaxed) ||
-                                      s.current_drive_mode() == DriveMode::RealAuto ||
-                                      s.live_auto_temp_manual.load(std::memory_order_relaxed);
-            const ShiftContext ctx{driving || live_in_car, is_in_car(s.vehicle(), driving) && (driving || live_in_car),
-                                   shift_active,           s.gauge_ready.load(std::memory_order_relaxed),
-                                   clutch_bypass,          suppressed};
+            const bool in_plane = s.in_plane.load(std::memory_order_relaxed) &&
+                                  s.live_plane_throttle_hold.load(std::memory_order_relaxed) && !paused && !suppressed;
+            const bool shift_active =
+                in_plane ? s.plane_hold_active.load(std::memory_order_relaxed)
+                         : (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto ||
+                            s.live_auto_temp_manual.load(std::memory_order_relaxed));
+            const ShiftContext ctx{in_plane || driving || live_in_car,
+                                   !in_plane && is_in_car(s.vehicle(), driving) && (driving || live_in_car),
+                                   shift_active,
+                                   !in_plane && s.gauge_ready.load(std::memory_order_relaxed),
+                                   !in_plane && clutch_bypass,
+                                   suppressed};
             const ShiftOutput o = g_shift.update(raw_watched, now, ctx);
-            if (o.toggled) s.toggle();
-            if (o.gauge_toggled) {
-                HWND fg = GetForegroundWindow();
-                DWORD fg_pid = 0;
-                if (fg != nullptr) GetWindowThreadProcessId(fg, &fg_pid);
-                if (fg_pid == GetCurrentProcessId()) s.cycle_gauge_mode();
+            if (in_plane) {
+                if (o.toggled) s.plane_toggle_req.store(true, std::memory_order_relaxed);
+                if (o.shift != 0) s.plane_step_req.fetch_add(o.shift, std::memory_order_relaxed);
+                s.gauge_prompt.store(false, std::memory_order_relaxed);
+                if (g_pad_shifts) s.set_pad_clutch(false);
+            } else {
+                if (o.toggled) s.toggle();
+                if (o.gauge_toggled) {
+                    HWND fg = GetForegroundWindow();
+                    DWORD fg_pid = 0;
+                    if (fg != nullptr) GetWindowThreadProcessId(fg, &fg_pid);
+                    if (fg_pid == GetCurrentProcessId()) s.cycle_gauge_mode();
+                }
+                const bool hands_off_now = hands_off_mask != 0 && (raw_watched & hands_off_mask) != 0;
+                const bool was_hands_off = s.hands_off_held.exchange(hands_off_now, std::memory_order_relaxed);
+                if (hands_off_now && !was_hands_off) {
+                    s.hands_off_since_ms.store(now, std::memory_order_relaxed);
+                }
+                s.gauge_prompt.store(o.gauge_prompt, std::memory_order_relaxed);
+                if (o.park) s.park_req.store(true, std::memory_order_relaxed);
+                if (o.shift != 0) s.pending.fetch_add(o.shift, std::memory_order_relaxed);
+                if (g_pad_shifts) s.set_pad_clutch(o.clutch);
             }
-            const bool hands_off_now = hands_off_mask != 0 && (raw_watched & hands_off_mask) != 0;
-            const bool was_hands_off = s.hands_off_held.exchange(hands_off_now, std::memory_order_relaxed);
-            if (hands_off_now && !was_hands_off) {
-                s.hands_off_since_ms.store(now, std::memory_order_relaxed);
-            }
-            s.gauge_prompt.store(o.gauge_prompt, std::memory_order_relaxed);
-            if (o.park) s.park_req.store(true, std::memory_order_relaxed);
-            if (o.shift != 0) s.pending.fetch_add(o.shift, std::memory_order_relaxed);
-            if (g_pad_shifts) s.set_pad_clutch(o.clutch);
             out_pad = o.buttons;
             g_out.store(out_pad, std::memory_order_relaxed);
             g_busy.clear(std::memory_order_release);
@@ -374,7 +387,11 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
                        !paused && !in_menu_or_shop && (driving || live_in_car) && s.vehicle() != InVehicle::No;
     if (remap) {
         const auto raw_lt = static_cast<std::int16_t>(raw_lt_f * 32767.0f + 0.5f);
-        const auto raw_rt = static_cast<std::int16_t>(raw_rt_f * 32767.0f + 0.5f);
+        float eff_rt_f = raw_rt_f;
+        if (s.kb_soft_active.load(std::memory_order_relaxed)) {
+            eff_rt_f = std::min(eff_rt_f, std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f));
+        }
+        const auto raw_rt = static_cast<std::int16_t>(eff_rt_f * 32767.0f + 0.5f);
         const bool in_rev = s.in_reverse.load(std::memory_order_relaxed);
         const bool parked = s.parked.load(std::memory_order_relaxed);
         const bool stalled = s.stalled.load(std::memory_order_relaxed);
@@ -389,10 +406,19 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
             s.burnout_two_pedal.load(std::memory_order_relaxed), s.uses_reverse_gear());
         out->left_trigger = static_cast<float>(routed.lt) / 32767.0f;
         out->right_trigger = static_cast<float>(routed.rt) / 32767.0f;
+    } else if (!paused && !in_menu_or_shop && s.input_ready.load(std::memory_order_relaxed) &&
+               s.in_plane.load(std::memory_order_relaxed) && s.plane_hold_active.load(std::memory_order_relaxed)) {
+        const float hold = std::clamp(s.plane_hold_level.load(), 0.0f, 1.0f);
+        if (out->right_trigger < hold) out->right_trigger = hold;
     } else if (s.vehicle() == InVehicle::Yes && !paused && !in_menu_or_shop &&
-               s.input_ready.load(std::memory_order_relaxed) && s.burnout_line_lock.load(std::memory_order_relaxed)) {
-        // Line-Lock in Native Auto: release rear brakes while mid_hooks clamps FL+FR.
-        out->left_trigger = 0.0f;
+               s.input_ready.load(std::memory_order_relaxed)) {
+        if (s.burnout_line_lock.load(std::memory_order_relaxed)) {
+            // Line-Lock in Native Auto: release rear brakes while mid_hooks clamps FL+FR.
+            out->left_trigger = 0.0f;
+        }
+        if (s.kb_soft_active.load(std::memory_order_relaxed)) {
+            out->right_trigger = std::min(out->right_trigger, std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f));
+        }
     }
 
     if (s.vehicle() == InVehicle::Yes && !paused && !in_menu_or_shop && s.input_ready.load(std::memory_order_relaxed)) {

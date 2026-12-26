@@ -209,12 +209,21 @@ clutch = LB
 hands_off = DOWN
 gauge_toggle = B
 
-; Keyboard bindings: A-Z, 0-9, F1-F24 or one of - = [ ] \ ' , . / `
+; Keyboard & mouse bindings: A-Z, 0-9, F1-F24, Mouse3/Mouse4/Mouse5, PgUp/PgDn, Num+/-, or - = [ ] \ ' , . / `
 key_up = [
 key_down = ]
+key_park = P
 key_clutch = -
 key_toggle = =
 key_gauge = 0
+
+; Opt-in keyboard soft throttle: single W press cruises at partial throttle; double-tap W gives 100%.
+kb_soft_throttle = false
+kb_soft_throttle_cap = 0.45
+
+; Opt-in plane throttle hold: holds cruise throttle % in planes (toggle = / X+B, step +/-10%, double-tap gas or brake to cancel).
+plane_throttle_hold = false
+plane_throttle_preset = 0.50
 
 ; --- Updates / Diagnostics ----------------------------------------------------
 

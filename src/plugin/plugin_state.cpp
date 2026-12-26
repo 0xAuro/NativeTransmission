@@ -133,6 +133,10 @@ void set_config(const Config& c) {
     g_shared.live_engine_damage.store(c.engine_damage, std::memory_order_relaxed);
     g_shared.live_engine_damage_scale.store(c.engine_damage_scale);
     g_shared.live_over_rev_limit.store(c.over_rev_limit);
+    g_shared.live_kb_soft_throttle.store(c.kb_soft_throttle, std::memory_order_relaxed);
+    g_shared.live_kb_soft_throttle_cap.store(c.kb_soft_throttle_cap);
+    g_shared.live_plane_throttle_hold.store(c.plane_throttle_hold, std::memory_order_relaxed);
+    g_shared.live_plane_throttle_preset.store(c.plane_throttle_preset);
     g_shared.live_log.store(c.log, std::memory_order_relaxed);
     g_shared.config_gen.fetch_add(1, std::memory_order_release);
 }
