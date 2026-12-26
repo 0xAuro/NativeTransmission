@@ -426,6 +426,35 @@ TEST_CASE("BurbleMaxPops is exposed under OverrunBurble and every PauseRow enum 
     }
 }
 
+TEST_CASE("is_key_binding_row and key_binding_vk expose all keyboard/mouse binding rows for icon rendering") {
+    PauseMenuState st;
+    Config cfg;
+    cfg.keys.up = key::kMouse4;
+    cfg.keys.down = key::kMouse5;
+    cfg.keys.park = key::kP;
+    cfg.keys.clutch = key::kMinus;
+    cfg.keys.toggle = key::kEquals;
+    cfg.keys.gauge = key::kMouse3;
+    st.open_with(cfg);
+
+    CHECK(st.is_key_binding_row(PauseRow::KeyShiftUp));
+    CHECK(st.is_key_binding_row(PauseRow::KeyShiftDown));
+    CHECK(st.is_key_binding_row(PauseRow::KeyPark));
+    CHECK(st.is_key_binding_row(PauseRow::KeyClutch));
+    CHECK(st.is_key_binding_row(PauseRow::KeyToggle));
+    CHECK(st.is_key_binding_row(PauseRow::KeyGauge));
+    CHECK_FALSE(st.is_key_binding_row(PauseRow::PadShiftUp));
+    CHECK_FALSE(st.is_key_binding_row(PauseRow::RealAutoMode));
+
+    CHECK(st.key_binding_vk(PauseRow::KeyShiftUp) == key::kMouse4);
+    CHECK(st.key_binding_vk(PauseRow::KeyShiftDown) == key::kMouse5);
+    CHECK(st.key_binding_vk(PauseRow::KeyPark) == key::kP);
+    CHECK(st.key_binding_vk(PauseRow::KeyClutch) == key::kMinus);
+    CHECK(st.key_binding_vk(PauseRow::KeyToggle) == key::kEquals);
+    CHECK(st.key_binding_vk(PauseRow::KeyGauge) == key::kMouse3);
+    CHECK(st.key_binding_vk(PauseRow::PadShiftUp) == 0u);
+}
+
 TEST_CASE("is_menu_input_focused supports overlays while blocking alt-tab and minimized windows") {
     // Own game window foreground is always accepted.
     CHECK(is_menu_input_focused(true, 0x100u, 0u, false, false));

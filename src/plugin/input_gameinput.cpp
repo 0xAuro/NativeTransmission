@@ -30,11 +30,15 @@ struct GameInputGamepadState {
 };
 static_assert(sizeof(GameInputGamepadState) == 28);
 
+constexpr std::uint32_t kGameInputKindKeyboard = 0x00000010u;
 constexpr std::uint32_t kGameInputKindGamepad = 0x00040000u;
 constexpr HRESULT kGameInputReadingNotFound = static_cast<HRESULT>(0x838A0003u);
 constexpr std::size_t kVtblRelease = 2;
 constexpr std::size_t kVtblGetCurrentReading = 4;  // IGameInput::GetCurrentReading (0x20)
 constexpr std::size_t kVtblGetDevice = 6;          // IGameInputReading::GetDevice (0x30)
+constexpr std::size_t kVtblNothingStub = 7;        // IGameInputReading::GetRawReport (0x38)
+constexpr std::size_t kVtblGetKeyCount = 14;       // IGameInputReading::GetKeyCount (0x70)
+constexpr std::size_t kVtblGetKeyState = 15;       // IGameInputReading::GetKeyState (0x78)
 constexpr std::size_t kVtblGetGamepadState = 22;   // IGameInputReading::GetGamepadState (0xB0)
 constexpr std::uint64_t kProbeIntervalMs = 250;
 constexpr std::uint64_t kLogWaitMs = 5000;
@@ -46,11 +50,20 @@ using GameInputCreateFn = HRESULT(WINAPI*)(void** out_input);
 using ReleaseFn = std::uint32_t(WINAPI*)(void* self);
 using GetCurrentReadingFn = HRESULT(WINAPI*)(void* self, std::uint32_t kind, void* device, void** out_reading);
 using GetDeviceFn = void(WINAPI*)(void* reading, void** out_device);
+using GetKeyCountFn = std::uint32_t(WINAPI*)(void* reading);
+using GetKeyStateFn = std::uint32_t(WINAPI*)(void* reading, std::uint32_t count, GameInputKeyEntry* out_state);
 using GetGamepadStateFn = bool(WINAPI*)(void* reading, GameInputGamepadState* out_state);
 
 GetGamepadStateFn g_original = nullptr;
 void* g_target = nullptr;
+GetKeyCountFn g_orig_key_count = nullptr;
+void* g_key_count_target = nullptr;
+GetKeyStateFn g_orig_key_state = nullptr;
+void* g_key_state_target = nullptr;
+std::uint32_t g_w_scan_code = 0x11u;
+std::uint32_t g_s_scan_code = 0x1Fu;
 bool g_hooked = false;
+bool g_kb_hooked = false;
 std::atomic<bool> g_stopping{false};
 std::atomic<std::uint32_t> g_inflight{0};
 
@@ -239,10 +252,16 @@ GameInputCreateFn resolve_gameinput_create(std::uintptr_t base, std::size_t size
     return nullptr;
 }
 
-// Queries IGameInput::GetCurrentReading(GameInputKindGamepad) and extracts slot 22
-// (IGameInputReading::GetGamepadState) from a genuine gamepad reading's COM vtable.
-InstallResult resolve_get_gamepad_state(GameInputCreateFn create_fn, void** out_fn) {
-    *out_fn = nullptr;
+struct GameInputReadingTargets {
+    void* gamepad_state = nullptr;
+    void* key_count = nullptr;
+    void* key_state = nullptr;
+};
+
+// Queries IGameInput::GetCurrentReading for gamepad and keyboard readings and extracts
+// GetGamepadState (slot 22) plus GetKeyCount / GetKeyState (slots 14 / 15) from the COM vtable.
+InstallResult resolve_reading_targets(GameInputCreateFn create_fn, GameInputReadingTargets& out_targets) {
+    out_targets = {};
     __try {
         void* input = nullptr;
         const HRESULT hr = create_fn(&input);
@@ -256,28 +275,193 @@ InstallResult resolve_get_gamepad_state(GameInputCreateFn create_fn, void** out_
             return InstallResult::Failed;
         }
         auto get_reading = reinterpret_cast<GetCurrentReadingFn>(input_vtbl[kVtblGetCurrentReading]);
-        void* reading = nullptr;
-        const HRESULT rhr = get_reading(input, kGameInputKindGamepad, nullptr, &reading);
+        void* pad_reading = nullptr;
+        const HRESULT pad_hr = get_reading(input, kGameInputKindGamepad, nullptr, &pad_reading);
+        void* kb_reading = nullptr;
+        (void)get_reading(input, kGameInputKindKeyboard, nullptr, &kb_reading);
         if (input_vtbl[kVtblRelease] != nullptr) {
             reinterpret_cast<ReleaseFn>(input_vtbl[kVtblRelease])(input);
         }
-        if (rhr == kGameInputReadingNotFound || reading == nullptr) {
+        auto release_reading = [](void* r) {
+            if (r == nullptr) return;
+            auto** vt = *reinterpret_cast<void***>(r);
+            if (vt != nullptr && vt[kVtblRelease] != nullptr) {
+                reinterpret_cast<ReleaseFn>(vt[kVtblRelease])(r);
+            }
+        };
+        if (pad_hr == kGameInputReadingNotFound || pad_reading == nullptr) {
+            release_reading(kb_reading);
             return InstallResult::NotYet;
         }
-        if (FAILED(rhr)) {
+        if (FAILED(pad_hr)) {
+            release_reading(kb_reading);
             return InstallResult::Failed;
         }
-        auto** reading_vtbl = *reinterpret_cast<void***>(reading);
-        void* fn = (reading_vtbl != nullptr) ? reading_vtbl[kVtblGetGamepadState] : nullptr;
-        if (reading_vtbl != nullptr && reading_vtbl[kVtblRelease] != nullptr) {
-            reinterpret_cast<ReleaseFn>(reading_vtbl[kVtblRelease])(reading);
+        auto** pad_vtbl = *reinterpret_cast<void***>(pad_reading);
+        out_targets.gamepad_state = (pad_vtbl != nullptr) ? pad_vtbl[kVtblGetGamepadState] : nullptr;
+        auto** key_vtbl = (kb_reading != nullptr) ? *reinterpret_cast<void***>(kb_reading) : pad_vtbl;
+        if (key_vtbl != nullptr) {
+            void* kc = key_vtbl[kVtblGetKeyCount];
+            void* ks = key_vtbl[kVtblGetKeyState];
+            void* stub = key_vtbl[kVtblNothingStub];
+            if (kc != nullptr && ks != nullptr && kc != ks && kc != stub && ks != stub) {
+                out_targets.key_count = kc;
+                out_targets.key_state = ks;
+            }
         }
-        if (fn == nullptr) return InstallResult::Failed;
-        *out_fn = fn;
+        release_reading(kb_reading);
+        release_reading(pad_reading);
+        if (out_targets.gamepad_state == nullptr) return InstallResult::Failed;
         return InstallResult::Installed;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return InstallResult::Failed;
     }
+}
+
+// Resolves only IGameInputReading::GetKeyCount (slot 14) and GetKeyState (slot 15) for
+// EnginePad-primary sessions so non-Kerosene raw-keyboard pedals also get W/S routing
+// without touching GetGamepadState.
+InstallResult resolve_keyboard_targets(GameInputCreateFn create_fn, void*& out_key_count, void*& out_key_state) {
+    out_key_count = nullptr;
+    out_key_state = nullptr;
+    __try {
+        void* input = nullptr;
+        const HRESULT hr = create_fn(&input);
+        if (FAILED(hr) || input == nullptr) return InstallResult::Failed;
+
+        auto** input_vtbl = *reinterpret_cast<void***>(input);
+        if (input_vtbl == nullptr || input_vtbl[kVtblGetCurrentReading] == nullptr) {
+            if (input_vtbl != nullptr && input_vtbl[kVtblRelease] != nullptr) {
+                reinterpret_cast<ReleaseFn>(input_vtbl[kVtblRelease])(input);
+            }
+            return InstallResult::Failed;
+        }
+        auto get_reading = reinterpret_cast<GetCurrentReadingFn>(input_vtbl[kVtblGetCurrentReading]);
+        void* kb_reading = nullptr;
+        const HRESULT kb_hr = get_reading(input, kGameInputKindKeyboard, nullptr, &kb_reading);
+        void* pad_reading = nullptr;
+        HRESULT pad_hr = kGameInputReadingNotFound;
+        if (kb_reading == nullptr) {
+            pad_hr = get_reading(input, kGameInputKindGamepad, nullptr, &pad_reading);
+        }
+        if (input_vtbl[kVtblRelease] != nullptr) {
+            reinterpret_cast<ReleaseFn>(input_vtbl[kVtblRelease])(input);
+        }
+        auto release_reading = [](void* r) {
+            if (r == nullptr) return;
+            auto** vt = *reinterpret_cast<void***>(r);
+            if (vt != nullptr && vt[kVtblRelease] != nullptr) {
+                reinterpret_cast<ReleaseFn>(vt[kVtblRelease])(r);
+            }
+        };
+        void* reading = kb_reading != nullptr ? kb_reading : pad_reading;
+        if (reading == nullptr) {
+            if (kb_hr == kGameInputReadingNotFound || pad_hr == kGameInputReadingNotFound) {
+                return InstallResult::NotYet;
+            }
+            return InstallResult::Failed;
+        }
+        auto** key_vtbl = *reinterpret_cast<void***>(reading);
+        if (key_vtbl != nullptr) {
+            void* kc = key_vtbl[kVtblGetKeyCount];
+            void* ks = key_vtbl[kVtblGetKeyState];
+            void* stub = key_vtbl[kVtblNothingStub];
+            if (kc != nullptr && ks != nullptr && kc != ks && kc != stub && ks != stub) {
+                out_key_count = kc;
+                out_key_state = ks;
+            }
+        }
+        release_reading(kb_reading);
+        release_reading(pad_reading);
+        return (out_key_count != nullptr && out_key_state != nullptr) ? InstallResult::Installed
+                                                                      : InstallResult::Failed;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return InstallResult::Failed;
+    }
+}
+
+void init_wasd_scancodes() {
+    const std::uint32_t mapped_w = MapVirtualKeyW('W', MAPVK_VK_TO_VSC_EX);
+    const std::uint32_t mapped_s = MapVirtualKeyW('S', MAPVK_VK_TO_VSC_EX);
+    g_w_scan_code = mapped_w != 0u ? mapped_w : 0x11u;
+    g_s_scan_code = mapped_s != 0u ? mapped_s : 0x1Fu;
+}
+
+void drain_inflight() {
+    const std::uint64_t deadline = GetTickCount64() + 500u;
+    while (g_inflight.load(std::memory_order_acquire) != 0u && GetTickCount64() < deadline) {
+        Sleep(1);
+    }
+}
+
+KbKeyRoute build_kb_key_route(const SharedState& s, std::uint64_t now) {
+    KbKeyRoute r{};
+    if (!s.input_ready.load(std::memory_order_relaxed)) return r;
+    if (s.pause_menu_open.load(std::memory_order_relaxed) || s.is_paused(now)) return r;
+    const bool controlled = s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto;
+    if (!controlled || !s.uses_reverse_gear()) return r;
+    if (s.vehicle() != InVehicle::Yes || !s.is_driver.load(std::memory_order_relaxed)) return r;
+    if (s.in_service_menu.load(std::memory_order_relaxed) || s.in_shop_or_cutscene.load(std::memory_order_relaxed)) {
+        return r;
+    }
+    if (!s.driving(now) && !s.probe_fresh(now)) return r;
+    r.active = true;
+    r.in_reverse = s.in_reverse.load(std::memory_order_relaxed);
+    r.parked = s.parked.load(std::memory_order_relaxed);
+    r.burnout_active = s.burnout_active.load(std::memory_order_relaxed);
+    r.road_speed_ms = s.road_speed.load();
+    r.forward_speed_ms = s.signed_forward_speed();
+    r.stop_thresh_ms = s.brake_hold_active.load(std::memory_order_relaxed) ? 1.5f : kKbStopThreshMs;
+    r.w_scan_code = g_w_scan_code;
+    r.s_scan_code = g_s_scan_code;
+    return r;
+}
+
+std::uint32_t WINAPI key_count_detour(void* reading) {
+    InflightGuard guard;
+    const std::uint32_t raw_n = g_orig_key_count(reading);
+    if (g_stopping.load(std::memory_order_acquire) || raw_n == 0u || g_orig_key_state == nullptr) return raw_n;
+    const KbKeyRoute route = build_kb_key_route(shared(), now_ms());
+    if (!route.active) return raw_n;
+    constexpr std::uint32_t kMaxStackKeys = 32u;
+    GameInputKeyEntry tmp[kMaxStackKeys]{};
+    const std::uint32_t ask = std::min(raw_n, kMaxStackKeys);
+    const std::uint32_t got = g_orig_key_state(reading, ask, tmp);
+    if (got == 0u) return raw_n;
+    const std::size_t kept = transform_gameinput_keys(tmp, got, route);
+    return static_cast<std::uint32_t>(kept) + (raw_n > got ? (raw_n - got) : 0u);
+}
+
+std::uint32_t WINAPI key_state_detour(void* reading, std::uint32_t count, GameInputKeyEntry* out) {
+    InflightGuard guard;
+    const std::uint32_t got = g_orig_key_state(reading, count, out);
+    if (g_stopping.load(std::memory_order_acquire) || got == 0u || out == nullptr) return got;
+    const KbKeyRoute route = build_kb_key_route(shared(), now_ms());
+    if (!route.active) return got;
+    return static_cast<std::uint32_t>(transform_gameinput_keys(out, got, route));
+}
+
+bool install_key_hooks(void* key_count_fn, void* key_state_fn) {
+    if (g_kb_hooked) return true;
+    if (key_count_fn == nullptr || key_state_fn == nullptr) return false;
+    init_wasd_scancodes();
+    if (MH_CreateHook(key_count_fn, reinterpret_cast<void*>(&key_count_detour),
+                      reinterpret_cast<void**>(&g_orig_key_count)) == MH_OK &&
+        MH_CreateHook(key_state_fn, reinterpret_cast<void*>(&key_state_detour),
+                      reinterpret_cast<void**>(&g_orig_key_state)) == MH_OK &&
+        MH_EnableHook(key_count_fn) == MH_OK && MH_EnableHook(key_state_fn) == MH_OK) {
+        g_key_count_target = key_count_fn;
+        g_key_state_target = key_state_fn;
+        g_kb_hooked = true;
+        return true;
+    }
+    MH_DisableHook(key_count_fn);
+    MH_DisableHook(key_state_fn);
+    MH_RemoveHook(key_count_fn);
+    MH_RemoveHook(key_state_fn);
+    g_orig_key_count = nullptr;
+    g_orig_key_state = nullptr;
+    return false;
 }
 
 void* reading_device_key(void* reading) {
@@ -386,8 +570,7 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
                                   s.live_plane_throttle_hold.load(std::memory_order_relaxed) && !paused && !suppressed;
             const bool shift_active =
                 in_plane ? s.plane_hold_active.load(std::memory_order_relaxed)
-                         : (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto ||
-                            s.live_auto_temp_manual.load(std::memory_order_relaxed));
+                         : (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto);
             const ShiftContext ctx{in_plane || driving || live_in_car,
                                    !in_plane && is_in_car(s.vehicle(), driving) && (driving || live_in_car),
                                    shift_active,
@@ -437,10 +620,9 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
         const bool hold_hb_pad = s.launch_staged.load(std::memory_order_relaxed) ||
                                  ((s.parked.load(std::memory_order_relaxed) ||
                                    (s.neutral_gear.load(std::memory_order_relaxed) && s.road_speed.load() <= 0.35f)) &&
-                                  s.rt.load() >= 0.05f);
+                                  s.driver_gas() >= 0.05f);
         if (s.input_ready.load(std::memory_order_relaxed) && !paused &&
-            (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto ||
-             s.launch_staged.load(std::memory_order_relaxed)) &&
+            (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto) &&
             hold_hb_pad && s.vehicle() == InVehicle::Yes && s.is_driver.load(std::memory_order_relaxed) &&
             s.probe_fresh(now) && !s.screen_hidden.load(std::memory_order_relaxed) &&
             !s.phone_open.load(std::memory_order_relaxed) && !s.in_service_menu.load(std::memory_order_relaxed) &&
@@ -467,35 +649,32 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
         const float speed = s.road_speed.load();
         const bool clutch_or_neutral =
             s.clutch.load(std::memory_order_relaxed) || s.neutral_gear.load(std::memory_order_relaxed);
-        const std::int16_t creep = compute_creep_trigger(
-            s.live_idle_creep.load(std::memory_order_relaxed) && !stalled, clutch_or_neutral, raw_lt, speed,
-            s.creep_target_ms.load(), s.creep_torque_scale.load(), parked, s.live_creep_strength.load());
-        const TriggerOut routed =
-            route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral,
-                                  s.signed_forward_speed(), s.burnout_two_pedal.load(std::memory_order_relaxed),
-                                  s.uses_reverse_gear(), s.burnout_line_lock.load(std::memory_order_relaxed));
-        out->left_trigger = static_cast<float>(routed.lt) / 32767.0f;
-        out->right_trigger = static_cast<float>(routed.rt) / 32767.0f;
+        const bool kb_pedal_active = s.kb_gas.load() >= 0.05f || s.kb_brake.load() > kBrakeCancelNorm;
+        if (kb_pedal_active && raw_lt == 0 && raw_rt == 0) {
+            // While keyboard W/S pedals are actively driving with the gamepad triggers untouched,
+            // do not inject idle gamepad reverse-light or clutch-coast triggers onto the pad.
+            out->left_trigger = 0.0f;
+            out->right_trigger = 0.0f;
+        } else {
+            const std::int16_t creep =
+                compute_creep_trigger(s.live_idle_creep.load(std::memory_order_relaxed) && !stalled && !kb_pedal_active,
+                                      clutch_or_neutral, raw_lt, speed, s.creep_target_ms.load(),
+                                      s.creep_torque_scale.load(), parked, s.live_creep_strength.load());
+            const TriggerOut routed =
+                route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral,
+                                      s.signed_forward_speed(), s.burnout_two_pedal.load(std::memory_order_relaxed),
+                                      s.uses_reverse_gear(), s.burnout_line_lock.load(std::memory_order_relaxed));
+            out->left_trigger = static_cast<float>(routed.lt) / 32767.0f;
+            out->right_trigger = static_cast<float>(routed.rt) / 32767.0f;
+            const float lim_cut = s.limiter_throttle_cut.load();
+            if (lim_cut > 0.001f) {
+                out->right_trigger *= std::clamp(1.0f - lim_cut, 0.0f, 1.0f);
+            }
+        }
     } else if (!paused && !in_menu_or_shop && s.input_ready.load(std::memory_order_relaxed) &&
                s.in_plane.load(std::memory_order_relaxed) && s.plane_hold_active.load(std::memory_order_relaxed)) {
         const float hold = std::clamp(s.plane_hold_level.load(), 0.0f, 1.0f);
         if (out->right_trigger < hold) out->right_trigger = hold;
-    } else if (s.vehicle() == InVehicle::Yes && !paused && !in_menu_or_shop &&
-               s.input_ready.load(std::memory_order_relaxed)) {
-        if (s.burnout_line_lock.load(std::memory_order_relaxed)) {
-            // Line-Lock in Native Auto: release rear brakes while mid_hooks clamps FL+FR.
-            out->left_trigger = 0.0f;
-        }
-        if (s.kb_soft_active.load(std::memory_order_relaxed)) {
-            out->right_trigger = std::min(out->right_trigger, std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f));
-        }
-    }
-
-    if (s.vehicle() == InVehicle::Yes && !paused && !in_menu_or_shop && s.input_ready.load(std::memory_order_relaxed)) {
-        const float lim_cut = s.limiter_throttle_cut.load();
-        if (lim_cut > 0.001f) {
-            out->right_trigger *= std::clamp(1.0f - lim_cut, 0.0f, 1.0f);
-        }
     }
 
     return true;
@@ -523,8 +702,8 @@ InstallResult GameInputInputSource::install() {
     }
     next_probe_ms_ = now + kProbeIntervalMs;
 
-    void* target = nullptr;
-    const InstallResult probe = resolve_get_gamepad_state(create_fn, &target);
+    GameInputReadingTargets targets{};
+    const InstallResult probe = resolve_reading_targets(create_fn, targets);
     if (probe == InstallResult::NotYet) {
         if (first_wait_ms_ == 0) first_wait_ms_ = now;
         const std::uint64_t waited = now >= first_wait_ms_ ? (now - first_wait_ms_) : 0;
@@ -545,7 +724,7 @@ InstallResult GameInputInputSource::install() {
         }
         return InstallResult::NotYet;
     }
-    if (probe != InstallResult::Installed || target == nullptr) {
+    if (probe != InstallResult::Installed || targets.gamepad_state == nullptr) {
         MT_WARN("input: could not resolve IGameInputReading::GetGamepadState; trying next input source");
         return InstallResult::Failed;
     }
@@ -556,6 +735,7 @@ InstallResult GameInputInputSource::install() {
     g_device_seen.store(0, std::memory_order_relaxed);
     g_device_active_seen.store(0, std::memory_order_relaxed);
     g_device_switched.store(false, std::memory_order_relaxed);
+    init_wasd_scancodes();
     apply_gi_bindings(config());
     g_seen_gen.store(shared().config_gen.load(std::memory_order_acquire), std::memory_order_relaxed);
 
@@ -564,7 +744,7 @@ InstallResult GameInputInputSource::install() {
         MT_WARN("input: MinHook init failed (%s)", MH_StatusToString(st));
         return InstallResult::Failed;
     }
-    g_target = target;
+    g_target = targets.gamepad_state;
     if ((st = MH_CreateHook(g_target, reinterpret_cast<void*>(&gamepad_state_detour),
                             reinterpret_cast<void**>(&g_original))) != MH_OK) {
         MT_WARN("input: GameInput hook not created (%s)", MH_StatusToString(st));
@@ -577,24 +757,94 @@ InstallResult GameInputInputSource::install() {
         g_target = nullptr;
         return InstallResult::Failed;
     }
+    const bool kb_hooked = install_key_hooks(targets.key_count, targets.key_state);
     g_hooked = true;
-    MT_INFO("input: GameInput resolved via %s", create_origin_);
+    MT_INFO("input: GameInput resolved via %s (keyboard pedal hook=%d)", create_origin_, kb_hooked ? 1 : 0);
     return InstallResult::Installed;
 }
 
-void GameInputInputSource::uninstall() {
-    if (!g_hooked) return;
+InstallResult GameInputInputSource::install_keyboard_only() {
+    if (g_kb_hooked) return InstallResult::Installed;
+
+    const std::uint64_t now = now_ms();
+    if (!create_resolved_) {
+        create_resolved_ = true;
+        cached_create_fn_ =
+            reinterpret_cast<void*>(resolve_gameinput_create(image_base_, image_size_, &create_origin_));
+    }
+    const auto create_fn = reinterpret_cast<GameInputCreateFn>(cached_create_fn_);
+    if (create_fn == nullptr) return InstallResult::Failed;
+
+    if (kb_next_probe_ms_ != 0 && now < kb_next_probe_ms_) {
+        return InstallResult::NotYet;
+    }
+    kb_next_probe_ms_ = now + kProbeIntervalMs;
+
+    void* kc = nullptr;
+    void* ks = nullptr;
+    const InstallResult probe = resolve_keyboard_targets(create_fn, kc, ks);
+    if (probe == InstallResult::NotYet) {
+        if (kb_first_wait_ms_ == 0) kb_first_wait_ms_ = now;
+        const std::uint64_t waited = now >= kb_first_wait_ms_ ? (now - kb_first_wait_ms_) : 0;
+        const bool from_iat = std::strcmp(create_origin_, "game IAT") == 0;
+        if (!from_iat && waited >= kFallbackGiveUpMs) return InstallResult::Failed;
+        return InstallResult::NotYet;
+    }
+    if (probe != InstallResult::Installed) return InstallResult::Failed;
+
+    g_stopping.store(false, std::memory_order_release);
+    MH_STATUS st = MH_Initialize();
+    if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) {
+        MT_WARN("input: MinHook init failed for keyboard hook (%s)", MH_StatusToString(st));
+        return InstallResult::Failed;
+    }
+    if (!install_key_hooks(kc, ks)) return InstallResult::Failed;
+    MT_INFO("input: GameInput keyboard pedal hook active via %s", create_origin_);
+    return InstallResult::Installed;
+}
+
+void GameInputInputSource::uninstall_keyboard_only() {
+    if (!g_kb_hooked || g_hooked) return;
     g_stopping.store(true, std::memory_order_release);
+    if (g_key_count_target != nullptr) {
+        MH_DisableHook(g_key_count_target);
+        MH_RemoveHook(g_key_count_target);
+        g_key_count_target = nullptr;
+    }
+    if (g_key_state_target != nullptr) {
+        MH_DisableHook(g_key_state_target);
+        MH_RemoveHook(g_key_state_target);
+        g_key_state_target = nullptr;
+    }
+    drain_inflight();
+    g_orig_key_count = nullptr;
+    g_orig_key_state = nullptr;
+    g_kb_hooked = false;
+}
+
+void GameInputInputSource::uninstall() {
+    if (!g_hooked && !g_kb_hooked) return;
+    g_stopping.store(true, std::memory_order_release);
+    if (g_key_count_target != nullptr) {
+        MH_DisableHook(g_key_count_target);
+        MH_RemoveHook(g_key_count_target);
+        g_key_count_target = nullptr;
+    }
+    if (g_key_state_target != nullptr) {
+        MH_DisableHook(g_key_state_target);
+        MH_RemoveHook(g_key_state_target);
+        g_key_state_target = nullptr;
+    }
     if (g_target != nullptr) {
         MH_DisableHook(g_target);
         MH_RemoveHook(g_target);
         g_target = nullptr;
     }
-    const std::uint64_t deadline = GetTickCount64() + 500u;
-    while (g_inflight.load(std::memory_order_acquire) != 0u && GetTickCount64() < deadline) {
-        Sleep(1);
-    }
+    drain_inflight();
+    g_orig_key_count = nullptr;
+    g_orig_key_state = nullptr;
     g_hooked = false;
+    g_kb_hooked = false;
     g_device.store(nullptr, std::memory_order_relaxed);
     g_device_set.store(false, std::memory_order_relaxed);
     shared().set_pad_clutch(false);

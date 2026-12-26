@@ -40,15 +40,16 @@ Config g_config;
 vise_handle_t g_wait_tick{};
 bool g_image_checked = false;
 
-// Input paths in order of preference: GameInput (sees PS4/PS5 native HID, SDL3,
-// XInput, and keyboard/mouse stand-ins), then EnginePad (build 1.0.2.1 CPad setters
-// when GameInput is absent), falling back to SDL3.
-plugin::GameInputInputSource g_gameinput;
+// Input paths in order of preference: EnginePad (build 1.0.2.1 CPad setters, strictly
+// downstream of every host GameInput implementation and third-party vtable wrapper such as
+// Kerosene/vise-mnk), then GameInput (vtable hook fallback), falling back to SDL3.
 plugin::EnginePadInputSource g_engine_pad;
+plugin::GameInputInputSource g_gameinput;
 plugin::Sdl3InputSource g_sdl3;
-plugin::InputSource* const g_inputs[] = {&g_gameinput, &g_engine_pad, &g_sdl3};
+plugin::InputSource* const g_inputs[] = {&g_engine_pad, &g_gameinput, &g_sdl3};
 plugin::InputSource* g_input = nullptr;  // the one installed
 bool g_input_settled = true;             // true: nothing left to try
+bool g_kb_pedal_settled = true;          // true: optional GameInput keyboard-only hook settled
 bool g_mode_initialized = false;
 
 bool host_abi_compatible(const vise_host_api_v1* host) {
@@ -224,7 +225,20 @@ bool check_target_image() {
         plugin::shared().input_ready.store(true, std::memory_order_release);
     }
     g_input_settled = false;  // the input path next, from try_inputs()
+    g_kb_pedal_settled = true;
     return true;
+}
+
+void try_kb_pedal_hook() {
+    if (g_kb_pedal_settled || g_input != &g_engine_pad) return;
+    switch (g_gameinput.install_keyboard_only()) {
+        case plugin::InstallResult::Installed:
+        case plugin::InstallResult::Failed:
+            g_kb_pedal_settled = true;
+            break;
+        case plugin::InstallResult::NotYet:
+            break;
+    }
 }
 
 // Installs the first input path that works (startup step 7). Until one does,
@@ -236,6 +250,7 @@ void try_inputs() {
             case plugin::InstallResult::Installed: {
                 g_input = in;
                 g_input_settled = true;
+                g_kb_pedal_settled = (g_input != &g_engine_pad);
                 ensure_start_mode_initialized();
                 SharedState& s = plugin::shared();
                 const DriveMode cur_mode = s.current_drive_mode();
@@ -254,6 +269,7 @@ void try_inputs() {
                                              : (cur_mode == DriveMode::RealAuto ? "Real Auto (PRND)" : "Native Auto");
                 MT_INFO("input: %s%s; starting in %s (%s to switch)", in->name(),
                         g_config.input != InputMode::Gamepad ? " + keyboard" : "", mode_label, how.c_str());
+                try_kb_pedal_hook();
                 return;
             }
             case plugin::InstallResult::NotYet:
@@ -263,6 +279,7 @@ void try_inputs() {
         }
     }
     g_input_settled = true;
+    g_kb_pedal_settled = true;
     if (g_config.input == InputMode::Gamepad) {
         MT_WARN("input: no way to read the pad and hide buttons here; staying in automatic");
     } else {
@@ -272,9 +289,12 @@ void try_inputs() {
 
 void VISE_CALL startup_tick(void* /*user*/, double /*dt*/) {
     if (!g_image_checked) g_image_checked = check_target_image();
-    if (g_image_checked) try_inputs();
-    if (g_image_checked && g_input_settled && vise_handle_valid(g_wait_tick) && g_host != nullptr &&
-        g_host->unregister_tick != nullptr) {
+    if (g_image_checked) {
+        try_inputs();
+        try_kb_pedal_hook();
+    }
+    if (g_image_checked && g_input_settled && g_kb_pedal_settled && vise_handle_valid(g_wait_tick) &&
+        g_host != nullptr && g_host->unregister_tick != nullptr) {
         g_host->unregister_tick(g_host->ctx, g_wait_tick);
         g_wait_tick = {};
     }
@@ -313,6 +333,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     g_image_checked = false;
     g_input = nullptr;
     g_input_settled = true;
+    g_kb_pedal_settled = true;
     g_mode_initialized = false;
     mt::plugin::log_init(host);
     MT_INFO("v%s loading (VISE ABI %u.%u)", MT_VERSION, host->abi_major, host->abi_minor);
@@ -324,7 +345,10 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     g_image_checked = check_target_image();
     if (!g_image_checked) MT_INFO("game image not matched yet; checking again from the script tick");
     try_inputs();
-    if (!g_image_checked || !g_input_settled) host->register_tick(host->ctx, &startup_tick, nullptr, &g_wait_tick);
+    try_kb_pedal_hook();
+    if (!g_image_checked || !g_input_settled || !g_kb_pedal_settled) {
+        host->register_tick(host->ctx, &startup_tick, nullptr, &g_wait_tick);
+    }
     return VISE_OK;
 }
 
@@ -333,6 +357,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
         host->unregister_tick(host->ctx, g_wait_tick);
     }
     g_wait_tick = {};
+    g_gameinput.uninstall_keyboard_only();
     if (g_input != nullptr) g_input->uninstall();
     g_input = nullptr;
     MH_Uninitialize();
@@ -347,6 +372,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     mt::plugin::mid_hooks_remove();
     g_image_checked = false;
     g_input_settled = true;
+    g_kb_pedal_settled = true;
     g_mode_initialized = false;
     MT_INFO("unloaded");
     mt::plugin::log_init(nullptr);

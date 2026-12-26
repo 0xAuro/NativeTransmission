@@ -128,10 +128,9 @@ bool button_detour(void* gamepad, int sdl_button) {
                     s.launch_staged.load(std::memory_order_relaxed) ||
                     ((s.parked.load(std::memory_order_relaxed) ||
                       (s.neutral_gear.load(std::memory_order_relaxed) && s.road_speed.load() <= 0.35f)) &&
-                     s.rt.load() >= 0.05f);
+                     s.driver_gas() >= 0.05f);
                 if (s.input_ready.load(std::memory_order_relaxed) && !paused &&
-                    (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto ||
-                     s.launch_staged.load(std::memory_order_relaxed)) &&
+                    (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto) &&
                     hold_hb_pad && s.vehicle() == InVehicle::Yes && s.is_driver.load(std::memory_order_relaxed) &&
                     s.probe_fresh(now) && !s.screen_hidden.load(std::memory_order_relaxed) &&
                     !s.phone_open.load(std::memory_order_relaxed) &&
@@ -165,8 +164,7 @@ bool button_detour(void* gamepad, int sdl_button) {
                               s.live_plane_throttle_hold.load(std::memory_order_relaxed) && !paused && !suppressed;
         const bool shift_active =
             in_plane ? s.plane_hold_active.load(std::memory_order_relaxed)
-                     : (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto ||
-                        s.live_auto_temp_manual.load(std::memory_order_relaxed));
+                     : (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto);
         // Allow manual/auto toggle (X+B) and shift/Park inputs while seated in a car
         // even when the engine is off, and release X/B/LB immediately whenever paused.
         const ShiftContext ctx{in_plane || driving || live_in_car,
@@ -247,26 +245,6 @@ std::int16_t axis_detour(void* gamepad, int axis) {
             const auto floor_rt = static_cast<std::int16_t>(hold * 32767.0f + 0.5f);
             return std::max(clamped_v, floor_rt);
         }
-        if (s.vehicle() == InVehicle::Yes && !paused && !in_menu_or_shop &&
-            s.input_ready.load(std::memory_order_relaxed)) {
-            if (axis == kSdlAxisLeftTrigger && s.burnout_line_lock.load(std::memory_order_relaxed)) {
-                return 0;
-            }
-            if (axis == kSdlAxisRightTrigger) {
-                std::int16_t out_rt = clamped_v;
-                if (s.kb_soft_active.load(std::memory_order_relaxed) && out_rt > 0) {
-                    const auto cap_rt =
-                        static_cast<std::int16_t>(std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f) * 32767.0f + 0.5f);
-                    out_rt = std::min(out_rt, cap_rt);
-                }
-                const float lim_cut = s.limiter_throttle_cut.load();
-                if (lim_cut > 0.001f && out_rt > 0) {
-                    out_rt =
-                        static_cast<std::int16_t>(static_cast<float>(out_rt) * std::clamp(1.0f - lim_cut, 0.0f, 1.0f));
-                }
-                return out_rt;
-            }
-        }
         return v;
     }
 
@@ -285,9 +263,13 @@ std::int16_t axis_detour(void* gamepad, int axis) {
     const float speed = s.road_speed.load();
     const bool clutch_or_neutral =
         s.clutch.load(std::memory_order_relaxed) || s.neutral_gear.load(std::memory_order_relaxed);
-    const std::int16_t creep = compute_creep_trigger(s.live_idle_creep.load(std::memory_order_relaxed) && !stalled,
-                                                     clutch_or_neutral, raw_lt, speed, s.creep_target_ms.load(),
-                                                     s.creep_torque_scale.load(), parked, s.live_creep_strength.load());
+    const bool kb_pedal_active = s.kb_gas.load() >= 0.05f || s.kb_brake.load() > kBrakeCancelNorm;
+    if (kb_pedal_active && raw_lt == 0 && raw_rt == 0) {
+        return 0;
+    }
+    const std::int16_t creep = compute_creep_trigger(
+        s.live_idle_creep.load(std::memory_order_relaxed) && !stalled && !kb_pedal_active, clutch_or_neutral, raw_lt,
+        speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked, s.live_creep_strength.load());
     const TriggerOut out =
         route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral, s.signed_forward_speed(),
                               s.burnout_two_pedal.load(std::memory_order_relaxed), s.uses_reverse_gear(),

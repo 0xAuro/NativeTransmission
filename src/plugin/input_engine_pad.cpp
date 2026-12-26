@@ -191,11 +191,10 @@ void __fastcall pad_set_button_detour(void* pad, std::uint32_t number, std::uint
             const bool hold_hb_pad =
                 s.launch_staged.load(kRelaxed) ||
                 ((s.parked.load(kRelaxed) || (s.neutral_gear.load(kRelaxed) && s.road_speed.load() <= 0.35f)) &&
-                 s.rt.load() >= 0.05f);
+                 s.driver_gas() >= 0.05f);
             if (s.input_ready.load(kRelaxed) && !paused &&
-                (s.manual.load(kRelaxed) || s.current_drive_mode() == DriveMode::RealAuto ||
-                 s.launch_staged.load(kRelaxed)) &&
-                hold_hb_pad && s.vehicle() == InVehicle::Yes && s.is_driver.load(kRelaxed) && s.probe_fresh(now) &&
+                (s.manual.load(kRelaxed) || s.current_drive_mode() == DriveMode::RealAuto) && hold_hb_pad &&
+                s.vehicle() == InVehicle::Yes && s.is_driver.load(kRelaxed) && s.probe_fresh(now) &&
                 !s.screen_hidden.load(kRelaxed) && !s.phone_open.load(kRelaxed) && !s.in_service_menu.load(kRelaxed) &&
                 !hands_off_held) {
                 g_button_hook.call(pad, number, 1u);
@@ -225,10 +224,8 @@ void __fastcall pad_set_button_detour(void* pad, std::uint32_t number, std::uint
                                 s.in_service_menu.load(kRelaxed) || !s.is_driver.load(kRelaxed);
         const bool in_plane =
             s.in_plane.load(kRelaxed) && s.live_plane_throttle_hold.load(kRelaxed) && !paused && !suppressed;
-        const bool shift_active = in_plane
-                                      ? s.plane_hold_active.load(kRelaxed)
-                                      : (s.manual.load(kRelaxed) || s.current_drive_mode() == DriveMode::RealAuto ||
-                                         s.live_auto_temp_manual.load(kRelaxed));
+        const bool shift_active = in_plane ? s.plane_hold_active.load(kRelaxed)
+                                           : (s.manual.load(kRelaxed) || s.current_drive_mode() == DriveMode::RealAuto);
         const ShiftContext ctx{in_plane || driving || live_in_car,
                                !in_plane && is_in_car(s.vehicle(), driving) && (driving || live_in_car),
                                shift_active,
@@ -318,35 +315,28 @@ void __fastcall pad_set_trigger_detour(void* pad, std::uint32_t idx, float pull,
         const bool stalled = s.stalled.load(kRelaxed);
         const float speed = s.road_speed.load();
         const bool clutch_or_neutral = s.clutch.load(kRelaxed) || s.neutral_gear.load(kRelaxed);
-        const std::int16_t creep = compute_creep_trigger(
-            s.live_idle_creep.load(kRelaxed) && !stalled, clutch_or_neutral, raw_lt, speed, s.creep_target_ms.load(),
-            s.creep_torque_scale.load(), parked, s.live_creep_strength.load());
-        const TriggerOut routed = route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral,
-                                                        s.signed_forward_speed(), s.burnout_two_pedal.load(kRelaxed),
-                                                        s.uses_reverse_gear(), s.burnout_line_lock.load(kRelaxed));
-        eff_pull = static_cast<float>(idx == 0u ? routed.lt : routed.rt) / 32767.0f;
-        if (idx == 1u) {
-            const float lim_cut = s.limiter_throttle_cut.load();
-            if (lim_cut > 0.001f && eff_pull > 0.0f) {
-                eff_pull *= std::clamp(1.0f - lim_cut, 0.0f, 1.0f);
+        const bool kb_pedal_active = s.kb_gas.load() >= 0.05f || s.kb_brake.load() > kBrakeCancelNorm;
+        if (kb_pedal_active && raw_lt == 0 && raw_rt == 0) {
+            eff_pull = 0.0f;
+        } else {
+            const std::int16_t creep = compute_creep_trigger(
+                s.live_idle_creep.load(kRelaxed) && !stalled && !kb_pedal_active, clutch_or_neutral, raw_lt, speed,
+                s.creep_target_ms.load(), s.creep_torque_scale.load(), parked, s.live_creep_strength.load());
+            const TriggerOut routed = route_manual_triggers(
+                raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral, s.signed_forward_speed(),
+                s.burnout_two_pedal.load(kRelaxed), s.uses_reverse_gear(), s.burnout_line_lock.load(kRelaxed));
+            eff_pull = static_cast<float>(idx == 0u ? routed.lt : routed.rt) / 32767.0f;
+            if (idx == 1u) {
+                const float lim_cut = s.limiter_throttle_cut.load();
+                if (lim_cut > 0.001f && eff_pull > 0.0f) {
+                    eff_pull *= std::clamp(1.0f - lim_cut, 0.0f, 1.0f);
+                }
             }
         }
     } else if (idx == 1u && !paused && !in_menu_or_shop && s.input_ready.load(kRelaxed) && s.in_plane.load(kRelaxed) &&
                s.plane_hold_active.load(kRelaxed)) {
         const float hold = std::clamp(s.plane_hold_level.load(), 0.0f, 1.0f);
         if (eff_pull < hold) eff_pull = hold;
-    } else if (s.vehicle() == InVehicle::Yes && !paused && !in_menu_or_shop && s.input_ready.load(kRelaxed)) {
-        if (idx == 0u && s.burnout_line_lock.load(kRelaxed)) {
-            eff_pull = 0.0f;
-        } else if (idx == 1u) {
-            if (s.kb_soft_active.load(kRelaxed)) {
-                eff_pull = std::min(eff_pull, std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f));
-            }
-            const float lim_cut = s.limiter_throttle_cut.load();
-            if (lim_cut > 0.001f && eff_pull > 0.0f) {
-                eff_pull *= std::clamp(1.0f - lim_cut, 0.0f, 1.0f);
-            }
-        }
     }
 
     g_trigger_hook.call(pad, idx, eff_pull, rest, end);
