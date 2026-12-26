@@ -253,6 +253,40 @@ inline std::vector<std::filesystem::path> vise_root_candidates(const std::filesy
     return out;
 }
 
+inline constexpr std::wstring_view kIniFileName = L"NativeTransmission.ini";
+
+// Wide Windows path helper: returns NativeTransmission.ini beside the loaded .asi,
+// stepping out of a .vise-hot shadow directory when hot-reloaded by VISE.
+inline std::wstring ini_path_for_module(std::wstring_view module_path) {
+    auto is_sep = [](wchar_t c) { return c == L'\\' || c == L'/'; };
+    auto parent = [&](std::wstring_view p) {
+        auto end = p.size();
+        while (end > 0 && !is_sep(p[end - 1])) --end;
+        while (end > 0 && is_sep(p[end - 1])) --end;
+        return p.substr(0, end);
+    };
+    auto last_name = [&](std::wstring_view p) {
+        auto start = p.size();
+        while (start > 0 && !is_sep(p[start - 1])) --start;
+        return p.substr(start);
+    };
+    auto iequals = [](std::wstring_view a, std::wstring_view b) {
+        if (a.size() != b.size()) return false;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            auto lo = [](wchar_t c) { return (c >= L'A' && c <= L'Z') ? static_cast<wchar_t>(c - L'A' + L'a') : c; };
+            if (lo(a[i]) != lo(b[i])) return false;
+        }
+        return true;
+    };
+
+    std::wstring_view dir = parent(module_path);
+    if (iequals(last_name(dir), L".vise-hot")) dir = parent(dir);
+    std::wstring out(dir);
+    if (!out.empty()) out += L'\\';
+    out += kIniFileName;
+    return out;
+}
+
 struct PeTextRange {
     std::uintptr_t start = 0;
     std::uintptr_t end = 0;

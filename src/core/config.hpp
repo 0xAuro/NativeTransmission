@@ -186,12 +186,10 @@ std::optional<IniAppendResult> append_missing_ini_keys(std::string_view existing
 inline constexpr float kDefaultPromptX = 98.0f;  // button column right edge, % of screen width
 inline constexpr float kDefaultPromptY = 86.4f;  // base anchor (row 4), % of screen height
 
-inline constexpr std::wstring_view kIniFileName = L"NativeTransmission.ini";
+inline constexpr std::string_view kIniFileNameUtf8 = "NativeTransmission.ini";
 
-// Where the ini is, given the full path of the loaded .asi: ManualTransmission.ini
-// in the same folder. With VISE's hot reload the .asi runs from a numbered shadow
-// copy in plugins\.vise-hot\ (e.g. .vise-hot\ManualTransmission.1.22620.asi), so
-// a module in a folder named .vise-hot looks in its parent: the real plugins folder.
-std::wstring ini_path_for_module(std::wstring_view module_path);
+// UTF-8 path helper: returns NativeTransmission.ini beside the loaded .asi, or in
+// the parent folder when running from a .vise-hot shadow directory.
+std::string ini_path_for_module_utf8(std::string_view module_path);
 
 }  // namespace mt

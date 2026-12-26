@@ -1065,33 +1065,33 @@ std::optional<IniAppendResult> append_missing_ini_keys(std::string_view existing
     return res;
 }
 
-std::wstring ini_path_for_module(std::wstring_view module_path) {
-    auto is_sep = [](wchar_t c) { return c == L'\\' || c == L'/'; };
-    auto parent = [&](std::wstring_view p) {
+std::string ini_path_for_module_utf8(std::string_view module_path) {
+    auto is_sep = [](char c) { return c == '\\' || c == '/'; };
+    auto parent = [&](std::string_view p) {
         auto end = p.size();
         while (end > 0 && !is_sep(p[end - 1])) --end;  // drop the last name
         while (end > 0 && is_sep(p[end - 1])) --end;   // and the separator(s) before it
         return p.substr(0, end);
     };
-    auto last_name = [&](std::wstring_view p) {
+    auto last_name = [&](std::string_view p) {
         auto start = p.size();
         while (start > 0 && !is_sep(p[start - 1])) --start;
         return p.substr(start);
     };
-    auto iequals = [](std::wstring_view a, std::wstring_view b) {
+    auto iequals = [](std::string_view a, std::string_view b) {
         if (a.size() != b.size()) return false;
         for (std::size_t i = 0; i < a.size(); ++i) {
-            auto lo = [](wchar_t c) { return (c >= L'A' && c <= L'Z') ? static_cast<wchar_t>(c - L'A' + L'a') : c; };
+            auto lo = [](char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; };
             if (lo(a[i]) != lo(b[i])) return false;
         }
         return true;
     };
 
-    std::wstring_view dir = parent(module_path);
-    if (iequals(last_name(dir), L".vise-hot")) dir = parent(dir);
-    std::wstring out(dir);
-    if (!out.empty()) out += L'\\';
-    out += kIniFileName;
+    std::string_view dir = parent(module_path);
+    if (iequals(last_name(dir), ".vise-hot")) dir = parent(dir);
+    std::string out(dir);
+    if (!out.empty()) out += '\\';
+    out += kIniFileNameUtf8;
     return out;
 }
 

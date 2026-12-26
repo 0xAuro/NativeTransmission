@@ -1,7 +1,7 @@
 # NativeTransmission Agent Guidelines
 
 ## Architecture Invariants
-- **Pure Core (`src/core/`)**: Pure C++20 logic only. No Windows headers (`<windows.h>`), no VISE SDK headers, no game memory reads, no WinHTTP/HID/SDL/GameInput calls. Everything in `src/core/` compiles and runs natively on both Windows (MSVC) and Linux (GCC/Clang) and is covered by `mt_tests` (doctest) and sanitizers.
+- **Pure Core (`src/core/`)**: Pure C++20 logic only. No Windows headers (`<windows.h>`), no VISE SDK headers, no `std::wstring`, no game memory reads, no WinHTTP/HID/SDL/GameInput calls. Key modules include `pad_router`, `pedal_routing`, `sony_hid_parse`, `pause_menu_logic`, `game_profile`, `config`, `gear_logic`, `shift_input`, `drivetrain_assist`, `exhaust_logic`, `telemetry_logic`, `vehicle_filter`, `hud`, `keyboard`, `pad`, `player_detect`, `feature_alert`, `game_text`, and `update_compat`. Everything in `src/core/` compiles and runs natively on both Windows (MSVC) and Linux (GCC/Clang) and is covered by `mt_tests` (doctest) and sanitizers.
 - **Thin Plugin Shell (`src/plugin/`)**: Windows x64 VISE `.asi` plugin, inline/mid-function hooks, HUD rendering, pause menu UI, and input interception. Keep business logic in `src/core/` so it stays unit-testable and sanitizer-checked.
 - **Hot-Path Discipline**: Never perform heap allocations, mutex locks, or disk/network I/O inside gameplay hooks (`gearbox_hook.cpp`, `mid_hooks.cpp`, input hooks) or per-frame simulation ticks. Use lock-free atomics and fixed-size value types (`src/core/shared_state.hpp`).
 

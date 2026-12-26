@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "core/pad.hpp"
+#include "core/pad_router.hpp"
 #include "core/shift_input.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/plugin_state.hpp"
@@ -47,9 +48,7 @@ bool g_pad_shifts = false;  // input = gamepad/auto: the pad shifts and has the 
 // pad sends live input while the current owner has been idle (or unplugged).
 constexpr std::uint64_t kPadQuietMs = 1000;
 constexpr std::int16_t kPadClaimTrigger = 4000;  // ~12% trigger pull to claim ownership (ignores drift)
-std::atomic<void*> g_pad{nullptr};
-std::atomic<std::uint64_t> g_pad_seen{0};
-std::atomic<std::uint64_t> g_pad_active_seen{0};
+PadOwnerTracker g_pad_owner;
 std::atomic<bool> g_pad_switched{false};
 
 std::atomic<std::uint32_t> g_raw{0};  // watched buttons as SDL reports them
@@ -73,16 +72,9 @@ void apply_pad_bindings(const Config& c) {
 }
 
 bool is_player_pad(void* pad, std::uint64_t now, bool active) {
-    void* owner = g_pad.load(std::memory_order_relaxed);
-    if (owner != pad) {
-        const std::uint64_t seen = g_pad_seen.load(std::memory_order_relaxed);
-        const std::uint64_t active_seen = g_pad_active_seen.load(std::memory_order_relaxed);
-        const bool owner_gone = owner == nullptr || (now >= seen && now - seen >= kPadQuietMs);
-        const bool owner_idle =
-            active && (active_seen == 0 || (now >= active_seen && now - active_seen >= kPadQuietMs));
-        if (!owner_gone && !owner_idle) return false;
-        g_pad.compare_exchange_strong(owner, pad, std::memory_order_relaxed);
-        if (g_pad.load(std::memory_order_relaxed) != pad) return false;
+    const PadClaimStatus status = g_pad_owner.claim(reinterpret_cast<std::uintptr_t>(pad), now, active, kPadQuietMs);
+    if (status == PadClaimStatus::Rejected) return false;
+    if (status == PadClaimStatus::Switched) {
         g_raw.store(0, std::memory_order_relaxed);
         g_out.store(0, std::memory_order_relaxed);
         shared().lt.store(0.0f);
@@ -90,8 +82,6 @@ bool is_player_pad(void* pad, std::uint64_t now, bool active) {
         shared().set_pad_clutch(false);
         g_pad_switched.store(true, std::memory_order_release);
     }
-    g_pad_seen.store(now, std::memory_order_relaxed);
-    if (active) g_pad_active_seen.store(now, std::memory_order_relaxed);
     return true;
 }
 
@@ -123,20 +113,9 @@ bool button_detour(void* gamepad, int sdl_button) {
         if (is_player_pad(gamepad, now, down)) {
             s.user_handbrake.store(down, std::memory_order_relaxed);
             if ((watched & button::kA) == 0) {
-                const bool paused = s.is_paused(now);
                 const bool hands_off_held =
                     hands_off_mask != 0 && (g_raw.load(std::memory_order_relaxed) & hands_off_mask) != 0;
-                const bool hold_hb_pad =
-                    s.launch_staged.load(std::memory_order_relaxed) ||
-                    ((s.parked.load(std::memory_order_relaxed) ||
-                      (s.neutral_gear.load(std::memory_order_relaxed) && s.road_speed.load() <= 0.35f)) &&
-                     s.driver_gas() >= 0.05f);
-                if (s.input_ready.load(std::memory_order_relaxed) && !paused &&
-                    (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto) &&
-                    hold_hb_pad && s.vehicle() == InVehicle::Yes && s.is_driver.load(std::memory_order_relaxed) &&
-                    s.probe_fresh(now) && !s.screen_hidden.load(std::memory_order_relaxed) &&
-                    !s.phone_open.load(std::memory_order_relaxed) &&
-                    !s.in_service_menu.load(std::memory_order_relaxed) && !hands_off_held) {
+                if (should_hold_parked_handbrake(s, now, hands_off_held)) {
                     return true;
                 }
             }
@@ -154,51 +133,10 @@ bool button_detour(void* gamepad, int sdl_button) {
         if (g_pad_switched.exchange(false, std::memory_order_acquire)) {
             g_shift.reset();
         }
-        const bool paused = s.is_paused(now);
-        const bool driving = !paused && s.driving(now);
-        const bool live_in_car = !paused && s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
-        const bool clutch_bypass = s.live_auto_clutch_when_armed.load(std::memory_order_relaxed) &&
-                                   s.ped_armed.load(std::memory_order_relaxed);
-        const bool suppressed =
-            s.phone_open.load(std::memory_order_relaxed) || s.in_struggle.load(std::memory_order_relaxed) ||
-            s.in_service_menu.load(std::memory_order_relaxed) || !s.is_driver.load(std::memory_order_relaxed);
-        const bool in_plane = s.in_plane.load(std::memory_order_relaxed) &&
-                              s.live_plane_throttle_hold.load(std::memory_order_relaxed) && !paused && !suppressed;
-        const bool shift_active =
-            in_plane ? s.plane_hold_active.load(std::memory_order_relaxed)
-                     : (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto);
-        const bool temp_manual = !in_plane && s.current_drive_mode() == DriveMode::Stock &&
-                                 s.live_auto_temp_manual.load(std::memory_order_relaxed);
-        // Allow manual/auto toggle (X+B) and shift/Park inputs while seated in a car
-        // even when the engine is off, and release X/B/LB immediately whenever paused.
-        const ShiftContext ctx{in_plane || driving || live_in_car,
-                               !in_plane && is_in_car(s.vehicle(), driving) && (driving || live_in_car),
-                               shift_active,
-                               !in_plane && s.gauge_ready.load(std::memory_order_relaxed),
-                               !in_plane && clutch_bypass,
-                               suppressed,
-                               temp_manual};
-        const ShiftOutput o = g_shift.update(raw, now, ctx);
-        if (in_plane) {
-            if (o.toggled) s.plane_toggle_req.store(true, std::memory_order_relaxed);
-            if (o.shift != 0) s.plane_step_req.fetch_add(o.shift, std::memory_order_relaxed);
-            s.gauge_prompt.store(false, std::memory_order_relaxed);
-            if (g_pad_shifts) s.set_pad_clutch(false);
-        } else {
-            if (o.toggled) s.toggle();
-            if (o.gauge_toggled && game_input_focus_allowed()) {
-                s.cycle_gauge_mode();
-            }
-            const bool hands_off_now = hands_off_mask != 0 && (raw & hands_off_mask) != 0;
-            const bool was_hands_off = s.hands_off_held.exchange(hands_off_now, std::memory_order_relaxed);
-            if (hands_off_now && !was_hands_off) {
-                s.hands_off_since_ms.store(now, std::memory_order_relaxed);
-            }
-            s.gauge_prompt.store(o.gauge_prompt, std::memory_order_relaxed);
-            if (o.park) s.park_req.store(true, std::memory_order_relaxed);
-            if (o.shift != 0) s.pending.fetch_add(o.shift, std::memory_order_relaxed);
-            if (g_pad_shifts) s.set_pad_clutch(o.clutch);
-        }
+        const PadShiftDispatch dispatch = build_pad_shift_dispatch(s, now);
+        const ShiftOutput o = g_shift.update(raw, now, dispatch.ctx);
+        apply_pad_shift_output(s, o, dispatch.in_plane, g_pad_shifts, raw, hands_off_mask, now,
+                               game_input_focus_allowed());
         out = o.buttons;
         g_out.store(out, std::memory_order_relaxed);
         g_busy.clear(std::memory_order_release);
@@ -231,54 +169,20 @@ std::int16_t axis_detour(void* gamepad, int axis) {
     }
     if (s.pause_menu_open.load(std::memory_order_relaxed)) return v;
 
-    const bool paused = s.is_paused(now);
-    const bool in_menu_or_shop =
-        s.in_service_menu.load(std::memory_order_relaxed) || !s.is_driver.load(std::memory_order_relaxed);
-    const bool remap = s.input_ready.load(std::memory_order_relaxed) &&
-                       (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto) &&
-                       !paused && !in_menu_or_shop &&
-                       (s.driving(now) || (s.vehicle() == InVehicle::Yes && s.probe_fresh(now))) &&
-                       s.vehicle() != InVehicle::No;
-    if (!remap) {
-        if (axis == kSdlAxisRightTrigger && !paused && !in_menu_or_shop &&
-            s.input_ready.load(std::memory_order_relaxed) && s.in_plane.load(std::memory_order_relaxed) &&
-            s.plane_hold_active.load(std::memory_order_relaxed)) {
-            const float hold = std::clamp(s.plane_hold_level.load(), 0.0f, 1.0f);
-            const auto floor_rt = static_cast<std::int16_t>(hold * 32767.0f + 0.5f);
-            return std::max(clamped_v, floor_rt);
-        }
-        return v;
-    }
-
-    const bool in_rev = s.in_reverse.load(std::memory_order_relaxed);
-    const bool parked = s.parked.load(std::memory_order_relaxed);
-    const bool stalled = s.stalled.load(std::memory_order_relaxed);
     const std::int16_t raw_lt =
         clamp_sdl_trigger(axis == kSdlAxisLeftTrigger ? v : g_axis_original(gamepad, kSdlAxisLeftTrigger));
     const std::int16_t raw_rt =
         clamp_sdl_trigger(axis == kSdlAxisRightTrigger ? v : g_axis_original(gamepad, kSdlAxisRightTrigger));
-    const float throttle_cap =
-        s.kb_soft_active.load(std::memory_order_relaxed) ? std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f) : 1.0f;
-    const float speed = s.road_speed.load();
-    const bool clutch_or_neutral =
-        s.clutch.load(std::memory_order_relaxed) || s.neutral_gear.load(std::memory_order_relaxed);
-    const bool kb_pedal_active = s.kb_gas.load() >= 0.05f || s.kb_brake.load() > kBrakeCancelNorm;
-    if (kb_pedal_active && raw_lt == 0 && raw_rt == 0) {
-        return 0;
+    const PadTriggerResult tr = route_pad_triggers(s, now, raw_lt, raw_rt);
+    if (!tr.remapped) {
+        if (axis == kSdlAxisRightTrigger) {
+            const float floor_norm = apply_plane_throttle_floor(s, now, norm);
+            if (floor_norm > norm) return static_cast<std::int16_t>(floor_norm * 32767.0f + 0.5f);
+        }
+        return v;
     }
-    const std::int16_t creep = compute_creep_trigger(
-        s.live_idle_creep.load(std::memory_order_relaxed) && !stalled && !kb_pedal_active, clutch_or_neutral, raw_lt,
-        speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked, s.live_creep_strength.load());
-    const TriggerOut out =
-        route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral, s.signed_forward_speed(),
-                              s.burnout_two_pedal.load(std::memory_order_relaxed), s.uses_reverse_gear(),
-                              s.burnout_line_lock.load(std::memory_order_relaxed), throttle_cap);
-    if (axis == kSdlAxisLeftTrigger) return out.lt;
-    const float lim_cut = s.limiter_throttle_cut.load();
-    if (lim_cut > 0.001f && out.rt > 0) {
-        return static_cast<std::int16_t>(static_cast<float>(out.rt) * std::clamp(1.0f - lim_cut, 0.0f, 1.0f));
-    }
-    return out.rt;
+    if (tr.kb_yield) return 0;
+    return axis == kSdlAxisLeftTrigger ? tr.lt : tr.rt;
 }
 
 }  // namespace
@@ -361,7 +265,7 @@ void Sdl3InputSource::uninstall() {
         MT_WARN("input: SDL3 hooks left pinned as pass-through during teardown");
     }
     g_hooked = false;
-    g_pad.store(nullptr, std::memory_order_relaxed);
+    g_pad_owner.reset();
     shared().set_pad_clutch(false);
 }
 
