@@ -153,6 +153,15 @@ inline constexpr std::uint64_t kIsControlReleased = 0x0C7788229B711C18ull;      
 inline constexpr std::uint64_t kDrawScriptSpriteWithUv = 0x9F47B86CD5A28148ull;
 inline constexpr std::uint64_t kGetFrameCount = 0x030EFF3E882056A7ull;     // MISC::GET_FRAME_COUNT () -> int
 inline constexpr std::uint64_t kIsWaypointActive = 0x3954A11BDFD4E440ull;  // MAP::IS_WAYPOINT_ACTIVE () -> bool
+// HUD::* native UI prompt lifecycle (uses game's own internal UI lock, immune to host TTAS spinfix on 0x4B40)
+inline constexpr std::uint64_t kUiPromptRegisterBegin = 0xA5AE6BE6FB06821Bull;     // () -> i32 handle
+inline constexpr std::uint64_t kUiPromptSetType = 0x6406DC4E0B5A3BAFull;           // (i32, i32) -> void
+inline constexpr std::uint64_t kUiPromptSetControlAction = 0x6B5F7DA74ACAD48Bull;  // (i32, u32) -> void
+inline constexpr std::uint64_t kUiPromptSetStandardMode = 0x66888BE43399A986ull;   // (i32, i32) -> void
+inline constexpr std::uint64_t kUiPromptSetText = 0x62CFE87AB90C8339ull;           // (i32, u32 label_hash) -> void
+inline constexpr std::uint64_t kUiPromptEndRegistration = 0x5DD527460855D969ull;   // (i32) -> void
+inline constexpr std::uint64_t kUiPromptDelete = 0xB2EC30A6FF121772ull;            // (i32) -> void
+inline constexpr std::uint64_t kUiPromptIsValid = 0x22EA7656CB8B9604ull;           // (i32) -> bool
 // VEHICLE::_SET_VEHICLE_CONTROL_INPUT_FLOAT (veh, key_u64, f32, i32) -> void
 inline constexpr std::uint64_t kSetVehicleControlInputFloat = 0x67ECBD982B3D09A5ull;
 }  // namespace native
