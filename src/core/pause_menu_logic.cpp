@@ -1940,6 +1940,30 @@ std::uint32_t PauseMenuState::pad_binding_button(PauseRow row) const {
     }
 }
 
+bool PauseMenuState::is_key_binding_row(PauseRow row) {
+    return row == PauseRow::KeyShiftUp || row == PauseRow::KeyShiftDown || row == PauseRow::KeyPark ||
+           row == PauseRow::KeyClutch || row == PauseRow::KeyToggle || row == PauseRow::KeyGauge;
+}
+
+std::uint8_t PauseMenuState::key_binding_vk(PauseRow row) const {
+    switch (row) {
+        case PauseRow::KeyShiftUp:
+            return cfg.keys.up;
+        case PauseRow::KeyShiftDown:
+            return cfg.keys.down;
+        case PauseRow::KeyPark:
+            return cfg.keys.park;
+        case PauseRow::KeyClutch:
+            return cfg.keys.clutch;
+        case PauseRow::KeyToggle:
+            return cfg.keys.toggle;
+        case PauseRow::KeyGauge:
+            return cfg.keys.gauge;
+        default:
+            return 0u;
+    }
+}
+
 namespace {
 
 std::optional<std::string> format_hud_pos_label(const PauseMenuState& st, PauseRow row, bool is_gamepad) {
