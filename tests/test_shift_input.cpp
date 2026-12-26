@@ -341,3 +341,21 @@ TEST_CASE("ShiftInput::reset clears held shift, park timer, and gauge state on c
     CHECK(s.update(kX, 700, kInCarGauge).buttons == 0u);
     CHECK(s.update(0, 760, kInCarGauge).shift == 1);
 }
+
+TEST_CASE("ShiftInput temp_manual allows Stock-mode shift taps without capturing clutch or Park-hold") {
+    ShiftInput s(kKeys);
+    const ShiftContext stock_tm{true, true, false, false, false, false, true};
+    // Tap shift-up -> emits +1 shift and suppresses shift_up during tap.
+    CHECK(s.update(kKeys.up, 1000, stock_tm).buttons == 0u);
+    CHECK(s.update(0, 1060, stock_tm).shift == 1);
+    // Tap shift-down -> emits -1 shift.
+    CHECK(s.update(kKeys.down, 1200, stock_tm).buttons == 0u);
+    CHECK(s.update(0, 1260, stock_tm).shift == -1);
+    // Clutch button still passes through to the game in Stock mode.
+    const auto lb = s.update(kKeys.clutch, 1400, stock_tm);
+    CHECK_FALSE(lb.clutch);
+    CHECK(lb.buttons == kKeys.clutch);
+    // Holding shift-down never triggers Park in Stock temp_manual mode.
+    (void)s.update(kKeys.down, 2000, stock_tm);
+    CHECK_FALSE(s.update(kKeys.down, 2000 + shift_timing::kParkHoldMs + 100, stock_tm).park);
+}

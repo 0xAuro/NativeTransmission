@@ -1,5 +1,9 @@
 #include <doctest/doctest.h>
 
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
 #include "core/config.hpp"
 
 using namespace mt;
@@ -274,4 +278,29 @@ TEST_CASE("auto_brake_lights defaults on, parses, and auto-appends into older IN
     const auto synced = append_missing_ini_keys("[NativeTransmission]\nspeed_unit = mph\nidle_creep = true\n");
     REQUIRE(synced.has_value());
     CHECK(synced->text.find("auto_brake_lights = true") != std::string::npos);
+}
+
+TEST_CASE("parse_float rejects nan and inf in config values") {
+    const auto r = parse_config("hud_size = nan\nover_rev_limit = inf\nclutch_bite = -inf\nhud_x = NaN\n");
+    CHECK(r.warnings.size() == 4u);
+    const Config def{};
+    CHECK(r.config.hud_size == doctest::Approx(def.hud_size));
+    CHECK(r.config.over_rev_limit == doctest::Approx(def.over_rev_limit));
+    CHECK(r.config.clutch_bite == doctest::Approx(def.clutch_bite));
+    CHECK(r.config.hud_x == doctest::Approx(def.hud_x));
+}
+
+TEST_CASE("NativeTransmission.ini.example parses with zero warnings and zero missing keys") {
+    const std::filesystem::path p = std::filesystem::path(MT_SOURCE_DIR) / "NativeTransmission.ini.example";
+    std::ifstream f(p, std::ios::binary);
+    REQUIRE(f.is_open());
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    const std::string text = ss.str();
+    REQUIRE_FALSE(text.empty());
+
+    const auto parsed = parse_config(text);
+    CHECK(parsed.warnings.empty());
+    const auto synced = append_missing_ini_keys(text);
+    CHECK_FALSE(synced.has_value());
 }

@@ -303,12 +303,19 @@ void VISE_CALL startup_tick(void* /*user*/, double /*dt*/) {
 }  // namespace
 
 // For other mods' gauges: the driver's gear as this HUD shows it (-2 park, -1 reverse, 0 neutral, 1.. forward), or
-// INT32_MIN while the player isn't driving. The game's own gearbox stays in a forward gear in Park and Neutral, so they
-// can't tell those from first by themselves. Find it with GetProcAddress; any thread.
-extern "C" __declspec(dllexport) std::int32_t NativeTransmission_GetDriverGear() {
+// INT32_MIN while the player isn't driving a supported vehicle. Matches HUD semantics so stalled/engine-off cars
+// still report their engaged gear and passengers never leak NPC gears. Find it with GetProcAddress; any thread.
+extern "C" __declspec(dllexport) std::int32_t VISE_CALL NativeTransmission_GetDriverGear() {
     const mt::SharedState& s = mt::plugin::shared();
-    return s.driving(mt::plugin::now_ms()) ? s.gear.load(std::memory_order_relaxed)
-                                           : std::numeric_limits<std::int32_t>::min();
+    const std::uint64_t now = mt::plugin::now_ms();
+    if (s.vehicle() != mt::InVehicle::Yes || !s.is_driver.load(std::memory_order_relaxed) || !s.hud_probe_fresh(now)) {
+        return std::numeric_limits<std::int32_t>::min();
+    }
+    const mt::DriveMode dmode =
+        s.input_ready.load(std::memory_order_relaxed) ? s.current_drive_mode() : mt::DriveMode::Stock;
+    return mt::resolve_display_gear(
+        dmode, s.driving(now), s.parked.load(std::memory_order_relaxed), s.in_reverse.load(std::memory_order_relaxed),
+        s.neutral_gear.load(std::memory_order_relaxed), s.gear.load(std::memory_order_relaxed));
 }
 
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
@@ -360,7 +367,9 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     g_gameinput.uninstall_keyboard_only();
     if (g_input != nullptr) g_input->uninstall();
     g_input = nullptr;
-    MH_Uninitialize();
+    if (!mt::plugin::minhook_hooks_retained().load(std::memory_order_acquire)) {
+        MH_Uninitialize();
+    }
     mt::plugin::shared().input_ready.store(false, std::memory_order_relaxed);
     mt::plugin::keyboard_shutdown(host);
     mt::plugin::game_prompt_shutdown(host);

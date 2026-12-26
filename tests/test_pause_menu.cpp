@@ -478,3 +478,17 @@ TEST_CASE("filter_gameinput_fallback suppresses virtual keyboard mirrors when ph
     CHECK(filter_gameinput_fallback(false, true, std::uint16_t{0x1000}, true) == Pair{std::uint16_t{0}, false});
     CHECK(filter_gameinput_fallback(true, true, std::uint16_t{0x1000}, true) == Pair{std::uint16_t{0}, false});
 }
+
+TEST_CASE("PauseRow::AutoTempManual is visible in Transmission tab and toggles config.auto_temp_manual") {
+    PauseMenuState st;
+    st.open_with(Config{});
+    const auto rows = st.visible_rows();
+    const auto it = std::ranges::find(rows, PauseRow::AutoTempManual);
+    REQUIRE(it != rows.end());
+    st.selected = static_cast<std::size_t>(std::distance(rows.begin(), it));
+    CHECK_FALSE(st.cfg.auto_temp_manual);
+    CHECK_FALSE(st.toggle_value(PauseRow::AutoTempManual));
+    st.apply(PauseAction{PauseActionKind::Accept, false});
+    CHECK(st.cfg.auto_temp_manual);
+    CHECK(st.toggle_value(PauseRow::AutoTempManual));
+}

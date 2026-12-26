@@ -825,6 +825,7 @@ void game_prompt_shutdown(const vise_host_api_v1* host) {
     g_shown = false;
     g_latched_extra_rows = 0;
     g_state = Atlas::Asking;
+    g_host = nullptr;
 }
 
 }  // namespace mt::plugin

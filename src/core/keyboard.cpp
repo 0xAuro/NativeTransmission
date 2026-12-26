@@ -159,9 +159,11 @@ ShiftOutput KeyboardInput::update(const KeysDown& keys, const ShiftContext& ctx,
     }
     out.gauge_toggled = gauge && ctx.in_car && ctx.gauge;
 
-    if (ctx.driving && ctx.manual) {
+    if (ctx.driving && (ctx.manual || ctx.temp_manual)) {
         if (up) out.shift += 1;
         if (down) out.shift -= 1;
+    }
+    if (ctx.driving && ctx.manual) {
         if (park) out.park_toggle = true;
         if (keys.down && !keys.up && now_ms > 0) {
             if (!down_hold_active_) {

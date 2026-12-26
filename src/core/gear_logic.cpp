@@ -7,7 +7,8 @@ namespace mt {
 
 bool is_sane(const GearboxView& b) {
     return b.count >= 2 && b.count <= 16 && b.first >= 0 && b.first < b.count && b.engaged >= 0 &&
-           b.engaged < b.count && b.highest < b.count && b.lowest >= 0 && b.lowest <= b.highest;
+           b.engaged < b.count && b.highest < b.count && b.lowest >= 0 && b.lowest <= b.highest &&
+           std::isfinite(b.final_drive) && b.final_drive > 0.01f && b.final_drive < 50.0f;
 }
 
 std::int32_t driver_gear(const GearboxView& b) {

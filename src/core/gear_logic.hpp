@@ -18,6 +18,7 @@ struct GearboxView {
     std::int32_t lowest = 0;    // lowest allowed
     std::int32_t reverse = -1;  // reverse index, -1 for none
     std::int32_t first = 0;     // first forward index
+    float final_drive = 1.0f;   // final drive ratio (validated in is_sane)
 
     std::int32_t top() const { return count - 1; }
 };

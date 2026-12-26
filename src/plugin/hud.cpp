@@ -626,13 +626,9 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     const bool manual = (dmode == DriveMode::Manual);
     const bool real_auto = (dmode == DriveMode::RealAuto);
     const std::int32_t raw_g = s.gear.load(kRelaxed);
-    const std::int32_t display_gear = real_auto
-                                          ? (s.parked.load(kRelaxed)         ? -2
-                                             : s.neutral_gear.load(kRelaxed) ? 0
-                                             : s.in_reverse.load(kRelaxed)   ? -1
-                                                                             : (raw_g > 0 ? raw_g : 1))
-                                          : resolve_display_gear(manual, s.driving(now_t), s.parked.load(kRelaxed),
-                                                                 s.in_reverse.load(kRelaxed), raw_g);
+    const std::int32_t display_gear =
+        resolve_display_gear(dmode, s.driving(now_t), s.parked.load(kRelaxed), s.in_reverse.load(kRelaxed),
+                             s.neutral_gear.load(kRelaxed), raw_g);
     const Rgba ring = real_auto ? (s.parked.load(kRelaxed) ? kRed : (s.neutral_gear.load(kRelaxed) ? kYellow : kCyan))
                       : !manual ? kWhite
                       : (s.parked.load(kRelaxed) || s.stalled.load(kRelaxed))      ? kRed
@@ -841,7 +837,17 @@ bool prepare_font(const std::wstring& plugins_dir) {
         MT_INFO("hud: VISE's UI bridge has no fonts; using VISE's own font");
         return false;
     }
-    const fs::path scripts = fs::path(plugins_dir).parent_path() / L"scripts";
+    const std::vector<fs::path> roots = vise_root_candidates(fs::path(plugins_dir));
+    fs::path vise_root = fs::path(plugins_dir).parent_path();
+    std::error_code ec;
+    for (const auto& cand : roots) {
+        if (fs::exists(cand / L"scripts", ec) || fs::exists(cand / L"vise-bundle.json", ec) ||
+            fs::exists(cand / L"vise.ini", ec)) {
+            vise_root = cand;
+            break;
+        }
+    }
+    const fs::path scripts = vise_root / L"scripts";
     if (!place_font(scripts)) return false;
     g_bridge = b;
     return true;

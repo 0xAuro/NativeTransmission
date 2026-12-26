@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <iterator>
 #include <optional>
 
@@ -33,7 +34,7 @@ std::optional<bool> parse_bool(std::string_view v) {
 std::optional<float> parse_float(std::string_view v) {
     float out = 0.0f;
     const auto [ptr, ec] = std::from_chars(v.data(), v.data() + v.size(), out);
-    if (ec != std::errc{} || ptr != v.data() + v.size()) return std::nullopt;
+    if (ec != std::errc{} || ptr != v.data() + v.size() || !std::isfinite(out)) return std::nullopt;
     return out;
 }
 
