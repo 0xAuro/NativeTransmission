@@ -415,8 +415,20 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Each shift picks a random count in [Min..Max]. Above 1 reveals Burst Interval.", "", true, false, false, true}},
     {PauseRow::ExhaustPopIntervalMs,
      {"Pop Burst Interval", "POP BURST INTERVAL",
-      "Delay between consecutive pops inside a multi-pop shift burst (50 ms to 300 ms).",
-      "Default 110 ms. Shorter values crackle rapidly; longer values space each bang.", "", true, false, false, true}},
+      "Fixed delay between consecutive pops inside a multi-pop shift burst (50 ms to 300 ms).",
+      "Default 110 ms. Toggle Randomize Interval below for a min/max range.", "", true, false, false, true}},
+    {PauseRow::ExhaustPopIntervalRandom,
+     {"Randomize Interval", "RANDOMIZE POP BURST INTERVAL",
+      "Off = fixed Pop Burst Interval. On = pick a random delay between Min and Max per pop.",
+      "Gives multi-pop bursts a natural, uneven crackle instead of evenly spaced bangs.", "", false, true, false}},
+    {PauseRow::ExhaustPopIntervalMinMs,
+     {"Interval Min", "POP BURST INTERVAL MINIMUM",
+      "Minimum random delay between consecutive pops in a burst (50 ms to 300 ms).",
+      "Each pop gap picks a random duration between Interval Min and Interval Max.", "", true, false, false, true}},
+    {PauseRow::ExhaustPopIntervalMaxMs,
+     {"Interval Max", "POP BURST INTERVAL MAXIMUM",
+      "Maximum random delay between consecutive pops in a burst (50 ms to 300 ms).",
+      "Each pop gap picks a random duration between Interval Min and Interval Max.", "", true, false, false, true}},
     {PauseRow::ExhaustPopMinRpm,
      {"Pop Min RPM", "EXHAUST POP MINIMUM RPM",
       "Minimum share of redline required for shifts to fire an exhaust pop (30% to 95%).",
@@ -918,6 +930,7 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::LaunchTurboSpool, &Config::launch_turbo_spool},
     {PauseRow::FreeRevAudio, &Config::free_rev_audio},
     {PauseRow::ExhaustPops, &Config::exhaust_pops},
+    {PauseRow::ExhaustPopIntervalRandom, &Config::exhaust_pop_interval_random},
     {PauseRow::OverrunBurble, &Config::overrun_burble},
     {PauseRow::PowerSlideProtection, &Config::power_slide_protection},
     {PauseRow::AutoClutchArmed, &Config::auto_clutch_when_armed},
@@ -1021,7 +1034,14 @@ void append_performance_rows(const Config& cfg, std::vector<PauseRow>& rows) {
     if (cfg.exhaust_pops) {
         rows.push_back(PauseRow::ExhaustPopMin);
         rows.push_back(PauseRow::ExhaustPopMax);
-        if (cfg.exhaust_pop_max > 1u) rows.push_back(PauseRow::ExhaustPopIntervalMs);
+        if (cfg.exhaust_pop_max > 1u) {
+            if (!cfg.exhaust_pop_interval_random) rows.push_back(PauseRow::ExhaustPopIntervalMs);
+            rows.push_back(PauseRow::ExhaustPopIntervalRandom);
+            if (cfg.exhaust_pop_interval_random) {
+                rows.push_back(PauseRow::ExhaustPopIntervalMinMs);
+                rows.push_back(PauseRow::ExhaustPopIntervalMaxMs);
+            }
+        }
         rows.push_back(PauseRow::ExhaustPopMinRpm);
         rows.push_back(PauseRow::ExhaustPopChance);
     }
@@ -1172,6 +1192,16 @@ bool reset_single_pause_row(Config& cfg, PauseRow row) {
         case PauseRow::ExhaustPopMax:
             cfg.exhaust_pop_max = def.exhaust_pop_max;
             cfg.exhaust_pop_min = std::min(cfg.exhaust_pop_min, cfg.exhaust_pop_max);
+            return true;
+        case PauseRow::ExhaustPopIntervalMinMs:
+            cfg.exhaust_pop_interval_min_ms = def.exhaust_pop_interval_min_ms;
+            cfg.exhaust_pop_interval_max_ms =
+                std::max(cfg.exhaust_pop_interval_max_ms, cfg.exhaust_pop_interval_min_ms);
+            return true;
+        case PauseRow::ExhaustPopIntervalMaxMs:
+            cfg.exhaust_pop_interval_max_ms = def.exhaust_pop_interval_max_ms;
+            cfg.exhaust_pop_interval_min_ms =
+                std::min(cfg.exhaust_pop_interval_min_ms, cfg.exhaust_pop_interval_max_ms);
             return true;
         case PauseRow::BurbleMaxPops:
             cfg.burble_max_pops = def.burble_max_pops;
@@ -1426,6 +1456,20 @@ bool apply_numeric_row_action(Config& cfg, PauseRow row, int dir, int mult, bool
         cfg.exhaust_pop_min = std::min(cfg.exhaust_pop_min, cfg.exhaust_pop_max);
         return true;
     }
+    if (row == PauseRow::ExhaustPopIntervalMinMs) {
+        const int next =
+            std::clamp(static_cast<int>(cfg.exhaust_pop_interval_min_ms) + dir * (fast ? 30 : 10), 50, 300);
+        cfg.exhaust_pop_interval_min_ms = static_cast<std::uint32_t>(next);
+        cfg.exhaust_pop_interval_max_ms = std::max(cfg.exhaust_pop_interval_max_ms, cfg.exhaust_pop_interval_min_ms);
+        return true;
+    }
+    if (row == PauseRow::ExhaustPopIntervalMaxMs) {
+        const int next =
+            std::clamp(static_cast<int>(cfg.exhaust_pop_interval_max_ms) + dir * (fast ? 30 : 10), 50, 300);
+        cfg.exhaust_pop_interval_max_ms = static_cast<std::uint32_t>(next);
+        cfg.exhaust_pop_interval_min_ms = std::min(cfg.exhaust_pop_interval_min_ms, cfg.exhaust_pop_interval_max_ms);
+        return true;
+    }
     if (row == PauseRow::BurbleMaxPops) {
         const int next = std::clamp(static_cast<int>(cfg.burble_max_pops) + dir * (fast ? 3 : 1), 1, 12);
         cfg.burble_max_pops = static_cast<std::uint32_t>(next);
@@ -1611,6 +1655,18 @@ bool set_exhaust_slider_fraction(Config& cfg, PauseRow row, float f) {
         case PauseRow::ExhaustPopIntervalMs:
             cfg.exhaust_pop_interval_ms = static_cast<std::uint32_t>(std::lround((50.0f + f * 250.0f) / 10.0f) * 10);
             return true;
+        case PauseRow::ExhaustPopIntervalMinMs:
+            cfg.exhaust_pop_interval_min_ms = static_cast<std::uint32_t>(
+                std::clamp(static_cast<int>(std::lround((50.0f + f * 250.0f) / 10.0f) * 10), 50, 300));
+            cfg.exhaust_pop_interval_max_ms =
+                std::max(cfg.exhaust_pop_interval_max_ms, cfg.exhaust_pop_interval_min_ms);
+            return true;
+        case PauseRow::ExhaustPopIntervalMaxMs:
+            cfg.exhaust_pop_interval_max_ms = static_cast<std::uint32_t>(
+                std::clamp(static_cast<int>(std::lround((50.0f + f * 250.0f) / 10.0f) * 10), 50, 300));
+            cfg.exhaust_pop_interval_min_ms =
+                std::min(cfg.exhaust_pop_interval_min_ms, cfg.exhaust_pop_interval_max_ms);
+            return true;
         case PauseRow::ExhaustPopMinRpm:
             cfg.exhaust_pop_min_rpm_pct = round_step(0.30f + f * 0.65f, 0.05f);
             return true;
@@ -1719,6 +1775,10 @@ float PauseMenuState::slider_fraction(PauseRow row) const {
             return clampf((static_cast<float>(cfg.exhaust_pop_max) - 1.0f) / 5.0f, 0.0f, 1.0f);
         case PauseRow::ExhaustPopIntervalMs:
             return clampf((static_cast<float>(cfg.exhaust_pop_interval_ms) - 50.0f) / 250.0f, 0.0f, 1.0f);
+        case PauseRow::ExhaustPopIntervalMinMs:
+            return clampf((static_cast<float>(cfg.exhaust_pop_interval_min_ms) - 50.0f) / 250.0f, 0.0f, 1.0f);
+        case PauseRow::ExhaustPopIntervalMaxMs:
+            return clampf((static_cast<float>(cfg.exhaust_pop_interval_max_ms) - 50.0f) / 250.0f, 0.0f, 1.0f);
         case PauseRow::ExhaustPopMinRpm:
             return clampf((cfg.exhaust_pop_min_rpm_pct - 0.30f) / 0.65f, 0.0f, 1.0f);
         case PauseRow::ExhaustPopChance:
@@ -1788,6 +1848,8 @@ bool PauseMenuState::toggle_value(PauseRow row) const {
             return cfg.free_rev_audio;
         case PauseRow::ExhaustPops:
             return cfg.exhaust_pops;
+        case PauseRow::ExhaustPopIntervalRandom:
+            return cfg.exhaust_pop_interval_random;
         case PauseRow::OverrunBurble:
             return cfg.overrun_burble;
         case PauseRow::PowerSlideProtection:
@@ -1996,6 +2058,10 @@ std::optional<std::string> format_exhaust_label(const Config& cfg, PauseRow row)
             return std::to_string(cfg.exhaust_pop_max);
         case PauseRow::ExhaustPopIntervalMs:
             return std::to_string(cfg.exhaust_pop_interval_ms) + " ms";
+        case PauseRow::ExhaustPopIntervalMinMs:
+            return std::to_string(cfg.exhaust_pop_interval_min_ms) + " ms";
+        case PauseRow::ExhaustPopIntervalMaxMs:
+            return std::to_string(cfg.exhaust_pop_interval_max_ms) + " ms";
         case PauseRow::ExhaustPopMinRpm:
             return fmt_pct(cfg.exhaust_pop_min_rpm_pct);
         case PauseRow::ExhaustPopChance:
@@ -2242,6 +2308,9 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     u.emplace_back("exhaust_pop_min", std::to_string(c.exhaust_pop_min));
     u.emplace_back("exhaust_pop_max", std::to_string(c.exhaust_pop_max));
     u.emplace_back("exhaust_pop_interval_ms", std::to_string(c.exhaust_pop_interval_ms));
+    u.emplace_back("exhaust_pop_interval_random", ini_bool(c.exhaust_pop_interval_random));
+    u.emplace_back("exhaust_pop_interval_min_ms", std::to_string(c.exhaust_pop_interval_min_ms));
+    u.emplace_back("exhaust_pop_interval_max_ms", std::to_string(c.exhaust_pop_interval_max_ms));
     u.emplace_back("exhaust_pop_min_rpm_pct", fmt_fixed2(c.exhaust_pop_min_rpm_pct));
     u.emplace_back("exhaust_pop_chance", fmt_fixed2(c.exhaust_pop_chance));
     u.emplace_back("overrun_burble", ini_bool(c.overrun_burble));
@@ -2741,6 +2810,12 @@ bool apply_exhaust_slider_desc(PauseRow row, PauseRowDesc& out) {
             return true;
         case PauseRow::ExhaustPopIntervalMs:
             out.desc2 = "Default 110 ms (50-300 ms). Hold {fast_step} + {dpad_lr} for fast step.";
+            return true;
+        case PauseRow::ExhaustPopIntervalMinMs:
+            out.desc2 = "Default 60 ms (50-300 ms, <= Max). Hold {fast_step} + {dpad_lr} for fast step.";
+            return true;
+        case PauseRow::ExhaustPopIntervalMaxMs:
+            out.desc2 = "Default 160 ms (50-300 ms, >= Min). Hold {fast_step} + {dpad_lr} for fast step.";
             return true;
         case PauseRow::ExhaustPopMinRpm:
             out.desc2 = "Range 30%-95% of redline. Hold {fast_step} + {dpad_lr} for fast step.";

@@ -235,6 +235,43 @@ TEST_CASE("ExhaustController distributes 1..3 bursts evenly and prevents shift+l
     CHECK(total_pops == 2u);
 }
 
+TEST_CASE("ExhaustController randomizes shift pop burst gaps within [min..max] when configured") {
+    ExhaustController ex;
+    std::uint32_t min_gap = 9999u;
+    std::uint32_t max_gap = 0u;
+    std::uint32_t measured = 0u;
+
+    for (std::uint32_t trial = 0; trial < 40u; ++trial) {
+        ex.reset();
+        const std::uint64_t t0 = 10000u + static_cast<std::uint64_t>(trial) * 2000u;
+        const std::int32_t g0 = 2 + static_cast<std::int32_t>(trial % 2u);
+        const std::int32_t g1 = g0 + 1;
+        (void)ex.step(true, false, 1.0f, 1000, 0.20f, 0.0f, ExhaustFlameMode::Off, 400, ExhaustSmokeMode::Off, false,
+                      true, false, g0, 0.9f, 5800.0f, 7000.0f, 20.0f, false, t0, 0.60f, 1.0f, 3u, 3u, 60u, 6u, 180u);
+        const auto start = ex.step(true, false, 1.0f, 1000, 0.20f, 0.0f, ExhaustFlameMode::Off, 400,
+                                   ExhaustSmokeMode::Off, false, true, false, g1, 0.9f, 5800.0f, 7000.0f, 20.0f, false,
+                                   t0 + 20u, 0.60f, 1.0f, 3u, 3u, 60u, 6u, 180u);
+        REQUIRE(start.trigger_pop);
+        std::uint64_t last_t = t0 + 20u;
+        for (std::uint64_t dt = 1u; dt <= 450u; ++dt) {
+            const auto out = ex.step(true, false, 1.0f, 1000, 0.20f, 0.0f, ExhaustFlameMode::Off, 400,
+                                     ExhaustSmokeMode::Off, false, true, false, g1, 0.9f, 5800.0f, 7000.0f, 20.0f,
+                                     false, t0 + 20u + dt, 0.60f, 1.0f, 3u, 3u, 60u, 6u, 180u);
+            if (out.trigger_pop) {
+                const auto gap = static_cast<std::uint32_t>((t0 + 20u + dt) - last_t);
+                CHECK(gap >= 60u);
+                CHECK(gap <= 180u);
+                min_gap = std::min(min_gap, gap);
+                max_gap = std::max(max_gap, gap);
+                ++measured;
+                last_t = t0 + 20u + dt;
+            }
+        }
+    }
+    CHECK(measured >= 60u);
+    CHECK(max_gap > min_gap);
+}
+
 TEST_CASE("Telemetry trackers reject NaN and Infinity inputs without poisoning state") {
     const float nan = std::numeric_limits<float>::quiet_NaN();
     const float inf = std::numeric_limits<float>::infinity();

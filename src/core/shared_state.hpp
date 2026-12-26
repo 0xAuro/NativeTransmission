@@ -419,6 +419,9 @@ struct SharedState {
     std::atomic<std::uint32_t> live_exhaust_pop_min{1};
     std::atomic<std::uint32_t> live_exhaust_pop_max{2};
     std::atomic<std::uint32_t> live_exhaust_pop_interval_ms{110};
+    std::atomic<bool> live_exhaust_pop_interval_random{false};
+    std::atomic<std::uint32_t> live_exhaust_pop_interval_min_ms{60};
+    std::atomic<std::uint32_t> live_exhaust_pop_interval_max_ms{160};
     AtomicFloat live_exhaust_pop_min_rpm_pct;
     AtomicFloat live_exhaust_pop_chance;
     std::atomic<bool> live_overrun_burble{false};

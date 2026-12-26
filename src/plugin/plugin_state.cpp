@@ -97,6 +97,9 @@ void set_config(const Config& c) {
     g_shared.live_exhaust_pop_min.store(c.exhaust_pop_min, std::memory_order_relaxed);
     g_shared.live_exhaust_pop_max.store(c.exhaust_pop_max, std::memory_order_relaxed);
     g_shared.live_exhaust_pop_interval_ms.store(c.exhaust_pop_interval_ms, std::memory_order_relaxed);
+    g_shared.live_exhaust_pop_interval_random.store(c.exhaust_pop_interval_random, std::memory_order_relaxed);
+    g_shared.live_exhaust_pop_interval_min_ms.store(c.exhaust_pop_interval_min_ms, std::memory_order_relaxed);
+    g_shared.live_exhaust_pop_interval_max_ms.store(c.exhaust_pop_interval_max_ms, std::memory_order_relaxed);
     g_shared.live_exhaust_pop_min_rpm_pct.store(c.exhaust_pop_min_rpm_pct);
     g_shared.live_exhaust_pop_chance.store(c.exhaust_pop_chance);
     g_shared.live_overrun_burble.store(c.overrun_burble, std::memory_order_relaxed);

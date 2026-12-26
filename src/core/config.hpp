@@ -56,23 +56,26 @@ struct Config {
     bool auto_hold_gear = false;                            // hold current gear on coast in automatic mode
 
     // Performance, launch, burnout & exhaust
-    LaunchMode launch_control = LaunchMode::Off;  // off, classic, sport, aggressive
-    float launch_rpm_pct = 0.55f;                 // 0.30..0.90 adaptive % of vehicle redline
-    bool launch_turbo_spool = true;               // build turbo spool audio during launch staging
-    BurnoutMode burnout_mode = BurnoutMode::Off;  // off, two_pedal, line_lock
-    bool free_rev_audio = false;                  // smooth free-rev audio pitch in Neutral / clutch-in
-    bool exhaust_pops = false;                    // native exhaust pop/bang audio event on high-RPM shifts
-    std::uint32_t exhaust_pop_min = 1;            // 0..6 minimum pops per shift/lift burst
-    std::uint32_t exhaust_pop_max = 2;            // 1..6 maximum pops per shift burst (random range [min..max])
-    std::uint32_t exhaust_pop_interval_ms = 110;  // 50..300 ms spacing between pops in a burst
-    float exhaust_pop_min_rpm_pct = 0.62f;        // 0.30..0.95 minimum RPM share for shift pops
-    float exhaust_pop_chance = 0.80f;             // 0.10..1.00 probability of popping on high-RPM shifts
-    bool overrun_burble = false;                  // overrun burble crackles on throttle lift
-    std::uint32_t burble_max_pops = 6;            // 1..12 maximum crackle pops per throttle lift
-    float burble_intensity = 0.65f;               // 0.10..1.00 burble cadence & pop density
-    std::uint32_t burble_duration_ms = 1200;      // 200..3000 ms overrun window
-    float burble_min_rpm_pct = 0.45f;             // 0.20..0.85 minimum RPM share for burble
-    float burble_min_speed_mph = 15.0f;           // 0..80 mph minimum speed for burble
+    LaunchMode launch_control = LaunchMode::Off;      // off, classic, sport, aggressive
+    float launch_rpm_pct = 0.55f;                     // 0.30..0.90 adaptive % of vehicle redline
+    bool launch_turbo_spool = true;                   // build turbo spool audio during launch staging
+    BurnoutMode burnout_mode = BurnoutMode::Off;      // off, two_pedal, line_lock
+    bool free_rev_audio = false;                      // smooth free-rev audio pitch in Neutral / clutch-in
+    bool exhaust_pops = false;                        // native exhaust pop/bang audio event on high-RPM shifts
+    std::uint32_t exhaust_pop_min = 1;                // 0..6 minimum pops per shift/lift burst
+    std::uint32_t exhaust_pop_max = 2;                // 1..6 maximum pops per shift burst (random range [min..max])
+    std::uint32_t exhaust_pop_interval_ms = 110;      // 50..300 ms fixed spacing between pops in a burst
+    bool exhaust_pop_interval_random = false;         // true = pick random spacing in [min..max] per pop
+    std::uint32_t exhaust_pop_interval_min_ms = 60;   // 50..300 ms min spacing when randomized
+    std::uint32_t exhaust_pop_interval_max_ms = 160;  // 50..300 ms max spacing when randomized
+    float exhaust_pop_min_rpm_pct = 0.62f;            // 0.30..0.95 minimum RPM share for shift pops
+    float exhaust_pop_chance = 0.80f;                 // 0.10..1.00 probability of popping on high-RPM shifts
+    bool overrun_burble = false;                      // overrun burble crackles on throttle lift
+    std::uint32_t burble_max_pops = 6;                // 1..12 maximum crackle pops per throttle lift
+    float burble_intensity = 0.65f;                   // 0.10..1.00 burble cadence & pop density
+    std::uint32_t burble_duration_ms = 1200;          // 200..3000 ms overrun window
+    float burble_min_rpm_pct = 0.45f;                 // 0.20..0.85 minimum RPM share for burble
+    float burble_min_speed_mph = 15.0f;               // 0..80 mph minimum speed for burble
     ExhaustFlameMode exhaust_flames = ExhaustFlameMode::Off;  // off, quickshift, backfire
     float exhaust_flame_scale = 1.0f;                         // 0.25..2.00 PTFX scale
     std::uint32_t exhaust_flame_interval_ms = 320;            // 100..1200 ms between flame pulses
