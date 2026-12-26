@@ -40,7 +40,6 @@ enum class PauseRow : std::size_t {
     RevRetention,
     OverRevLimit,
     AutoFastShifts,
-    AutoTempManual,
     AutoHoldGear,
     IdleCreep,
     CreepStrength,

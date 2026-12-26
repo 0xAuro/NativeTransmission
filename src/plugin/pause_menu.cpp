@@ -1972,10 +1972,6 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                            : (cfg.keys.clutch != 0 ? "Hold {key_clutch} while shifting with {key_up} / {key_down}."
                                                    : "Keyboard clutch is Off (assign a key in Controls).");
             break;
-        case PauseRow::AutoTempManual:
-            desc2 = is_pad ? "Tap {shift_up} / {shift_down} to hold a gear; returns to D after cruising or stopping."
-                           : "Tap {key_up} / {key_down} to hold a gear; returns to D after cruising or stopping.";
-            break;
         case PauseRow::LaunchControl:
             desc1 = is_pad ? (cfg.clutch != 0
                                   ? "Hold {brake} (or {pad_clutch}) + {throttle} while stopped to stage 2-step RPM."

@@ -95,6 +95,8 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     if (!kb_enabled) {
         g_prev_focused = false;
         g_soft_throttle.reset();
+        s.kb_gas.store(0.0f);
+        s.kb_brake.store(0.0f);
         s.kb_soft_active.store(false, std::memory_order_relaxed);
         s.kb_throttle_cap.store(1.0f);
         s.set_kb_clutch(false);
@@ -128,9 +130,9 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     const bool suppressed =
         s.phone_open.load(std::memory_order_relaxed) || s.in_struggle.load(std::memory_order_relaxed) ||
         s.in_service_menu.load(std::memory_order_relaxed) || !s.is_driver.load(std::memory_order_relaxed);
-    const bool shift_active = s.manual.load(std::memory_order_relaxed) ||
-                              s.current_drive_mode() == DriveMode::RealAuto ||
-                              s.live_auto_temp_manual.load(std::memory_order_relaxed);
+    const bool controlled_mode =
+        s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto;
+    const bool shift_active = controlled_mode;
     const ShiftContext ctx{driving || live_in_car,
                            is_in_car(s.vehicle(), driving) && (driving || live_in_car),
                            shift_active,
@@ -143,10 +145,20 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     const bool allow_edges = focused && g_prev_focused && !modifier_held && !suppressed;
     g_prev_focused = focused;
 
-    // Opt-in keyboard soft throttle: single W hold caps gas; double-tap W gives 100%.
-    const bool soft_en =
-        s.live_kb_soft_throttle.load(std::memory_order_relaxed) && (driving || live_in_car) && !suppressed;
-    const bool w_down = soft_en && focused && !modifier_held && held('W');
+    // Publish live keyboard gas (W) and brake (S) so gearbox_hook, vehicle_probe, assists,
+    // exhaust, stall restart, and HUD pedal bars respond identically to keyboard and gamepad.
+    const bool kb_drive_active = focused && !modifier_held && !paused && !suppressed &&
+                                 (driving || live_in_car || s.in_plane.load(std::memory_order_relaxed));
+    const bool kb_w_held = kb_drive_active && !is_bound_vk(k, 'W') && held('W');
+    const bool kb_s_held = kb_drive_active && !is_bound_vk(k, 'S') && held('S');
+    s.kb_gas.store(kb_w_held ? 1.0f : 0.0f);
+    s.kb_brake.store(kb_s_held ? 1.0f : 0.0f);
+
+    // Opt-in keyboard soft throttle (Manual & Real Auto only; Native Auto stays stock):
+    // single W hold caps gas; double-tap or quick lift-and-repress W gives 100%.
+    const bool soft_en = controlled_mode && s.live_kb_soft_throttle.load(std::memory_order_relaxed) &&
+                         (driving || live_in_car) && !suppressed;
+    const bool w_down = soft_en && kb_w_held;
     const float soft_cap = g_soft_throttle.step(soft_en, w_down, s.live_kb_soft_throttle_cap.load(), now);
     const bool soft_active = soft_en && soft_cap < 0.99f;
     s.kb_soft_active.store(soft_active, std::memory_order_relaxed);
@@ -223,6 +235,8 @@ void keyboard_shutdown(const vise_host_api_v1* host) {
     g_prev_focused = false;
     g_soft_throttle.reset();
     g_plane_hold.reset();
+    shared().kb_gas.store(0.0f);
+    shared().kb_brake.store(0.0f);
     shared().kb_soft_active.store(false, std::memory_order_relaxed);
     shared().kb_throttle_cap.store(1.0f);
     shared().plane_hold_active.store(false, std::memory_order_relaxed);

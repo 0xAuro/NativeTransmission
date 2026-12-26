@@ -243,6 +243,16 @@ TEST_CASE("SoftThrottleState caps single W press and unlocks 100% on double-tap 
     // Releasing from full throttle resets cleanly so the next single press is soft again.
     CHECK(st.step(true, false, 0.45f, 2050) == doctest::Approx(1.0f));
     CHECK(st.step(true, true, 0.45f, 2150) == doctest::Approx(0.45f));
+    // Cruising on single W for several seconds, then quickly lifting and re-pressing W kicks down to 100%.
+    CHECK(st.step(true, true, 0.45f, 5000) == doctest::Approx(0.45f));
+    CHECK(st.step(true, false, 0.45f, 5100) == doctest::Approx(1.0f));
+    CHECK(st.step(true, true, 0.45f, 5100 + kThrottleRepressMs) == doctest::Approx(1.0f));
+    // Releasing from full throttle and waiting longer than kThrottleRepressMs starts soft again.
+    CHECK(st.step(true, false, 0.45f, 6000) == doctest::Approx(1.0f));
+    CHECK(st.step(true, true, 0.45f, 6000 + kThrottleRepressMs + 100) == doctest::Approx(0.45f));
+    // Lifting from soft cruise and pausing longer than kThrottleRepressMs stays soft on re-press.
+    CHECK(st.step(true, false, 0.45f, 7000) == doctest::Approx(1.0f));
+    CHECK(st.step(true, true, 0.45f, 7000 + kThrottleRepressMs + 50) == doctest::Approx(0.45f));
 }
 
 TEST_CASE("PlaneThrottleHold toggles, steps +/-10%, and cancels on double-tap throttle or brake") {
