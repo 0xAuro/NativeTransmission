@@ -1245,6 +1245,17 @@ void step_widget_custom_pos(PauseMenuState& st, const WidgetPosDescriptor& w, bo
     st.dirty = true;
 }
 
+void reset_all_hud_positions(PauseMenuState& st) {
+    const Config def{};
+    st.cfg.hud_x = def.hud_x;
+    st.cfg.hud_y = def.hud_y;
+    for (const auto& w : kWidgetPosTable) {
+        st.cfg.*(w.x_member) = -1.0f;
+        st.cfg.*(w.y_member) = -1.0f;
+    }
+    st.dirty = true;
+}
+
 bool apply_hud_layout_action(PauseMenuState& st, PauseRow row, int dir, bool lr, bool accept, bool fast) {
     const float vw = std::max(640.0f, st.view_w);
     const float vh = std::max(360.0f, st.view_h);
@@ -1260,16 +1271,7 @@ bool apply_hud_layout_action(PauseMenuState& st, PauseRow row, int dir, bool lr,
         return true;
     }
     if (row == PauseRow::PosResetAll) {
-        if (accept) {
-            const Config def{};
-            st.cfg.hud_x = def.hud_x;
-            st.cfg.hud_y = def.hud_y;
-            for (const auto& w : kWidgetPosTable) {
-                st.cfg.*(w.x_member) = -1.0f;
-                st.cfg.*(w.y_member) = -1.0f;
-            }
-            st.dirty = true;
-        }
+        if (accept) reset_all_hud_positions(st);
         return true;
     }
     for (const auto& w : kWidgetPosTable) {
@@ -1595,8 +1597,60 @@ void PauseMenuState::apply(PauseAction action) {
     }
 }
 
+bool set_exhaust_slider_fraction(Config& cfg, PauseRow row, float f) {
+    switch (row) {
+        case PauseRow::ExhaustPopMin:
+            cfg.exhaust_pop_min = static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::lround(f * 6.0f)), 0, 6));
+            cfg.exhaust_pop_max = std::max(cfg.exhaust_pop_max, cfg.exhaust_pop_min);
+            return true;
+        case PauseRow::ExhaustPopMax:
+            cfg.exhaust_pop_max =
+                static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::lround(1.0f + f * 5.0f)), 1, 6));
+            cfg.exhaust_pop_min = std::min(cfg.exhaust_pop_min, cfg.exhaust_pop_max);
+            return true;
+        case PauseRow::ExhaustPopIntervalMs:
+            cfg.exhaust_pop_interval_ms = static_cast<std::uint32_t>(std::lround((50.0f + f * 250.0f) / 10.0f) * 10);
+            return true;
+        case PauseRow::ExhaustPopMinRpm:
+            cfg.exhaust_pop_min_rpm_pct = round_step(0.30f + f * 0.65f, 0.05f);
+            return true;
+        case PauseRow::ExhaustPopChance:
+            cfg.exhaust_pop_chance = round_step(0.10f + f * 0.90f, 0.05f);
+            return true;
+        case PauseRow::BurbleMaxPops:
+            cfg.burble_max_pops =
+                static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::lround(1.0f + f * 11.0f)), 1, 12));
+            return true;
+        case PauseRow::BurbleIntensity:
+            cfg.burble_intensity = round_step(0.10f + f * 0.90f, 0.05f);
+            return true;
+        case PauseRow::BurbleDurationMs:
+            cfg.burble_duration_ms = static_cast<std::uint32_t>(std::lround((200.0f + f * 2800.0f) / 100.0f) * 100);
+            return true;
+        case PauseRow::BurbleMinRpmPct:
+            cfg.burble_min_rpm_pct = round_step(0.20f + f * 0.65f, 0.05f);
+            return true;
+        case PauseRow::BurbleMinSpeedMph:
+            cfg.burble_min_speed_mph = round_step(f * 80.0f, 5.0f);
+            return true;
+        case PauseRow::ExhaustFlameScale:
+            cfg.exhaust_flame_scale = round_step(0.25f + f * 1.75f, 0.05f);
+            return true;
+        case PauseRow::ExhaustFlameIntervalMs:
+            cfg.exhaust_flame_interval_ms =
+                static_cast<std::uint32_t>(std::lround((100.0f + f * 1100.0f) / 20.0f) * 20);
+            return true;
+        default:
+            return false;
+    }
+}
+
 void PauseMenuState::set_slider_fraction(PauseRow row, float frac) {
     const float f = clampf(frac, 0.0f, 1.0f);
+    if (set_exhaust_slider_fraction(cfg, row, f)) {
+        dirty = true;
+        return;
+    }
     switch (row) {
         case PauseRow::ClutchBite:
             cfg.clutch_bite = round_step(0.10f + f * 0.80f, 0.05f);
@@ -1616,59 +1670,6 @@ void PauseMenuState::set_slider_fraction(PauseRow row, float frac) {
             break;
         case PauseRow::LaunchRpmPct:
             cfg.launch_rpm_pct = round_step(0.30f + f * 0.60f, 0.05f);
-            dirty = true;
-            break;
-        case PauseRow::ExhaustPopMin:
-            cfg.exhaust_pop_min = static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::lround(f * 6.0f)), 0, 6));
-            cfg.exhaust_pop_max = std::max(cfg.exhaust_pop_max, cfg.exhaust_pop_min);
-            dirty = true;
-            break;
-        case PauseRow::ExhaustPopMax:
-            cfg.exhaust_pop_max =
-                static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::lround(1.0f + f * 5.0f)), 1, 6));
-            cfg.exhaust_pop_min = std::min(cfg.exhaust_pop_min, cfg.exhaust_pop_max);
-            dirty = true;
-            break;
-        case PauseRow::ExhaustPopIntervalMs:
-            cfg.exhaust_pop_interval_ms = static_cast<std::uint32_t>(std::lround((50.0f + f * 250.0f) / 10.0f) * 10);
-            dirty = true;
-            break;
-        case PauseRow::ExhaustPopMinRpm:
-            cfg.exhaust_pop_min_rpm_pct = round_step(0.30f + f * 0.65f, 0.05f);
-            dirty = true;
-            break;
-        case PauseRow::ExhaustPopChance:
-            cfg.exhaust_pop_chance = round_step(0.10f + f * 0.90f, 0.05f);
-            dirty = true;
-            break;
-        case PauseRow::BurbleMaxPops:
-            cfg.burble_max_pops =
-                static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::lround(1.0f + f * 11.0f)), 1, 12));
-            dirty = true;
-            break;
-        case PauseRow::BurbleIntensity:
-            cfg.burble_intensity = round_step(0.10f + f * 0.90f, 0.05f);
-            dirty = true;
-            break;
-        case PauseRow::BurbleDurationMs:
-            cfg.burble_duration_ms = static_cast<std::uint32_t>(std::lround((200.0f + f * 2800.0f) / 100.0f) * 100);
-            dirty = true;
-            break;
-        case PauseRow::BurbleMinRpmPct:
-            cfg.burble_min_rpm_pct = round_step(0.20f + f * 0.65f, 0.05f);
-            dirty = true;
-            break;
-        case PauseRow::BurbleMinSpeedMph:
-            cfg.burble_min_speed_mph = round_step(f * 80.0f, 5.0f);
-            dirty = true;
-            break;
-        case PauseRow::ExhaustFlameScale:
-            cfg.exhaust_flame_scale = round_step(0.25f + f * 1.75f, 0.05f);
-            dirty = true;
-            break;
-        case PauseRow::ExhaustFlameIntervalMs:
-            cfg.exhaust_flame_interval_ms =
-                static_cast<std::uint32_t>(std::lround((100.0f + f * 1100.0f) / 20.0f) * 20);
             dirty = true;
             break;
         case PauseRow::EngineDamageScale:
@@ -1838,7 +1839,15 @@ bool PauseMenuState::toggle_value(PauseRow row) const {
     }
 }
 
+std::pair<std::size_t, std::size_t> widget_mode_selector_position(const Config& cfg, PauseRow row) {
+    for (const auto& w : kWidgetPosTable) {
+        if (row == w.mode_row) return {cfg.*(w.x_member) < 0.0f ? 1u : 2u, 2};
+    }
+    return {0, 0};
+}
+
 std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow row) const {
+    if (const auto wpos = widget_mode_selector_position(cfg, row); wpos.second != 0) return wpos;
     switch (row) {
         case PauseRow::StartManual:
             return {static_cast<std::size_t>(cfg.start_mode) + 1, 3};
@@ -1866,28 +1875,6 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
             return {cfg.speed_unit == SpeedUnit::Mph ? 1u : 2u, 2};
         case PauseRow::TempUnitRow:
             return {cfg.temp_unit == TempUnit::Celsius ? 1u : 2u, 2};
-        case PauseRow::PosSpeedMode:
-            return {cfg.hud_speed_x < 0.0f ? 1u : 2u, 2};
-        case PauseRow::PosSpeedUnitMode:
-            return {cfg.hud_speed_unit_x < 0.0f ? 1u : 2u, 2};
-        case PauseRow::PosShiftLightMode:
-            return {cfg.hud_shift_light_x < 0.0f ? 1u : 2u, 2};
-        case PauseRow::PosPedalsMode:
-            return {cfg.hud_pedals_x < 0.0f ? 1u : 2u, 2};
-        case PauseRow::PosBoostMode:
-            return {cfg.hud_boost_x < 0.0f ? 1u : 2u, 2};
-        case PauseRow::PosFuelMode:
-            return {cfg.hud_fuel_x < 0.0f ? 1u : 2u, 2};
-        case PauseRow::PosPreviewMode:
-            return {cfg.hud_preview_x < 0.0f ? 1u : 2u, 2};
-        case PauseRow::PosSensorsMode:
-            return {cfg.hud_sensors_x < 0.0f ? 1u : 2u, 2};
-        case PauseRow::PosDriftMode:
-            return {cfg.hud_drift_x < 0.0f ? 1u : 2u, 2};
-        case PauseRow::PosGforceMode:
-            return {cfg.hud_gforce_x < 0.0f ? 1u : 2u, 2};
-        case PauseRow::PosDragMode:
-            return {cfg.hud_drag_x < 0.0f ? 1u : 2u, 2};
         case PauseRow::HudStartMode:
             return {static_cast<std::size_t>(cfg.hud_start_mode) + 1, 3};
         case PauseRow::InputModeRow:
@@ -2040,16 +2027,67 @@ std::optional<std::string> format_exhaust_label(const Config& cfg, PauseRow row)
     }
 }
 
+const char* start_mode_label(StartMode m) {
+    if (m == StartMode::NativeAuto) return "Native Auto";
+    return m == StartMode::RealAuto ? "Real Auto" : "Manual";
+}
+
+const char* start_gear_label(StartGear g) {
+    if (g == StartGear::First) return "1st";
+    return g == StartGear::Neutral ? "Neutral" : "Park";
+}
+
+const char* engine_brake_label(EngineBrakeMode m) {
+    if (m == EngineBrakeMode::Off) return "Off";
+    return m == EngineBrakeMode::Normal ? "Normal" : "Strong";
+}
+
+const char* launch_mode_label(LaunchMode m) {
+    switch (m) {
+        case LaunchMode::Classic:
+            return "Classic";
+        case LaunchMode::Sport:
+            return "Sport";
+        case LaunchMode::Aggressive:
+            return "Aggressive";
+        case LaunchMode::Off:
+        default:
+            return "Off";
+    }
+}
+
+const char* burnout_mode_label(BurnoutMode m) {
+    if (m == BurnoutMode::Off) return "Off";
+    return m == BurnoutMode::TwoPedal ? "Two-Pedal" : "Line-Lock";
+}
+
+const char* rev_limiter_label(RevLimiterMode m) {
+    if (m == RevLimiterMode::Stock) return "Stock";
+    return m == RevLimiterMode::Soft ? "Soft" : "Hard Cut";
+}
+
+const char* assist_label(AssistLevel a) {
+    if (a == AssistLevel::Off) return "Off";
+    return a == AssistLevel::Sport ? "Sport" : "Full";
+}
+
+const char* truck_mode_label(TruckMode m) {
+    if (m == TruckMode::Off) return "Off";
+    return m == TruckMode::Auto ? "Auto" : "Always";
+}
+
+const char* gauge_start_label(GaugeMode m) {
+    if (m == GaugeMode::Full) return "Verbose";
+    return m == GaugeMode::GearOnly ? "Minimal" : "Off";
+}
+
 std::optional<std::string> format_drivetrain_label(const Config& cfg, PauseRow row) {
     if (auto ex = format_exhaust_label(cfg, row)) return ex;
     switch (row) {
         case PauseRow::StartManual:
-            return cfg.start_mode == StartMode::NativeAuto
-                       ? "Native Auto"
-                       : (cfg.start_mode == StartMode::RealAuto ? "Real Auto" : "Manual");
+            return start_mode_label(cfg.start_mode);
         case PauseRow::StartGear:
-            return cfg.start_gear == StartGear::First ? "1st"
-                                                      : (cfg.start_gear == StartGear::Neutral ? "Neutral" : "Park");
+            return start_gear_label(cfg.start_gear);
         case PauseRow::ClutchBite:
             return fmt_pct(cfg.clutch_bite);
         case PauseRow::OverRevLimit:
@@ -2059,31 +2097,15 @@ std::optional<std::string> format_drivetrain_label(const Config& cfg, PauseRow r
         case PauseRow::ShiftThrottleCutMs:
             return std::to_string(cfg.shift_throttle_cut_ms) + " ms";
         case PauseRow::EngineBraking:
-            return cfg.engine_braking == EngineBrakeMode::Off
-                       ? "Off"
-                       : (cfg.engine_braking == EngineBrakeMode::Normal ? "Normal" : "Strong");
+            return engine_brake_label(cfg.engine_braking);
         case PauseRow::LaunchControl:
-            switch (cfg.launch_control) {
-                case LaunchMode::Off:
-                    return "Off";
-                case LaunchMode::Classic:
-                    return "Classic";
-                case LaunchMode::Sport:
-                    return "Sport";
-                case LaunchMode::Aggressive:
-                    return "Aggressive";
-            }
-            return "Off";
+            return launch_mode_label(cfg.launch_control);
         case PauseRow::LaunchRpmPct:
             return fmt_pct(cfg.launch_rpm_pct);
         case PauseRow::BurnoutMode:
-            return cfg.burnout_mode == BurnoutMode::Off
-                       ? "Off"
-                       : (cfg.burnout_mode == BurnoutMode::TwoPedal ? "Two-Pedal" : "Line-Lock");
+            return burnout_mode_label(cfg.burnout_mode);
         case PauseRow::RevLimiter:
-            return cfg.rev_limiter == RevLimiterMode::Stock
-                       ? "Stock"
-                       : (cfg.rev_limiter == RevLimiterMode::Soft ? "Soft" : "Hard Cut");
+            return rev_limiter_label(cfg.rev_limiter);
         default:
             return std::nullopt;
     }
@@ -2124,9 +2146,9 @@ std::string format_system_label(const Config& cfg, PauseRow row, bool is_gamepad
     if (auto bind = format_binding_label(cfg, row, gamepad_kind)) return std::move(*bind);
     switch (row) {
         case PauseRow::TcsMode:
-            return cfg.tcs_mode == AssistLevel::Off ? "Off" : (cfg.tcs_mode == AssistLevel::Sport ? "Sport" : "Full");
+            return assist_label(cfg.tcs_mode);
         case PauseRow::EscMode:
-            return cfg.esc_mode == AssistLevel::Off ? "Off" : (cfg.esc_mode == AssistLevel::Sport ? "Sport" : "Full");
+            return assist_label(cfg.esc_mode);
         case PauseRow::EngineDamageScale:
             return fmt_fixed1(cfg.engine_damage_scale) + "x";
         case PauseRow::PlaneThrottlePreset:
@@ -2134,9 +2156,7 @@ std::string format_system_label(const Config& cfg, PauseRow row, bool is_gamepad
         case PauseRow::KbSoftThrottleCap:
             return fmt_pct(cfg.kb_soft_throttle_cap);
         case PauseRow::TruckRangeSplitter:
-            return cfg.truck_range_splitter == TruckMode::Off
-                       ? "Off"
-                       : (cfg.truck_range_splitter == TruckMode::Auto ? "Auto" : "Always");
+            return truck_mode_label(cfg.truck_range_splitter);
         case PauseRow::SpeedUnit:
             return cfg.speed_unit == SpeedUnit::Mph ? "MPH" : "KM/H";
         case PauseRow::TempUnitRow:
@@ -2145,9 +2165,7 @@ std::string format_system_label(const Config& cfg, PauseRow row, bool is_gamepad
                                                       : "Fahrenheit (\xC2\xB0"
                                                         "F)";
         case PauseRow::HudStartMode:
-            return cfg.hud_start_mode == GaugeMode::Full
-                       ? "Verbose"
-                       : (cfg.hud_start_mode == GaugeMode::GearOnly ? "Minimal" : "Off");
+            return gauge_start_label(cfg.hud_start_mode);
         case PauseRow::HudSize:
             return std::to_string(static_cast<int>(std::lround(cfg.hud_size))) + " px";
         case PauseRow::HudWidgetScale:

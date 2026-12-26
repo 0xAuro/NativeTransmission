@@ -19,7 +19,7 @@
 namespace mt::plugin {
 namespace {
 
-// Official GameInputGamepadState ABI (28 bytes, matching GameInput.h and VODKA's PadState).
+// Official GameInputGamepadState ABI (28 bytes, matching GameInput.h).
 struct GameInputGamepadState {
     std::uint32_t buttons;
     float left_trigger;

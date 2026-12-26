@@ -60,11 +60,49 @@ void BoostTracker::update(bool fitted, float raw_signal, float load_pct, float d
     peak_psi = std::max(peak_psi, psi);
 }
 
+namespace {
+
+void step_drag_run(DragTimerState& st, float speed_ms, float dt) noexcept {
+    st.elapsed_sec += dt;
+    st.distance_m += speed_ms * dt;
+    if (st.t_0_60 == 0.0f && speed_ms >= kMph60) {
+        st.t_0_60 = st.elapsed_sec;
+        st.t_60_mark = st.elapsed_sec;
+    }
+    if (st.t_0_100 == 0.0f && speed_ms >= kMph100) st.t_0_100 = st.elapsed_sec;
+    if (st.t_60_mark > 0.0f && st.t_60_130 == 0.0f && speed_ms >= kMph130) {
+        st.t_60_130 = st.elapsed_sec - st.t_60_mark;
+    }
+    if (st.t_qmile == 0.0f && st.distance_m >= kQuarterMileM) {
+        st.t_qmile = st.elapsed_sec;
+        st.qmile_trap_ms = speed_ms;
+        st.running = false;
+    }
+    if (st.elapsed_sec > 35.0f) st.running = false;
+}
+
+void step_braking_run(DragTimerState& st, float speed_ms, float raw_rt, float raw_lt, float dt) noexcept {
+    if (!st.braking_run) {
+        if (speed_ms >= kMph60 && raw_lt >= 0.45f && raw_rt < 0.10f) {
+            st.braking_run = true;
+            st.brake_dist_m = 0.0f;
+        }
+        return;
+    }
+    if (raw_rt >= 0.20f) {
+        st.braking_run = false;
+        st.brake_dist_m = 0.0f;
+    } else {
+        st.brake_dist_m += speed_ms * dt;
+    }
+}
+
+}  // namespace
+
 void DragTimerState::update(float speed_ms, float raw_rt, float raw_lt, float dt_sec) {
     if (!std::isfinite(speed_ms) || !std::isfinite(raw_rt) || !std::isfinite(raw_lt) || !std::isfinite(dt_sec)) return;
     const float dt = std::clamp(dt_sec, 0.001f, 0.2f);
 
-    // Arm when fully stopped
     if (speed_ms <= 0.35f) {
         armed = true;
         running = false;
@@ -79,7 +117,6 @@ void DragTimerState::update(float speed_ms, float raw_rt, float raw_lt, float dt
         return;
     }
 
-    // Start run as soon as car launches from armed state
     if (armed && !running && speed_ms > 0.5f && raw_rt >= 0.25f) {
         armed = false;
         running = true;
@@ -93,41 +130,8 @@ void DragTimerState::update(float speed_ms, float raw_rt, float raw_lt, float dt
         qmile_trap_ms = 0.0f;
     }
 
-    if (running) {
-        elapsed_sec += dt;
-        distance_m += speed_ms * dt;
-        if (t_0_60 == 0.0f && speed_ms >= kMph60) {
-            t_0_60 = elapsed_sec;
-            t_60_mark = elapsed_sec;
-        }
-        if (t_0_100 == 0.0f && speed_ms >= kMph100) {
-            t_0_100 = elapsed_sec;
-        }
-        if (t_60_mark > 0.0f && t_60_130 == 0.0f && speed_ms >= kMph130) {
-            t_60_130 = elapsed_sec - t_60_mark;
-        }
-        if (t_qmile == 0.0f && distance_m >= kQuarterMileM) {
-            t_qmile = elapsed_sec;
-            qmile_trap_ms = speed_ms;
-            running = false;
-        }
-        if (elapsed_sec > 35.0f) {
-            running = false;
-        }
-    }
-
-    // 60-0 braking distance tracker
-    if (!braking_run && speed_ms >= kMph60 && raw_lt >= 0.45f && raw_rt < 0.10f) {
-        braking_run = true;
-        brake_dist_m = 0.0f;
-    } else if (braking_run) {
-        if (raw_rt >= 0.20f) {
-            braking_run = false;
-            brake_dist_m = 0.0f;
-        } else {
-            brake_dist_m += speed_ms * dt;
-        }
-    }
+    if (running) step_drag_run(*this, speed_ms, dt);
+    step_braking_run(*this, speed_ms, raw_rt, raw_lt, dt);
 }
 
 }  // namespace mt

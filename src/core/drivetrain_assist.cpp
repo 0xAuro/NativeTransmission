@@ -2,6 +2,56 @@
 
 namespace mt {
 
+namespace {
+
+std::uint64_t launch_ramp_ms(LaunchMode mode) noexcept {
+    if (mode == LaunchMode::Sport) return 750u;
+    if (mode == LaunchMode::Aggressive) return 400u;
+    return 1100u;
+}
+
+float launch_floor_cap(LaunchMode mode) noexcept {
+    if (mode == LaunchMode::Sport) return 0.72f;
+    if (mode == LaunchMode::Aggressive) return 0.88f;
+    return 0.55f;
+}
+
+float launch_stage_throttle_cap(float rpm, float target) noexcept {
+    if (rpm > target * 1.03f) return 0.05f;
+    if (rpm > target * 0.97f) return 0.35f;
+    return 0.85f;
+}
+
+void apply_tcs_assist(AssistLevel tcs, float road_speed_ms, float raw_rt, const WheelSpeeds& wheels,
+                      AssistOutput& out) noexcept {
+    if (tcs == AssistLevel::Off || raw_rt < 0.25f || road_speed_ms < 2.0f || !wheels.valid) return;
+    const float front_avg = 0.5f * (std::fabs(wheels.fl) + std::fabs(wheels.fr));
+    const float rear_max = std::max(std::fabs(wheels.rl), std::fabs(wheels.rr));
+    const float ref_speed = std::max(front_avg, road_speed_ms);
+    const float slip = (ref_speed > 1.0f) ? ((rear_max - ref_speed) / ref_speed) : 0.0f;
+    const float thresh = (tcs == AssistLevel::Sport) ? 0.28f : 0.18f;
+    if (slip <= thresh || slip >= 4.0f) return;
+    out.tcs_active = true;
+    const float excess = std::clamp((slip - thresh) / 0.45f, 0.0f, 1.0f);
+    const float cut = (tcs == AssistLevel::Sport) ? 0.38f : 0.58f;
+    out.throttle_cap = std::min(out.throttle_cap, std::max(0.35f, 1.0f - cut * excess));
+}
+
+void apply_esc_assist(AssistLevel esc, float road_speed_ms, float abs_angle, float lateral_vel,
+                      AssistOutput& out) noexcept {
+    if (esc == AssistLevel::Off || road_speed_ms < 5.0f) return;
+    const float angle_thresh = (esc == AssistLevel::Sport) ? 16.0f : 8.0f;
+    if (abs_angle <= angle_thresh) return;
+    out.esc_active = true;
+    const float sev = std::clamp((abs_angle - angle_thresh) / 22.0f, 0.0f, 1.0f);
+    const float cap = (esc == AssistLevel::Sport) ? (1.0f - 0.50f * sev) : (1.0f - 0.85f * sev);
+    out.throttle_cap = std::min(out.throttle_cap, std::max(0.10f, cap));
+    out.brake_wheel_mask = (lateral_vel >= 0.0f) ? 0x01u : 0x02u;  // FL or FR
+    out.brake_wheel_strength = std::clamp(0.25f + 0.65f * sev, 0.0f, 0.90f);
+}
+
+}  // namespace
+
 LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_spool, bool in_first_or_auto,
                                     bool parked, bool neutral, float road_speed_ms, float raw_rt, float raw_lt,
                                     bool clutch_held, float rpm, float top_rpm, std::uint64_t now_ms) {
@@ -11,11 +61,8 @@ LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_s
         return out;
     }
 
-    const float pct = std::clamp(rpm_pct, 0.30f, 0.90f);
-    const float target = top_rpm * pct;
-    const bool stopped = road_speed_ms <= 1.2f;
-    const bool holding_stage = stopped && raw_rt >= 0.60f && (raw_lt >= 0.50f || clutch_held);
-
+    const float target = top_rpm * std::clamp(rpm_pct, 0.30f, 0.90f);
+    const bool holding_stage = road_speed_ms <= 1.2f && raw_rt >= 0.60f && (raw_lt >= 0.50f || clutch_held);
     if (holding_stage) {
         if (!staged) {
             staged = true;
@@ -25,35 +72,20 @@ LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_s
         out.target_rpm = target;
         out.ready = rpm >= target * 0.88f;
         out.spool_audio = turbo_spool && out.ready;
-        // Oscillate throttle around target staging RPM (2-step style)
-        if (rpm > target * 1.03f) {
-            out.throttle_cap = 0.05f;
-        } else if (rpm > target * 0.97f) {
-            out.throttle_cap = 0.35f;
-        } else {
-            out.throttle_cap = 0.85f;
-        }
+        out.throttle_cap = launch_stage_throttle_cap(rpm, target);
         return out;
     }
 
-    if (staged && raw_rt >= 0.35f) {
-        // Released brake/clutch while on gas -> enter controlled launch ramp
+    if (staged) {
         staged = false;
-        std::uint64_t ramp_ms = 1100;
-        if (mode == LaunchMode::Sport)
-            ramp_ms = 750;
-        else if (mode == LaunchMode::Aggressive)
-            ramp_ms = 400;
-        ramp_until_ms = now_ms + ramp_ms;
-    } else if (staged) {
-        staged = false;
+        if (raw_rt >= 0.35f) ramp_until_ms = now_ms + launch_ramp_ms(mode);
     }
 
     if (now_ms < ramp_until_ms && raw_rt >= 0.25f) {
         const auto rem = static_cast<float>(ramp_until_ms - now_ms);
-        const float total = mode == LaunchMode::Classic ? 1100.0f : (mode == LaunchMode::Sport ? 750.0f : 400.0f);
+        const auto total = static_cast<float>(launch_ramp_ms(mode));
         const float progress = 1.0f - std::clamp(rem / total, 0.0f, 1.0f);
-        const float floor_cap = mode == LaunchMode::Classic ? 0.55f : (mode == LaunchMode::Sport ? 0.72f : 0.88f);
+        const float floor_cap = launch_floor_cap(mode);
         out.throttle_cap = floor_cap + (1.0f - floor_cap) * progress;
     }
     return out;
@@ -208,42 +240,13 @@ AssistOutput evaluate_driving_assists(AssistLevel tcs, AssistLevel esc, bool pow
     if (burnout_active) return out;
 
     const float abs_angle = std::fabs(drift_angle_deg);
+    apply_tcs_assist(tcs, road_speed_ms, raw_rt, wheels, out);
+    apply_esc_assist(esc, road_speed_ms, abs_angle, lateral_vel, out);
 
-    // 1. TCS / ASR (uses real per-wheel speeds when available)
-    if (tcs != AssistLevel::Off && raw_rt >= 0.25f && road_speed_ms >= 2.0f && wheels.valid) {
-        const float front_avg = 0.5f * (std::fabs(wheels.fl) + std::fabs(wheels.fr));
-        const float rear_max = std::max(std::fabs(wheels.rl), std::fabs(wheels.rr));
-        const float ref_speed = std::max(front_avg, road_speed_ms);
-        const float slip = (ref_speed > 1.0f) ? ((rear_max - ref_speed) / ref_speed) : 0.0f;
-        const float thresh = (tcs == AssistLevel::Sport) ? 0.28f : 0.18f;
-        if (slip > thresh && slip < 4.0f) {
-            out.tcs_active = true;
-            const float excess = std::clamp((slip - thresh) / 0.45f, 0.0f, 1.0f);
-            const float cut = (tcs == AssistLevel::Sport) ? 0.38f : 0.58f;
-            out.throttle_cap = std::min(out.throttle_cap, std::max(0.35f, 1.0f - cut * excess));
-        }
-    }
-
-    // 2. ESC / ESP (yaw / drift angle stabilization + per-wheel outer brake intervention)
-    if (esc != AssistLevel::Off && road_speed_ms >= 5.0f) {
-        const float angle_thresh = (esc == AssistLevel::Sport) ? 16.0f : 8.0f;
-        if (abs_angle > angle_thresh) {
-            out.esc_active = true;
-            const float sev = std::clamp((abs_angle - angle_thresh) / 22.0f, 0.0f, 1.0f);
-            const float cap = (esc == AssistLevel::Sport) ? (1.0f - 0.50f * sev) : (1.0f - 0.85f * sev);
-            out.throttle_cap = std::min(out.throttle_cap, std::max(0.10f, cap));
-            // Brake the outer front wheel to counter-yaw the slide
-            out.brake_wheel_mask = (lateral_vel >= 0.0f) ? 0x01u : 0x02u;  // FL or FR
-            out.brake_wheel_strength = std::clamp(0.25f + 0.65f * sev, 0.0f, 0.90f);
-        }
-    }
-
-    // 3. Power-Slide Protection (yields forced gear lock & trims torque in deep slide)
     if (power_slide_protect && road_speed_ms >= 6.0f && abs_angle >= 18.0f) {
         out.yield_gear_lock = true;
         out.throttle_cap = std::min(out.throttle_cap, 0.45f);
     }
-
     return out;
 }
 

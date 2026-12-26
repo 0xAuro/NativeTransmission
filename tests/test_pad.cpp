@@ -24,7 +24,7 @@ TEST_CASE("button names round-trip") {
     CHECK(button_name(button::kA | button::kB) == "?");
 }
 
-TEST_CASE("SDL3 gamepad buttons map as VODKA maps them") {
+TEST_CASE("SDL3 gamepad buttons map to normalized pad bits") {
     CHECK(sdl_button_bit(0) == button::kA);
     CHECK(sdl_button_bit(1) == button::kB);
     CHECK(sdl_button_bit(2) == button::kX);

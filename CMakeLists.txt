@@ -80,9 +80,26 @@ add_library(mt_warnings INTERFACE)
 if(MSVC)
     target_compile_options(mt_warnings INTERFACE
         /W4
+        /w14242
+        /w14254
+        /w14263
+        /w14265
+        /w14287
+        /w14296
+        /w14311
+        /w14545
+        /w14546
+        /w14547
+        /w14549
+        /w14555
+        /w14826
+        /w14905
+        /w14906
+        /w14928
         /permissive-
         /utf-8
         /Zc:__cplusplus
+        /Zc:preprocessor
         $<$<BOOL:${MT_WARNINGS_AS_ERRORS}>:/WX>)
 else()
     target_compile_options(mt_warnings INTERFACE

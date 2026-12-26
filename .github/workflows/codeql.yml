@@ -103,7 +103,6 @@ jobs:
           config: |
             paths-ignore:
               - tests
-              - tools
 
       - name: Build NativeTransmission (C/C++)
         run: |
@@ -133,7 +132,6 @@ jobs:
           config: |
             paths-ignore:
               - tests
-              - tools
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v3

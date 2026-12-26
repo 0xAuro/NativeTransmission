@@ -32,12 +32,12 @@ Checks: >
   -readability-math-missing-parentheses,
   -readability-uppercase-literal-suffix
 WarningsAsErrors: '*'
-HeaderFilterRegex: '^src/core/.*'
+HeaderFilterRegex: '^src/(core|plugin)/.*'
 CheckOptions:
   - key: readability-function-cognitive-complexity.Threshold
-    value: '35'
+    value: '25'
   - key: readability-function-cognitive-complexity.IgnoreMacros
     value: 'true'
   - key: readability-function-size.LineThreshold
-    value: '120'
+    value: '100'
 ...
