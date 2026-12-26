@@ -138,6 +138,7 @@ if(WIN32)
         src/plugin/game_prompt.cpp
         src/plugin/gearbox_hook.cpp
         src/plugin/hud.cpp
+        src/plugin/input_engine_pad.cpp
         src/plugin/input_gameinput.cpp
         src/plugin/input_keyboard.cpp
         src/plugin/input_sdl3.cpp

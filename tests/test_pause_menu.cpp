@@ -368,3 +368,60 @@ TEST_CASE("Every bindable key in Pause Menu formats cleanly without '?' and roun
     CHECK(parsed.config.kb_soft_throttle);
     CHECK(parsed.config.plane_throttle_hold);
 }
+
+TEST_CASE("BurbleMaxPops is exposed under OverrunBurble and every PauseRow enum is reachable") {
+    PauseMenuState st;
+    Config all_on;
+    all_on.idle_creep = true;
+    all_on.shift_throttle_cut = true;
+    all_on.launch_control = LaunchMode::Aggressive;
+    all_on.exhaust_pops = true;
+    all_on.exhaust_pop_max = 3;
+    all_on.overrun_burble = true;
+    all_on.exhaust_flames = ExhaustFlameMode::Backfire;
+    all_on.engine_damage = true;
+    all_on.plane_throttle_hold = true;
+    all_on.hud_fuel_gauge = true;
+    all_on.hud_engine_sensors = true;
+    all_on.kb_soft_throttle = true;
+    all_on.hud_speed_x = 10.0f;
+    all_on.hud_speed_y = 10.0f;
+    all_on.hud_speed_unit_x = 10.0f;
+    all_on.hud_speed_unit_y = 10.0f;
+    all_on.hud_shift_light_x = 10.0f;
+    all_on.hud_shift_light_y = 10.0f;
+    all_on.hud_pedals_x = 10.0f;
+    all_on.hud_pedals_y = 10.0f;
+    all_on.hud_boost_x = 10.0f;
+    all_on.hud_boost_y = 10.0f;
+    all_on.hud_fuel_x = 10.0f;
+    all_on.hud_fuel_y = 10.0f;
+    all_on.hud_preview_x = 10.0f;
+    all_on.hud_preview_y = 10.0f;
+    all_on.hud_sensors_x = 10.0f;
+    all_on.hud_sensors_y = 10.0f;
+    all_on.hud_drift_x = 10.0f;
+    all_on.hud_drift_y = 10.0f;
+    all_on.hud_gforce_x = 10.0f;
+    all_on.hud_gforce_y = 10.0f;
+    all_on.hud_drag_x = 10.0f;
+    all_on.hud_drag_y = 10.0f;
+    st.open_with(all_on);
+
+    std::vector<PauseRow> seen;
+    for (std::size_t t = 0; t < kPauseTabCount; ++t) {
+        st.select_tab(t);
+        const auto rows = st.visible_rows();
+        seen.insert(seen.end(), rows.begin(), rows.end());
+    }
+    st.hud_layout_mode = true;
+    const auto pos_rows = st.visible_rows();
+    seen.insert(seen.end(), pos_rows.begin(), pos_rows.end());
+
+    CHECK(std::find(seen.begin(), seen.end(), PauseRow::BurbleMaxPops) != seen.end());
+    for (std::size_t i = 0; i <= static_cast<std::size_t>(PauseRow::ResetDefaults); ++i) {
+        const auto row = static_cast<PauseRow>(i);
+        CAPTURE(i);
+        CHECK(std::find(seen.begin(), seen.end(), row) != seen.end());
+    }
+}

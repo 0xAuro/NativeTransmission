@@ -1,5 +1,6 @@
 #include "plugin/plugin_state.hpp"
 
+#include <immintrin.h>
 #include <windows.h>
 
 #include <atomic>
@@ -17,6 +18,7 @@ std::atomic_flag g_config_lock = ATOMIC_FLAG_INIT;
 
 void lock_config() noexcept {
     while (g_config_lock.test_and_set(std::memory_order_acquire)) {
+        _mm_pause();
     }
 }
 void unlock_config() noexcept {
@@ -46,6 +48,8 @@ void set_config(const Config& c) {
     lock_config();
     g_config = c;
     unlock_config();
+    g_shared.live_input_mode.store(static_cast<std::uint8_t>(c.input), std::memory_order_relaxed);
+    g_shared.live_hud.store(c.hud, std::memory_order_relaxed);
     g_shared.live_pause_menu.store(c.pause_menu, std::memory_order_relaxed);
     g_shared.live_real_auto_mode.store(c.real_auto_mode, std::memory_order_relaxed);
     g_shared.live_auto_downshift_first.store(c.auto_downshift_first, std::memory_order_relaxed);
@@ -142,9 +146,12 @@ void set_config(const Config& c) {
 }
 
 std::uint64_t now_ms() {
-    LARGE_INTEGER t;
-    QueryPerformanceCounter(&t);
-    return static_cast<std::uint64_t>(t.QuadPart / (g_frequency / 1000));
+    if (g_frequency <= 0) return GetTickCount64();
+    LARGE_INTEGER t{};
+    if (!QueryPerformanceCounter(&t) || t.QuadPart < 0) return GetTickCount64();
+    const auto q = static_cast<std::uint64_t>(t.QuadPart);
+    const auto freq = static_cast<std::uint64_t>(g_frequency);
+    return (q / freq) * 1000ull + ((q % freq) * 1000ull) / freq;
 }
 
 std::optional<std::string> read_text_file(const std::wstring& path) {

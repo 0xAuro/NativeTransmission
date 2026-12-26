@@ -49,20 +49,10 @@ std::atomic<std::uint32_t> g_confirm_hits{0};
 std::atomic<std::uint32_t> g_confirm_mismatches{0};
 std::atomic<bool> g_was_paused{false};
 
-// The clutch: per-gearbox table of drive states (and optional clutch slip values)
-// replaced with kDriveStateNone or kDriveStateClutch, put back at that gearbox's
-// next entry so the gearbox's own logic never sees ours and switching vehicles or
-// pausing can never orphan a car in None or slipping clutch.
-struct SavedClutchSlot {
-    std::uintptr_t key = 0;
-    std::int32_t drive_state = 0;
-    float clutch_now = 1.0f;
-    float clutch_target = 1.0f;
-    bool has_clutch = false;
-};
+// The clutch: per-gearbox table of drive states and optional progressive clutch slip values,
+// restored atomically at that gearbox's next entry so switching vehicles or pausing can never
+// orphan a car in kDriveStateNone or a slipping clutch.
 DriveStateTable<16> g_saved_states;
-std::array<SavedClutchSlot, 16> g_saved_clutch{};
-std::atomic_flag g_saved_clutch_lock = ATOMIC_FLAG_INIT;
 std::atomic<std::uint64_t> g_throttle_cut_until_ms{0};
 
 // Drivetrain controllers (single-threaded guarded via atomic_flag on physics thread).
@@ -72,9 +62,10 @@ RevLimiter g_limiter;
 ClutchBiteState g_clutch_bite;
 AutoTempManual g_temp_manual;
 std::uint64_t g_last_step_ms = 0;
-std::uint64_t g_auto_fast_settle_ms = 0;
-std::uint64_t g_shift_req_ms = 0;
-std::int32_t g_shift_target_idx = -1;
+std::atomic<std::uint64_t> g_auto_fast_settle_ms{0};
+std::atomic<std::uint64_t> g_shift_req_ms{0};
+std::atomic<std::int32_t> g_shift_target_idx{-1};
+std::atomic_flag g_final_drive_lock = ATOMIC_FLAG_INIT;
 std::uintptr_t g_stock_final_box = 0;
 float g_stock_final_val = 0.0f;
 
@@ -132,41 +123,67 @@ void keep_player_alive(std::uintptr_t key, std::uint64_t now) {
     g_detect_busy.clear(std::memory_order_release);
 }
 
-void save_clutch_values(std::uintptr_t key, float now_v, float target_v) {
-    if (g_saved_clutch_lock.test_and_set(std::memory_order_acquire)) return;
-    SavedClutchSlot* free_slot = nullptr;
-    for (auto& slot : g_saved_clutch) {
-        if (slot.key == key) {
-            slot.clutch_now = now_v;
-            slot.clutch_target = target_v;
-            slot.has_clutch = true;
-            g_saved_clutch_lock.clear(std::memory_order_release);
-            return;
-        }
-        if (slot.key == 0 && free_slot == nullptr) free_slot = &slot;
+void restore_final_drive_safe(std::uintptr_t box, float val) {
+    if (!pointer_ok(box) || !(val > 0.001f)) return;
+    __try {
+        set_field<float>(reinterpret_cast<void*>(box), gb::kFinalDrive, val);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
-    if (free_slot != nullptr) {
-        free_slot->key = key;
-        free_slot->clutch_now = now_v;
-        free_slot->clutch_target = target_v;
-        free_slot->has_clutch = true;
-    }
-    g_saved_clutch_lock.clear(std::memory_order_release);
 }
 
-void restore_clutch_values(void* gearbox, std::uintptr_t key) {
-    if (g_saved_clutch_lock.test_and_set(std::memory_order_acquire)) return;
-    for (auto& slot : g_saved_clutch) {
-        if (slot.key == key) {
-            if (slot.has_clutch) {
-                set_field<float>(gearbox, gb::kClutchNow, slot.clutch_now);
-                set_field<float>(gearbox, gb::kClutchTarget, slot.clutch_target);
-            }
-            slot = {};
-            break;
+void restore_drive_entry_safe(std::uintptr_t key, const SavedDriveEntry& entry) {
+    if (!pointer_ok(key)) return;
+    __try {
+        void* gearbox = reinterpret_cast<void*>(key);
+        set_field<std::int32_t>(gearbox, gb::kDriveState, entry.drive_state);
+        if (entry.has_clutch) {
+            set_field<float>(gearbox, gb::kClutchNow, entry.clutch_now);
+            set_field<float>(gearbox, gb::kClutchTarget, entry.clutch_target);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+void clear_stock_final_drive(std::uintptr_t expected_box, bool restore_to_mem) {
+    while (g_final_drive_lock.test_and_set(std::memory_order_acquire)) {
+        _mm_pause();
+    }
+    std::uintptr_t prev_box = 0;
+    float prev_val = 0.0f;
+    if (g_stock_final_box != 0 && (expected_box == 0 || g_stock_final_box == expected_box)) {
+        prev_box = g_stock_final_box;
+        prev_val = g_stock_final_val;
+        g_stock_final_box = 0;
+        g_stock_final_val = 0.0f;
+    }
+    g_final_drive_lock.clear(std::memory_order_release);
+    if (restore_to_mem && prev_box != 0) restore_final_drive_safe(prev_box, prev_val);
+}
+
+void apply_truck_final_drive(void* gearbox, std::uintptr_t key, float truck_mult) {
+    while (g_final_drive_lock.test_and_set(std::memory_order_acquire)) {
+        _mm_pause();
+    }
+    std::uintptr_t old_box = 0;
+    float old_val = 0.0f;
+    if (g_stock_final_box != key) {
+        if (g_stock_final_box != 0 && g_stock_final_val > 0.001f) {
+            old_box = g_stock_final_box;
+            old_val = g_stock_final_val;
+            g_stock_final_box = 0;
+            g_stock_final_val = 0.0f;
+        }
+        const float cur_final = field<float>(gearbox, gb::kFinalDrive);
+        if (std::isfinite(cur_final) && cur_final > 0.001f && cur_final < 200.0f) {
+            g_stock_final_box = key;
+            g_stock_final_val = cur_final;
         }
     }
-    g_saved_clutch_lock.clear(std::memory_order_release);
+    const float apply_val =
+        (g_stock_final_box == key && g_stock_final_val > 0.001f) ? (g_stock_final_val * truck_mult) : 0.0f;
+    g_final_drive_lock.clear(std::memory_order_release);
+    if (old_box != 0) restore_final_drive_safe(old_box, old_val);
+    if (apply_val > 0.001f) set_field<float>(gearbox, gb::kFinalDrive, apply_val);
 }
 
 // After the update: clutch, Park, or stopped-brake-hold takes torque off the wheels for the
@@ -179,11 +196,13 @@ void clutch_after(void* gearbox, std::uintptr_t key, bool disengage, float slip 
     if (!disengage && !apply_slip) return;
     const auto own = field<std::int32_t>(gearbox, gb::kDriveState);
     if (!clutch_may_replace(own)) return;
-    if (!g_saved_states.save(key, own)) return;
     if (disengage || slip <= 0.005f) {
+        if (!g_saved_states.save(key, own)) return;
         set_field<std::int32_t>(gearbox, gb::kDriveState, gb::kDriveStateNone);
     } else {
-        save_clutch_values(key, field<float>(gearbox, gb::kClutchNow), field<float>(gearbox, gb::kClutchTarget));
+        const float cur_now = field<float>(gearbox, gb::kClutchNow);
+        const float cur_target = field<float>(gearbox, gb::kClutchTarget);
+        if (!g_saved_states.save_with_clutch(key, own, cur_now, cur_target)) return;
         set_field<std::int32_t>(gearbox, gb::kDriveState, gb::kDriveStateClutch);
         set_field<float>(gearbox, gb::kClutchNow, slip);
         set_field<float>(gearbox, gb::kClutchTarget, slip);
@@ -200,9 +219,12 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     }
 
     // The game's own drive state (and clutch slip values) back first, if replaced last step.
-    if (const auto restored = g_saved_states.take(key)) {
-        set_field<std::int32_t>(gearbox, gb::kDriveState, *restored);
-        restore_clutch_values(gearbox, key);
+    if (const auto restored = g_saved_states.take_entry(key)) {
+        set_field<std::int32_t>(gearbox, gb::kDriveState, restored->drive_state);
+        if (restored->has_clutch) {
+            set_field<float>(gearbox, gb::kClutchNow, restored->clutch_now);
+            set_field<float>(gearbox, gb::kClutchTarget, restored->clutch_target);
+        }
     }
 
     SharedState& s = shared();
@@ -391,11 +413,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     // drivers (including shifting and reversing) run completely untouched.
     const bool passenger = !s.is_driver.load(kRelaxed);
     if (player && (s.in_shop_or_cutscene.load(kRelaxed) || passenger)) {
-        if (g_stock_final_box == key && g_stock_final_val > 0.001f) {
-            set_field<float>(gearbox, gb::kFinalDrive, g_stock_final_val);
-            g_stock_final_box = 0;
-            g_stock_final_val = 0.0f;
-        }
+        clear_stock_final_drive(key, true);
         if (passenger) {
             s.gear.store(driver_gear(b), kRelaxed);
             s.launch_staged.store(false, kRelaxed);
@@ -422,11 +440,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     }
 
     if (!act || !table_ok) {
-        if (player && g_stock_final_box == key && g_stock_final_val > 0.001f) {
-            set_field<float>(gearbox, gb::kFinalDrive, g_stock_final_val);
-            g_stock_final_box = 0;
-            g_stock_final_val = 0.0f;
-        }
+        if (player) clear_stock_final_drive(key, true);
         float auto_throttle = throttle;
         bool auto_limits_patched = false;
         std::int32_t saved_lo = b.lowest, saved_hi = b.highest;
@@ -485,11 +499,11 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                     }
                     if (s.live_auto_fast_shifts.load(kRelaxed) && spd > 2.0f && b.engaged >= b.first &&
                         b.wanted >= b.first && b.wanted < b.count && b.wanted != b.engaged &&
-                        now >= g_auto_fast_settle_ms) {
+                        now >= g_auto_fast_settle_ms.load(kRelaxed)) {
                         const std::int32_t next_g = (b.wanted > b.engaged) ? (b.engaged + 1) : (b.engaged - 1);
                         set_field<std::int32_t>(gearbox, gb::kEngaged, next_g);
                         set_field<std::int32_t>(gearbox, gb::kWanted, next_g);
-                        g_auto_fast_settle_ms = now + 140u;
+                        g_auto_fast_settle_ms.store(now + 140u, kRelaxed);
                     }
                 }
                 // Idle creep in Real Auto: D1 creeps cleanly, D2 gently, Reverse gently; P/N/braking = 0.
@@ -510,7 +524,21 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                 s.creep_target_ms.store(ra_creep_ms);
                 s.creep_torque_scale.store(ra_creep_scale);
 
-                // Drive free-rev audio pitch & Launch Control in Real Auto.
+                // In Neutral/Park: zero off-gas coast nudge so engine idles, but let physical RT rev freely
+                // while clutch_after keeps gb::kDriveState decoupled so wheels never creep forward.
+                // Compute effective throttle BEFORE applying Launch Control & Rev Limiter so neither is overwritten.
+                const bool ra_rev_creep = ra_rev && s.live_idle_creep.load(kRelaxed) && !s.stalled.load(kRelaxed) &&
+                                          s.lt.load() <= kBrakeCancelNorm && spd < kCreepReverseMs;
+                auto_throttle = compute_effective_throttle(throttle, s.rt.load(), raw_brake_only && !bike_walk_reverse,
+                                                           false, ra_neu || ra_park, ra_rev, ra_rev_creep);
+                if (raw_brake_only && !bike_walk_reverse && spd <= kStoppedSpeedMs) {
+                    auto_throttle = 0.0f;
+                }
+                if (s.kb_soft_active.load(kRelaxed)) {
+                    auto_throttle = std::min(auto_throttle, s.kb_throttle_cap.load());
+                }
+
+                // Drive free-rev audio pitch, Launch Control, and Rev Limiter in Real Auto.
                 if (!g_ctrl_busy.test_and_set(std::memory_order_acquire)) {
                     const float dt_s = (g_last_step_ms > 0 && now > g_last_step_ms)
                                            ? std::clamp(static_cast<float>(now - g_last_step_ms) * 0.001f, 0.001f, 0.1f)
@@ -542,18 +570,6 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                     g_ctrl_busy.clear(std::memory_order_release);
                 }
 
-                // In Neutral/Park: zero off-gas coast nudge so engine idles, but let physical RT rev freely
-                // while clutch_after keeps gb::kDriveState decoupled so wheels never creep forward.
-                const bool ra_rev_creep = ra_rev && s.live_idle_creep.load(kRelaxed) && !s.stalled.load(kRelaxed) &&
-                                          s.lt.load() <= kBrakeCancelNorm && spd < kCreepReverseMs;
-                auto_throttle = compute_effective_throttle(throttle, s.rt.load(), raw_brake_only && !bike_walk_reverse,
-                                                           false, ra_neu || ra_park, ra_rev, ra_rev_creep);
-                if (raw_brake_only && !bike_walk_reverse && spd <= kStoppedSpeedMs) {
-                    auto_throttle = 0.0f;
-                }
-                if (s.kb_soft_active.load(kRelaxed)) {
-                    auto_throttle = std::min(auto_throttle, s.kb_throttle_cap.load());
-                }
                 const std::int32_t drive_disp = cur_drv < 1 ? 1 : cur_drv;
                 s.gear.store(ra_park ? kDriverGearPark : (ra_neu ? 0 : (ra_rev ? -1 : drive_disp)), kRelaxed);
             } else {
@@ -630,11 +646,11 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                 }
                 if (s.live_auto_fast_shifts.load(kRelaxed) && s.road_speed.load() > 2.0f && b.engaged >= b.first &&
                     b.wanted >= b.first && b.wanted < b.count && b.wanted != b.engaged &&
-                    now >= g_auto_fast_settle_ms) {
+                    now >= g_auto_fast_settle_ms.load(kRelaxed)) {
                     const std::int32_t next_g = (b.wanted > b.engaged) ? (b.engaged + 1) : (b.engaged - 1);
                     set_field<std::int32_t>(gearbox, gb::kEngaged, next_g);
                     set_field<std::int32_t>(gearbox, gb::kWanted, next_g);
-                    g_auto_fast_settle_ms = now + 140u;
+                    g_auto_fast_settle_ms.store(now + 140u, kRelaxed);
                 }
                 if (s.kb_soft_active.load(kRelaxed)) {
                     auto_throttle = std::min(auto_throttle, s.kb_throttle_cap.load());
@@ -752,18 +768,20 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                              : decide(b_eff, held_in, pending, s.live_over_rev_limit.load(),
                                       std::span<const float>(ratios.data(), static_cast<std::size_t>(b.count)), e);
     if (!is_parked && pending != 0 && c.gear != b.engaged) {
-        g_shift_req_ms = now;
-        g_shift_target_idx = c.gear;
+        g_shift_req_ms.store(now, kRelaxed);
+        g_shift_target_idx.store(c.gear, kRelaxed);
         if (!g_ctrl_busy.test_and_set(std::memory_order_acquire)) {
             g_clutch_bite.on_shift(speed * kRadPerSecToRpm, now);
             g_ctrl_busy.clear(std::memory_order_release);
         }
     }
-    if (g_shift_target_idx >= 0 && b.engaged == g_shift_target_idx && g_shift_req_ms > 0 && now >= g_shift_req_ms) {
-        const std::uint64_t lat = now - g_shift_req_ms;
+    const std::int32_t shift_target = g_shift_target_idx.load(kRelaxed);
+    const std::uint64_t shift_req = g_shift_req_ms.load(kRelaxed);
+    if (shift_target >= 0 && b.engaged == shift_target && shift_req > 0 && now >= shift_req) {
+        const std::uint64_t lat = now - shift_req;
         if (lat <= 2000u) s.last_shift_ms.store(static_cast<std::uint32_t>(lat), kRelaxed);
-        g_shift_req_ms = 0;
-        g_shift_target_idx = -1;
+        g_shift_req_ms.store(0, kRelaxed);
+        g_shift_target_idx.store(-1, kRelaxed);
     }
     if (!is_parked && pending > 0 && c.gear > b.engaged && s.live_shift_throttle_cut.load(kRelaxed)) {
         g_throttle_cut_until_ms.store(now + static_cast<std::uint64_t>(s.live_shift_throttle_cut_ms.load(kRelaxed)),
@@ -885,16 +903,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     const float truck_mult = truck_final_drive_multiplier(
         static_cast<TruckMode>(s.live_truck_range_splitter.load(kRelaxed)), s.is_heavy_truck.load(kRelaxed),
         s.truck_low_range.load(kRelaxed), s.truck_split_hi.load(kRelaxed));
-    if (g_stock_final_box != key) {
-        const float cur_final = field<float>(gearbox, gb::kFinalDrive);
-        if (std::isfinite(cur_final) && cur_final > 0.001f && cur_final < 200.0f) {
-            g_stock_final_box = key;
-            g_stock_final_val = cur_final;
-        }
-    }
-    if (g_stock_final_box == key && g_stock_final_val > 0.001f) {
-        set_field<float>(gearbox, gb::kFinalDrive, g_stock_final_val * truck_mult);
-    }
+    apply_truck_final_drive(gearbox, key, truck_mult);
 
     const bool yield_lock = (!is_parked && !in_rev && s.yield_gear_lock.load(kRelaxed)) || bike_walk_reverse;
     if (!yield_lock) {
@@ -1030,26 +1039,25 @@ void gearbox_shutdown(const vise_host_api_v1* host) {
     }
     g_tick = {};
     if (vise_handle_valid(g_hook) && host != nullptr && host->unregister_hook != nullptr) {
-        host->unregister_hook(host->ctx, g_hook);
+        if (const vise_status_t st = host->unregister_hook(host->ctx, g_hook); st != VISE_OK) {
+            MT_WARN("gearbox: unregister_hook returned %s", vise_status_name(st));
+        }
     }
     g_hook = {};
-    g_original = nullptr;
+    // Keep g_original non-null so any in-flight trampoline call cannot jump to 0x0.
 
-    // Put back any drive state replaced with kDriveStateNone that hasn't run its next
-    // physics step yet, provided the player's car was updated recently.
+    // Put back any drive state / clutch slip replaced recently before unloading.
     SharedState& s = shared();
-    const bool recent = now_ms() - s.player_seen_ms.load(kRelaxed) < 1000;
-    g_saved_states.drain([&](std::uintptr_t key, std::int32_t state) {
-        if (recent && pointer_ok(key)) {
-            set_field<std::int32_t>(reinterpret_cast<void*>(key), gb::kDriveState, state);
-            restore_clutch_values(reinterpret_cast<void*>(key), key);
-        }
+    const std::uint64_t now = now_ms();
+    const std::uint64_t seen = s.player_seen_ms.load(kRelaxed);
+    const bool recent = seen != 0 && now >= seen && (now - seen) < 1000u;
+    g_saved_states.drain_entries([&](std::uintptr_t key, const SavedDriveEntry& entry) {
+        if (recent) restore_drive_entry_safe(key, entry);
     });
-    if (recent && pointer_ok(g_stock_final_box) && g_stock_final_val > 0.001f) {
-        set_field<float>(reinterpret_cast<void*>(g_stock_final_box), gb::kFinalDrive, g_stock_final_val);
-    }
-    g_stock_final_box = 0;
-    g_stock_final_val = 0.0f;
+    clear_stock_final_drive(0, recent);
+    g_auto_fast_settle_ms.store(0, kRelaxed);
+    g_shift_req_ms.store(0, kRelaxed);
+    g_shift_target_idx.store(-1, kRelaxed);
     reset_player_detect();
     g_was_paused.store(false, kRelaxed);
     g_throttle_cut_until_ms.store(0, kRelaxed);

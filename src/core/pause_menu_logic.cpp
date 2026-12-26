@@ -1024,8 +1024,8 @@ void append_performance_rows(const Config& cfg, std::vector<PauseRow>& rows) {
     }
     rows.push_back(PauseRow::OverrunBurble);
     if (cfg.overrun_burble) {
-        rows.insert(rows.end(), {PauseRow::BurbleIntensity, PauseRow::BurbleDurationMs, PauseRow::BurbleMinRpmPct,
-                                 PauseRow::BurbleMinSpeedMph});
+        rows.insert(rows.end(), {PauseRow::BurbleMaxPops, PauseRow::BurbleIntensity, PauseRow::BurbleDurationMs,
+                                 PauseRow::BurbleMinRpmPct, PauseRow::BurbleMinSpeedMph});
     }
     rows.push_back(PauseRow::ExhaustFlames);
     if (cfg.exhaust_flames != ExhaustFlameMode::Off) {

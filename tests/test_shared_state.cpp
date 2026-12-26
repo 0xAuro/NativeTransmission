@@ -785,3 +785,37 @@ TEST_CASE("route_manual_triggers passes LT through when vehicle has no reverse g
     CHECK(s.prnd_sel == static_cast<std::int8_t>(PrndPos::Neutral));
     CHECK(s.neutral_gear);
 }
+
+TEST_CASE("route_manual_triggers supports rolling Line-Lock burnout in Manual and Real Auto") {
+    // At 3.0 m/s (above kStoppedSpeedMs, below Line-Lock 6.5 m/s ceiling) with Brake+Gas held:
+    // without Line-Lock, LT passes through to rear brakes; with Line-Lock, LT is zeroed so rear tires spin freely.
+    CHECK(route_manual_triggers(26000, 28000, false, 3.0f, 0, false, false, 3.0f, false, true, false) ==
+          TriggerOut{26000, 28000});
+    CHECK(route_manual_triggers(26000, 28000, false, 3.0f, 0, false, false, 3.0f, false, true, true) ==
+          TriggerOut{0, 28000});
+    // Below gas threshold (raw_rt < 19000), Line-Lock does not suppress braking.
+    CHECK(route_manual_triggers(26000, 12000, false, 3.0f, 0, false, false, 3.0f, false, true, true) ==
+          TriggerOut{26000, 12000});
+}
+
+TEST_CASE("DriveStateTable saves and restores progressive clutch entries atomically") {
+    DriveStateTable<4> t;
+    CHECK(t.save_with_clutch(0x1000, 2, 0.85f, 0.90f));
+    CHECK(t.save(0x2000, 1));
+    const auto e1 = t.take_entry(0x1000);
+    REQUIRE(e1.has_value());
+    CHECK(e1->drive_state == 2);
+    CHECK(e1->has_clutch);
+    CHECK(e1->clutch_now == doctest::Approx(0.85f));
+    CHECK(e1->clutch_target == doctest::Approx(0.90f));
+
+    std::size_t drained = 0;
+    t.drain_entries([&](std::uintptr_t key, const SavedDriveEntry& entry) {
+        CHECK(key == 0x2000u);
+        CHECK(entry.drive_state == 1);
+        CHECK_FALSE(entry.has_clutch);
+        ++drained;
+    });
+    CHECK(drained == 1u);
+    CHECK(t.empty());
+}

@@ -16,6 +16,14 @@ namespace {
 
 std::uintptr_t g_base = 0;
 std::atomic<bool> g_stopping{false};
+std::atomic<std::uint32_t> g_inflight{0};
+
+struct InflightGuard {
+    InflightGuard() noexcept { g_inflight.fetch_add(1u, std::memory_order_acquire); }
+    ~InflightGuard() noexcept { g_inflight.fetch_sub(1u, std::memory_order_release); }
+    InflightGuard(const InflightGuard&) = delete;
+    InflightGuard& operator=(const InflightGuard&) = delete;
+};
 
 SafetyHookMid g_wheel_hook;
 SafetyHookMid g_brake_hook;
@@ -86,6 +94,7 @@ constexpr std::uint64_t voice_id(std::uint32_t id) {
 std::atomic<std::uint32_t> g_target_ecs{0};
 std::atomic<std::uintptr_t> g_target_box{0};
 std::atomic<std::uintptr_t> g_target_engine{0};
+std::atomic<std::uintptr_t> g_target_audio_owner{0};
 std::atomic<std::uint64_t> g_heartbeat_ms{0};
 
 // Free-rev audio pitch packed as (ecs_id << 32) | pitch_u16
@@ -135,15 +144,12 @@ bool wheel_layout_ok() {
     }
 }
 
-void on_wheel_read(SafetyHookContext& ctx) {
-    if (g_stopping.load(std::memory_order_relaxed)) return;
-    const std::uintptr_t wanted = g_target_box.load(std::memory_order_relaxed);
-    if (wanted == 0 || ctx.rdi != wanted) return;
+void on_wheel_read_seh(std::uintptr_t rsi, std::uintptr_t r14) {
     __try {
-        if (!ptr_ok(ctx.rsi) || !ptr_ok(ctx.r14)) return;
-        const std::uintptr_t fixed = rd<std::uintptr_t>(ctx.rsi, 8);
-        const std::uintptr_t body = rd<std::uintptr_t>(ctx.rsi, 16);
-        if (!ptr_ok(fixed) || body != ctx.r14) return;
+        if (!ptr_ok(rsi) || !ptr_ok(r14)) return;
+        const std::uintptr_t fixed = rd<std::uintptr_t>(rsi, 8);
+        const std::uintptr_t body = rd<std::uintptr_t>(rsi, 16);
+        if (!ptr_ok(fixed) || body != r14) return;
         const int count = rd<int>(fixed, 0x64);
         if (count < 4 || count > 16) return;
         float lin[4]{};
@@ -165,6 +171,14 @@ void on_wheel_read(SafetyHookContext& ctx) {
     }
 }
 
+void on_wheel_read(SafetyHookContext& ctx) {
+    InflightGuard guard;
+    if (g_stopping.load(std::memory_order_acquire)) return;
+    const std::uintptr_t wanted = g_target_box.load(std::memory_order_relaxed);
+    if (wanted == 0 || ctx.rdi != wanted) return;
+    on_wheel_read_seh(ctx.rsi, ctx.r14);
+}
+
 // ---- 2. Per-Wheel Brake / Line-Lock / ESC (0x51911f8) -----------------------
 bool brake_layout_ok() {
     __try {
@@ -177,22 +191,11 @@ bool brake_layout_ok() {
     }
 }
 
-void on_wheel_brake(SafetyHookContext& ctx) {
-    if (g_stopping.load(std::memory_order_relaxed) || !g_brake_active.load(std::memory_order_relaxed)) return;
-    WheelBrakeCmd cmd{};
-    if (g_brake_lock.test_and_set(std::memory_order_acquire)) return;
-    cmd = g_brake_cmd;
-    g_brake_lock.clear(std::memory_order_release);
-
-    const std::uint64_t now = GetTickCount64();
-    if (cmd.wheel_mask == 0 || cmd.gearbox == 0 || cmd.engine == 0 || now < cmd.stamp_ms ||
-        (now - cmd.stamp_ms) > 120u) {
-        return;
-    }
+void on_wheel_brake_seh(std::uintptr_t rsi, const WheelBrakeCmd& cmd) {
     __try {
-        if (!ptr_ok(ctx.rsi)) return;
-        const std::uintptr_t body = rd<std::uintptr_t>(ctx.rsi, 16);
-        const std::uintptr_t fixed = rd<std::uintptr_t>(ctx.rsi, 8);
+        if (!ptr_ok(rsi)) return;
+        const std::uintptr_t body = rd<std::uintptr_t>(rsi, 16);
+        const std::uintptr_t fixed = rd<std::uintptr_t>(rsi, 8);
         if (!ptr_ok(body) || !ptr_ok(fixed)) return;
         if (rd<std::uintptr_t>(body, 0x2a8) != cmd.gearbox || rd<std::uintptr_t>(body, 0x2a0) != cmd.engine) return;
         if (rd<int>(fixed, 0x64) < 4) return;
@@ -223,6 +226,22 @@ void on_wheel_brake(SafetyHookContext& ctx) {
     }
 }
 
+void on_wheel_brake(SafetyHookContext& ctx) {
+    InflightGuard guard;
+    if (g_stopping.load(std::memory_order_acquire) || !g_brake_active.load(std::memory_order_relaxed)) return;
+    WheelBrakeCmd cmd{};
+    if (g_brake_lock.test_and_set(std::memory_order_acquire)) return;
+    cmd = g_brake_cmd;
+    g_brake_lock.clear(std::memory_order_release);
+
+    const std::uint64_t now = GetTickCount64();
+    if (cmd.wheel_mask == 0 || cmd.gearbox == 0 || cmd.engine == 0 || now < cmd.stamp_ms ||
+        (now - cmd.stamp_ms) > 120u) {
+        return;
+    }
+    on_wheel_brake_seh(ctx.rsi, cmd);
+}
+
 // ---- 3. Free-Rev Neutral Audio RPM Pitch (0x83ea47) -------------------------
 bool rpm_layout_ok() {
     __try {
@@ -235,7 +254,8 @@ bool rpm_layout_ok() {
 }
 
 void on_audio_rpm(SafetyHookContext& ctx) {
-    if (g_stopping.load(std::memory_order_relaxed) || !heartbeat_fresh()) return;
+    InflightGuard guard;
+    if (g_stopping.load(std::memory_order_acquire) || !heartbeat_fresh()) return;
     const std::uint64_t packed = g_free_rev_packed.load(std::memory_order_relaxed);
     if (packed == 0) return;
     if (static_cast<std::uint32_t>(packed >> 32) != static_cast<std::uint32_t>(ctx.rbp)) return;
@@ -256,12 +276,23 @@ bool turbo_layout_ok() {
     }
 }
 
+bool turbo_owner_matches_seh(std::uintptr_t rsi, std::uintptr_t want_owner) {
+    __try {
+        return rd<std::uintptr_t>(rsi, 0x40) == want_owner;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 void on_turbo_spool(SafetyHookContext& ctx) {
-    if (g_stopping.load(std::memory_order_relaxed) || !g_launch_spool.load(std::memory_order_relaxed) ||
+    InflightGuard guard;
+    if (g_stopping.load(std::memory_order_acquire) || !g_launch_spool.load(std::memory_order_relaxed) ||
         !heartbeat_fresh()) {
         return;
     }
-    if (!ptr_ok(ctx.rsi)) return;
+    const std::uintptr_t want_owner = g_target_audio_owner.load(std::memory_order_relaxed);
+    if (want_owner == 0 || !ptr_ok(ctx.rsi)) return;
+    if (!turbo_owner_matches_seh(ctx.rsi, want_owner)) return;
     ctx.xmm1.f32[0] = 1.0f;
     ctx.xmm10.f32[0] = 1.0f;
 }
@@ -276,14 +307,11 @@ bool dash_layout_ok() {
     }
 }
 
-void on_dashboard(SafetyHookContext& ctx) {
-    if (g_stopping.load(std::memory_order_relaxed)) return;
-    const std::uint32_t id = g_target_ecs.load(std::memory_order_relaxed);
-    if (id == 0 || id != static_cast<std::uint32_t>(ctx.rbx) || !ptr_ok(ctx.rdi) || !ptr_ok(ctx.rbp)) return;
+void on_dashboard_seh(std::uint32_t id, std::uintptr_t rdi, std::uintptr_t rbp) {
     __try {
-        const std::uintptr_t car = rd<std::uintptr_t>(ctx.rbp, 8) & ~std::uintptr_t{15};
+        const std::uintptr_t car = rd<std::uintptr_t>(rbp, 8) & ~std::uintptr_t{15};
         if (!ptr_ok(car) || rd<std::uint32_t>(car, 0x9c) != id) return;
-        const auto* fields = reinterpret_cast<const float*>(ctx.rdi);
+        const auto* fields = reinterpret_cast<const float*>(rdi);
         // Channel 14 = oil temperature (C), channel 17 = battery/alternator voltage (V)
         const float oil = fields[14];
         const float volts = fields[17];
@@ -296,6 +324,14 @@ void on_dashboard(SafetyHookContext& ctx) {
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
+}
+
+void on_dashboard(SafetyHookContext& ctx) {
+    InflightGuard guard;
+    if (g_stopping.load(std::memory_order_acquire)) return;
+    const std::uint32_t id = g_target_ecs.load(std::memory_order_relaxed);
+    if (id == 0 || id != static_cast<std::uint32_t>(ctx.rbx) || !ptr_ok(ctx.rdi) || !ptr_ok(ctx.rbp)) return;
+    on_dashboard_seh(id, ctx.rdi, ctx.rbp);
 }
 
 // ---- 6. Clean Exhaust-Only Voice Router (0x500604c) -------------------------
@@ -311,7 +347,8 @@ bool mix_layout_ok() {
 }
 
 void on_audio_mix(SafetyHookContext& ctx) {
-    if (g_stopping.load(std::memory_order_relaxed)) return;
+    InflightGuard guard;
+    if (g_stopping.load(std::memory_order_acquire)) return;
     DWORD owner = g_mix_thread.load(std::memory_order_acquire);
     if (owner == 0 || owner != GetCurrentThreadId()) return;
     const std::uint32_t mask = g_mix_mask.load(std::memory_order_relaxed);
@@ -331,6 +368,49 @@ void on_audio_mix(SafetyHookContext& ctx) {
     }
 }
 
+bool bytes_eq(std::uint64_t rva, const void* expected, std::size_t len) {
+    __try {
+        return std::memcmp(reinterpret_cast<const void*>(g_base + rva), expected, len) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool install_mid_checked(const char* label, std::uint64_t rva, SafetyHookMid& slot, safetyhook::MidHookFn fn) {
+    auto res = safetyhook::MidHook::create(reinterpret_cast<void*>(g_base + rva), fn);
+    if (!res) {
+        MT_WARN("mid_hooks: %s failed at base+0x%llx (err=%d)", label, static_cast<unsigned long long>(rva),
+                static_cast<int>(res.error().type));
+        return false;
+    }
+    slot = std::move(*res);
+    return true;
+}
+
+void on_disable_ctrl(SafetyHookContext& ctx) {
+    InflightGuard guard;
+    if (g_stopping.load(std::memory_order_acquire)) return;
+    if (static_cast<std::uint32_t>(ctx.rcx) != 0u) return;
+    const std::uint32_t act = static_cast<std::uint32_t>(ctx.rdx);
+    if (act == kInputVehAccelerate || act == kInputVehBrake) {
+        g_veh_accel_disabled_ms.store(GetTickCount64(), std::memory_order_relaxed);
+    }
+}
+
+void on_open_list(SafetyHookContext&) {
+    InflightGuard guard;
+    if (!g_stopping.load(std::memory_order_acquire)) {
+        g_list_menu_open.store(true, std::memory_order_relaxed);
+    }
+}
+
+void on_close_list(SafetyHookContext&) {
+    InflightGuard guard;
+    if (!g_stopping.load(std::memory_order_acquire)) {
+        g_list_menu_open.store(false, std::memory_order_relaxed);
+    }
+}
+
 }  // namespace
 
 void mid_hooks_install(std::uintptr_t image_base) {
@@ -340,31 +420,22 @@ void mid_hooks_install(std::uintptr_t image_base) {
 
     int ok_wheel = 0, ok_brake = 0, ok_rpm = 0, ok_turbo = 0, ok_dash = 0, ok_mix = 0;
     if (wheel_layout_ok()) {
-        g_wheel_hook =
-            safetyhook::create_mid(reinterpret_cast<void*>(g_base + game::ecs::kWheelReadMidRva), on_wheel_read);
-        ok_wheel = static_cast<bool>(g_wheel_hook) ? 1 : 0;
+        ok_wheel = install_mid_checked("wheel", game::ecs::kWheelReadMidRva, g_wheel_hook, on_wheel_read) ? 1 : 0;
     }
     if (brake_layout_ok()) {
-        g_brake_hook =
-            safetyhook::create_mid(reinterpret_cast<void*>(g_base + game::ecs::kWheelBrakeMidRva), on_wheel_brake);
-        ok_brake = static_cast<bool>(g_brake_hook) ? 1 : 0;
+        ok_brake = install_mid_checked("brake", game::ecs::kWheelBrakeMidRva, g_brake_hook, on_wheel_brake) ? 1 : 0;
     }
     if (rpm_layout_ok()) {
-        g_rpm_hook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + game::ecs::kAudioRpmMidRva), on_audio_rpm);
-        ok_rpm = static_cast<bool>(g_rpm_hook) ? 1 : 0;
+        ok_rpm = install_mid_checked("rpm", game::ecs::kAudioRpmMidRva, g_rpm_hook, on_audio_rpm) ? 1 : 0;
     }
     if (turbo_layout_ok()) {
-        g_turbo_hook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + kTurboSiteRva), on_turbo_spool);
-        ok_turbo = static_cast<bool>(g_turbo_hook) ? 1 : 0;
+        ok_turbo = install_mid_checked("turbo", kTurboSiteRva, g_turbo_hook, on_turbo_spool) ? 1 : 0;
     }
     if (dash_layout_ok()) {
-        g_dash_hook =
-            safetyhook::create_mid(reinterpret_cast<void*>(g_base + game::ecs::kDashboardMidRva), on_dashboard);
-        ok_dash = static_cast<bool>(g_dash_hook) ? 1 : 0;
+        ok_dash = install_mid_checked("dash", game::ecs::kDashboardMidRva, g_dash_hook, on_dashboard) ? 1 : 0;
     }
     if (mix_layout_ok()) {
-        g_mix_hook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + game::ecs::kAudioMixMidRva), on_audio_mix);
-        ok_mix = static_cast<bool>(g_mix_hook) ? 1 : 0;
+        ok_mix = install_mid_checked("mix", game::ecs::kAudioMixMidRva, g_mix_hook, on_audio_mix) ? 1 : 0;
         g_mix_ready.store(ok_mix != 0, std::memory_order_release);
     }
     int ok_ctrl = 0, ok_list = 0;
@@ -383,33 +454,29 @@ void mid_hooks_install(std::uintptr_t image_base) {
             return false;
         }
     };
-    if (hash_matches(game::ecs::kDisableCtrlHashRva, 0xF863094301664992ull)) {
-        g_disable_ctrl_hook = safetyhook::create_mid(
-            reinterpret_cast<void*>(g_base + game::ecs::kDisableCtrlImplRva), [](SafetyHookContext& ctx) {
-                if (g_stopping.load(std::memory_order_relaxed)) return;
-                if (static_cast<std::uint32_t>(ctx.rcx) != 0u) return;
-                const std::uint32_t act = static_cast<std::uint32_t>(ctx.rdx);
-                if (act == kInputVehAccelerate || act == kInputVehBrake) {
-                    g_veh_accel_disabled_ms.store(GetTickCount64(), std::memory_order_relaxed);
-                }
-            });
-        ok_ctrl = static_cast<bool>(g_disable_ctrl_hook) ? 1 : 0;
+    if (hash_matches(game::ecs::kDisableCtrlHashRva, 0xF863094301664992ull) &&
+        bytes_eq(game::ecs::kDisableCtrlImplRva, "\x41\x57\x41\x56\x41\x54\x56\x57\x55\x53\x48\x83\xec\x30", 14)) {
+        ok_ctrl =
+            install_mid_checked("disable_ctrl", game::ecs::kDisableCtrlImplRva, g_disable_ctrl_hook, on_disable_ctrl)
+                ? 1
+                : 0;
     }
     if (hash_matches(game::ecs::kOpenListMenuHashRva, 0x99E3B31A96BBCDB7ull) &&
-        hash_matches(game::ecs::kCloseListMenuHashRva, 0x147BAA06E0592E15ull)) {
-        g_open_list_hook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + game::ecs::kOpenListMenuImplRva),
-                                                  [](SafetyHookContext&) {
-                                                      if (!g_stopping.load(std::memory_order_relaxed)) {
-                                                          g_list_menu_open.store(true, std::memory_order_relaxed);
-                                                      }
-                                                  });
-        g_close_list_hook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + game::ecs::kCloseListMenuImplRva),
-                                                   [](SafetyHookContext&) {
-                                                       if (!g_stopping.load(std::memory_order_relaxed)) {
-                                                           g_list_menu_open.store(false, std::memory_order_relaxed);
-                                                       }
-                                                   });
-        ok_list = (static_cast<bool>(g_open_list_hook) && static_cast<bool>(g_close_list_hook)) ? 1 : 0;
+        hash_matches(game::ecs::kCloseListMenuHashRva, 0x147BAA06E0592E15ull) &&
+        bytes_eq(game::ecs::kOpenListMenuImplRva, "\x56\x57\x53\x48\x83\xec\x50\x44\x89\xc6", 10) &&
+        bytes_eq(game::ecs::kCloseListMenuImplRva, "\x48\x83\xec\x28\xe8\x47\x19\x9d\x00", 9)) {
+        const bool open_ok =
+            install_mid_checked("open_list", game::ecs::kOpenListMenuImplRva, g_open_list_hook, on_open_list);
+        const bool close_ok = open_ok && install_mid_checked("close_list", game::ecs::kCloseListMenuImplRva,
+                                                             g_close_list_hook, on_close_list);
+        if (!close_ok) {
+            // Never leave an asymmetric open-without-close pair that latches g_list_menu_open forever.
+            g_open_list_hook.reset();
+            g_close_list_hook.reset();
+            g_list_menu_open.store(false, std::memory_order_relaxed);
+        } else {
+            ok_list = 1;
+        }
     }
     MT_INFO("mid_hooks: wheel=%d brake=%d rpm=%d turbo=%d dash=%d mix=%d ctrl=%d list=%d", ok_wheel, ok_brake, ok_rpm,
             ok_turbo, ok_dash, ok_mix, ok_ctrl, ok_list);
@@ -422,6 +489,7 @@ void mid_hooks_remove() {
     g_brake_active.store(false, std::memory_order_relaxed);
     g_free_rev_packed.store(0, std::memory_order_relaxed);
     g_launch_spool.store(false, std::memory_order_relaxed);
+    g_target_audio_owner.store(0, std::memory_order_relaxed);
     g_veh_accel_disabled_ms.store(0, std::memory_order_relaxed);
     g_list_menu_open.store(false, std::memory_order_relaxed);
     g_wheel_hook.reset();
@@ -433,15 +501,21 @@ void mid_hooks_remove() {
     g_disable_ctrl_hook.reset();
     g_open_list_hook.reset();
     g_close_list_hook.reset();
+    const std::uint64_t deadline = GetTickCount64() + 500u;
+    while (g_inflight.load(std::memory_order_acquire) != 0u && GetTickCount64() < deadline) {
+        Sleep(1);
+    }
 }
 
-void mid_hooks_set_target(std::uint32_t ecs_id, std::uintptr_t gearbox, std::uintptr_t engine, bool free_rev_active,
-                          float free_rev_pitch, bool launch_spool_active, std::uint64_t /*now_ms*/) {
+void mid_hooks_set_target(std::uint32_t ecs_id, std::uintptr_t gearbox, std::uintptr_t engine,
+                          std::uintptr_t audio_owner, bool free_rev_active, float free_rev_pitch,
+                          bool launch_spool_active, std::uint64_t /*now_ms*/) {
     g_target_ecs.store(ecs_id, std::memory_order_relaxed);
     g_target_box.store(gearbox, std::memory_order_relaxed);
     g_target_engine.store(engine, std::memory_order_relaxed);
+    g_target_audio_owner.store(audio_owner, std::memory_order_relaxed);
     g_heartbeat_ms.store(GetTickCount64(), std::memory_order_relaxed);
-    g_launch_spool.store(launch_spool_active && ecs_id != 0, std::memory_order_relaxed);
+    g_launch_spool.store(launch_spool_active && ecs_id != 0 && audio_owner != 0, std::memory_order_relaxed);
     if (free_rev_active && ecs_id != 0 && std::isfinite(free_rev_pitch)) {
         const float clamped = std::clamp(free_rev_pitch, 0.0f, 1.0f);
         const std::uint64_t packed =

@@ -811,8 +811,8 @@ InVehicle probe(double dt) {
             const bool launch_spool = s.launch_staged.load(std::memory_order_relaxed) &&
                                       s.launch_ready.load(std::memory_order_relaxed) &&
                                       s.live_launch_turbo_spool.load(std::memory_order_relaxed);
-            mid_hooks_set_target(ecs.ecs_id, ecs.gearbox, ecs.engine, free_rev_on, s.free_rev_norm.load(), launch_spool,
-                                 now_t);
+            mid_hooks_set_target(ecs.ecs_id, ecs.gearbox, ecs.engine, ecs.audio_owner, free_rev_on,
+                                 s.free_rev_norm.load(), launch_spool, now_t);
 
             // 4. Burnout / Line-Lock, TCS / ESC / Power-Slide Protection & Engine/Jake Braking (driver only)
             if (driver_seat && !service_menu) {
@@ -967,7 +967,7 @@ InVehicle probe(double dt) {
         s.forward_speed.store(0.0f);
         s.forward_speed_valid.store(false, std::memory_order_relaxed);
         s.yield_gear_lock.store(false, std::memory_order_relaxed);
-        mid_hooks_set_target(0, 0, 0, false, 0.0f, false, now_t);
+        mid_hooks_set_target(0, 0, 0, 0, false, 0.0f, false, now_t);
         mid_hooks_set_wheel_brake({});
     }
     const bool controlled_in_car =
@@ -992,8 +992,21 @@ InVehicle probe(double dt) {
                                     s.launch_staged.load(std::memory_order_relaxed);
     const bool neutral_stopped_rev = controlled_in_car && !service_menu &&
                                      s.neutral_gear.load(std::memory_order_relaxed) && speed <= 0.35f && rt_held;
-    const bool user_hb_held =
-        s.user_handbrake.load(std::memory_order_relaxed) || ((GetAsyncKeyState(VK_SPACE) & 0x8000) != 0);
+    auto game_window_focused = []() -> bool {
+        if (g_host != nullptr && g_host->is_menu_open != nullptr) {
+            int32_t open = 0;
+            if (g_host->is_menu_open(g_host->ctx, &open) == VISE_OK && open != 0) {
+                return false;
+            }
+        }
+        HWND fg = GetForegroundWindow();
+        if (fg == nullptr) return false;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(fg, &pid);
+        return pid == GetCurrentProcessId();
+    };
+    const bool user_hb_held = s.user_handbrake.load(std::memory_order_relaxed) ||
+                              (game_window_focused() && (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0);
     const bool native_auto_hb_rev_lights =
         has_veh && driver_seat && s.live_auto_brake_lights.load(std::memory_order_relaxed) &&
         in_veh == InVehicle::Yes && !s.manual.load(std::memory_order_relaxed) && engine_on && speed <= 0.35f &&
@@ -1209,6 +1222,8 @@ void vehicle_probe_install(const vise_host_api_v1* host) {
 }
 
 void vehicle_probe_shutdown(const vise_host_api_v1* host) {
+    // Note: during host shutdown (state_ == stopping), invoke_native returns VISE_ERR_UNAVAILABLE,
+    // so release_brake_hold() best-efforts when available and clears all local state cleanly.
     release_brake_hold();
     g_cached_veh_lo = 0;
     g_cached_veh_hi = 0;
@@ -1218,7 +1233,9 @@ void vehicle_probe_shutdown(const vise_host_api_v1* host) {
     g_last_veh_lo = 0;
     g_last_veh_hi = 0;
     g_exit_ticks = 0;
-    if (vise_handle_valid(g_tick)) host->unregister_tick(host->ctx, g_tick);
+    if (vise_handle_valid(g_tick) && host != nullptr && host->unregister_tick != nullptr) {
+        host->unregister_tick(host->ctx, g_tick);
+    }
     g_tick = {};
     g_host = nullptr;
     shared().in_vehicle.store(static_cast<std::int8_t>(InVehicle::Unknown), std::memory_order_relaxed);

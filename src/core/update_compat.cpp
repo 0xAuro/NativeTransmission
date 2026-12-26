@@ -194,25 +194,4 @@ void toast_board_release(ToastBoard& board, std::uint64_t owner_key) {
     }
 }
 
-void skip_json_ws(std::string_view json, std::size_t& i) {
-    while (i < json.size() && is_ascii_ws(json[i])) ++i;
-}
-
-std::optional<std::string> read_json_string(std::string_view json, std::size_t& i) {
-    if (i >= json.size() || json[i] != '"') return std::nullopt;
-    ++i;
-    std::string out;
-    while (i < json.size()) {
-        const char c = json[i++];
-        if (c == '\\') {
-            if (i < json.size()) out.push_back(json[i++]);
-        } else if (c == '"') {
-            return out;
-        } else {
-            out.push_back(c);
-        }
-    }
-    return std::nullopt;
-}
-
 }  // namespace mt

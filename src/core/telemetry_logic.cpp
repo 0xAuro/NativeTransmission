@@ -11,6 +11,7 @@ constexpr float kQuarterMileM = 402.336f;
 }  // namespace
 
 void KinematicsTracker::update(float local_vx, float local_vy, float dt_sec) {
+    if (!std::isfinite(local_vx) || !std::isfinite(local_vy) || !std::isfinite(dt_sec)) return;
     const float dt = std::clamp(dt_sec, 0.001f, 0.2f);
     if (has_prev) {
         const float raw_lat = (local_vx - prev_vx) / (dt * kGravity);
@@ -49,6 +50,7 @@ void BoostTracker::update(bool fitted, float raw_signal, float load_pct, float d
         psi = 0.0f;
         return;
     }
+    if (!std::isfinite(raw_signal) || !std::isfinite(load_pct) || !std::isfinite(dt_sec)) return;
     const float dt = std::clamp(dt_sec, 0.001f, 0.2f);
     // Map 0..1 turbo signal (-8 inHg vacuum at 0 -> +22 PSI at 1.0), modulated by load
     const float clamped = std::clamp(raw_signal, 0.0f, 1.2f);
@@ -59,6 +61,7 @@ void BoostTracker::update(bool fitted, float raw_signal, float load_pct, float d
 }
 
 void DragTimerState::update(float speed_ms, float raw_rt, float raw_lt, float dt_sec) {
+    if (!std::isfinite(speed_ms) || !std::isfinite(raw_rt) || !std::isfinite(raw_lt) || !std::isfinite(dt_sec)) return;
     const float dt = std::clamp(dt_sec, 0.001f, 0.2f);
 
     // Arm when fully stopped

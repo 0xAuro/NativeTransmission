@@ -25,7 +25,12 @@ public:
 private:
     std::uintptr_t image_base_ = 0;
     std::size_t image_size_ = 0;
-    int not_ready_ticks_ = 0;
+    void* cached_create_fn_ = nullptr;
+    const char* create_origin_ = "unknown";
+    bool create_resolved_ = false;
+    std::uint64_t first_wait_ms_ = 0;
+    std::uint64_t next_probe_ms_ = 0;
+    bool logged_wait_ = false;
 };
 
 }  // namespace mt::plugin

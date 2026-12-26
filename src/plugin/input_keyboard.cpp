@@ -13,6 +13,7 @@
 namespace mt::plugin {
 namespace {
 
+const vise_host_api_v1* g_host = nullptr;
 vise_handle_t g_tick{};
 KeyboardInput g_keys;
 SoftThrottleState g_soft_throttle;
@@ -21,6 +22,16 @@ bool g_prev_focused = false;
 bool g_prev_plane_toggle = false;
 bool g_prev_plane_up = false;
 bool g_prev_plane_down = false;
+
+bool is_bound_vk(const KeyBindings& k, std::uint8_t vk) {
+    return vk != 0 && (k.up == vk || k.down == vk || k.clutch == vk || k.toggle == vk || k.gauge == vk || k.park == vk);
+}
+
+bool vise_menu_open() {
+    int32_t open = 0;
+    return g_host != nullptr && g_host->is_menu_open != nullptr &&
+           g_host->is_menu_open(g_host->ctx, &open) == VISE_OK && open != 0;
+}
 
 // Whether the foreground window is one of this process's (the game's): keys
 // pressed in another window are not ours.
@@ -79,6 +90,20 @@ void update_plane_hold(SharedState& s, const KeyBindings& k, bool allow_edges, b
 void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     SharedState& s = shared();
     if (!s.input_ready.load(std::memory_order_acquire)) return;
+    const auto mode = static_cast<InputMode>(s.live_input_mode.load(std::memory_order_relaxed));
+    const bool kb_enabled = mode == InputMode::Keyboard || mode == InputMode::Auto;
+    if (!kb_enabled) {
+        g_prev_focused = false;
+        g_soft_throttle.reset();
+        s.kb_soft_active.store(false, std::memory_order_relaxed);
+        s.kb_throttle_cap.store(1.0f);
+        s.set_kb_clutch(false);
+        // Still step plane hold for gamepad toggle/step requests when in Gamepad-only mode.
+        const std::uint64_t now = now_ms();
+        const bool paused = s.is_paused(now) || s.pause_menu_open.load(std::memory_order_relaxed) || vise_menu_open();
+        update_plane_hold(s, KeyBindings{}, false, false, false, paused, now);
+        return;
+    }
     static std::uint32_t seen_gen = 0;
     static KeyBindings cached_keys{};
     const std::uint32_t gen = s.config_gen.load(std::memory_order_acquire);
@@ -87,7 +112,8 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
         seen_gen = gen;
     }
     const KeyBindings& k = cached_keys;
-    const bool focused = game_has_focus();
+    const bool overlay_open = vise_menu_open();
+    const bool focused = game_has_focus() && !overlay_open;
     const bool modifier_held =
         (GetAsyncKeyState(VK_MENU) & 0x8000) != 0 || (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
     KeysDown down{};
@@ -96,7 +122,7 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     }
 
     const std::uint64_t now = now_ms();
-    const bool paused = s.is_paused(now) || s.pause_menu_open.load(std::memory_order_relaxed);
+    const bool paused = s.is_paused(now) || s.pause_menu_open.load(std::memory_order_relaxed) || overlay_open;
     const bool driving = !paused && s.driving(now);
     const bool live_in_car = !paused && s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
     const bool suppressed =
@@ -130,9 +156,9 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     update_plane_hold(s, k, allow_edges, focused, modifier_held, paused, now);
 
     static bool prev_n = false, prev_l = false, prev_k = false;
-    const bool n_down = allow_edges && held('N');
-    const bool l_down = allow_edges && held('L');
-    const bool k_down = allow_edges && held('K');
+    const bool n_down = allow_edges && !is_bound_vk(k, 'N') && held('N');
+    const bool l_down = allow_edges && !is_bound_vk(k, 'L') && held('L');
+    const bool k_down = allow_edges && !is_bound_vk(k, 'K') && held('K');
     if (allow_edges) {
         if (o.toggled) s.toggle();
         if (o.gauge_toggled) s.cycle_gauge_mode();
@@ -172,7 +198,8 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
 }  // namespace
 
 void keyboard_install(const vise_host_api_v1* host) {
-    if (vise_handle_valid(g_tick)) return;
+    if (vise_handle_valid(g_tick) || host == nullptr || host->register_tick == nullptr) return;
+    g_host = host;
     g_keys = KeyboardInput{};
     g_soft_throttle.reset();
     g_plane_hold.reset();
@@ -183,12 +210,16 @@ void keyboard_install(const vise_host_api_v1* host) {
     if (const vise_status_t st = host->register_tick(host->ctx, &tick, nullptr, &g_tick); st != VISE_OK) {
         MT_WARN("keyboard: register_tick failed (%s); the shift keys do nothing", vise_status_name(st));
         g_tick = {};
+        g_host = nullptr;
     }
 }
 
 void keyboard_shutdown(const vise_host_api_v1* host) {
-    if (vise_handle_valid(g_tick)) host->unregister_tick(host->ctx, g_tick);
+    if (vise_handle_valid(g_tick) && host != nullptr && host->unregister_tick != nullptr) {
+        host->unregister_tick(host->ctx, g_tick);
+    }
     g_tick = {};
+    g_host = nullptr;
     g_prev_focused = false;
     g_soft_throttle.reset();
     g_plane_hold.reset();

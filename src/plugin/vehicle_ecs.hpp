@@ -13,6 +13,7 @@ struct EcsVehicleInfo {
     std::uintptr_t gearbox = 0;
     std::uintptr_t engine = 0;
     std::uintptr_t control = 0;
+    std::uintptr_t audio_owner = 0;
     bool is_electric = false;
     bool valid = false;
 };

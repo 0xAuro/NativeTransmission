@@ -25,6 +25,15 @@ GetAxisFn g_axis_original = nullptr;
 void* g_button_target = nullptr;
 void* g_axis_target = nullptr;
 bool g_hooked = false;
+std::atomic<bool> g_stopping{false};
+std::atomic<std::uint32_t> g_inflight{0};
+
+struct InflightGuard {
+    InflightGuard() noexcept { g_inflight.fetch_add(1u, std::memory_order_acquire); }
+    ~InflightGuard() noexcept { g_inflight.fetch_sub(1u, std::memory_order_release); }
+    InflightGuard(const InflightGuard&) = delete;
+    InflightGuard& operator=(const InflightGuard&) = delete;
+};
 
 // Updated live whenever config_gen changes (Pause Menu / INI reload).
 std::atomic<std::uint32_t> g_watched{0};    // shift up | shift down | clutch | hands-off | gauge toggle
@@ -85,7 +94,9 @@ bool is_player_pad(void* pad, std::uint64_t now, bool active) {
 
 // The runner's SDL thread, ~10,000 calls a second: no locks, no logging.
 bool button_detour(void* gamepad, int sdl_button) {
+    InflightGuard guard;
     const bool down = g_button_original(gamepad, sdl_button);
+    if (g_stopping.load(std::memory_order_acquire)) return down;
     SharedState& s = shared();
     // Never intercept or feed ShiftInput while NT's Pause Menu overlay is open
     // (the Pause Menu polls SDL_GetGamepadButton directly on the render thread).
@@ -94,6 +105,7 @@ bool button_detour(void* gamepad, int sdl_button) {
     const std::uint32_t gen = s.config_gen.load(std::memory_order_acquire);
     if (gen != g_seen_gen.load(std::memory_order_relaxed)) {
         if (!g_busy.test_and_set(std::memory_order_acquire)) {
+            g_stopping.store(false, std::memory_order_release);
             apply_pad_bindings(config());
             g_seen_gen.store(gen, std::memory_order_relaxed);
             g_busy.clear(std::memory_order_release);
@@ -199,7 +211,9 @@ bool button_detour(void* gamepad, int sdl_button) {
 }
 
 std::int16_t axis_detour(void* gamepad, int axis) {
+    InflightGuard guard;
     const std::int16_t v = g_axis_original(gamepad, axis);
+    if (g_stopping.load(std::memory_order_acquire)) return v;
     if (axis != kSdlAxisLeftTrigger && axis != kSdlAxisRightTrigger) return v;
     SharedState& s = shared();
     if (s.pause_menu_open.load(std::memory_order_relaxed)) return v;
@@ -276,7 +290,8 @@ std::int16_t axis_detour(void* gamepad, int axis) {
                                                      s.creep_torque_scale.load(), parked, s.live_creep_strength.load());
     const TriggerOut out =
         route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral, s.signed_forward_speed(),
-                              s.burnout_two_pedal.load(std::memory_order_relaxed), s.uses_reverse_gear());
+                              s.burnout_two_pedal.load(std::memory_order_relaxed), s.uses_reverse_gear(),
+                              s.burnout_line_lock.load(std::memory_order_relaxed));
     if (axis == kSdlAxisLeftTrigger) return out.lt;
     const float lim_cut = s.limiter_throttle_cut.load();
     if (lim_cut > 0.001f && out.rt > 0) {
@@ -310,6 +325,7 @@ InstallResult Sdl3InputSource::install() {
     // every pad button is the game's. Hands-off is only watched so the game's
     // hold-DOWN view still shows the gauge prompt (its glyph is the pad's
     // gauge_toggle button, not the key: known, see docs/open-questions.md).
+    g_stopping.store(false, std::memory_order_release);
     apply_pad_bindings(config());
     g_seen_gen.store(shared().config_gen.load(std::memory_order_acquire), std::memory_order_relaxed);
 
@@ -341,10 +357,24 @@ InstallResult Sdl3InputSource::install() {
 
 void Sdl3InputSource::uninstall() {
     if (!g_hooked) return;
+    g_stopping.store(true, std::memory_order_release);
     // Restore only SDL3's bytes (never MH_ALL_HOOKS, which would disable unrelated hooks).
-    if (g_button_target != nullptr) MH_DisableHook(g_button_target);
-    if (g_axis_target != nullptr) MH_DisableHook(g_axis_target);
+    if (g_button_target != nullptr) {
+        MH_DisableHook(g_button_target);
+        MH_RemoveHook(g_button_target);
+        g_button_target = nullptr;
+    }
+    if (g_axis_target != nullptr) {
+        MH_DisableHook(g_axis_target);
+        MH_RemoveHook(g_axis_target);
+        g_axis_target = nullptr;
+    }
+    const std::uint64_t deadline = GetTickCount64() + 500u;
+    while (g_inflight.load(std::memory_order_acquire) != 0u && GetTickCount64() < deadline) {
+        Sleep(1);
+    }
     g_hooked = false;
+    g_pad.store(nullptr, std::memory_order_relaxed);
     shared().set_pad_clutch(false);
 }
 

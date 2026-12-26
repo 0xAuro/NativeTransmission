@@ -2,9 +2,11 @@
 // the gearbox function's bytes, then installs the gearbox hook, the input path
 // and the vehicle probe (docs/ARCHITECTURE.md, startup sequence). On any
 // mismatch: one log line, and the game is left alone.
+#include <MinHook.h>
 #include <vise.h>
 #include <windows.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -17,6 +19,7 @@
 #include "plugin/gearbox_hook.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/hud.hpp"
+#include "plugin/input_engine_pad.hpp"
 #include "plugin/input_gameinput.hpp"
 #include "plugin/input_keyboard.hpp"
 #include "plugin/input_sdl3.hpp"
@@ -38,13 +41,24 @@ vise_handle_t g_wait_tick{};
 bool g_image_checked = false;
 
 // Input paths in order of preference: GameInput (sees PS4/PS5 native HID, SDL3,
-// XInput, and keyboard/mouse stand-ins), falling back to SDL3.
+// XInput, and keyboard/mouse stand-ins), then EnginePad (build 1.0.2.1 CPad setters
+// when GameInput is absent), falling back to SDL3.
 plugin::GameInputInputSource g_gameinput;
+plugin::EnginePadInputSource g_engine_pad;
 plugin::Sdl3InputSource g_sdl3;
-plugin::InputSource* const g_inputs[] = {&g_gameinput, &g_sdl3};
+plugin::InputSource* const g_inputs[] = {&g_gameinput, &g_engine_pad, &g_sdl3};
 plugin::InputSource* g_input = nullptr;  // the one installed
 bool g_input_settled = true;             // true: nothing left to try
 bool g_mode_initialized = false;
+
+bool host_abi_compatible(const vise_host_api_v1* host) {
+    constexpr std::size_t kMinHostSize =
+        offsetof(vise_host_api_v1, unregister_hook) + sizeof(vise_host_api_v1::unregister_hook);
+    return host != nullptr && host->abi_major == VISE_ABI_MAJOR && host->abi_minor >= 4u &&
+           host->size >= kMinHostSize && host->register_tick != nullptr && host->unregister_tick != nullptr &&
+           host->query_capability != nullptr && host->target_image != nullptr && host->register_hook != nullptr &&
+           host->unregister_hook != nullptr;
+}
 
 void ensure_start_mode_initialized() {
     if (g_mode_initialized) return;
@@ -191,20 +205,22 @@ bool check_target_image() {
         if (!hooks) MT_WARN("VISE has no hooks capability; staying idle");
         return true;
     }
+    if (!plugin::gearbox_install(g_host)) return true;
     plugin::ecs_init(static_cast<std::uintptr_t>(info.base_address));
     plugin::mid_hooks_install(static_cast<std::uintptr_t>(info.base_address));
-    if (!plugin::gearbox_install(g_host)) return true;
     g_gameinput.set_target_image(static_cast<std::uintptr_t>(info.base_address),
                                  static_cast<std::size_t>(info.image_size));
+    g_engine_pad.set_target_image(static_cast<std::uintptr_t>(info.base_address),
+                                  static_cast<std::size_t>(info.image_size));
     plugin::vehicle_probe_install(g_host);
     plugin::hud_install(g_host, overlay_draw, ini_path());
     plugin::pause_menu_install(g_host, overlay_draw, ini_path());
     plugin::update_check_start(g_host, overlay_draw, ini_path());
     plugin::game_prompt_install(g_host);
     ensure_start_mode_initialized();
+    plugin::keyboard_install(g_host);
     if (g_config.input == InputMode::Keyboard || g_config.input == InputMode::Auto) {
-        plugin::keyboard_install(g_host);
-        // Enable keyboard shifting immediately even if GameInput/SDL3 is still waiting for a controller.
+        // Enable keyboard shifting immediately even if GameInput/EnginePad/SDL3 is still waiting.
         plugin::shared().input_ready.store(true, std::memory_order_release);
     }
     g_input_settled = false;  // the input path next, from try_inputs()
@@ -257,6 +273,11 @@ void try_inputs() {
 void VISE_CALL startup_tick(void* /*user*/, double /*dt*/) {
     if (!g_image_checked) g_image_checked = check_target_image();
     if (g_image_checked) try_inputs();
+    if (g_image_checked && g_input_settled && vise_handle_valid(g_wait_tick) && g_host != nullptr &&
+        g_host->unregister_tick != nullptr) {
+        g_host->unregister_tick(g_host->ctx, g_wait_tick);
+        g_wait_tick = {};
+    }
 }
 
 }  // namespace
@@ -283,11 +304,16 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         info->version = sv(kVersion);
         info->author = sv(kAuthor);
     }
-    if (!vise_host_compatible(host)) {
+    if (!host_abi_compatible(host)) {
         // No way to log without a compatible host; VISE reports the mismatch itself.
         return VISE_ERR_ABI_MISMATCH;
     }
     g_host = host;
+    g_wait_tick = {};
+    g_image_checked = false;
+    g_input = nullptr;
+    g_input_settled = true;
+    g_mode_initialized = false;
     mt::plugin::log_init(host);
     MT_INFO("v%s loading (VISE ABI %u.%u)", MT_VERSION, host->abi_major, host->abi_minor);
 
@@ -303,8 +329,13 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
 }
 
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
-    if (vise_handle_valid(g_wait_tick)) host->unregister_tick(host->ctx, g_wait_tick);
+    if (vise_handle_valid(g_wait_tick) && host != nullptr && host->unregister_tick != nullptr) {
+        host->unregister_tick(host->ctx, g_wait_tick);
+    }
+    g_wait_tick = {};
     if (g_input != nullptr) g_input->uninstall();
+    g_input = nullptr;
+    MH_Uninitialize();
     mt::plugin::shared().input_ready.store(false, std::memory_order_relaxed);
     mt::plugin::keyboard_shutdown(host);
     mt::plugin::game_prompt_shutdown(host);
@@ -314,6 +345,9 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     mt::plugin::vehicle_probe_shutdown(host);
     mt::plugin::gearbox_shutdown(host);
     mt::plugin::mid_hooks_remove();
+    g_image_checked = false;
+    g_input_settled = true;
+    g_mode_initialized = false;
     MT_INFO("unloaded");
     mt::plugin::log_init(nullptr);
     g_host = nullptr;
