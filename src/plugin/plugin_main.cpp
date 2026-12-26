@@ -5,7 +5,9 @@
 #include <vise.h>
 #include <windows.h>
 
+#include <cstdint>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <string_view>
 
@@ -258,6 +260,15 @@ void VISE_CALL startup_tick(void* /*user*/, double /*dt*/) {
 }
 
 }  // namespace
+
+// For other mods' gauges: the driver's gear as this HUD shows it (-2 park, -1 reverse, 0 neutral, 1.. forward), or
+// INT32_MIN while the player isn't driving. The game's own gearbox stays in a forward gear in Park and Neutral, so they
+// can't tell those from first by themselves. Find it with GetProcAddress; any thread.
+extern "C" __declspec(dllexport) std::int32_t NativeTransmission_GetDriverGear() {
+    const mt::SharedState& s = mt::plugin::shared();
+    return s.driving(mt::plugin::now_ms()) ? s.gear.load(std::memory_order_relaxed)
+                                           : std::numeric_limits<std::int32_t>::min();
+}
 
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     static constexpr std::string_view kName = "NativeTransmission";
