@@ -713,8 +713,8 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         w.launch_staged = s.launch_staged.load(kRelaxed);
         w.launch_ready = s.launch_ready.load(kRelaxed);
         w.show_pedals = s.live_hud_pedal_bars.load(kRelaxed);
-        w.gas = s.rt.load();
-        w.brake = s.lt.load();
+        w.gas = s.effective_driver_gas();
+        w.brake = s.driver_brake();
         w.clutch = s.clutch.load(kRelaxed) ? 1.0f : 0.0f;
         if (s.burnout_active.load(kRelaxed)) w.append_badge("LINE-LOCK ");
         if (s.tcs_active.load(kRelaxed)) w.append_badge("TCS ");

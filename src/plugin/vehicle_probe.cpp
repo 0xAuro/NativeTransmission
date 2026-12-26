@@ -43,6 +43,8 @@ bool g_logged_ctrl_cal = false;
 bool g_brake_hold_active = false;
 bool g_handbrake_active = false;
 bool g_auto_brake_lights_active = false;
+bool g_gas_override_active = false;
+bool g_brake_override_active = false;
 std::uint64_t g_brake_veh_lo = 0;
 std::uint64_t g_brake_veh_hi = 0;
 std::uint64_t g_cached_veh_lo = 0;
@@ -97,6 +99,8 @@ void reset_vehicle_caches() {
     g_cached_ecs_hi = 0;
     g_cached_ecs_info = {};
     g_last_eng_probe_ms = 0;
+    g_gas_override_active = false;
+    g_brake_override_active = false;
     exhaust_fx_invalidate_cache();
 }
 
@@ -429,7 +433,7 @@ void write_vehicle_pedal(std::uint64_t veh_lo, std::uint64_t veh_hi, std::uintpt
     c.arg_count = 5;
     c.args[0] = veh_lo;
     c.args[1] = veh_hi;
-    c.args[2] = static_cast<std::uint64_t>(action_key);
+    c.args[2] = static_cast<std::uint64_t>(action_key) << 32;
     c.args[3] = static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(clamped));
     c.args[4] = 0u;
     (void)call(native::kSetVehicleControlInputFloat, c);
@@ -496,7 +500,7 @@ InVehicle probe(double dt) {
     shared().in_plane.store(piloting_plane, std::memory_order_relaxed);
     if (piloting_plane && shared().plane_hold_active.load(std::memory_order_relaxed)) {
         const float hold = std::clamp(shared().plane_hold_level.load(), 0.0f, 1.0f);
-        if (hold > 0.05f && shared().rt.load() < hold) {
+        if (hold > 0.05f && shared().driver_gas() < hold) {
             write_vehicle_pedal(veh_lo, veh_hi, 0u, game::ecs::kPedalGasKey, hold, 45);
         }
     }
@@ -708,10 +712,14 @@ InVehicle probe(double dt) {
     s.is_motorcycle.store(in_veh == InVehicle::Yes && has_veh && g_cached_veh_is_motorcycle, std::memory_order_relaxed);
 
     // ---- Telemetry, ECS sensors, Driving Assists, Line-Lock & Exhaust FX ----
+    const float driver_gas = s.driver_gas();
+    const float driver_brake = s.driver_brake();
+    const bool cur_rev_state = s.in_reverse.load(std::memory_order_relaxed);
+    const float eff_gas = driver_gas;
+    const float eff_brake = driver_brake;
+
     if (in_veh == InVehicle::Yes && has_veh) {
         const float dt_f = dt > 0.0 && dt < 0.5 ? static_cast<float>(dt) : 0.016f;
-        const float raw_rt = s.rt.load();
-        const float raw_lt = s.lt.load();
 
         // 1. Local velocity -> signed forward_speed, G-Force Globe, Drift Angle/Timer, Drag/Sprint/Braking Timers
         float local_vx = 0.0f, local_vy = speed;
@@ -729,7 +737,7 @@ InVehicle probe(double dt) {
             s.forward_speed_valid.store(false, std::memory_order_relaxed);
         }
         if (s.live_hud_drag_timers.load(std::memory_order_relaxed)) {
-            g_drag.update(speed, raw_rt, raw_lt, dt_f);
+            g_drag.update(speed, eff_gas, eff_brake, dt_f);
             s.drag_armed.store(g_drag.armed, std::memory_order_relaxed);
             s.drag_running.store(g_drag.running, std::memory_order_relaxed);
             s.drag_0_60_sec.store(g_drag.t_0_60);
@@ -814,17 +822,19 @@ InVehicle probe(double dt) {
             mid_hooks_set_target(ecs.ecs_id, ecs.gearbox, ecs.engine, ecs.audio_owner, free_rev_on,
                                  s.free_rev_norm.load(), launch_spool, now_t);
 
-            // 4. Burnout / Line-Lock, TCS / ESC / Power-Slide Protection & Engine/Jake Braking (driver only)
-            if (driver_seat && !service_menu) {
+            // 4. Burnout / Line-Lock, TCS / ESC / Power-Slide Protection & Engine/Jake Braking
+            // (Manual & Real Auto drivers only; Native Auto / Stock stays 100% vanilla untouched).
+            const bool controlled_mode =
+                s.manual.load(std::memory_order_relaxed) || (s.current_drive_mode() == DriveMode::RealAuto);
+            if (driver_seat && !service_menu && controlled_mode) {
                 // Launch Control takes priority over Burnout so staging never spins the rear wheels.
                 const bool staged_lc = s.launch_staged.load(std::memory_order_relaxed);
                 const auto bmode = static_cast<BurnoutMode>(s.live_burnout_mode.load(std::memory_order_relaxed));
                 const BurnoutOutput bo =
                     staged_lc ? BurnoutOutput{}
                               : evaluate_burnout(bmode, s.parked.load(std::memory_order_relaxed),
-                                                 s.neutral_gear.load(std::memory_order_relaxed),
-                                                 s.in_reverse.load(std::memory_order_relaxed), speed, raw_rt, raw_lt,
-                                                 s.clutch.load(std::memory_order_relaxed));
+                                                 s.neutral_gear.load(std::memory_order_relaxed), cur_rev_state, speed,
+                                                 eff_gas, eff_brake, s.clutch.load(std::memory_order_relaxed));
                 s.burnout_active.store(bo.active, std::memory_order_relaxed);
                 s.burnout_line_lock.store(bo.active && bo.lock_front_wheels, std::memory_order_relaxed);
                 s.burnout_two_pedal.store(bo.active && !bo.lock_front_wheels, std::memory_order_relaxed);
@@ -834,7 +844,7 @@ InVehicle probe(double dt) {
                     evaluate_driving_assists(static_cast<AssistLevel>(s.live_tcs_mode.load(std::memory_order_relaxed)),
                                              static_cast<AssistLevel>(s.live_esc_mode.load(std::memory_order_relaxed)),
                                              s.live_power_slide_protection.load(std::memory_order_relaxed), bo.active,
-                                             speed, raw_rt, g_kinematics.drift_angle_deg, local_vx, wheels);
+                                             speed, eff_gas, g_kinematics.drift_angle_deg, local_vx, wheels);
                 s.tcs_active.store(assist.tcs_active, std::memory_order_relaxed);
                 s.esc_active.store(assist.esc_active, std::memory_order_relaxed);
                 s.yield_gear_lock.store(assist.yield_gear_lock, std::memory_order_relaxed);
@@ -859,20 +869,22 @@ InVehicle probe(double dt) {
                                          ? std::clamp(s.kb_throttle_cap.load(), 0.20f, 1.0f)
                                          : 1.0f;
                 const float gas_cap = std::min({assist.throttle_cap, lim_cap, kb_cap});
-                if (gas_cap < 0.99f && (raw_rt > gas_cap || lim_cut > 0.001f || kb_cap < 0.99f)) {
+                if (should_apply_gas_cap(gas_cap, eff_gas)) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey, gas_cap, 45);
+                    g_gas_override_active = true;
+                } else if (g_gas_override_active) {
+                    write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey, eff_gas, 1);
+                    g_gas_override_active = false;
                 }
 
-                const bool eng_brk_mode_ok =
-                    s.manual.load(std::memory_order_relaxed) || (s.current_drive_mode() == DriveMode::RealAuto);
                 const float cur_rpm = s.rpm.load();
                 const float cur_top_rpm = s.top_rpm.load();
                 const EngineBrakeOutput eb = evaluate_engine_braking(
                     static_cast<EngineBrakeMode>(s.live_engine_braking.load(std::memory_order_relaxed)),
-                    s.live_jake_brake.load(std::memory_order_relaxed), g_cached_veh_is_heavy_truck, eng_brk_mode_ok,
+                    s.live_jake_brake.load(std::memory_order_relaxed), g_cached_veh_is_heavy_truck, true,
                     s.clutch.load(std::memory_order_relaxed), s.parked.load(std::memory_order_relaxed),
-                    s.neutral_gear.load(std::memory_order_relaxed), s.in_reverse.load(std::memory_order_relaxed),
-                    raw_rt, raw_lt, speed, cur_rpm, cur_top_rpm, now_t);
+                    s.neutral_gear.load(std::memory_order_relaxed), cur_rev_state, eff_gas, eff_brake, speed, cur_rpm,
+                    cur_top_rpm, now_t);
                 s.jake_active.store(eb.jake_active, std::memory_order_relaxed);
                 if (eb.jake_active && eb.jake_pulse && !g_last_jake_pulse && !ecs.is_electric && engine_on) {
                     const float rpm_share =
@@ -880,18 +892,19 @@ InVehicle probe(double dt) {
                     ecs_trigger_exhaust_pop(ecs.ecs_id, true, std::clamp(0.28f + 0.30f * rpm_share, 0.25f, 0.60f));
                 }
                 g_last_jake_pulse = eb.jake_active && eb.jake_pulse;
-                const bool cur_rev = s.in_reverse.load(std::memory_order_relaxed);
-                const bool controlled_now =
-                    s.input_ready.load(std::memory_order_relaxed) && driving_now &&
-                    (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto);
+                const bool controlled_now = s.input_ready.load(std::memory_order_relaxed) && driving_now;
                 const bool mismatch_brake_ecs =
-                    controlled_now && s.uses_reverse_gear() && speed_vec_ok && raw_lt > kBrakeCancelNorm &&
-                    raw_rt < 0.05f &&
-                    ((!cur_rev && local_vy < -kStoppedSpeedMs) || (cur_rev && local_vy > kStoppedSpeedMs));
+                    controlled_now && s.uses_reverse_gear() && speed_vec_ok && eff_brake > kBrakeCancelNorm &&
+                    eff_gas < 0.05f &&
+                    ((!cur_rev_state && local_vy < -kStoppedSpeedMs) || (cur_rev_state && local_vy > kStoppedSpeedMs));
                 const float ecs_brake =
-                    std::max(eb.brake_force, mismatch_brake_ecs ? std::clamp(raw_lt, 0.0f, 1.0f) : 0.0f);
+                    std::max(eb.brake_force, mismatch_brake_ecs ? std::clamp(eff_brake, 0.0f, 1.0f) : 0.0f);
                 if (ecs_brake > 0.01f) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalBrakeKey, ecs_brake, 45);
+                    g_brake_override_active = true;
+                } else if (g_brake_override_active) {
+                    write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalBrakeKey, eff_brake, 1);
+                    g_brake_override_active = false;
                 }
             } else {
                 s.burnout_active.store(false, std::memory_order_relaxed);
@@ -903,6 +916,14 @@ InVehicle probe(double dt) {
                 g_last_jake_pulse = false;
                 s.yield_gear_lock.store(false, std::memory_order_relaxed);
                 mid_hooks_set_wheel_brake({});
+                if (g_gas_override_active) {
+                    write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey, eff_gas, 1);
+                    g_gas_override_active = false;
+                }
+                if (g_brake_override_active) {
+                    write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalBrakeKey, eff_brake, 1);
+                    g_brake_override_active = false;
+                }
             }
 
             // 5. Exhaust Pops, Overrun Burble, Native PTFX Flames & Exhaust Smoke (driver only)
@@ -923,7 +944,7 @@ InVehicle probe(double dt) {
                     s.live_burble_min_speed_mph.load(), flame_mode,
                     s.live_exhaust_flame_interval_ms.load(std::memory_order_relaxed),
                     static_cast<ExhaustSmokeMode>(s.live_exhaust_smoke.load(std::memory_order_relaxed)),
-                    ecs.is_electric, engine_on, limiter_pop, s.gear.load(std::memory_order_relaxed), raw_rt,
+                    ecs.is_electric, engine_on, limiter_pop, s.gear.load(std::memory_order_relaxed), eff_gas,
                     s.rpm.load(), s.top_rpm.load(), speed,
                     s.clutch.load(std::memory_order_relaxed) || s.neutral_gear.load(std::memory_order_relaxed), now_t,
                     s.live_exhaust_pop_min_rpm_pct.load(), s.live_exhaust_pop_chance.load(),
@@ -975,21 +996,21 @@ InVehicle probe(double dt) {
         (s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto);
     const bool controlled_driving = controlled_in_car && driving_now;
     const bool parked = controlled_in_car && !shop_or_cutscene && s.parked.load(std::memory_order_relaxed);
-    const bool lt_held = s.lt.load() > kBrakeCancelNorm;
-    const bool rt_held = s.rt.load() >= 0.05f;
+    const bool lt_held = eff_brake > kBrakeCancelNorm;
+    const bool rt_held = eff_gas >= 0.05f;
     const bool brake_only = lt_held && !rt_held;
     const bool has_rev_gear = s.uses_reverse_gear();
     const float stop_thresh = g_brake_hold_active ? 1.5f : (kStoppedSpeedMs + 0.1f);
     const bool want_stopped_brake =
         controlled_driving && has_rev_gear && !service_menu && brake_only && speed <= stop_thresh;
-    const bool cur_in_rev = s.in_reverse.load(std::memory_order_relaxed);
+    const bool cur_in_rev = cur_rev_state;
     const bool fwd_valid = s.forward_speed_valid.load(std::memory_order_relaxed);
     const float fwd_spd = fwd_valid ? s.forward_speed.load() : 0.0f;
     const bool want_mismatch_brake =
         controlled_driving && has_rev_gear && !service_menu && brake_only && fwd_valid &&
         ((!cur_in_rev && fwd_spd < -kStoppedSpeedMs) || (cur_in_rev && fwd_spd > kStoppedSpeedMs));
-    const bool launch_staged_hold = in_veh == InVehicle::Yes && driver_seat && has_veh && !service_menu &&
-                                    s.launch_staged.load(std::memory_order_relaxed);
+    const bool launch_staged_hold =
+        controlled_in_car && has_veh && !service_menu && s.launch_staged.load(std::memory_order_relaxed);
     const bool neutral_stopped_rev = controlled_in_car && !service_menu &&
                                      s.neutral_gear.load(std::memory_order_relaxed) && speed <= 0.35f && rt_held;
     auto game_window_focused = []() -> bool {
@@ -1022,7 +1043,7 @@ InVehicle probe(double dt) {
         (has_veh && driver_seat &&
          should_hold_auto_brake_lights(s.live_auto_brake_lights.load(std::memory_order_relaxed),
                                        in_veh == InVehicle::Yes, s.manual.load(std::memory_order_relaxed), engine_on,
-                                       g_auto_brake_lights_active, speed, s.rt.load(), s.lt.load(),
+                                       g_auto_brake_lights_active, speed, driver_gas, driver_brake,
                                        driving_now ? s.engine_throttle.load() : 0.0f));
 
     // In Park, Launch Control staging, or revving at a full stop in Neutral: hold native handbrake
@@ -1042,7 +1063,7 @@ InVehicle probe(double dt) {
         if ((want_stopped_brake || want_mismatch_brake) && !parked && !launch_staged_hold && !neutral_stopped_rev) {
             g_brake_hold_active = true;
             const float brake_amt =
-                (want_stopped_brake && !want_mismatch_brake) ? 1.0f : std::clamp(s.lt.load(), 0.0f, 1.0f);
+                (want_stopped_brake && !want_mismatch_brake) ? 1.0f : std::clamp(eff_brake, 0.0f, 1.0f);
             set_vehicle_brake_amount(veh_lo, veh_hi, brake_amt);
         } else if (g_brake_hold_active) {
             g_brake_hold_active = false;
@@ -1100,7 +1121,7 @@ InVehicle probe(double dt) {
         wear_in.scale = s.live_engine_damage_scale.load();
         wear_in.rpm = s.rpm.load();
         wear_in.top_rpm = s.top_rpm.load();
-        wear_in.throttle = s.rt.load();
+        wear_in.throttle = eff_gas;
         wear_in.coolant_temp_c = s.coolant_temp_c.load();
         wear_in.dt_sec = dt_f;
         const RedlineWearResult redline_res = evaluate_redline_wear(wear_in, g_redline_sec);
@@ -1147,9 +1168,8 @@ InVehicle probe(double dt) {
         const float dt_f = dt > 0.0 && dt < 0.5 ? static_cast<float>(dt) : 0.0f;
         const bool was_stalled = s.stalled.load(std::memory_order_relaxed);
         const std::int32_t gear = s.gear.load(std::memory_order_relaxed);
-        const StallStep step =
-            step_stall_state(was_stalled, g_stall_sec, engine_on, manual_driving, parked,
-                             s.clutch.load(std::memory_order_relaxed), gear, speed, s.rt.load(), dt_f);
+        const StallStep step = step_stall_state(was_stalled, g_stall_sec, engine_on, manual_driving, parked,
+                                                s.clutch.load(std::memory_order_relaxed), gear, speed, eff_gas, dt_f);
         s.stalled.store(step.stalled, std::memory_order_relaxed);
         g_stall_sec = step.stall_sec;
         if (step.cmd == EngineCmd::Restart) {

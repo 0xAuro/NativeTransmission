@@ -819,3 +819,106 @@ TEST_CASE("DriveStateTable saves and restores progressive clutch entries atomica
     CHECK(drained == 1u);
     CHECK(t.empty());
 }
+
+TEST_CASE("driver_gas and driver_brake unify keyboard W/S with gamepad RT/LT and respect soft throttle") {
+    SharedState s;
+    CHECK(s.driver_gas() == 0.0f);
+    CHECK(s.driver_brake() == 0.0f);
+    CHECK(s.effective_driver_gas() == 0.0f);
+
+    // Keyboard W held with gamepad idle: full driver_gas intent (1.0), soft cap reflected in effective_driver_gas.
+    s.kb_gas.store(1.0f);
+    CHECK(s.driver_gas() == doctest::Approx(1.0f));
+    CHECK(s.effective_driver_gas() == doctest::Approx(1.0f));
+    s.kb_soft_active.store(true);
+    s.kb_throttle_cap.store(0.45f);
+    CHECK(s.driver_gas() == doctest::Approx(1.0f));
+    CHECK(s.effective_driver_gas() == doctest::Approx(0.45f));
+
+    // Gamepad RT higher than soft cap overrides effective_driver_gas cleanly.
+    s.rt.store(0.80f);
+    CHECK(s.effective_driver_gas() == doctest::Approx(0.80f));
+
+    // Keyboard S cancels pre-drive idle creep even when gamepad LT is 0.
+    s.manual.store(true);
+    s.drive_mode.store(static_cast<std::uint8_t>(DriveMode::Manual));
+    s.gear.store(1);
+    s.engine_running.store(true);
+    s.kb_brake.store(1.0f);
+    s.step_pre_drive_shift(0.0f);
+    CHECK(s.driver_brake() == doctest::Approx(1.0f));
+    CHECK(s.creep_target_ms.load() == 0.0f);
+
+    // Exiting vehicle clears keyboard pedals and soft throttle state.
+    s.on_exit_vehicle();
+    CHECK(s.kb_gas.load() == 0.0f);
+    CHECK(s.kb_brake.load() == 0.0f);
+    CHECK_FALSE(s.kb_soft_active.load());
+    CHECK(s.kb_throttle_cap.load() == doctest::Approx(1.0f));
+}
+
+TEST_CASE("should_hold_auto_gear never traps gear while holding W/RT or braking and only holds on coast") {
+    // Holding keyboard W (driver_gas=1.0) or engine throttle (0.45 soft) must NEVER lock 1st gear!
+    CHECK_FALSE(should_hold_auto_gear(true, 1.0f, 1.0f, 0.0f, 8.0f, 1, 1, 6));
+    CHECK_FALSE(should_hold_auto_gear(true, 1.0f, 0.45f, 0.0f, 8.0f, 1, 1, 6));
+    CHECK_FALSE(should_hold_auto_gear(true, 0.0f, 0.45f, 0.0f, 8.0f, 1, 1, 6));
+    // Braking must NOT hold gear so deceleration downshifts cleanly.
+    CHECK_FALSE(should_hold_auto_gear(true, 0.0f, 0.0f, 0.5f, 15.0f, 5, 1, 6));
+    // Low speed (<= 4.0 m/s) or disabled does not hold gear.
+    CHECK_FALSE(should_hold_auto_gear(true, 0.0f, 0.0f, 0.0f, 4.0f, 2, 1, 6));
+    CHECK_FALSE(should_hold_auto_gear(false, 0.0f, 0.0f, 0.0f, 15.0f, 2, 1, 6));
+    // Genuine off-throttle, off-brake coasting above 4 m/s in a valid forward gear holds gear.
+    CHECK(should_hold_auto_gear(true, 0.0f, 0.0f, 0.0f, 12.0f, 3, 1, 6));
+}
+
+TEST_CASE("should_apply_gas_cap trims active gas and never injects positive gas off-throttle") {
+    CHECK_FALSE(should_apply_gas_cap(0.45f, 0.0f));
+    CHECK_FALSE(should_apply_gas_cap(0.0f, 0.0f));
+    CHECK_FALSE(should_apply_gas_cap(0.45f, 0.40f));
+    CHECK_FALSE(should_apply_gas_cap(1.0f, 1.0f));
+    CHECK(should_apply_gas_cap(0.45f, 1.0f));
+    CHECK(should_apply_gas_cap(0.0f, 0.8f));
+}
+
+TEST_CASE("toggling into Native Auto (Stock) clears all creep, limiter, launch, burnout, and assist overrides") {
+    SharedState s;
+    s.live_real_auto_mode.store(true);
+    s.drive_mode.store(static_cast<std::uint8_t>(DriveMode::Manual));
+    s.manual.store(true);
+    s.creep_target_ms.store(kCreepFirstMs);
+    s.creep_torque_scale.store(1.0f);
+    s.limiter_throttle_cut.store(0.85f);
+    s.free_rev_norm.store(0.6f);
+    s.launch_staged.store(true);
+    s.launch_ready.store(true);
+    s.burnout_active.store(true);
+    s.burnout_line_lock.store(true);
+    s.burnout_two_pedal.store(true);
+    s.tcs_active.store(true);
+    s.esc_active.store(true);
+    s.yield_gear_lock.store(true);
+    s.jake_active.store(true);
+    s.temp_manual_gear.store(5);
+    s.kb_soft_active.store(true);
+    s.kb_throttle_cap.store(0.45f);
+
+    s.toggle();  // Manual -> Stock (Native Auto)
+    CHECK(s.current_drive_mode() == DriveMode::Stock);
+    CHECK_FALSE(s.manual.load());
+    CHECK(s.creep_target_ms.load() == 0.0f);
+    CHECK(s.creep_torque_scale.load() == 0.0f);
+    CHECK(s.limiter_throttle_cut.load() == 0.0f);
+    CHECK(s.free_rev_norm.load() == 0.0f);
+    CHECK_FALSE(s.launch_staged.load());
+    CHECK_FALSE(s.launch_ready.load());
+    CHECK_FALSE(s.burnout_active.load());
+    CHECK_FALSE(s.burnout_line_lock.load());
+    CHECK_FALSE(s.burnout_two_pedal.load());
+    CHECK_FALSE(s.tcs_active.load());
+    CHECK_FALSE(s.esc_active.load());
+    CHECK_FALSE(s.yield_gear_lock.load());
+    CHECK_FALSE(s.jake_active.load());
+    CHECK(s.temp_manual_gear.load() == 0);
+    CHECK_FALSE(s.kb_soft_active.load());
+    CHECK(s.kb_throttle_cap.load() == doctest::Approx(1.0f));
+}
