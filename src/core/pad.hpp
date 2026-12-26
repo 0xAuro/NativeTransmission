@@ -40,16 +40,16 @@ std::optional<std::uint32_t> parse_button(std::string_view name);
 // The canonical name of a single button bit, or "?" for anything else.
 std::string_view button_name(std::uint32_t bit);
 
-// SDL3's SDL_GamepadButton (by position: 0 south = Xbox A) as our bit, as VODKA maps
-// it (larp-hle gameinput/sdl.rs); touchpad click (20) is VIEW like Back (4). 0 for
-// buttons the game never gets (guide, paddles, misc) and anything out of range.
+// SDL3's SDL_GamepadButton (by position: 0 south = Xbox A) as our normalized bit;
+// touchpad click (20) is VIEW like Back (4). 0 for buttons the game never receives
+// (guide, paddles, misc) and anything out of range.
 std::uint32_t sdl_button_bit(int sdl_button);
 
 // SDL3's SDL_GamepadAxis for the triggers (0..32767).
 inline constexpr int kSdlAxisLeftTrigger = 4;
 inline constexpr int kSdlAxisRightTrigger = 5;
 
-// GameInputGamepadButtons (GameInput.h / VODKA gameinput.rs) bit layout.
+// GameInputGamepadButtons (GameInput.h) bit layout.
 namespace gameinput_button {
 inline constexpr std::uint32_t kMenu = 0x0001;
 inline constexpr std::uint32_t kView = 0x0002;

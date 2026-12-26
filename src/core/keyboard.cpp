@@ -98,6 +98,17 @@ bool iequals_ascii(std::string_view a, std::string_view b) {
     return true;
 }
 
+std::optional<std::uint8_t> parse_function_key(std::string_view name) {
+    if ((name.size() != 2 && name.size() != 3) || upper(name[0]) != 'F' || name[1] == '0') return std::nullopt;
+    int n = 0;
+    for (const char c : name.substr(1)) {
+        if (c < '0' || c > '9') return std::nullopt;
+        n = n * 10 + (c - '0');
+    }
+    if (n < 1 || n > 24) return std::nullopt;
+    return static_cast<std::uint8_t>(0x70 + n - 1);  // VK_F1..
+}
+
 }  // namespace
 
 std::optional<std::uint8_t> parse_key(std::string_view name) {
@@ -109,18 +120,7 @@ std::optional<std::uint8_t> parse_key(std::string_view name) {
         }
         return std::nullopt;
     }
-    if ((name.size() == 2 || name.size() == 3) && upper(name[0]) == 'F') {
-        int n = 0;
-        bool digits = true;
-        for (const char c : name.substr(1)) {
-            if (c < '0' || c > '9') {
-                digits = false;
-                break;
-            }
-            n = n * 10 + (c - '0');
-        }
-        if (digits && n >= 1 && n <= 24 && name[1] != '0') return static_cast<std::uint8_t>(0x70 + n - 1);  // VK_F1..
-    }
+    if (auto fn = parse_function_key(name)) return fn;
     if (iequals_ascii(name, "Num9")) return std::uint8_t{0x69};
     for (const auto& nk : kNamedKeys) {
         if (iequals_ascii(name, nk.canonical)) return nk.vk;
@@ -144,6 +144,46 @@ std::string key_name(std::uint8_t vk) {
     return "?";
 }
 
+namespace {
+
+bool poll_park_hold(bool active_cond, std::uint64_t now_ms, bool& hold_active, std::uint64_t& down_since,
+                    bool& park_fired) noexcept {
+    if (!active_cond || now_ms == 0) {
+        hold_active = false;
+        park_fired = false;
+        return false;
+    }
+    if (!hold_active) {
+        hold_active = true;
+        down_since = now_ms;
+        park_fired = false;
+        return false;
+    }
+    if (!park_fired && now_ms >= down_since && now_ms - down_since >= shift_timing::kParkHoldMs) {
+        park_fired = true;
+        return true;
+    }
+    return false;
+}
+
+void apply_plane_hold_step(bool& active, float& target, float preset, std::int32_t step_delta) noexcept {
+    if (!active) {
+        if (step_delta > 0) {
+            active = true;
+            target = preset;
+        }
+        return;
+    }
+    const float next = std::round((target + static_cast<float>(step_delta) * 0.10f) * 20.0f) / 20.0f;
+    if (next < 0.19f) {
+        active = false;
+    } else {
+        target = std::clamp(next, 0.20f, 1.00f);
+    }
+}
+
+}  // namespace
+
 ShiftOutput KeyboardInput::update(const KeysDown& keys, const ShiftContext& ctx, std::uint64_t now_ms) {
     ShiftOutput out;
     const bool up = keys.up && !last_.up;
@@ -163,26 +203,10 @@ ShiftOutput KeyboardInput::update(const KeysDown& keys, const ShiftContext& ctx,
         if (up) out.shift += 1;
         if (down) out.shift -= 1;
     }
-    if (ctx.driving && ctx.manual) {
-        if (park) out.park_toggle = true;
-        if (keys.down && !keys.up && now_ms > 0) {
-            if (!down_hold_active_) {
-                down_hold_active_ = true;
-                down_since_ = now_ms;
-                down_park_fired_ = false;
-            } else if (!down_park_fired_ && now_ms >= down_since_ &&
-                       now_ms - down_since_ >= shift_timing::kParkHoldMs) {
-                down_park_fired_ = true;
-                out.park = true;
-            }
-        } else {
-            down_hold_active_ = false;
-            down_park_fired_ = false;
-        }
-    } else {
-        down_hold_active_ = false;
-        down_park_fired_ = false;
-    }
+    const bool manual_driving = ctx.driving && ctx.manual;
+    if (manual_driving && park) out.park_toggle = true;
+    out.park = poll_park_hold(manual_driving && keys.down && !keys.up, now_ms, down_hold_active_, down_since_,
+                              down_park_fired_);
     out.toggled = ctx.driving && toggle;
     out.clutch = keys.clutch && ctx.manual && ctx.in_car;
     return out;
@@ -250,27 +274,11 @@ PlaneThrottleOutput PlaneThrottleHold::step(bool enabled, bool in_plane, bool to
     }
 
     if (toggle_pressed) {
-        if (active) {
-            active = false;
-        } else {
-            active = true;
-            target = preset;
-        }
+        active = !active;
+        if (active) target = preset;
         last_throttle_press_ms = 0;
     } else if (step_delta != 0) {
-        if (!active) {
-            if (step_delta > 0) {
-                active = true;
-                target = preset;
-            }
-        } else {
-            const float next = std::round((target + static_cast<float>(step_delta) * 0.10f) * 20.0f) / 20.0f;
-            if (next < 0.19f) {
-                active = false;
-            } else {
-                target = std::clamp(next, 0.20f, 1.00f);
-            }
-        }
+        apply_plane_hold_step(active, target, preset, step_delta);
         last_throttle_press_ms = 0;
     }
 

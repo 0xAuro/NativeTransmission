@@ -38,10 +38,10 @@ GPL-3.0-or-later. Not affiliated with the game's rights holder. This repo ships 
 
 - Windows 10 or 11 x64
 - Supported title build `1.0.2.1` on any VISE-compatible host runtime
-- [VISE loader](https://github.com/letilav0/VISE) (`v0.9.10+` recommended) installed with a working `plugins/` folder
+- [VISE loader](https://github.com/letilav0/VISE) (`v1.0.1+` recommended) installed with a working `plugins/` folder
 
 > [!IMPORTANT]
-> Requires supported title build `1.0.2.1` and a VISE host with **ABI 1.10** (`v0.9.10+` recommended). Older ABI 1.7 hosts will reject `NativeTransmission.asi` at load time.
+> Requires supported title build `1.0.2.1` and a VISE host with **ABI 1.10** (`v1.0.1+` recommended). Older ABI 1.7 hosts will reject `NativeTransmission.asi` at load time.
 
 ## Quick start
 
