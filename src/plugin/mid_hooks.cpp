@@ -16,8 +16,14 @@ namespace mt::plugin {
 namespace {
 
 std::uintptr_t g_base = 0;
+std::size_t g_image_size = 0;
+PeTextRange g_text{};
 std::atomic<bool> g_stopping{false};
 std::atomic<std::uint32_t> g_inflight{0};
+
+bool mid_code_ok(std::uint64_t rva, std::size_t len) noexcept {
+    return code_rva_in_text(g_base, g_text, rva, len);
+}
 
 struct InflightGuard {
     InflightGuard() noexcept { g_inflight.fetch_add(1u, std::memory_order_acquire); }
@@ -135,6 +141,7 @@ bool heartbeat_fresh() {
 
 // ---- 1. Wheel Speed Telemetry (0x5198abf) -----------------------------------
 bool wheel_layout_ok() {
+    if (!mid_code_ok(game::ecs::kWheelReadMidRva, 12u) || !mid_code_ok(0x519895du, 16u)) return false;
     __try {
         return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kWheelReadMidRva),
                            "\x48\x8b\x46\x08\xc5\xf8\x28\xf8\x80\x78\x71\x00", 12) == 0 &&
@@ -182,6 +189,7 @@ void on_wheel_read(SafetyHookContext& ctx) {
 
 // ---- 2. Per-Wheel Brake / Line-Lock / ESC (0x51911f8) -----------------------
 bool brake_layout_ok() {
+    if (!mid_code_ok(game::ecs::kWheelBrakeMidRva, 12u) || !mid_code_ok(0x519118cu, 8u)) return false;
     __try {
         return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kWheelBrakeMidRva),
                            "\xc5\xf8\x28\x74\x24\x20\xc5\xf8\x28\x7c\x24\x30", 12) == 0 &&
@@ -245,6 +253,7 @@ void on_wheel_brake(SafetyHookContext& ctx) {
 
 // ---- 3. Free-Rev Neutral Audio RPM Pitch (0x83ea47) -------------------------
 bool rpm_layout_ok() {
+    if (!mid_code_ok(0x83e8ffu, 6u) || !mid_code_ok(game::ecs::kAudioRpmMidRva - 4u, 19u)) return false;
     __try {
         return std::memcmp(reinterpret_cast<const void*>(g_base + 0x83e8ff), "\x8b\xa8\x9c\x00\x00\x00", 6) == 0 &&
                std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kAudioRpmMidRva - 4),
@@ -267,6 +276,7 @@ void on_audio_rpm(SafetyHookContext& ctx) {
 constexpr std::uint64_t kTurboSiteRva = 0xa9f4a5;
 
 bool turbo_layout_ok() {
+    if (!mid_code_ok(kTurboSiteRva - 8u, 24u)) return false;
     __try {
         return std::memcmp(reinterpret_cast<const void*>(g_base + kTurboSiteRva - 8),
                            "\xc5\xfa\x10\x88\x40\x02\x00\x00\x48\x8d\x8e\xa0\x00\x00\x00"
@@ -300,6 +310,7 @@ void on_turbo_spool(SafetyHookContext& ctx) {
 
 // ---- 5. Dashboard 51-Float Packet (0x3d3d80e) -------------------------------
 bool dash_layout_ok() {
+    if (!mid_code_ok(game::ecs::kDashboardMidRva, 14u)) return false;
     __try {
         return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kDashboardMidRva),
                            "\x8b\x55\x10\x48\x89\xc1\x49\x89\xf8\xe8\xb4\x9a\x6f\xfd", 14) == 0;
@@ -337,6 +348,7 @@ void on_dashboard(SafetyHookContext& ctx) {
 
 // ---- 6. Clean Exhaust-Only Voice Router (0x500604c) -------------------------
 bool mix_layout_ok() {
+    if (!mid_code_ok(game::ecs::kAudioMixMidRva, 8u) || !mid_code_ok(0x50061f0u, 9u)) return false;
     __try {
         return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kAudioMixMidRva),
                            "\xe8\x9f\x01\x00\x00\x48\x85\xc0", 8) == 0 &&
@@ -370,6 +382,7 @@ void on_audio_mix(SafetyHookContext& ctx) {
 }
 
 bool bytes_eq(std::uint64_t rva, const void* expected, std::size_t len) {
+    if (!mid_code_ok(rva, len)) return false;
     __try {
         return std::memcmp(reinterpret_cast<const void*>(g_base + rva), expected, len) == 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -378,6 +391,10 @@ bool bytes_eq(std::uint64_t rva, const void* expected, std::size_t len) {
 }
 
 bool install_mid_checked(const char* label, std::uint64_t rva, SafetyHookMid& slot, safetyhook::MidHookFn fn) {
+    if (!mid_code_ok(rva, 16u)) {
+        MT_WARN("mid_hooks: %s RVA 0x%llx outside .text section; skipped", label, static_cast<unsigned long long>(rva));
+        return false;
+    }
     auto res = safetyhook::MidHook::create(reinterpret_cast<void*>(g_base + rva), fn);
     if (!res) {
         MT_WARN("mid_hooks: %s failed at base+0x%llx (err=%d)", label, static_cast<unsigned long long>(rva),
@@ -414,10 +431,12 @@ void on_close_list(SafetyHookContext&) {
 
 }  // namespace
 
-void mid_hooks_install(std::uintptr_t image_base) {
+void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
     g_base = image_base;
+    g_image_size = image_size;
+    g_text = pe_find_text_section(image_base, image_size);
     g_stopping.store(false, std::memory_order_release);
-    if (!g_base) return;
+    if (!g_base || !g_text.valid()) return;
     pin_self_module();
 
     int ok_wheel = 0, ok_brake = 0, ok_rpm = 0, ok_turbo = 0, ok_dash = 0, ok_mix = 0;
@@ -442,6 +461,7 @@ void mid_hooks_install(std::uintptr_t image_base) {
     }
     int ok_ctrl = 0, ok_list = 0;
     auto hash_matches = [](std::uint64_t rva, std::uint64_t expected) -> bool {
+        if (!mid_code_ok(rva, 16u)) return false;
         __try {
             // The documented address is the start of the `mov reg, imm64` instruction
             // (2-byte REX+opcode prefix before the 8-byte immediate hash). Scan a small

@@ -7,10 +7,12 @@
 // clang-format on
 #include <vise.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <span>
 #include <string>
@@ -249,6 +251,79 @@ inline std::vector<std::filesystem::path> vise_root_candidates(const std::filesy
         add_unique(fs::path(std::wstring_view(exe, n)).parent_path());
     }
     return out;
+}
+
+struct PeTextRange {
+    std::uintptr_t start = 0;
+    std::uintptr_t end = 0;
+    bool valid() const noexcept { return end > start; }
+};
+
+// Parses the loaded PE headers to locate the executable .text section bounds
+// (falling back to the union of executable sections if none is named ".text"),
+// clamped strictly inside [base, base + image_size].
+inline PeTextRange pe_find_text_section(std::uintptr_t base, std::size_t image_size) noexcept {
+    PeTextRange out{};
+    if (base == 0u || image_size < sizeof(IMAGE_DOS_HEADER)) return out;
+    __try {
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0) return out;
+        const auto lfanew = static_cast<std::size_t>(dos->e_lfanew);
+        if (lfanew + sizeof(IMAGE_NT_HEADERS64) > image_size) return out;
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + lfanew);
+        if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
+            return out;
+        }
+        const std::size_t sec_off =
+            lfanew + offsetof(IMAGE_NT_HEADERS64, OptionalHeader) + nt->FileHeader.SizeOfOptionalHeader;
+        const std::size_t sec_bytes =
+            static_cast<std::size_t>(nt->FileHeader.NumberOfSections) * sizeof(IMAGE_SECTION_HEADER);
+        if (sec_off + sec_bytes > image_size) return out;
+        const auto* sec = IMAGE_FIRST_SECTION(nt);
+        std::uintptr_t exec_lo = ~std::uintptr_t{0};
+        std::uintptr_t exec_hi = 0;
+        for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+            if ((sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) == 0u) continue;
+            const std::size_t va = sec[i].VirtualAddress;
+            const std::size_t vsz = std::max<std::size_t>(sec[i].Misc.VirtualSize, sec[i].SizeOfRawData);
+            if (va >= image_size || vsz == 0u) continue;
+            const std::size_t clamped_end = std::min<std::size_t>(image_size, va + std::min(vsz, image_size - va));
+            if (std::memcmp(sec[i].Name, ".text\0\0", 6) == 0) {
+                return {base + va, base + clamped_end};
+            }
+            exec_lo = std::min(exec_lo, base + va);
+            exec_hi = std::max(exec_hi, base + clamped_end);
+        }
+        if (exec_hi > exec_lo) {
+            out = {exec_lo, exec_hi};
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return {};
+    }
+    return out;
+}
+
+inline bool code_rva_in_text(std::uintptr_t base, const PeTextRange& text, std::uint64_t rva,
+                             std::size_t len = 16u) noexcept {
+    if (base == 0u || !text.valid() || rva > static_cast<std::uint64_t>(~std::uintptr_t{0} - base)) return false;
+    const auto addr = static_cast<std::uintptr_t>(base + rva);
+    return addr >= text.start && addr <= text.end && static_cast<std::size_t>(text.end - addr) >= len;
+}
+
+inline bool data_rva_readable(std::uintptr_t base, std::size_t image_size, std::uint64_t rva,
+                              std::size_t len = sizeof(std::uint64_t)) noexcept {
+    if (base == 0u || image_size < len || rva > image_size - len) return false;
+    const auto addr = static_cast<std::uintptr_t>(base + rva);
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(reinterpret_cast<const void*>(addr), &mbi, sizeof(mbi)) == 0) return false;
+    if (mbi.State != MEM_COMMIT) return false;
+    if ((mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0u) return false;
+    const DWORD prot = mbi.Protect & 0xFFu;
+    const bool readable = prot == PAGE_READONLY || prot == PAGE_READWRITE || prot == PAGE_WRITECOPY ||
+                          prot == PAGE_EXECUTE_READ || prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY;
+    if (!readable) return false;
+    const auto region_end = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+    return region_end >= addr && static_cast<std::size_t>(region_end - addr) >= len;
 }
 
 }  // namespace mt::plugin

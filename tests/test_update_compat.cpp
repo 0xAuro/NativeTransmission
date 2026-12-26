@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include <limits>
+
 #include "core/update_compat.hpp"
 
 using namespace mt;
@@ -85,4 +87,29 @@ TEST_CASE("toast board expires stale heartbeats") {
     CHECK(b.entries[0].active == 1u);
     toast_board_expire_stale(b, 100 + kToastStaleMs + 1);
     CHECK(b.entries[0].active == 0u);
+}
+
+TEST_CASE("toast board clamps poisoned heights and expires future-skewed timestamps") {
+    ToastBoard b{};
+    CHECK(toast_board_try_acquire(b, 1000, 1, kToastPrioVise, 50000.0f));
+    CHECK(b.entries[0].height_px == doctest::Approx(1080.0f));
+    // Simulate another process writing NaN or huge height directly into shared memory.
+    b.entries[0].height_px = std::numeric_limits<float>::quiet_NaN();
+    CHECK(toast_board_try_acquire(b, 1000, 2, kToastPrioMod, 80.0f));
+    CHECK(toast_board_target_y(b, 1005, 2, 80.0f, 300.0f, 12.0f) == doctest::Approx(352.0f));
+    b.entries[0].height_px = 99999.0f;
+    CHECK(toast_board_target_y(b, 1006, 2, 80.0f, 300.0f, 12.0f) == doctest::Approx(300.0f + 1080.0f + 12.0f));
+
+    // Future-poisoned heartbeat (> now + 1000) and high_prio_wait_until_ms are cleared.
+    b.entries[0].heartbeat_ms = 5000u;
+    b.high_prio_wait_until_ms = 999999u;
+    toast_board_expire_stale(b, 2000u);
+    CHECK(b.entries[0].active == 0u);
+    CHECK(b.high_prio_wait_until_ms == 0u);
+}
+
+TEST_CASE("fallback VISE compatibility pin targets v1.0.1 while keeping min 0.9.10") {
+    const auto [min_v, rec_v] = parse_vise_compat_json("{}");
+    CHECK(min_v == "0.9.10");
+    CHECK(rec_v == "1.0.1");
 }

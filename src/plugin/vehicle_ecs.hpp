@@ -3,6 +3,7 @@
 // byte-signature verified against the supported game build.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 
@@ -31,8 +32,8 @@ struct TurboProbe {
     float signal = 0.0f;  // 0..1 normalized turbo voice output
 };
 
-// Initializes ECS resolvers with the game image base (from VISE target_image()).
-void ecs_init(std::uintptr_t image_base);
+// Initializes ECS resolvers with the game image base & size (from VISE target_image()).
+void ecs_init(std::uintptr_t image_base, std::size_t image_size);
 bool ecs_layout_ok();
 
 // Resolves the vehicle's ECS ID and drivetrain components from its 2-cell script handle.

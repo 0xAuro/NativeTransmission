@@ -207,8 +207,9 @@ bool check_target_image() {
         return true;
     }
     if (!plugin::gearbox_install(g_host)) return true;
-    plugin::ecs_init(static_cast<std::uintptr_t>(info.base_address));
-    plugin::mid_hooks_install(static_cast<std::uintptr_t>(info.base_address));
+    plugin::ecs_init(static_cast<std::uintptr_t>(info.base_address), static_cast<std::size_t>(info.image_size));
+    plugin::mid_hooks_install(static_cast<std::uintptr_t>(info.base_address),
+                              static_cast<std::size_t>(info.image_size));
     g_gameinput.set_target_image(static_cast<std::uintptr_t>(info.base_address),
                                  static_cast<std::size_t>(info.image_size));
     g_engine_pad.set_target_image(static_cast<std::uintptr_t>(info.base_address),

@@ -11,7 +11,7 @@
 namespace mt {
 
 inline constexpr std::string_view kFallbackMinViseVersion = "0.9.10";
-inline constexpr std::string_view kFallbackRecViseVersion = "0.9.10";
+inline constexpr std::string_view kFallbackRecViseVersion = "1.0.1";
 
 inline constexpr float kToastTotalS = 15.0f;
 inline constexpr float kFeatureToastTotalS = 15.0f;

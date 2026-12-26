@@ -154,17 +154,61 @@ std::uint64_t now_ms() {
     return (q / freq) * 1000ull + ((q % freq) * 1000ull) / freq;
 }
 
+namespace {
+
+constexpr std::size_t kMaxTextFileBytes = 1024u * 1024u;  // 1 MiB cap for INI / manifest reads
+
+bool is_reparse_point(const std::wstring& path) noexcept {
+    const DWORD attrs = GetFileAttributesW(path.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0u;
+}
+
+}  // namespace
+
 std::optional<std::string> read_text_file(const std::wstring& path) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) return std::nullopt;
-    std::stringstream text;
-    text << file.rdbuf();
-    return text.str();
+    if (path.empty() || is_reparse_point(path)) return std::nullopt;
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return std::nullopt;
+
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(h, &info) ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0u) {
+        CloseHandle(h);
+        return std::nullopt;
+    }
+    const std::uint64_t size_u64 =
+        (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32u) | static_cast<std::uint64_t>(info.nFileSizeLow);
+    if (size_u64 > kMaxTextFileBytes) {
+        CloseHandle(h);
+        return std::nullopt;
+    }
+
+    std::string out;
+    out.reserve(static_cast<std::size_t>(size_u64));
+    char chunk[8192];
+    for (;;) {
+        DWORD got = 0;
+        if (!ReadFile(h, chunk, sizeof(chunk), &got, nullptr)) {
+            CloseHandle(h);
+            return std::nullopt;
+        }
+        if (got == 0) break;
+        if (out.size() + got > kMaxTextFileBytes) {
+            CloseHandle(h);
+            return std::nullopt;
+        }
+        out.append(chunk, got);
+    }
+    CloseHandle(h);
+    return out;
 }
 
 bool write_text_file_atomic(const std::wstring& path, std::string_view content) {
-    if (path.empty()) return false;
-    const std::wstring tmp = path + L".tmp." + std::to_wstring(GetCurrentThreadId());
+    if (path.empty() || is_reparse_point(path)) return false;
+    const std::wstring tmp =
+        path + L".tmp." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetCurrentThreadId());
+    if (is_reparse_point(tmp)) return false;
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         if (!out.is_open()) return false;
@@ -176,10 +220,15 @@ bool write_text_file_atomic(const std::wstring& path, std::string_view content) 
             return false;
         }
     }
+    if (is_reparse_point(path)) {
+        DeleteFileW(tmp.c_str());
+        return false;
+    }
     if (MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0) {
         return true;
     }
     DeleteFileW(tmp.c_str());
+    if (is_reparse_point(path)) return false;
     std::ofstream direct(path, std::ios::binary | std::ios::trunc);
     if (!direct.is_open()) return false;
     direct.write(content.data(), static_cast<std::streamsize>(content.size()));

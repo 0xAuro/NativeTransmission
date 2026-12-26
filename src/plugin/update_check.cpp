@@ -46,14 +46,67 @@ struct WinHttpHandle {
     explicit WinHttpHandle(HINTERNET handle) : h(handle) {}
 };
 
-// Cooperative cancellation flag: WinHTTP handles are owned and closed strictly on the
-// worker thread (eliminating cross-thread WinHttpCloseHandle use-after-close races).
+// Mutex-coordinated cancellation token: closing the active HINTERNET request handle on
+// shutdown unblocks any in-flight WinHttpSendRequest/WinHttpReceiveResponse immediately
+// while guaranteeing each handle is closed strictly once.
 struct HttpCancelToken {
+    std::mutex mu;
     std::atomic<bool> cancelled{false};
+    HINTERNET active_req = nullptr;
 
     bool is_cancelled() const noexcept { return cancelled.load(std::memory_order_acquire); }
-    void cancel() noexcept { cancelled.store(true, std::memory_order_release); }
-    void reset() noexcept { cancelled.store(false, std::memory_order_release); }
+
+    bool attach(HINTERNET h) {
+        std::lock_guard lock(mu);
+        if (cancelled.load(std::memory_order_acquire)) return false;
+        active_req = h;
+        return true;
+    }
+
+    bool detach(HINTERNET h) {
+        std::lock_guard lock(mu);
+        if (active_req == h) {
+            active_req = nullptr;
+            return true;
+        }
+        return false;
+    }
+
+    void cancel() {
+        HINTERNET to_close = nullptr;
+        {
+            std::lock_guard lock(mu);
+            cancelled.store(true, std::memory_order_release);
+            to_close = active_req;
+            active_req = nullptr;
+        }
+        if (to_close != nullptr) WinHttpCloseHandle(to_close);
+    }
+
+    void reset() {
+        std::lock_guard lock(mu);
+        cancelled.store(false, std::memory_order_release);
+        active_req = nullptr;
+    }
+};
+
+struct CancelableWinHttpHandle {
+    HttpCancelToken& token;
+    HINTERNET h = nullptr;
+
+    CancelableWinHttpHandle(HttpCancelToken& tok, HINTERNET handle) : token(tok), h(handle) {
+        if (h != nullptr && !token.attach(h)) {
+            WinHttpCloseHandle(h);
+            h = nullptr;
+        }
+    }
+    ~CancelableWinHttpHandle() {
+        if (h != nullptr && token.detach(h)) {
+            WinHttpCloseHandle(h);
+        }
+    }
+    CancelableWinHttpHandle(const CancelableWinHttpHandle&) = delete;
+    CancelableWinHttpHandle& operator=(const CancelableWinHttpHandle&) = delete;
 };
 
 HttpCancelToken g_mod_http_cancel;
@@ -81,14 +134,15 @@ HINTERNET open_winhttp_session() {
     return session;
 }
 
-std::optional<std::string> fetch_latest_redirect_location(const HttpCancelToken& cancel) {
+std::optional<std::string> fetch_latest_redirect_location(HttpCancelToken& cancel) {
     if (cancel.is_cancelled()) return std::nullopt;
     WinHttpHandle session(open_winhttp_session());
     if (!session.h || cancel.is_cancelled()) return std::nullopt;
     WinHttpHandle conn(WinHttpConnect(session.h, kRepoHost, INTERNET_DEFAULT_HTTPS_PORT, 0));
     if (!conn.h || cancel.is_cancelled()) return std::nullopt;
-    WinHttpHandle req(WinHttpOpenRequest(conn.h, L"HEAD", kLatestReleasePath, nullptr, WINHTTP_NO_REFERER,
-                                         WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
+    CancelableWinHttpHandle req(cancel,
+                                WinHttpOpenRequest(conn.h, L"HEAD", kLatestReleasePath, nullptr, WINHTTP_NO_REFERER,
+                                                   WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
     if (!req.h || cancel.is_cancelled()) return std::nullopt;
 
     DWORD disable_redirects = WINHTTP_DISABLE_REDIRECTS;
@@ -124,14 +178,14 @@ std::optional<std::string> fetch_latest_redirect_location(const HttpCancelToken&
     return out;
 }
 
-std::optional<std::pair<std::string, std::string>> fetch_remote_vise_compat(const HttpCancelToken& cancel) {
+std::optional<std::pair<std::string, std::string>> fetch_remote_vise_compat(HttpCancelToken& cancel) {
     if (cancel.is_cancelled()) return std::nullopt;
     WinHttpHandle session(open_winhttp_session());
     if (!session.h || cancel.is_cancelled()) return std::nullopt;
     WinHttpHandle conn(WinHttpConnect(session.h, kRawHost, INTERNET_DEFAULT_HTTPS_PORT, 0));
     if (!conn.h || cancel.is_cancelled()) return std::nullopt;
-    WinHttpHandle req(WinHttpOpenRequest(conn.h, L"GET", kViseCompatPath, nullptr, WINHTTP_NO_REFERER,
-                                         WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
+    CancelableWinHttpHandle req(cancel, WinHttpOpenRequest(conn.h, L"GET", kViseCompatPath, nullptr, WINHTTP_NO_REFERER,
+                                                           WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
     if (!req.h || cancel.is_cancelled()) return std::nullopt;
 
     if (!WinHttpSendRequest(req.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0))
