@@ -542,13 +542,17 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
 }
 
 void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
-    if (d == nullptr || d->size < sizeof(vise_draw_api_v1) || d->draw_rect == nullptr || d->draw_line == nullptr ||
+    constexpr std::size_t kHudDrawNeeded =
+        offsetof(vise_draw_api_v1, measure_text) + sizeof(vise_draw_api_v1::measure_text);
+    if (d == nullptr || d->size < kHudDrawNeeded || d->draw_rect == nullptr || d->draw_line == nullptr ||
         d->draw_text == nullptr || d->measure_text == nullptr)
         return;
     const float vw = d->viewport_width, vh = d->viewport_height;
     if (!(vw > 0.0f && vh > 0.0f && std::isfinite(vw) && std::isfinite(vh))) return;
     g_view_w.store(vw);
     g_view_h.store(vh);
+    const SharedState& s = shared();
+    if (!s.live_hud.load(kRelaxed)) return;
 
     const auto now = std::chrono::steady_clock::now();
     const float dt = std::chrono::duration<float>(now - g_last_frame).count();
@@ -560,7 +564,6 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         if (g_font == 0) MT_WARN("hud: VISE wouldn't load %s; using its own font", kFontRelative.data());
     }
 
-    const SharedState& s = shared();
     const std::uint64_t now_t = now_ms();
     const bool screen_hidden = s.screen_hidden.load(kRelaxed);
     const bool screen_unhid = g_prev_screen_hidden && !screen_hidden;
@@ -710,8 +713,8 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         w.launch_staged = s.launch_staged.load(kRelaxed);
         w.launch_ready = s.launch_ready.load(kRelaxed);
         w.show_pedals = s.live_hud_pedal_bars.load(kRelaxed);
-        w.gas = s.rt.load();
-        w.brake = s.lt.load();
+        w.gas = s.effective_driver_gas();
+        w.brake = s.driver_brake();
         w.clutch = s.clutch.load(kRelaxed) ? 1.0f : 0.0f;
         if (s.burnout_active.load(kRelaxed)) w.append_badge("LINE-LOCK ");
         if (s.tcs_active.load(kRelaxed)) w.append_badge("TCS ");
@@ -791,6 +794,7 @@ void VISE_CALL ini_watch(void* /*user*/, double dt) {
     for (const auto& w : r.warnings) MT_WARN("ini: %s", w.c_str());
     g_live.set(r.config);
     set_config(r.config);
+    shared().gauge_ready.store(vise_handle_valid(g_hud) && r.config.hud, kRelaxed);
     MT_INFO(
         "hud: ini reloaded: size %.0f, x %.1f%%, y %.1f%%, %s, creep=%d(%.2fx), cut=%d(%ums), armed_clutch=%d, "
         "stall=%d, dmg=%d(%.2fx), over_rev=%.2f, log=%d",
@@ -846,17 +850,26 @@ bool prepare_font(const std::wstring& plugins_dir) {
 }  // namespace
 
 void hud_install(const vise_host_api_v1* host, bool overlay_draw, const std::wstring& ini_path) {
-    if (vise_handle_valid(g_hud)) return;
-    if (!config().hud) {
-        MT_INFO("hud: off in the ini");
-        return;
+    if (host == nullptr) return;
+    g_ini = ini_path;
+    g_since_check = 0;
+    {
+        FILETIME written{};
+        const bool ok = ini_written(written);
+        std::lock_guard<std::mutex> lock(g_ini_mu);
+        g_ini_written = ok ? written : FILETIME{};
     }
+    if (!vise_handle_valid(g_watch) && host->register_tick != nullptr) {
+        if (host->register_tick(host->ctx, &ini_watch, nullptr, &g_watch) != VISE_OK) g_watch = {};
+    }
+    if (vise_handle_valid(g_hud)) return;
     if (!overlay_draw || host->register_hud == nullptr) {
         MT_INFO("hud: VISE offers no overlay_draw (enable_overlay = false in vise.ini?); no gauge");
         return;
     }
+    const Config cfg = config();
     g_font_ready = prepare_font(std::filesystem::path(ini_path).parent_path().wstring());
-    g_live.set(config());
+    g_live.set(cfg);
     g_font_asked = false;
     g_font = 0;
     g_prev_screen_hidden = false;
@@ -866,23 +879,18 @@ void hud_install(const vise_host_api_v1* host, bool overlay_draw, const std::wst
         g_hud = {};
         return;
     }
-    g_ini = ini_path;
-    g_since_check = 0;
-    {
-        FILETIME written{};
-        const bool ok = ini_written(written);
-        std::lock_guard<std::mutex> lock(g_ini_mu);
-        g_ini_written = ok ? written : FILETIME{};
+    shared().gauge_ready.store(cfg.hud, kRelaxed);
+    if (!cfg.hud) {
+        MT_INFO("hud: gauge registered (currently off in ini; live hot-reload active)");
+    } else {
+        MT_INFO("hud: gauge registered (size %.0f px at 1080p, at x %.1f%% y %.1f%%; saving the ini moves it)",
+                static_cast<double>(cfg.hud_size), static_cast<double>(cfg.hud_x), static_cast<double>(cfg.hud_y));
     }
-    if (host->register_tick(host->ctx, &ini_watch, nullptr, &g_watch) != VISE_OK) g_watch = {};
-    shared().gauge_ready.store(true, kRelaxed);
-    MT_INFO("hud: gauge registered (size %.0f px at 1080p, at x %.1f%% y %.1f%%; saving the ini moves it)",
-            static_cast<double>(config().hud_size), static_cast<double>(config().hud_x),
-            static_cast<double>(config().hud_y));
 }
 
 void hud_apply_live_config(const Config& c) {
     g_live.set(c);
+    shared().gauge_ready.store(vise_handle_valid(g_hud) && c.hud, kRelaxed);
 }
 
 void hud_draw_layout_preview(const vise_draw_api_v1* d, const Config& cfg, HudLayoutHighlight highlight, float alpha) {
@@ -1008,9 +1016,13 @@ PromptPlace hud_prompt_place() {
 void hud_shutdown(const vise_host_api_v1* host) {
     shared().gauge_ready.store(false, kRelaxed);
     shared().gauge_prompt.store(false, kRelaxed);
-    if (vise_handle_valid(g_watch)) host->unregister_tick(host->ctx, g_watch);
+    if (vise_handle_valid(g_watch) && host != nullptr && host->unregister_tick != nullptr) {
+        host->unregister_tick(host->ctx, g_watch);
+    }
     g_watch = {};
-    if (vise_handle_valid(g_hud) && host->unregister_hud != nullptr) host->unregister_hud(host->ctx, g_hud);
+    if (vise_handle_valid(g_hud) && host != nullptr && host->unregister_hud != nullptr) {
+        host->unregister_hud(host->ctx, g_hud);
+    }
     g_hud = {};
     if (g_nq_closing_event != nullptr) {
         CloseHandle(g_nq_closing_event);

@@ -60,22 +60,26 @@ struct KeysDown {
 
 // Opt-in keyboard soft throttle: a normal press of W caps gas to `soft_cap`
 // (simulating a light analog trigger squeeze); double-tapping W within
-// kDoubleTapMs unlocks 100% full throttle until released.
+// kThrottleDoubleTapMs or quickly lifting and re-pressing W within
+// kThrottleRepressMs unlocks 100% full throttle until released.
 inline constexpr std::uint64_t kThrottleDoubleTapMs = 350;
+inline constexpr std::uint64_t kThrottleRepressMs = 280;
 
 struct SoftThrottleState {
     bool prev_down = false;
     bool full_throttle = false;
     std::uint64_t last_press_ms = 0;
+    std::uint64_t last_release_ms = 0;
 
     // Returns effective gas cap in [0.20..1.0]. Returns 1.0 when disabled,
-    // not pressed, or double-tapped for full throttle.
+    // not pressed, or double-tapped / quickly re-pressed for full throttle.
     float step(bool enabled, bool throttle_down, float soft_cap, std::uint64_t now_ms);
 
     void reset() {
         prev_down = false;
         full_throttle = false;
         last_press_ms = 0;
+        last_release_ms = 0;
     }
 };
 

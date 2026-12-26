@@ -17,7 +17,8 @@ std::int32_t driver_gear(const GearboxView& b) {
 }
 
 bool is_trusted(const EngineReading& e, float engaged_ratio) {
-    return engaged_ratio > 0.0f && e.top > e.idle && e.idle > 0.0f && e.speed >= 0.0f && e.speed <= 1.5f * e.top;
+    return std::isfinite(engaged_ratio) && std::isfinite(e.idle) && std::isfinite(e.top) && std::isfinite(e.speed) &&
+           engaged_ratio > 0.0f && e.top > e.idle && e.idle > 0.0f && e.speed >= 0.0f && e.speed <= 1.5f * e.top;
 }
 
 std::optional<float> revs_share_after(const GearboxView& b, std::span<const float> ratios, const EngineReading& e,

@@ -14,11 +14,41 @@ namespace mt::plugin {
 namespace {
 
 std::uintptr_t g_base = 0;
+std::uintptr_t g_text_start = 0;
+std::uintptr_t g_text_end = 0;
 bool g_layout_ok = false;
 bool g_boost_ok = false;
 bool g_probe_ok = false;
 bool g_audio_ok = false;
 bool g_ctrl_probe_ok = false;
+
+void detect_code_bounds(std::uintptr_t base) {
+    g_text_start = base + 0x1000u;
+    g_text_end = base + 0x5f41000u;
+    if (base == 0) return;
+    __try {
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0) return;
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + static_cast<std::size_t>(dos->e_lfanew));
+        if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) return;
+        const auto* sec = IMAGE_FIRST_SECTION(nt);
+        std::uintptr_t lo = ~std::uintptr_t{0};
+        std::uintptr_t hi = 0;
+        for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+            if ((sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0) {
+                const std::uintptr_t s_lo = base + sec[i].VirtualAddress;
+                const std::size_t sz = std::max<std::size_t>(sec[i].Misc.VirtualSize, sec[i].SizeOfRawData);
+                lo = std::min(lo, s_lo);
+                hi = std::max(hi, s_lo + sz);
+            }
+        }
+        if (hi > lo) {
+            g_text_start = lo;
+            g_text_end = hi;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
 
 bool ptr_ok(std::uintptr_t p) {
     return p >= 0x10000ull && (p >> 47) == 0 && (p & 7) == 0;
@@ -34,27 +64,44 @@ std::uintptr_t call_comp(std::uint64_t rva, std::uint32_t ecs) {
     return reinterpret_cast<CompFn>(g_base + rva)(ecs);
 }
 
-bool check_core_layout() {
+bool check_core_layout(const char** failed_at) {
     const unsigned char accessor[] = {0x89, 0xc8, 0x25, 0, 0, 0x3e, 0, 0x3d, 0, 0, 4, 0, 0x75, 0x3a, 0x81, 0xe1};
     const unsigned char channel[] = {0x48, 0x83, 0xec, 0x38, 0x8b, 0x44, 0x24, 0x60,
                                      0x4d, 0x8b, 0x10, 0x4c, 0x8d, 0x44, 0x24, 0x30};
+    const unsigned char resolve[] = {0x56, 0x48, 0x83, 0xec, 0x20, 0xe8, 0x76, 0x22, 0x70, 0xff};
     __try {
-        if (std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kElectricCheckRva), accessor, 13) != 0)
+        if (std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kVehicleResolveRva), resolve,
+                        sizeof(resolve)) != 0) {
+            *failed_at = "VehicleResolve";
             return false;
+        }
+        if (std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kElectricCheckRva), accessor, 13) != 0) {
+            *failed_at = "ElectricCheck";
+            return false;
+        }
         if (std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kTransCompRva), accessor, sizeof(accessor)) !=
-            0)
+            0) {
+            *failed_at = "TransComp";
             return false;
+        }
         if (std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kEngineCompRva), accessor,
-                        sizeof(accessor)) != 0)
+                        sizeof(accessor)) != 0) {
+            *failed_at = "EngineComp";
             return false;
+        }
         if (std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kControlCompRva), accessor,
-                        sizeof(accessor)) != 0)
+                        sizeof(accessor)) != 0) {
+            *failed_at = "ControlComp";
             return false;
+        }
         if (std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kPedalWriteRva), channel, sizeof(channel)) !=
-            0)
+            0) {
+            *failed_at = "PedalWrite";
             return false;
+        }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *failed_at = "SEH";
         return false;
     }
 }
@@ -92,6 +139,8 @@ bool check_audio_layout() {
                            "\x41\x57\x41\x56\x41\x54\x56\x57", 8) == 0 &&
                std::memcmp(reinterpret_cast<const void*>(g_base + 0x52b3070), "\x56\x57\x48\x83\xec\x28\xc5\xfa", 8) ==
                    0 &&
+               std::memcmp(reinterpret_cast<const void*>(g_base + 0x544b920), "\xc5\xf9\x7e\xd0\x25\xff\xff\xff\x7f",
+                           9) == 0 &&
                std::memcmp(reinterpret_cast<const void*>(g_base + 0x4de1380), "\xe9\x0b\x00\x00\x00", 5) == 0 &&
                std::memcmp(reinterpret_cast<const void*>(g_base + 0x3e1f30), "\x8b\x41\x44\x48\x85\xc0\x74\x17", 8) ==
                    0;
@@ -142,11 +191,16 @@ float clean_range(float v, float lo, float hi) {
 
 void ecs_init(std::uintptr_t image_base) {
     g_base = image_base;
-    g_layout_ok = g_base != 0 && check_core_layout();
+    detect_code_bounds(image_base);
+    const char* core_fail = "none";
+    g_layout_ok = g_base != 0 && check_core_layout(&core_fail);
     g_boost_ok = g_layout_ok && check_boost_layout();
     g_probe_ok = g_layout_ok && check_probe_layout();
     g_audio_ok = g_layout_ok && check_audio_layout();
     g_ctrl_probe_ok = g_base != 0 && check_ctrl_probe_layout();
+    if (!g_layout_ok && g_base != 0) {
+        MT_WARN("ecs: core layout mismatch at %s", core_fail);
+    }
     MT_INFO("ecs: core=%d boost=%d probe=%d audio=%d ctrl=%d", g_layout_ok ? 1 : 0, g_boost_ok ? 1 : 0,
             g_probe_ok ? 1 : 0, g_audio_ok ? 1 : 0, g_ctrl_probe_ok ? 1 : 0);
 }
@@ -169,6 +223,10 @@ EcsVehicleInfo ecs_inspect_vehicle(std::uint64_t veh_lo, std::uint64_t veh_hi) {
         if (ptr_ok(trans)) out.gearbox = trans + 0x10;
         if (ptr_ok(eng)) out.engine = read_mem<std::uintptr_t>(eng, 0xf0);
         if (ptr_ok(ctrl)) out.control = ctrl;
+        if (g_boost_ok || g_audio_ok) {
+            const std::uintptr_t owner = call_comp(game::ecs::kAudioCompRva, ecs);
+            if (ptr_ok(owner)) out.audio_owner = owner;
+        }
         out.valid = ptr_ok(out.gearbox) && ptr_ok(out.engine) && ptr_ok(out.control);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         out = {};
@@ -227,7 +285,7 @@ TurboProbe ecs_probe_turbo(const EcsVehicleInfo& info) {
         const std::uintptr_t vtbl = read_mem<std::uintptr_t>(owner, 0);
         if (!ptr_ok(vtbl)) return out;
         const std::uintptr_t getter = read_mem<std::uintptr_t>(vtbl, 0x160);
-        if (getter < g_base + 0x1000 || getter >= g_base + 0x5f41000) return out;
+        if (getter < g_text_start || getter >= g_text_end) return out;
         using GetSetFn = std::uintptr_t(__fastcall*)(std::uintptr_t);
         const std::uintptr_t set = reinterpret_cast<GetSetFn>(getter)(owner);
         if (!ptr_ok(set)) return out;

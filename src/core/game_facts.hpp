@@ -22,6 +22,18 @@ inline constexpr std::uint64_t kGearboxUpdateRva = 0x5199c60;
 // push r15; push r14; push r13; push r12
 inline constexpr std::array<std::uint8_t, 8> kGearboxUpdatePrologue = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54};
 
+// ---- Engine CPad setters (1.0.2.1; used on hosts without GameInput IAT) ------
+// void __fastcall pad_set_button(void* pad, u32 button_idx, u32 pressed_nonzero)
+inline constexpr std::uint64_t kPadSetButtonRva = 0x439eeb0;
+// mov eax, 1; shlx eax, eax, edx; test r8d, r8d; jz +0x10
+inline constexpr std::array<std::uint8_t, 13> kPadSetButtonPrologue = {0xb8, 0x01, 0x00, 0x00, 0x00, 0xc4, 0xe2,
+                                                                       0x69, 0xf7, 0xc0, 0x45, 0x85, 0xc0};
+// void __fastcall pad_set_trigger(void* pad, u32 trigger_idx, f32 pull, f32 rest, f32 end)
+inline constexpr std::uint64_t kPadSetTriggerRva = 0x439eef0;
+// push rsi; push rdi; sub rsp, 0x28; vmovaps xmm0, xmm2
+inline constexpr std::array<std::uint8_t, 10> kPadSetTriggerPrologue = {0x56, 0x57, 0x48, 0x83, 0xec,
+                                                                        0x28, 0xc5, 0xf8, 0x28, 0xc2};
+
 // ---- Gearbox fields (offsets from the gearbox pointer) -----------------------
 namespace gearbox {
 inline constexpr std::uint32_t kHandling = 0x08;        // ptr

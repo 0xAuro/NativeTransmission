@@ -234,3 +234,30 @@ TEST_CASE("ExhaustController distributes 1..3 bursts evenly and prevents shift+l
     }
     CHECK(total_pops == 2u);
 }
+
+TEST_CASE("Telemetry trackers reject NaN and Infinity inputs without poisoning state") {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+
+    KinematicsTracker k;
+    k.update(0.0f, 10.0f, 0.016f);
+    k.update(nan, inf, 0.016f);
+    CHECK(std::isfinite(k.g_lat));
+    CHECK(std::isfinite(k.g_lon));
+    CHECK(std::isfinite(k.drift_angle_deg));
+    CHECK(std::isfinite(k.drift_timer_sec));
+
+    BoostTracker b;
+    b.update(true, 0.5f, 80.0f, 0.05f);
+    b.update(true, nan, inf, 0.05f);
+    CHECK(std::isfinite(b.psi));
+    CHECK(std::isfinite(b.peak_psi));
+
+    DragTimerState d;
+    d.update(0.0f, 0.0f, 0.0f, 0.016f);
+    d.update(nan, inf, nan, 0.016f);
+    CHECK(std::isfinite(d.t_0_60));
+    CHECK(std::isfinite(d.t_qmile));
+    CHECK(std::isfinite(d.brake_dist_m));
+    CHECK(std::isfinite(d.last_brake_m));
+}

@@ -346,15 +346,14 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Over-Rev Protection", "OVER-REV PROTECTION", "Refuses downshifts that would rev past this multiple of redline.",
       "Slide all the way left to turn Off and allow money-shifts.", "", true, false, false}},
     {PauseRow::AutoFastShifts,
-     {"Auto Fast Shifts", "AUTOMATIC FAST SHIFTS", "Snappier shift timing when driving in automatic (D) mode.",
-      "Eliminates sluggish stock upshift pauses.", "AUTOMATIC UPGRADES", false, true, false}},
-    {PauseRow::AutoTempManual,
-     {"Temp Manual in D", "TEMPORARY MANUAL IN D", "Native Auto (stock) only: does not apply to Real Auto (PRND).",
-      "Tap shift up/down to briefly hold a gear; returns to D after cruising or stopping.", "", false, true, false}},
+     {"Auto Fast Shifts", "REAL AUTO FAST SHIFTS", "Snappier shift timing when driving in Real Auto (D) mode.",
+      "Eliminates sluggish stock upshift pauses without altering Native Auto.", "REAL AUTO UPGRADES", false, true,
+      false}},
     {PauseRow::AutoHoldGear,
-     {"Hold Gear on Coast", "HOLD GEAR ON COAST (D)",
-      "Prevents automatic mode from upshifting early when you lift off the gas.",
-      "Keeps the car in the powerband through corners.", "", false, true, false}},
+     {"Hold Gear on Coast", "HOLD GEAR ON COAST (REAL AUTO)",
+      "Prevents Real Auto (D) from upshifting early when you lift off the gas.",
+      "Keeps the car in the powerband through corners while still downshifting cleanly when slowing down.", "", false,
+      true, false}},
     {PauseRow::IdleCreep,
      {"Idle Creep", "IDLE CREEP", "Gentle automatic creep in 1st, 2nd, and Reverse when off brakes and clutch.",
       "Disabled automatically in Park (P) and 3rd+ gears.", "SHIFT & COAST FEEL", false, true, false}},
@@ -765,7 +764,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::KbSoftThrottle,
      {"Keyboard Soft Throttle", "KEYBOARD SOFT / CRUISE THROTTLE",
       "Single W hold cruises at partial throttle like a gentle trigger press; double-tap W for 100% full gas.",
-      "Keeps 1st gear quiet and smooth on keyboard without affecting controllers.", "", false, true, false}},
+      "Applies in Manual and Real Auto without affecting Native Auto or controllers.", "", false, true, false}},
     {PauseRow::KbSoftThrottleCap,
      {"Soft Throttle Cap", "KEYBOARD SOFT THROTTLE CEILING",
       "Throttle percentage applied on a single W hold before double-tapping for full gas (20% to 85%).",
@@ -907,7 +906,6 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::AutoParkServiceMenu, &Config::auto_park_service_menu},
     {PauseRow::RevRetention, &Config::rev_retention},
     {PauseRow::AutoFastShifts, &Config::auto_fast_shifts},
-    {PauseRow::AutoTempManual, &Config::auto_temp_manual},
     {PauseRow::AutoHoldGear, &Config::auto_hold_gear},
     {PauseRow::IdleCreep, &Config::idle_creep},
     {PauseRow::ShiftThrottleCut, &Config::shift_throttle_cut},
@@ -999,7 +997,7 @@ void append_transmission_rows(const Config& cfg, std::vector<PauseRow>& rows) {
                 {PauseRow::StartManual, PauseRow::RealAutoMode, PauseRow::StartGear, PauseRow::RequireClutchToShift,
                  PauseRow::AutoDownshiftFirst, PauseRow::ReverseLockoutMoving, PauseRow::AutoParkServiceMenu,
                  PauseRow::ClutchBite, PauseRow::RevRetention, PauseRow::OverRevLimit, PauseRow::AutoFastShifts,
-                 PauseRow::AutoTempManual, PauseRow::AutoHoldGear, PauseRow::IdleCreep});
+                 PauseRow::AutoHoldGear, PauseRow::IdleCreep});
     if (cfg.idle_creep) rows.push_back(PauseRow::CreepStrength);
     rows.push_back(PauseRow::ShiftThrottleCut);
     if (cfg.shift_throttle_cut) rows.push_back(PauseRow::ShiftThrottleCutMs);
@@ -1024,8 +1022,8 @@ void append_performance_rows(const Config& cfg, std::vector<PauseRow>& rows) {
     }
     rows.push_back(PauseRow::OverrunBurble);
     if (cfg.overrun_burble) {
-        rows.insert(rows.end(), {PauseRow::BurbleIntensity, PauseRow::BurbleDurationMs, PauseRow::BurbleMinRpmPct,
-                                 PauseRow::BurbleMinSpeedMph});
+        rows.insert(rows.end(), {PauseRow::BurbleMaxPops, PauseRow::BurbleIntensity, PauseRow::BurbleDurationMs,
+                                 PauseRow::BurbleMinRpmPct, PauseRow::BurbleMinSpeedMph});
     }
     rows.push_back(PauseRow::ExhaustFlames);
     if (cfg.exhaust_flames != ExhaustFlameMode::Off) {
@@ -1768,8 +1766,6 @@ bool PauseMenuState::toggle_value(PauseRow row) const {
             return cfg.rev_retention;
         case PauseRow::AutoFastShifts:
             return cfg.auto_fast_shifts;
-        case PauseRow::AutoTempManual:
-            return cfg.auto_temp_manual;
         case PauseRow::AutoHoldGear:
             return cfg.auto_hold_gear;
         case PauseRow::IdleCreep:

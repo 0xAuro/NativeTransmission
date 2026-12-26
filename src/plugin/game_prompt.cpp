@@ -1,6 +1,9 @@
 #include "plugin/game_prompt.hpp"
 
+// clang-format off
 #include <windows.h>
+#include <tlhelp32.h>
+// clang-format on
 
 #include <algorithm>
 #include <array>
@@ -9,8 +12,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <cwctype>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <vise.hpp>
 #include <vise/game_ui.hpp>
@@ -43,6 +49,42 @@ std::uint32_t g_texture = 0;
 float g_atlas_w = 0, g_atlas_h = 0;
 AtlasFont g_font;
 AtlasRect g_button{}, g_button_a{};
+std::vector<std::pair<std::string, AtlasRect>> g_atlas_icons;
+std::uint32_t g_cached_cfg_gen = 0;
+std::uint32_t g_cached_gauge_toggle = 0;
+bool g_cached_gauge_init = false;
+
+bool is_nfp_module_loaded() {
+    if (GetModuleHandleW(L"NativeFirstPerson.asi") != nullptr) return true;
+    // Detect VISE .vise-hot shadow copies (e.g. NativeFirstPerson.<hash>.asi).
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    MODULEENTRY32W me{};
+    me.dwSize = sizeof(me);
+    bool found = false;
+    if (Module32FirstW(snap, &me)) {
+        do {
+            std::wstring lower(me.szModule);
+            for (wchar_t& ch : lower) ch = static_cast<wchar_t>(std::towlower(ch));
+            if (lower.find(L"nativefirstperson") != std::wstring::npos) {
+                found = true;
+                break;
+            }
+        } while (Module32NextW(snap, &me));
+    }
+    CloseHandle(snap);
+    return found;
+}
+
+bool bytes_match_prompt(const void* at, const void* expected, std::size_t len) {
+    __try {
+        return std::memcmp(at, expected, len) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool text_prompt_hide(std::int32_t& handle);
 
 float g_alpha = 0.0f;
 double g_show_delay = 0.0;
@@ -108,10 +150,11 @@ bool call_prompt_u32_u32(std::uint64_t hash, std::int32_t handle, std::uint32_t 
     return call_native(g_host, hash, c);
 }
 
-void text_prompt_hide(std::int32_t& handle) {
-    if (handle == 0) return;
-    (void)call_prompt_u32(game::native::kUiPromptDelete, handle);
+bool text_prompt_hide(std::int32_t& handle) {
+    if (handle == 0) return true;
+    const bool ok = call_prompt_u32(game::native::kUiPromptDelete, handle);
     handle = 0;
+    return ok;
 }
 
 bool text_prompt_is_valid(std::int32_t handle) {
@@ -304,8 +347,12 @@ void ensure_atlas_prompt_observer() {
     if (g_host->target_image != nullptr && g_host->target_image(g_host->ctx, &img) == VISE_OK &&
         img.base_address != 0) {
         g_prompt_mgr_global.store(static_cast<std::uintptr_t>(img.base_address + game::kPromptMgrGlobalRva), kRelaxed);
+        static constexpr std::array<std::uint8_t, 12> kRegPromptPrologue = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54,
+                                                                            0x56, 0x57, 0x55, 0x53, 0x48, 0x83};
+        const auto* target = reinterpret_cast<const void*>(img.base_address + game::kRegisterPromptRva);
         const vise::Host api(g_host);
-        if (api.register_hook<RegisterPromptFn>(game::kRegisterPromptRva, &register_prompt_detour, &g_reg_prompt_orig,
+        if (bytes_match_prompt(target, kRegPromptPrologue.data(), kRegPromptPrologue.size()) &&
+            api.register_hook<RegisterPromptFn>(game::kRegisterPromptRva, &register_prompt_detour, &g_reg_prompt_orig,
                                                 &g_reg_prompt_hook) == VISE_OK) {
             MT_INFO("hud: dynamic camera-menu prompt observer installed (prompt_mgr + register_prompt)");
         } else {
@@ -384,8 +431,14 @@ int observed_extra_prompt_rows(std::uint64_t now, bool log_changes) {
         }
         return extra;
     }
-    // Fallback before the first hold-DOWN cycle if NativeFirstPerson.asi is loaded.
-    const int base_extra = GetModuleHandleW(L"NativeFirstPerson.asi") != nullptr ? 1 : 0;
+    // Fallback before the first hold-DOWN cycle if NativeFirstPerson is loaded.
+    static bool nfp_checked = false;
+    static bool nfp_present = false;
+    if (!nfp_checked) {
+        nfp_checked = true;
+        nfp_present = is_nfp_module_loaded();
+    }
+    const int base_extra = nfp_present ? 1 : 0;
     return std::clamp(base_extra + waypoint_row, -1, 4);
 }
 
@@ -431,7 +484,15 @@ bool take(const vise_gameui_atlas& a, std::string& why) {
         why = "no font";
         return false;
     }
-    const std::string icon = atlas_button_icon(button_name(config().gauge_toggle));
+    g_atlas_icons.clear();
+    g_atlas_icons.reserve(a.icon_count);
+    for (std::uint32_t i = 0; i < a.icon_count; ++i) {
+        const auto& r = a.icons[i];
+        if (r.name != nullptr) {
+            g_atlas_icons.emplace_back(r.name, AtlasRect{r.x, r.y, r.w, r.h});
+        }
+    }
+    const std::string icon = atlas_button_icon(button_name(g_cached_gauge_toggle));
     if (!find_icon(a, icon, g_button) || !find_icon(a, "btn_a", g_button_a)) {
         why = "no " + icon + " picture";
         return false;
@@ -504,11 +565,32 @@ bool draw(const Sprite& s, float vw, float vh) {
 
 void VISE_CALL tick(void* /*user*/, double dt) {
     const SharedState& s = shared();
-    const bool want = s.gauge_prompt.load(kRelaxed) && s.vehicle() == InVehicle::Yes && !s.screen_hidden.load(kRelaxed);
+    const std::uint32_t gen = s.config_gen.load(std::memory_order_acquire);
+    if (!g_cached_gauge_init || gen != g_cached_cfg_gen) {
+        g_cached_gauge_init = true;
+        g_cached_cfg_gen = gen;
+        const std::uint32_t next_btn = config().gauge_toggle;
+        if (next_btn != g_cached_gauge_toggle) {
+            g_cached_gauge_toggle = next_btn;
+            if (g_state == Atlas::Ready && next_btn != 0u) {
+                const std::string icon = atlas_button_icon(button_name(next_btn));
+                for (const auto& [name, rect] : g_atlas_icons) {
+                    if (name == icon) {
+                        g_button = rect;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    const bool active_binding = s.gauge_ready.load(kRelaxed) && g_cached_gauge_toggle != 0u;
+    const bool want = active_binding && s.gauge_prompt.load(kRelaxed) && s.vehicle() == InVehicle::Yes &&
+                      !s.screen_hidden.load(kRelaxed);
+    const std::uint32_t action = active_binding ? control_action_for_button(g_cached_gauge_toggle) : 0u;
 
     // Tier 1: HUD::UI_PROMPT_SET_TEXT + VISE text_key (universal across all hosts,
-    // including TTAS spinfix hosts where 0x4B40's prologue differs from stock).
-    const std::uint32_t action = control_action_for_button(config().gauge_toggle);
+    // including spinfix hosts where 0x4B40's prologue differs from stock).
     if (step_text_key_prompt(want, action)) {
         if (g_native_id != 0u) {
             native_prompt_hide(g_native_id);
@@ -537,7 +619,7 @@ void VISE_CALL tick(void* /*user*/, double dt) {
                 if (!g_native_logged) {
                     g_native_logged = true;
                     MT_INFO("hud: registered native UI prompt via VISE GameUI (%s)",
-                            std::string(button_name(config().gauge_toggle)).c_str());
+                            std::string(button_name(g_cached_gauge_toggle)).c_str());
                 }
                 return;
             }
@@ -554,7 +636,7 @@ void VISE_CALL tick(void* /*user*/, double dt) {
         g_native_action = 0u;
     }
 
-    if (!g_has_game_atlas_api) return;
+    if (!active_binding || !g_has_game_atlas_api) return;
     ensure_atlas_prompt_observer();
     if (g_state == Atlas::Asking) ask_for_atlas(dt);
     if (g_state != Atlas::Ready) return;
@@ -624,7 +706,12 @@ void VISE_CALL tick(void* /*user*/, double dt) {
 }  // namespace
 
 void game_prompt_install(const vise_host_api_v1* host) {
-    if (vise_handle_valid(g_tick) || !shared().gauge_ready.load(kRelaxed) || config().gauge_toggle == 0) return;
+    if (host == nullptr || vise_handle_valid(g_tick)) return;
+
+    g_cached_cfg_gen = shared().config_gen.load(std::memory_order_acquire);
+    g_cached_gauge_toggle = config().gauge_toggle;
+    g_cached_gauge_init = true;
+    g_atlas_icons.clear();
 
     g_text_prompt_handle = 0;
     g_text_prompt_action = 0u;
@@ -641,7 +728,6 @@ void game_prompt_install(const vise_host_api_v1* host) {
 
     const HMODULE core = GetModuleHandleW(L"vise_core.dll");
     const auto get = core ? reinterpret_cast<GetGameUiFn>(GetProcAddress(core, "vise_core_get_gameui_api")) : nullptr;
-    alignas(void*) std::uint8_t ui_buf[sizeof(vise_gameui_api_v1) + sizeof(void*)]{};
     constexpr std::size_t kAtlasNeeded =
         offsetof(vise_gameui_api_v1, game_atlas) + sizeof(vise_gameui_api_v1::game_atlas);
     constexpr std::size_t kTextKeyNeeded =
@@ -649,8 +735,8 @@ void game_prompt_install(const vise_host_api_v1* host) {
     constexpr std::size_t kPromptNeeded =
         offsetof(vise_gameui_api_v1, prompt_shown) + sizeof(vise_gameui_api_v1::prompt_shown);
     vise_gameui_api_v1 ui{};
-    if (get != nullptr && get(ui_buf, sizeof(ui_buf)) != 0) {
-        std::memcpy(&ui, ui_buf, sizeof(ui));
+    if (get != nullptr && get(&ui, static_cast<std::uint32_t>(sizeof(ui))) != 0) {
+        ui.size = std::min<std::uint32_t>(ui.size, static_cast<std::uint32_t>(sizeof(ui)));
         if (ui.version == VISE_GAMEUI_API_VERSION && ui.ctx != nullptr) {
             g_has_game_atlas_api = ui.size >= kAtlasNeeded && ui.game_atlas != nullptr;
             g_has_text_key_api = ui.size >= kTextKeyNeeded && ui.text_key != nullptr && ui.text_key_release != nullptr;
@@ -689,17 +775,20 @@ void game_prompt_install(const vise_host_api_v1* host) {
     // Only install the fallback prompt observer at startup when VISE GameUI native prompts
     // cannot handle the configured gauge_toggle button; otherwise defer hooking
     // register_prompt unless prompt_show_for fails at runtime.
-    if ((!g_has_text_key_api && !g_has_native_prompt_api) || control_action_for_button(config().gauge_toggle) == 0u) {
+    if (g_cached_gauge_toggle != 0u &&
+        ((!g_has_text_key_api && !g_has_native_prompt_api) || control_action_for_button(g_cached_gauge_toggle) == 0u)) {
         ensure_atlas_prompt_observer();
     }
 }
 
 void game_prompt_shutdown(const vise_host_api_v1* host) {
     if (vise_handle_valid(g_reg_prompt_hook) && host != nullptr && host->unregister_hook != nullptr) {
-        host->unregister_hook(host->ctx, g_reg_prompt_hook);
+        if (const vise_status_t st = host->unregister_hook(host->ctx, g_reg_prompt_hook); st != VISE_OK) {
+            MT_WARN("hud: register_prompt unregister_hook returned %s", vise_status_name(st));
+        }
     }
     g_reg_prompt_hook = {};
-    g_reg_prompt_orig = nullptr;
+    // Keep g_reg_prompt_orig non-null so any in-flight trampoline call cannot jump to 0x0.
     g_has_prompt_stack_api = false;
     g_observer_initialized = false;
     g_prompt_mgr_global.store(0, kRelaxed);
@@ -710,14 +799,18 @@ void game_prompt_shutdown(const vise_host_api_v1* host) {
         slot.seen_ms.store(0, kRelaxed);
         slot.baseline_ms.store(0, kRelaxed);
     }
-    if (vise_handle_valid(g_tick)) host->unregister_tick(host->ctx, g_tick);
+    if (vise_handle_valid(g_tick) && host != nullptr && host->unregister_tick != nullptr) {
+        host->unregister_tick(host->ctx, g_tick);
+    }
     g_tick = {};
-    text_prompt_hide(g_text_prompt_handle);
+    const bool prompt_hidden = text_prompt_hide(g_text_prompt_handle);
     g_text_prompt_action = 0u;
-    if (g_text_hash != 0u && g_has_text_key_api && g_ui.text_key_release != nullptr) {
+    if (prompt_hidden && g_text_hash != 0u && g_has_text_key_api && g_ui.text_key_release != nullptr) {
         (void)g_ui.text_key_release(g_ui.ctx, g_text_hash);
     }
     g_text_hash = 0u;
+    g_atlas_icons.clear();
+    g_cached_gauge_init = false;
     g_has_text_key_api = false;
     g_text_prompt_failed = false;
     g_text_prompt_logged = false;

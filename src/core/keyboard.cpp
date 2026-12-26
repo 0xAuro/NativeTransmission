@@ -196,7 +196,11 @@ float SoftThrottleState::step(bool enabled, bool throttle_down, float soft_cap, 
     prev_down = throttle_down;
 
     if (rising) {
-        if (last_press_ms != 0 && now_ms >= last_press_ms && (now_ms - last_press_ms) <= kThrottleDoubleTapMs) {
+        const bool from_double_tap =
+            last_press_ms != 0 && now_ms >= last_press_ms && (now_ms - last_press_ms) <= kThrottleDoubleTapMs;
+        const bool from_quick_repress =
+            last_release_ms != 0 && now_ms >= last_release_ms && (now_ms - last_release_ms) <= kThrottleRepressMs;
+        if (from_double_tap || from_quick_repress) {
             full_throttle = true;
         } else {
             full_throttle = false;
@@ -206,6 +210,9 @@ float SoftThrottleState::step(bool enabled, bool throttle_down, float soft_cap, 
         if (full_throttle) {
             full_throttle = false;
             last_press_ms = 0;
+            last_release_ms = 0;
+        } else {
+            last_release_ms = now_ms;
         }
     }
 

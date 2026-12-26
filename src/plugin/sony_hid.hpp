@@ -4,14 +4,18 @@
 // shoulder buttons and connection state for PlayStation icon auto-detection.
 #pragma once
 
-#include <hidsdi.h>
-#include <setupapi.h>
+// clang-format off
 #include <windows.h>
+#include <hidsdi.h>
+#include <hidpi.h>
+#include <setupapi.h>
+// clang-format on
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cwctype>
@@ -70,7 +74,7 @@ inline std::optional<std::uint16_t> parse_report(Kind pad, const std::uint8_t* d
     // USB report 0x01 is 64 bytes (buttons at offset 8), BT simple report 0x01 is 10 bytes (offset 5).
     bool effective_bt = bluetooth;
     if (pad == Kind::DualSense && data[0] == 0x01u) {
-        if (!bluetooth && len <= 16u)
+        if (!bluetooth && len >= 10u && len <= 16u)
             effective_bt = true;
         else if (bluetooth && len >= 64u)
             effective_bt = false;
@@ -134,9 +138,11 @@ using Clock = std::chrono::steady_clock;
 struct Pad {
     Kind kind{};
     bool bluetooth = false;
+    std::wstring path_key;
     HANDLE handle = INVALID_HANDLE_VALUE;
     std::unique_ptr<OVERLAPPED> ov;
-    std::unique_ptr<std::array<std::uint8_t, 128>> buf;
+    std::unique_ptr<std::uint8_t[]> buf;
+    std::size_t buf_len = 0;
     bool pending = false;
     std::uint16_t state = 0;
 
@@ -146,9 +152,11 @@ struct Pad {
     Pad(Pad&& o) noexcept
         : kind(o.kind),
           bluetooth(o.bluetooth),
+          path_key(std::move(o.path_key)),
           handle(std::exchange(o.handle, INVALID_HANDLE_VALUE)),
           ov(std::move(o.ov)),
           buf(std::move(o.buf)),
+          buf_len(std::exchange(o.buf_len, 0)),
           pending(std::exchange(o.pending, false)),
           state(o.state) {}
     Pad& operator=(Pad&& o) noexcept {
@@ -156,9 +164,11 @@ struct Pad {
             close();
             kind = o.kind;
             bluetooth = o.bluetooth;
+            path_key = std::move(o.path_key);
             handle = std::exchange(o.handle, INVALID_HANDLE_VALUE);
             ov = std::move(o.ov);
             buf = std::move(o.buf);
+            buf_len = std::exchange(o.buf_len, 0);
             pending = std::exchange(o.pending, false);
             state = o.state;
         }
@@ -184,7 +194,8 @@ struct Pad {
     }
 
     bool start() {
-        const BOOL ok = ReadFile(handle, buf->data(), static_cast<DWORD>(buf->size()), nullptr, ov.get());
+        if (!buf || buf_len == 0) return false;
+        const BOOL ok = ReadFile(handle, buf.get(), static_cast<DWORD>(buf_len), nullptr, ov.get());
         if (!ok && GetLastError() != ERROR_IO_PENDING) return false;
         pending = true;
         return true;
@@ -197,24 +208,42 @@ struct Pad {
             DWORD read = 0;
             pending = false;
             if (!GetOverlappedResult(handle, ov.get(), &read, FALSE)) return false;
-            const std::size_t n = std::min<std::size_t>(read, buf->size());
-            if (auto parsed = parse_report(kind, buf->data(), n, bluetooth)) state = *parsed;
+            const std::size_t n = std::min<std::size_t>(read, buf_len);
+            if (auto parsed = parse_report(kind, buf.get(), n, bluetooth)) state = *parsed;
         }
         return true;
     }
 };
 
-inline std::optional<Pad> open_pad(const wchar_t* path) {
+inline std::optional<std::uint16_t> gamepad_hid_input_len(HANDLE probe) {
+    PHIDP_PREPARSED_DATA preparsed = nullptr;
+    if (!HidD_GetPreparsedData(probe, &preparsed) || preparsed == nullptr) return std::nullopt;
+    HIDP_CAPS caps{};
+    const NTSTATUS st = HidP_GetCaps(preparsed, &caps);
+    HidD_FreePreparsedData(preparsed);
+    if (st != HIDP_STATUS_SUCCESS || caps.UsagePage != 0x01u || (caps.Usage != 0x05u && caps.Usage != 0x04u)) {
+        return std::nullopt;
+    }
+    return caps.InputReportByteLength;
+}
+
+inline std::wstring lowercase_path(const wchar_t* path) {
+    std::wstring lower(path);
+    for (wchar_t& ch : lower) ch = static_cast<wchar_t>(std::towlower(ch));
+    return lower;
+}
+
+inline std::optional<Pad> open_pad(const wchar_t* path, const std::wstring& path_key) {
     constexpr DWORD kShare = FILE_SHARE_READ | FILE_SHARE_WRITE;
     HANDLE probe = CreateFileW(path, 0, kShare, nullptr, OPEN_EXISTING, 0, nullptr);
     if (probe == INVALID_HANDLE_VALUE) return std::nullopt;
     HIDD_ATTRIBUTES attrs{};
     attrs.Size = sizeof(attrs);
     const BOOLEAN ok = HidD_GetAttributes(probe, &attrs);
+    const auto kind = ok ? classify(attrs.VendorID, attrs.ProductID) : std::nullopt;
+    const auto input_len = kind ? gamepad_hid_input_len(probe) : std::nullopt;
     CloseHandle(probe);
-    if (!ok) return std::nullopt;
-    const auto kind = classify(attrs.VendorID, attrs.ProductID);
-    if (!kind) return std::nullopt;
+    if (!kind || !input_len) return std::nullopt;
 
     HANDLE h = CreateFileW(path, FILE_GENERIC_READ, kShare, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
     if (h == INVALID_HANDLE_VALUE) return std::nullopt;
@@ -225,25 +254,24 @@ inline std::optional<Pad> open_pad(const wchar_t* path) {
     }
     Pad p;
     p.kind = *kind;
-    std::wstring lower(path);
-    for (wchar_t& ch : lower) ch = static_cast<wchar_t>(std::towlower(ch));
-    p.bluetooth = lower.find(L"00001124-0000-1000-8000-00805f9b34fb") != std::wstring::npos ||
-                  lower.find(L"00001812-0000-1000-8000-00805f9b34fb") != std::wstring::npos ||
-                  lower.find(L"bthenum") != std::wstring::npos;
+    p.path_key = path_key;
+    p.bluetooth = path_key.find(L"00001124-0000-1000-8000-00805f9b34fb") != std::wstring::npos ||
+                  path_key.find(L"00001812-0000-1000-8000-00805f9b34fb") != std::wstring::npos ||
+                  path_key.find(L"bthenum") != std::wstring::npos || *input_len > 64u;
     p.handle = h;
     p.ov = std::make_unique<OVERLAPPED>();
     *p.ov = {};
     p.ov->hEvent = ev;
-    p.buf = std::make_unique<std::array<std::uint8_t, 128>>();
+    p.buf_len = std::max<std::size_t>(128u, static_cast<std::size_t>(*input_len));
+    p.buf = std::make_unique<std::uint8_t[]>(p.buf_len);
     return p;
 }
 
-inline std::vector<Pad> scan_pads() {
-    std::vector<Pad> found;
+inline void merge_scan_pads(std::vector<Pad>& pads) {
     GUID guid{};
     HidD_GetHidGuid(&guid);
     HDEVINFO set = SetupDiGetClassDevsW(&guid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-    if (set == INVALID_HANDLE_VALUE) return found;
+    if (set == INVALID_HANDLE_VALUE) return;
 
     constexpr std::size_t kPathOff = offsetof(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath);
     for (DWORD index = 0;; ++index) {
@@ -257,20 +285,23 @@ inline std::vector<Pad> scan_pads() {
         auto* detail = reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W*>(storage.data());
         detail->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
         if (!SetupDiGetDeviceInterfaceDetailW(set, &iface, detail, size, nullptr, nullptr)) continue;
-        if (auto p = open_pad(detail->DevicePath)) found.push_back(std::move(*p));
+        const std::wstring key = lowercase_path(detail->DevicePath);
+        const bool already = std::any_of(pads.begin(), pads.end(), [&](const Pad& p) { return p.path_key == key; });
+        if (already) continue;
+        if (auto p = open_pad(detail->DevicePath, key)) pads.push_back(std::move(*p));
     }
     SetupDiDestroyDeviceInfoList(set);
-    return found;
 }
 
 struct State {
     std::atomic<std::uint16_t> latest{0};
     std::atomic<bool> connected{false};
     std::atomic<bool> stop_flag{false};
+    std::atomic<std::uint64_t> last_wanted_ms{0};
+    std::atomic<bool> worker_idle{true};
     std::mutex mu;
-    bool has_wanted = false;
+    std::condition_variable cv;
     bool active_shutdown = false;
-    Clock::time_point last_wanted{};
     std::thread worker;
 };
 
@@ -280,9 +311,10 @@ inline State& state() {
 }
 
 inline bool is_wanted() {
-    auto& s = state();
-    std::lock_guard<std::mutex> lock(s.mu);
-    return s.has_wanted && (Clock::now() - s.last_wanted) <= std::chrono::seconds(1);
+    const std::uint64_t last = state().last_wanted_ms.load(std::memory_order_relaxed);
+    if (last == 0) return false;
+    const std::uint64_t now = GetTickCount64();
+    return now >= last && (now - last) <= 1000u;
 }
 
 inline void worker_loop() {
@@ -298,15 +330,19 @@ inline void worker_loop() {
             s.connected.store(false, std::memory_order_release);
             s.latest.store(0, std::memory_order_release);
             has_scan = false;
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            std::unique_lock<std::mutex> lock(s.mu);
+            s.worker_idle.store(true, std::memory_order_release);
+            s.cv.wait(lock, [&] { return s.stop_flag.load(std::memory_order_acquire) || is_wanted(); });
+            s.worker_idle.store(false, std::memory_order_release);
             continue;
         }
         const auto now = Clock::now();
-        if (pads.empty() && (!has_scan || now >= next_scan)) {
-            pads = scan_pads();
+        if (!has_scan || now >= next_scan) {
+            const std::size_t before = pads.size();
+            merge_scan_pads(pads);
             has_scan = true;
             next_scan = now + std::chrono::seconds(2);
-            if (!pads.empty() && !logged) {
+            if (pads.size() > before && !logged) {
                 logged = true;
                 MT_INFO("pause menu: reading PlayStation pad from HID (%zu connected)", pads.size());
             }
@@ -328,16 +364,22 @@ inline void worker_loop() {
 
 }  // namespace detail
 
+inline void start() {
+    auto& s = detail::state();
+    std::lock_guard<std::mutex> lock(s.mu);
+    if (!s.active_shutdown && !s.worker.joinable()) {
+        s.stop_flag.store(false, std::memory_order_release);
+        s.worker = std::thread(detail::worker_loop);
+    }
+}
+
+// Lock-free on the DX12 Present thread: updates atomic wanted timestamp and wakes the
+// parked worker only on idle -> active transition.
 inline std::pair<std::uint16_t, bool> buttons() {
     auto& s = detail::state();
-    {
-        std::lock_guard<std::mutex> lock(s.mu);
-        s.has_wanted = true;
-        s.last_wanted = detail::Clock::now();
-        if (!s.active_shutdown && !s.worker.joinable()) {
-            s.stop_flag.store(false, std::memory_order_release);
-            s.worker = std::thread(detail::worker_loop);
-        }
+    s.last_wanted_ms.store(GetTickCount64(), std::memory_order_relaxed);
+    if (s.worker_idle.exchange(false, std::memory_order_acq_rel)) {
+        s.cv.notify_one();
     }
     return {s.latest.load(std::memory_order_acquire), s.connected.load(std::memory_order_acquire)};
 }
@@ -351,10 +393,13 @@ inline void stop() {
         s.stop_flag.store(true, std::memory_order_release);
         to_join = std::move(s.worker);
     }
+    s.cv.notify_all();
     if (to_join.joinable()) to_join.join();
     {
         std::lock_guard<std::mutex> lock(s.mu);
         s.active_shutdown = false;
+        s.worker_idle.store(true, std::memory_order_release);
+        s.last_wanted_ms.store(0, std::memory_order_relaxed);
     }
 }
 

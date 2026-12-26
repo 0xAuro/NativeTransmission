@@ -12,6 +12,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#if defined(_MSC_VER) || defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#endif
 
 namespace mt {
 
@@ -206,7 +209,8 @@ struct TriggerOut {
 inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt, bool in_reverse, float road_speed_ms,
                                         std::int16_t creep_trigger = 0, bool parked = false, bool clutch = false,
                                         std::optional<float> forward_speed_ms = std::nullopt,
-                                        bool burnout_two_pedal = false, bool has_reverse_gear = true) {
+                                        bool burnout_two_pedal = false, bool has_reverse_gear = true,
+                                        bool burnout_line_lock = false) {
     const float signed_spd =
         forward_speed_ms.has_value() ? *forward_speed_ms : (in_reverse ? -road_speed_ms : road_speed_ms);
     const bool moving_fwd = signed_spd > kStoppedSpeedMs;
@@ -232,6 +236,8 @@ inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt
     const std::int16_t coast_floor = (clutch && !braking) ? kClutchCoastRt : std::int16_t{0};
     const std::int16_t floor_rt = creep_trigger > coast_floor ? creep_trigger : coast_floor;
     if (braking) {
+        // Line-Lock burnout: suppress rear brake trigger while mid_hooks clamps front wheels.
+        if (burnout_line_lock && raw_rt >= 19000) return {std::int16_t{0}, raw_rt};
         // Two-Pedal standing burnout: pass both brake (LT) and gas (RT) through while
         // gearbox_hook locks out Reverse so RAGE performs a native brake-stand burnout.
         if (burnout_two_pedal && raw_rt >= 19000) return {raw_lt, raw_rt};
@@ -325,6 +331,20 @@ inline StallStep step_stall_state(bool stalled, float stall_sec, bool engine_on,
     return {false, 0.0f, EngineCmd::None};
 }
 
+// True when Real Auto's Hold Gear on Coast should prevent early upshifting (capping kHighest
+// only — never kLowest, so natural downshifts on braking/deceleration still happen cleanly).
+inline bool should_hold_auto_gear(bool enabled, float driver_gas, float engine_throttle, float driver_brake,
+                                  float road_speed_ms, std::int32_t engaged, std::int32_t first, std::int32_t count) {
+    return enabled && driver_gas < 0.05f && engine_throttle < 0.05f && driver_brake <= kBrakeCancelNorm &&
+           road_speed_ms > 4.0f && engaged >= first && engaged < count;
+}
+
+// True when a throttle cap (TCS/ESC, rev limiter, or keyboard soft throttle) should write
+// kPedalGasKey to trim active driver gas. Never injects positive gas when off-throttle.
+inline bool should_apply_gas_cap(float gas_cap, float driver_gas) {
+    return gas_cap < 0.99f && driver_gas > gas_cap;
+}
+
 // Whether automatic mode should keep the brake lights illuminated while the car
 // is fully stopped with the engine running (after forward driving or reversing).
 // Releases immediately on gas (RT), reverse/brake trigger (LT), gearbox throttle,
@@ -392,9 +412,16 @@ inline bool clutch_may_replace(std::int32_t drive_state) {
     return drive_state >= 0 && drive_state <= 4;
 }
 
-// Per-gearbox table for restoring drive states replaced with kDriveStateNone.
-// Prevents a car from being permanently orphaned in kDriveStateNone when the
-// player exits, pauses, or switches vehicles before that car's next physics step.
+struct SavedDriveEntry {
+    std::int32_t drive_state = 0;
+    float clutch_now = 1.0f;
+    float clutch_target = 1.0f;
+    bool has_clutch = false;
+};
+
+// Per-gearbox table for restoring drive states (and optional progressive clutch values)
+// replaced with kDriveStateNone or kDriveStateClutch. Prevents a car from being permanently
+// orphaned when the player exits, pauses, or switches vehicles before its next physics step.
 template <std::size_t Capacity = 16>
 class DriveStateTable {
 public:
@@ -402,41 +429,29 @@ public:
     std::size_t size() const noexcept { return count_.load(std::memory_order_acquire); }
 
     bool save(std::uintptr_t key, std::int32_t drive_state) noexcept {
-        if (key == 0 || !clutch_may_replace(drive_state)) return false;
-        lock();
-        std::size_t free_idx = Capacity;
-        for (std::size_t i = 0; i < Capacity; ++i) {
-            if (slots_[i].key == key) {
-                slots_[i].drive_state = drive_state;
-                unlock();
-                return true;
-            }
-            if (slots_[i].key == 0 && free_idx == Capacity) {
-                free_idx = i;
-            }
-        }
-        if (free_idx == Capacity) {
-            unlock();
-            return false;
-        }
-        slots_[free_idx].key = key;
-        slots_[free_idx].drive_state = drive_state;
-        count_.fetch_add(1, std::memory_order_release);
-        unlock();
-        return true;
+        return save_entry(key, SavedDriveEntry{drive_state, 1.0f, 1.0f, false});
+    }
+
+    bool save_with_clutch(std::uintptr_t key, std::int32_t drive_state, float clutch_now,
+                          float clutch_target) noexcept {
+        return save_entry(key, SavedDriveEntry{drive_state, clutch_now, clutch_target, true});
     }
 
     std::optional<std::int32_t> take(std::uintptr_t key) noexcept {
+        if (const auto entry = take_entry(key)) return entry->drive_state;
+        return std::nullopt;
+    }
+
+    std::optional<SavedDriveEntry> take_entry(std::uintptr_t key) noexcept {
         if (key == 0 || count_.load(std::memory_order_acquire) == 0) return std::nullopt;
         lock();
         for (std::size_t i = 0; i < Capacity; ++i) {
             if (slots_[i].key == key) {
-                const std::int32_t state = slots_[i].drive_state;
-                slots_[i].key = 0;
-                slots_[i].drive_state = 0;
+                const SavedDriveEntry entry = slots_[i].entry;
+                slots_[i] = {};
                 count_.fetch_sub(1, std::memory_order_release);
                 unlock();
-                return state;
+                return entry;
             }
         }
         unlock();
@@ -445,6 +460,11 @@ public:
 
     template <typename Fn>
     void drain(Fn&& fn) noexcept {
+        drain_entries([&](std::uintptr_t key, const SavedDriveEntry& entry) { fn(key, entry.drive_state); });
+    }
+
+    template <typename Fn>
+    void drain_entries(Fn&& fn) noexcept {
         std::array<Slot, Capacity> snapshot{};
         std::size_t n = 0;
         lock();
@@ -457,18 +477,46 @@ public:
         count_.store(0, std::memory_order_release);
         unlock();
         for (std::size_t i = 0; i < n; ++i) {
-            fn(snapshot[i].key, snapshot[i].drive_state);
+            fn(snapshot[i].key, snapshot[i].entry);
         }
     }
 
 private:
     struct Slot {
         std::uintptr_t key = 0;
-        std::int32_t drive_state = 0;
+        SavedDriveEntry entry{};
     };
+
+    bool save_entry(std::uintptr_t key, const SavedDriveEntry& entry) noexcept {
+        if (key == 0 || !clutch_may_replace(entry.drive_state)) return false;
+        lock();
+        std::size_t free_idx = Capacity;
+        for (std::size_t i = 0; i < Capacity; ++i) {
+            if (slots_[i].key == key) {
+                slots_[i].entry = entry;
+                unlock();
+                return true;
+            }
+            if (slots_[i].key == 0 && free_idx == Capacity) {
+                free_idx = i;
+            }
+        }
+        if (free_idx == Capacity) {
+            unlock();
+            return false;
+        }
+        slots_[free_idx].key = key;
+        slots_[free_idx].entry = entry;
+        count_.fetch_add(1, std::memory_order_release);
+        unlock();
+        return true;
+    }
 
     void lock() noexcept {
         while (busy_.test_and_set(std::memory_order_acquire)) {
+#if defined(_MSC_VER) || defined(__x86_64__) || defined(__i386__)
+            _mm_pause();
+#endif
         }
     }
     void unlock() noexcept { busy_.clear(std::memory_order_release); }
@@ -516,8 +564,10 @@ struct SharedState {
     AtomicFloat plane_hold_level;                 // held aircraft throttle [0.20..1.0] when plane_hold_active
     std::atomic<bool> plane_toggle_req{false};    // gamepad X+B toggle request while in a plane
     std::atomic<std::int32_t> plane_step_req{0};  // gamepad +/-10% step request while plane hold is active
-    AtomicFloat lt;                               // left trigger 0..1 (raw physical)
-    AtomicFloat rt;                               // right trigger 0..1 (raw physical), for finding the player's car
+    AtomicFloat lt;                               // left trigger 0..1 (raw physical gamepad)
+    AtomicFloat rt;                               // right trigger 0..1 (raw physical gamepad)
+    AtomicFloat kb_gas;                           // keyboard throttle (W) 0..1 when focused & driving
+    AtomicFloat kb_brake;                         // keyboard brake (S) 0..1 when focused & driving
 
     // Input thread → HUD (overlay thread).
     std::atomic<std::int8_t> gauge_mode{static_cast<std::int8_t>(GaugeMode::Full)};  // Full -> GearOnly -> Off
@@ -620,7 +670,9 @@ struct SharedState {
     std::atomic<std::uint32_t> exhaust_smoke_seq{0};  // bumped to trigger exhaust smoke puff
 
     // Live hot-reloaded gameplay & diagnostic settings (written by ini_watch, read lock-free).
-    std::atomic<std::uint32_t> config_gen{0};  // bumped on every set_config() for live input rebinding
+    std::atomic<std::uint32_t> config_gen{0};      // bumped on every set_config() for live input rebinding
+    std::atomic<std::uint8_t> live_input_mode{2};  // InputMode::Auto (0=Gamepad, 1=Keyboard, 2=Auto)
+    std::atomic<bool> live_hud{true};
     std::atomic<bool> live_pause_menu{false};
     std::atomic<bool> live_real_auto_mode{false};
     std::atomic<bool> live_auto_downshift_first{true};
@@ -765,6 +817,39 @@ struct SharedState {
         clutch.store(false, std::memory_order_relaxed);
     }
 
+    // Combined physical driver gas / brake intent across gamepad triggers and keyboard W / S.
+    float driver_gas() const { return std::max(rt.load(), kb_gas.load()); }
+    float driver_brake() const { return std::max(lt.load(), kb_brake.load()); }
+
+    // Effective driver gas after keyboard soft-throttle capping (for HUD pedal bars & telemetry).
+    float effective_driver_gas() const {
+        const float kb = kb_gas.load();
+        const float eff_kb = kb_soft_active.load(std::memory_order_relaxed)
+                                 ? std::min(kb, std::clamp(kb_throttle_cap.load(), 0.0f, 1.0f))
+                                 : kb;
+        return std::max(rt.load(), eff_kb);
+    }
+
+    // Clears all active drivetrain/assist overrides (called on entering Native Auto / Stock and vehicle exit).
+    void clear_drivetrain_overrides() {
+        creep_target_ms.store(0.0f);
+        creep_torque_scale.store(0.0f);
+        limiter_throttle_cut.store(0.0f);
+        free_rev_norm.store(0.0f);
+        launch_staged.store(false, std::memory_order_relaxed);
+        launch_ready.store(false, std::memory_order_relaxed);
+        burnout_active.store(false, std::memory_order_relaxed);
+        burnout_line_lock.store(false, std::memory_order_relaxed);
+        burnout_two_pedal.store(false, std::memory_order_relaxed);
+        tcs_active.store(false, std::memory_order_relaxed);
+        esc_active.store(false, std::memory_order_relaxed);
+        yield_gear_lock.store(false, std::memory_order_relaxed);
+        jake_active.store(false, std::memory_order_relaxed);
+        temp_manual_gear.store(0, std::memory_order_relaxed);
+        kb_soft_active.store(false, std::memory_order_relaxed);
+        kb_throttle_cap.store(1.0f);
+    }
+
     // Tight staleness window for HUD visibility so opening the Pause Menu hides
     // the gauge promptly while still tolerating normal frame spacing.
     bool hud_probe_fresh(std::uint64_t now_ms) const {
@@ -855,6 +940,9 @@ struct SharedState {
         stalled.store(false, std::memory_order_relaxed);
         pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
         pending.store(0, std::memory_order_relaxed);
+        if (next == DriveMode::Stock) {
+            clear_drivetrain_overrides();
+        }
         toggles.fetch_add(1, std::memory_order_relaxed);
     }
 
@@ -934,7 +1022,7 @@ struct SharedState {
             neutral_gear.store(ra_neu, std::memory_order_relaxed);
             gear.store(ra_park ? -2 : (ra_neu ? 0 : (ra_rev ? -1 : 1)), std::memory_order_relaxed);
             if (ra_park || ra_neu || stalled.load(std::memory_order_relaxed) ||
-                !engine_running.load(std::memory_order_relaxed) || lt.load() > kBrakeCancelNorm) {
+                !engine_running.load(std::memory_order_relaxed) || driver_brake() > kBrakeCancelNorm) {
                 creep_target_ms.store(0.0f);
                 creep_torque_scale.store(0.0f);
             } else if (ra_rev) {
@@ -1001,7 +1089,7 @@ struct SharedState {
         }
         // Keep idle creep targets live in 1st / 2nd / Reverse even before PlayerDetect locks on.
         if (is_parked || stalled.load(std::memory_order_relaxed) || !engine_running.load(std::memory_order_relaxed) ||
-            lt.load() > kBrakeCancelNorm || clutch.load(std::memory_order_relaxed)) {
+            driver_brake() > kBrakeCancelNorm || clutch.load(std::memory_order_relaxed)) {
             creep_target_ms.store(0.0f);
             creep_torque_scale.store(0.0f);
         } else if (is_rev) {
@@ -1054,13 +1142,12 @@ struct SharedState {
         in_top_gear.store(false, std::memory_order_relaxed);
         rpm.store(0.0f);
         engine_throttle.store(0.0f);
-        creep_target_ms.store(0.0f);
-        creep_torque_scale.store(0.0f);
+        kb_gas.store(0.0f);
+        kb_brake.store(0.0f);
         pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
         park_req.store(false, std::memory_order_relaxed);
         unpark_req.store(false, std::memory_order_relaxed);
-        kb_soft_active.store(false, std::memory_order_relaxed);
-        kb_throttle_cap.store(1.0f);
+        clear_drivetrain_overrides();
         forward_speed.store(0.0f);
         forward_speed_valid.store(false, std::memory_order_relaxed);
         gauge_prompt.store(false, std::memory_order_relaxed);
@@ -1075,20 +1162,8 @@ struct SharedState {
         is_electric.store(false, std::memory_order_relaxed);
         veh_ecs_id.store(0, std::memory_order_relaxed);
         veh_ecs_gearbox.store(0, std::memory_order_relaxed);
-        launch_staged.store(false, std::memory_order_relaxed);
-        launch_ready.store(false, std::memory_order_relaxed);
-        burnout_active.store(false, std::memory_order_relaxed);
-        burnout_line_lock.store(false, std::memory_order_relaxed);
-        burnout_two_pedal.store(false, std::memory_order_relaxed);
-        tcs_active.store(false, std::memory_order_relaxed);
-        esc_active.store(false, std::memory_order_relaxed);
-        yield_gear_lock.store(false, std::memory_order_relaxed);
         truck_low_range.store(false, std::memory_order_relaxed);
         truck_split_hi.store(false, std::memory_order_relaxed);
-        jake_active.store(false, std::memory_order_relaxed);
-        temp_manual_gear.store(0, std::memory_order_relaxed);
-        free_rev_norm.store(0.0f);
-        limiter_throttle_cut.store(0.0f);
         boost_psi.store(0.0f);
         boost_peak_psi.store(0.0f);
         turbo_fitted.store(false, std::memory_order_relaxed);
