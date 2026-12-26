@@ -81,8 +81,59 @@ bool iequals_cstr(const char* a, const char* b) {
     return *a == '\0' && *b == '\0';
 }
 
+bool is_executable_host_fn(std::uintptr_t addr, std::uintptr_t image_base, std::size_t image_size) {
+    if (addr < 0x10000u || (addr >= image_base && addr < image_base + image_size)) return false;
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(reinterpret_cast<const void*>(addr), &mbi, sizeof(mbi)) == 0) return false;
+    if (mbi.State != MEM_COMMIT) return false;
+    const DWORD prot = mbi.Protect & 0xFFu;
+    return prot == PAGE_EXECUTE || prot == PAGE_EXECUTE_READ || prot == PAGE_EXECUTE_READWRITE ||
+           prot == PAGE_EXECUTE_WRITECOPY;
+}
+
+void* match_gameinput_descriptor(std::uintptr_t base, std::size_t image_size, const IMAGE_IMPORT_DESCRIPTOR& desc) {
+    if (desc.Name == 0 || desc.Name >= image_size) return nullptr;
+    const auto* dll_name = reinterpret_cast<const char*>(base + desc.Name);
+    if (!iequals_cstr(dll_name, "gameinput.dll")) return nullptr;
+
+    const std::uint32_t ilt_rva = desc.OriginalFirstThunk != 0 ? desc.OriginalFirstThunk : desc.FirstThunk;
+    const std::uint32_t iat_rva = desc.FirstThunk;
+    if (ilt_rva == 0 || iat_rva == 0 || ilt_rva >= image_size || iat_rva >= image_size) return nullptr;
+
+    const auto* ilt = reinterpret_cast<const IMAGE_THUNK_DATA64*>(base + ilt_rva);
+    const auto* iat = reinterpret_cast<const IMAGE_THUNK_DATA64*>(base + iat_rva);
+    for (std::size_t i = 0; ilt_rva + (i + 1) * sizeof(IMAGE_THUNK_DATA64) <= image_size &&
+                            iat_rva + (i + 1) * sizeof(IMAGE_THUNK_DATA64) <= image_size;
+         ++i) {
+        const std::uint64_t entry = ilt[i].u1.Ordinal;
+        if (entry == 0) break;
+        bool match = false;
+        if (IMAGE_SNAP_BY_ORDINAL64(entry)) {
+            match = IMAGE_ORDINAL64(entry) == 1;
+        } else if (entry + sizeof(WORD) + 1 < image_size) {
+            const auto* ibn = reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(base + entry);
+            match = std::strcmp(ibn->Name, "GameInputCreate") == 0;
+        }
+        const auto fn_addr = static_cast<std::uintptr_t>(iat[i].u1.Function);
+        if (match && is_executable_host_fn(fn_addr, base, image_size)) {
+            return reinterpret_cast<void*>(fn_addr);
+        }
+    }
+    return nullptr;
+}
+
+bool plausible_import_descriptor(std::size_t image_size, const IMAGE_IMPORT_DESCRIPTOR& desc) {
+    if (desc.Name == 0 || desc.Name >= image_size || desc.FirstThunk == 0 || desc.FirstThunk >= image_size) {
+        return false;
+    }
+    return desc.OriginalFirstThunk == 0 || desc.OriginalFirstThunk < image_size;
+}
+
 // Walks the loaded game image's PE import table to find the resolved IAT entry for
-// gameinput.dll ordinal #1 (or "GameInputCreate"). SEH-guarded with no C++ unwinders.
+// gameinput.dll ordinal #1 (or "GameInputCreate"). If the host repointed DataDirectory[IMPORT]
+// to the empty terminator so LoadLibraryExW skips console DLL resolution, walks backwards
+// through the intact import descriptors preceding that terminator (RVA-free, same strategy
+// as VISE v1.0.0's game_input_pad). SEH-guarded with no C++ unwinders.
 void* find_gameinput_create_in_iat(std::uintptr_t base, std::size_t image_size) {
     if (base == 0 || image_size < sizeof(IMAGE_DOS_HEADER)) return nullptr;
     __try {
@@ -96,39 +147,28 @@ void* find_gameinput_create_in_iat(std::uintptr_t base, std::size_t image_size) 
             return nullptr;
         }
         const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-        if (dir.VirtualAddress == 0 || dir.Size < sizeof(IMAGE_IMPORT_DESCRIPTOR)) return nullptr;
-        if (static_cast<std::size_t>(dir.VirtualAddress) + dir.Size > image_size) return nullptr;
+        const std::size_t dir_off = dir.VirtualAddress;
+        if (dir_off == 0 || dir_off + sizeof(IMAGE_IMPORT_DESCRIPTOR) > image_size) return nullptr;
 
-        const auto* desc = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress);
-        const std::size_t max_descs = dir.Size / sizeof(IMAGE_IMPORT_DESCRIPTOR);
-        for (std::size_t d = 0; d < max_descs && desc[d].Name != 0; ++d) {
-            if (desc[d].Name >= image_size) continue;
-            const auto* dll_name = reinterpret_cast<const char*>(base + desc[d].Name);
-            if (!iequals_cstr(dll_name, "gameinput.dll")) continue;
-
-            const std::uint32_t ilt_rva =
-                desc[d].OriginalFirstThunk != 0 ? desc[d].OriginalFirstThunk : desc[d].FirstThunk;
-            const std::uint32_t iat_rva = desc[d].FirstThunk;
-            if (ilt_rva == 0 || iat_rva == 0 || ilt_rva >= image_size || iat_rva >= image_size) continue;
-
-            const auto* ilt = reinterpret_cast<const IMAGE_THUNK_DATA64*>(base + ilt_rva);
-            const auto* iat = reinterpret_cast<const IMAGE_THUNK_DATA64*>(base + iat_rva);
-            for (std::size_t i = 0; ilt_rva + (i + 1) * sizeof(IMAGE_THUNK_DATA64) <= image_size &&
-                                    iat_rva + (i + 1) * sizeof(IMAGE_THUNK_DATA64) <= image_size;
-                 ++i) {
-                const std::uint64_t entry = ilt[i].u1.Ordinal;
-                if (entry == 0) break;
-                bool match = false;
-                if (IMAGE_SNAP_BY_ORDINAL64(entry)) {
-                    match = IMAGE_ORDINAL64(entry) == 1;
-                } else if (entry + sizeof(WORD) + 1 < image_size) {
-                    const auto* ibn = reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(base + entry);
-                    match = std::strcmp(ibn->Name, "GameInputCreate") == 0;
-                }
-                if (match && iat[i].u1.Function != 0) {
-                    return reinterpret_cast<void*>(iat[i].u1.Function);
-                }
+        constexpr std::size_t kMaxImportDescs = 1024;
+        const auto* head = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + dir_off);
+        if (head->Name != 0) {
+            for (std::size_t i = 0; i < kMaxImportDescs; ++i) {
+                const std::size_t off = dir_off + i * sizeof(IMAGE_IMPORT_DESCRIPTOR);
+                if (off + sizeof(IMAGE_IMPORT_DESCRIPTOR) > image_size) break;
+                const auto& desc = *reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + off);
+                if (!plausible_import_descriptor(image_size, desc)) break;
+                if (void* fn = match_gameinput_descriptor(base, image_size, desc)) return fn;
             }
+            return nullptr;
+        }
+        for (std::size_t i = 1; i <= kMaxImportDescs; ++i) {
+            const std::size_t step = i * sizeof(IMAGE_IMPORT_DESCRIPTOR);
+            if (step > dir_off) break;
+            const std::size_t off = dir_off - step;
+            const auto& desc = *reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + off);
+            if (!plausible_import_descriptor(image_size, desc)) break;
+            if (void* fn = match_gameinput_descriptor(base, image_size, desc)) return fn;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return nullptr;
