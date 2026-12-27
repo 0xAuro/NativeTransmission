@@ -118,3 +118,43 @@ TEST_CASE("hud_layout honors custom per-component placement and clamps out-of-bo
     CHECK(lay.boost.x + lay.boost.w <= 1920.0f - 15.9f);
     CHECK(lay.boost.y + lay.boost.h <= 1080.0f - 15.9f);
 }
+
+TEST_CASE("core_group_bounds encloses all 12 components when all are Auto") {
+    Config cfg;
+    const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, true, true, true, true, true, true, true);
+    const HudRect bounds = core_group_bounds(lay, cfg);
+    const HudRect all[] = {lay.core, lay.speed,   lay.speed_unit, lay.shift_light, lay.pedals, lay.boost,
+                           lay.fuel, lay.preview, lay.sensors,    lay.drift,       lay.gforce, lay.drag};
+    float expected_min_x = lay.core.x;
+    float expected_min_y = lay.core.y;
+    float expected_max_x = lay.core.x + lay.core.w;
+    float expected_max_y = lay.core.y + lay.core.h;
+    for (const HudRect& r : all) {
+        expected_min_x = std::min(expected_min_x, r.x);
+        expected_min_y = std::min(expected_min_y, r.y);
+        expected_max_x = std::max(expected_max_x, r.x + r.w);
+        expected_max_y = std::max(expected_max_y, r.y + r.h);
+    }
+    CHECK(bounds.x == doctest::Approx(expected_min_x));
+    CHECK(bounds.y == doctest::Approx(expected_min_y));
+    CHECK(bounds.x + bounds.w == doctest::Approx(expected_max_x));
+    CHECK(bounds.y + bounds.h == doctest::Approx(expected_max_y));
+    CHECK(bounds.w > lay.core.w);
+    CHECK(bounds.h > lay.core.h);
+}
+
+TEST_CASE("core_group_bounds excludes components pinned to Custom positions") {
+    Config cfg;
+    // Pin Speedometer (and therefore Auto Speed Unit) and Drag Timer to top-left corner far from Core.
+    cfg.hud_speed_x = 1.0f;
+    cfg.hud_speed_y = 1.0f;
+    cfg.hud_drag_x = 2.0f;
+    cfg.hud_drag_y = 2.0f;
+    const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, true, true, true, true, true, true, true);
+    const HudRect bounds = core_group_bounds(lay, cfg);
+    // Core is near bottom-right, so bounds must not stretch to top-left where Speed/Drag are pinned.
+    CHECK(bounds.x > lay.speed.x + lay.speed.w);
+    CHECK(bounds.y > lay.drag.y + lay.drag.h);
+    CHECK(bounds.x <= lay.core.x + 0.01f);
+    CHECK(bounds.y <= lay.shift_light.y + 0.01f);
+}

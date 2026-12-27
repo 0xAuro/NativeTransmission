@@ -976,7 +976,7 @@ void hud_draw_layout_preview(const vise_draw_api_v1* d, const Config& cfg, HudLa
             HudRect hr{};
             switch (highlight) {
                 case HudLayoutHighlight::Core:
-                    hr = lay.core;
+                    hr = core_group_bounds(lay, cfg);
                     break;
                 case HudLayoutHighlight::Speed:
                     hr = lay.speed;
