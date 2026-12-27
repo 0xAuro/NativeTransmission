@@ -156,4 +156,39 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     return out;
 }
 
+// Combined bounding rectangle of the Core Gauge plus every HUD component that currently moves
+// with it (i.e. remains in Auto mode rather than pinned to a Custom screen position).
+inline HudRect core_group_bounds(const HudLayout& lay, const Config& cfg) {
+    float min_x = lay.core.x;
+    float min_y = lay.core.y;
+    float max_x = lay.core.x + lay.core.w;
+    float max_y = lay.core.y + lay.core.h;
+
+    const auto include = [&](const HudRect& r) {
+        if (r.w > 0.0f && r.h > 0.0f) {
+            min_x = std::min(min_x, r.x);
+            min_y = std::min(min_y, r.y);
+            max_x = std::max(max_x, r.x + r.w);
+            max_y = std::max(max_y, r.y + r.h);
+        }
+    };
+    const auto is_auto = [](float x_pct, float y_pct) { return x_pct < 0.0f || y_pct < 0.0f; };
+
+    const bool speed_auto = is_auto(cfg.hud_speed_x, cfg.hud_speed_y);
+    if (speed_auto) include(lay.speed);
+    // Speed Unit in Auto mode anchors to Speedometer, so it only moves with Core if Speedometer is also Auto.
+    if (speed_auto && is_auto(cfg.hud_speed_unit_x, cfg.hud_speed_unit_y)) include(lay.speed_unit);
+    if (is_auto(cfg.hud_shift_light_x, cfg.hud_shift_light_y)) include(lay.shift_light);
+    if (is_auto(cfg.hud_pedals_x, cfg.hud_pedals_y)) include(lay.pedals);
+    if (is_auto(cfg.hud_boost_x, cfg.hud_boost_y)) include(lay.boost);
+    if (is_auto(cfg.hud_fuel_x, cfg.hud_fuel_y)) include(lay.fuel);
+    if (is_auto(cfg.hud_preview_x, cfg.hud_preview_y)) include(lay.preview);
+    if (is_auto(cfg.hud_sensors_x, cfg.hud_sensors_y)) include(lay.sensors);
+    if (is_auto(cfg.hud_drift_x, cfg.hud_drift_y)) include(lay.drift);
+    if (is_auto(cfg.hud_gforce_x, cfg.hud_gforce_y)) include(lay.gforce);
+    if (is_auto(cfg.hud_drag_x, cfg.hud_drag_y)) include(lay.drag);
+
+    return {min_x, min_y, std::max(0.0f, max_x - min_x), std::max(0.0f, max_y - min_y)};
+}
+
 }  // namespace mt
