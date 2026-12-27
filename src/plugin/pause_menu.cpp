@@ -23,6 +23,7 @@
 #include "plugin/button_icons.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/hud.hpp"
+#include "plugin/native_settings_page.hpp"
 #include "plugin/plugin_state.hpp"
 #include "plugin/sony_hid.hpp"
 #include "plugin/vise_ui_bridge.hpp"
@@ -731,6 +732,27 @@ void flush_state_to_live_and_schedule_ini(PauseMenuState& st) {
     g_ini_writer_cv.notify_one();
 }
 
+void apply_native_config_change(const Config& updated) {
+    const Config prev = config();
+    hud_apply_live_config(updated);
+    set_config(updated);
+    if (updated.input != InputMode::Gamepad) {
+        shared().input_ready.store(true, std::memory_order_release);
+    }
+    if (updated.hud_start_mode != prev.hud_start_mode) {
+        shared().gauge_mode.store(static_cast<std::int8_t>(updated.hud_start_mode), std::memory_order_relaxed);
+    }
+    PauseMenuState snap{};
+    snap.load_from(updated);
+    {
+        std::lock_guard<std::mutex> lock(g_ini_writer_mu);
+        g_ini_writer_state = snap;
+        g_ini_writer_due = Clock::now() + std::chrono::milliseconds(kIniFlushDebounceMs);
+        g_ini_writer_dirty = true;
+    }
+    g_ini_writer_cv.notify_one();
+}
+
 void sync_pause_entry();
 
 void release_pause_page_to_host(bool restore_focus) {
@@ -1314,6 +1336,7 @@ float build_row_layout(const std::vector<PauseRow>& rows, std::vector<RowLayoutE
 
 int32_t VISE_CALL on_pause_select(void* /*user*/, vise_handle_t entry) {
     if (g_host != nullptr && g_host->abi_minor < 9u && !is_gameplay_paused()) return 0;
+    if (native_settings_try_open(config())) return 1;
     shared().pause_menu_open.store(true, std::memory_order_release);
     g_opened_fg.store(capture_open_external_fg(), std::memory_order_relaxed);
     {
@@ -1382,6 +1405,7 @@ void VISE_CALL on_key(void* /*user*/, uint32_t vk_code, int32_t down, uint32_t m
 }
 
 void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
+    native_settings_poll_and_draw_preview(d, config(), apply_native_config_change, request_ini_flush_now);
     if (!g_visible.load(std::memory_order_acquire)) {
         if (g_need_icon_release.exchange(false, std::memory_order_acq_rel) && d != nullptr) {
             icons::release_all(d);
@@ -2059,6 +2083,7 @@ void sync_pause_entry() {
 
 void VISE_CALL sync_tick(void* /*user*/, double /*dt*/) {
     g_last_tick_ms.store(monotonic_ms(), std::memory_order_relaxed);
+    native_settings_on_tick_resumed(request_ini_flush_now);
     if (g_visible.load(std::memory_order_acquire)) {
         // Game unpaused externally: clear pause-page active without trying to re-focus the pause entry.
         close_pause_page_now(false);
@@ -2099,6 +2124,7 @@ void pause_menu_install(const vise_host_api_v1* host, bool overlay_draw, const s
 }
 
 void pause_menu_shutdown(const vise_host_api_v1* host) {
+    native_settings_shutdown();
     g_open.store(false, std::memory_order_release);
     g_visible.store(false, std::memory_order_release);
     g_need_icon_release.store(false, std::memory_order_release);

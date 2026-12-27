@@ -160,6 +160,7 @@ if(WIN32)
         src/plugin/input_keyboard.cpp
         src/plugin/input_sdl3.cpp
         src/plugin/mid_hooks.cpp
+        src/plugin/native_settings_page.cpp
         src/plugin/pause_menu.cpp
         src/plugin/plugin_state.cpp
         src/plugin/update_check.cpp

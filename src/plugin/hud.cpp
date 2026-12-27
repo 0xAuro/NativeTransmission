@@ -957,51 +957,64 @@ void hud_draw_layout_preview(const vise_draw_api_v1* d, const Config& cfg, HudLa
 
     // Draw a crisp pink selection ring around whichever real element is currently being positioned.
     if (d->draw_rect_outline != nullptr && highlight != HudLayoutHighlight::None) {
-        HudRect hr{};
-        switch (highlight) {
-            case HudLayoutHighlight::Core:
-                hr = lay.core;
-                break;
-            case HudLayoutHighlight::Speed:
-                hr = lay.speed;
-                break;
-            case HudLayoutHighlight::SpeedUnit:
-                hr = lay.speed_unit;
-                break;
-            case HudLayoutHighlight::ShiftLight:
-                hr = lay.shift_light;
-                break;
-            case HudLayoutHighlight::Pedals:
-                hr = lay.pedals;
-                break;
-            case HudLayoutHighlight::Boost:
-                hr = lay.boost;
-                break;
-            case HudLayoutHighlight::Fuel:
-                hr = lay.fuel;
-                break;
-            case HudLayoutHighlight::Preview:
-                hr = lay.preview;
-                break;
-            case HudLayoutHighlight::Sensors:
-                hr = lay.sensors;
-                break;
-            case HudLayoutHighlight::Drift:
-                hr = lay.drift;
-                break;
-            case HudLayoutHighlight::Gforce:
-                hr = lay.gforce;
-                break;
-            case HudLayoutHighlight::Drag:
-                hr = lay.drag;
-                break;
-            default:
-                break;
-        }
-        if (hr.w > 0.0f && hr.h > 0.0f) {
-            constexpr float kPad = 4.0f;
-            d->draw_rect_outline(d->ctx, hr.x - kPad, hr.y - kPad, hr.w + kPad * 2.0f, hr.h + kPad * 2.0f, kPink.r,
-                                 kPink.g, kPink.b, 0.98f * alpha, 6.0f, 2.5f);
+        const auto draw_ring = [&](const HudRect& hr) {
+            if (hr.w > 0.0f && hr.h > 0.0f) {
+                constexpr float kPad = 4.0f;
+                d->draw_rect_outline(d->ctx, hr.x - kPad, hr.y - kPad, hr.w + kPad * 2.0f, hr.h + kPad * 2.0f, kPink.r,
+                                     kPink.g, kPink.b, 0.98f * alpha, 6.0f, 2.5f);
+            }
+        };
+        if (highlight == HudLayoutHighlight::TelemetryWidgets) {
+            draw_ring(lay.boost);
+            draw_ring(lay.fuel);
+            draw_ring(lay.preview);
+            draw_ring(lay.sensors);
+            draw_ring(lay.drift);
+            draw_ring(lay.gforce);
+            draw_ring(lay.drag);
+        } else {
+            HudRect hr{};
+            switch (highlight) {
+                case HudLayoutHighlight::Core:
+                    hr = lay.core;
+                    break;
+                case HudLayoutHighlight::Speed:
+                    hr = lay.speed;
+                    break;
+                case HudLayoutHighlight::SpeedUnit:
+                    hr = lay.speed_unit;
+                    break;
+                case HudLayoutHighlight::ShiftLight:
+                    hr = lay.shift_light;
+                    break;
+                case HudLayoutHighlight::Pedals:
+                    hr = lay.pedals;
+                    break;
+                case HudLayoutHighlight::Boost:
+                    hr = lay.boost;
+                    break;
+                case HudLayoutHighlight::Fuel:
+                    hr = lay.fuel;
+                    break;
+                case HudLayoutHighlight::Preview:
+                    hr = lay.preview;
+                    break;
+                case HudLayoutHighlight::Sensors:
+                    hr = lay.sensors;
+                    break;
+                case HudLayoutHighlight::Drift:
+                    hr = lay.drift;
+                    break;
+                case HudLayoutHighlight::Gforce:
+                    hr = lay.gforce;
+                    break;
+                case HudLayoutHighlight::Drag:
+                    hr = lay.drag;
+                    break;
+                default:
+                    break;
+            }
+            draw_ring(hr);
         }
     }
     if (font) g_bridge.pop_font(g_bridge.ctx);

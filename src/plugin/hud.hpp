@@ -37,6 +37,7 @@ enum class HudLayoutHighlight : std::uint8_t {
     Drift,
     Gforce,
     Drag,
+    TelemetryWidgets,
 };
 
 // Draws all 12 real HUD elements with realistic placeholder values using the exact
