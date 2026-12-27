@@ -108,8 +108,8 @@ TEST_CASE("toast board clamps poisoned heights and expires future-skewed timesta
     CHECK(b.high_prio_wait_until_ms == 0u);
 }
 
-TEST_CASE("fallback VISE compatibility pin targets v1.0.1 while keeping min 0.9.10") {
+TEST_CASE("fallback VISE compatibility pin targets v1.1.0 while keeping min 0.9.10") {
     const auto [min_v, rec_v] = parse_vise_compat_json("{}");
     CHECK(min_v == "0.9.10");
-    CHECK(rec_v == "1.0.1");
+    CHECK(rec_v == "1.1.0");
 }
