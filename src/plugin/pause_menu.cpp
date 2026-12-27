@@ -10,7 +10,6 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <optional>
@@ -24,6 +23,7 @@
 #include "plugin/button_icons.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/hud.hpp"
+#include "plugin/native_settings_page.hpp"
 #include "plugin/plugin_state.hpp"
 #include "plugin/sony_hid.hpp"
 #include "plugin/vise_ui_bridge.hpp"
@@ -41,15 +41,11 @@ constexpr float kBackReleaseSettleSec = 0.08f;
 constexpr float kBackReleaseMaxWaitSec = 0.65f;
 constexpr std::uint64_t kPauseTickStaleMs = 120;
 
-// VISE text weights (ABI 1.8), gradient directions (ABI 1.10), and backdrop presets (ABI 1.11).
+// VISE text weights (ABI 1.8) & gradient directions (ABI 1.10).
 constexpr std::int32_t kWeightRegular = VISE_TEXT_WEIGHT_REGULAR;
 constexpr std::int32_t kWeightBold = VISE_TEXT_WEIGHT_BOLD;
 constexpr std::int32_t kGradHorizontal = 0;
 constexpr std::int32_t kGradVertical = 1;
-constexpr std::uint32_t kBackdropSettings = 0u;
-
-using DrawGameBackdropFn = int(VISE_CALL*)(void* ctx, std::uint32_t preset, float x, float y, float w, float h, float r,
-                                           float g, float b, float a);
 
 const vise_host_api_v1* g_host = nullptr;
 std::wstring g_ini_path;
@@ -736,6 +732,27 @@ void flush_state_to_live_and_schedule_ini(PauseMenuState& st) {
     g_ini_writer_cv.notify_one();
 }
 
+void apply_native_config_change(const Config& updated) {
+    const Config prev = config();
+    hud_apply_live_config(updated);
+    set_config(updated);
+    if (updated.input != InputMode::Gamepad) {
+        shared().input_ready.store(true, std::memory_order_release);
+    }
+    if (updated.hud_start_mode != prev.hud_start_mode) {
+        shared().gauge_mode.store(static_cast<std::int8_t>(updated.hud_start_mode), std::memory_order_relaxed);
+    }
+    PauseMenuState snap{};
+    snap.load_from(updated);
+    {
+        std::lock_guard<std::mutex> lock(g_ini_writer_mu);
+        g_ini_writer_state = snap;
+        g_ini_writer_due = Clock::now() + std::chrono::milliseconds(kIniFlushDebounceMs);
+        g_ini_writer_dirty = true;
+    }
+    g_ini_writer_cv.notify_one();
+}
+
 void sync_pause_entry();
 
 void release_pause_page_to_host(bool restore_focus) {
@@ -773,21 +790,6 @@ bool has_abi_110(const vise_draw_api_v1* d) {
     return d->size >= kMinSize;
 }
 
-bool try_draw_game_backdrop(const vise_draw_api_v1* d, std::uint32_t preset, float x, float y, float w, float h,
-                            float r, float g, float b, float a) {
-    // ABI 1.11 appends `draw_game_backdrop` directly after ABI 1.10's `destroy_canvas`
-    // (offset 136 on x64). Reading via byte offset + memcpy stays compatible with both
-    // ABI 1.10 SDK headers and ABI 1.11+ VISE hosts.
-    constexpr std::size_t kBackdropOffset =
-        offsetof(vise_draw_api_v1, destroy_canvas) + sizeof(vise_draw_api_v1::destroy_canvas);
-    constexpr std::size_t kMinSize = kBackdropOffset + sizeof(DrawGameBackdropFn);
-    if (d == nullptr || d->size < kMinSize) return false;
-    DrawGameBackdropFn fn = nullptr;
-    std::memcpy(&fn, reinterpret_cast<const std::byte*>(d) + kBackdropOffset, sizeof(fn));
-    if (fn == nullptr) return false;
-    return fn(d->ctx, preset, x, y, w, h, r, g, b, a) != 0;
-}
-
 bool try_draw_gradient(const vise_draw_api_v1* d, float x, float y, float w, float h, float r0, float g0, float b0,
                        float a0, float r1, float g1, float b1, float a1, std::int32_t dir) {
     if (has_abi_110(d) && d->draw_rect_gradient != nullptr) {
@@ -812,8 +814,7 @@ void draw_crisp_text(const vise_draw_api_v1* d, float x, float y, std::string_vi
 void draw_pause_backdrop(const vise_draw_api_v1* d, float alpha) {
     const float vw = d->viewport_width;
     const float vh = d->viewport_height;
-    if (try_draw_game_backdrop(d, kBackdropSettings, 0.0f, 0.0f, vw, vh, 1.0f, 1.0f, 1.0f, alpha)) return;
-    // Fallback on VISE <= v1.1.0: authentic native warm magenta-plum -> deep plum vertical gradient.
+    // Authentic native warm magenta-plum -> deep plum vertical gradient.
     constexpr float r0 = 0.486f, g0 = 0.255f, b0 = 0.467f;  // #7C4177
     constexpr float r1 = 0.298f, g1 = 0.149f, b1 = 0.341f;  // #4C2657
     if (try_draw_gradient(d, 0.0f, 0.0f, vw, vh, r0, g0, b0, alpha, r1, g1, b1, alpha, kGradVertical)) return;
@@ -1335,6 +1336,7 @@ float build_row_layout(const std::vector<PauseRow>& rows, std::vector<RowLayoutE
 
 int32_t VISE_CALL on_pause_select(void* /*user*/, vise_handle_t entry) {
     if (g_host != nullptr && g_host->abi_minor < 9u && !is_gameplay_paused()) return 0;
+    if (native_settings_try_open(config())) return 1;
     shared().pause_menu_open.store(true, std::memory_order_release);
     g_opened_fg.store(capture_open_external_fg(), std::memory_order_relaxed);
     {
@@ -1403,6 +1405,7 @@ void VISE_CALL on_key(void* /*user*/, uint32_t vk_code, int32_t down, uint32_t m
 }
 
 void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
+    native_settings_poll_and_draw_preview(d, config(), apply_native_config_change, request_ini_flush_now);
     if (!g_visible.load(std::memory_order_acquire)) {
         if (g_need_icon_release.exchange(false, std::memory_order_acq_rel) && d != nullptr) {
             icons::release_all(d);
@@ -2080,6 +2083,7 @@ void sync_pause_entry() {
 
 void VISE_CALL sync_tick(void* /*user*/, double /*dt*/) {
     g_last_tick_ms.store(monotonic_ms(), std::memory_order_relaxed);
+    native_settings_on_tick_resumed(request_ini_flush_now);
     if (g_visible.load(std::memory_order_acquire)) {
         // Game unpaused externally: clear pause-page active without trying to re-focus the pause entry.
         close_pause_page_now(false);
@@ -2120,6 +2124,7 @@ void pause_menu_install(const vise_host_api_v1* host, bool overlay_draw, const s
 }
 
 void pause_menu_shutdown(const vise_host_api_v1* host) {
+    native_settings_shutdown();
     g_open.store(false, std::memory_order_release);
     g_visible.store(false, std::memory_order_release);
     g_need_icon_release.store(false, std::memory_order_release);
