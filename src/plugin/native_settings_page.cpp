@@ -390,6 +390,26 @@ constexpr std::array<NativeWidgetPosSpec, 11> kNativeWidgetPos = {{
      &HudLayout::drag, HudLayoutHighlight::Drag, "DRAG TIMERS"},
 }};
 
+struct NativeWidgetScaleSpec {
+    PauseRow row;
+    float Config::* member;
+};
+
+constexpr std::array<NativeWidgetScaleSpec, 12> kNativeWidgetScale = {{
+    {PauseRow::PosCoreScale, &Config::hud_core_scale},
+    {PauseRow::PosSpeedScale, &Config::hud_speed_scale},
+    {PauseRow::PosSpeedUnitScale, &Config::hud_speed_unit_scale},
+    {PauseRow::PosShiftLightScale, &Config::hud_shift_light_scale},
+    {PauseRow::PosPedalsScale, &Config::hud_pedals_scale},
+    {PauseRow::PosBoostScale, &Config::hud_boost_scale},
+    {PauseRow::PosFuelScale, &Config::hud_fuel_scale},
+    {PauseRow::PosPreviewScale, &Config::hud_preview_scale},
+    {PauseRow::PosSensorsScale, &Config::hud_sensors_scale},
+    {PauseRow::PosDriftScale, &Config::hud_drift_scale},
+    {PauseRow::PosGforceScale, &Config::hud_gforce_scale},
+    {PauseRow::PosDragScale, &Config::hud_drag_scale},
+}};
+
 HudLayout compute_preview_layout(const Config& c, float vw, float vh) noexcept {
     return compute_hud_layout(std::max(640.0f, vw), std::max(360.0f, vh), c, c.hud_boost_gauge, c.hud_fuel_gauge,
                               c.hud_shift_preview, c.hud_engine_sensors, c.hud_drift_telemetry, c.hud_gforce_globe,
@@ -710,6 +730,9 @@ float read_float_from_config(PauseRow row, const Config& c, float vw = 1920.0f, 
         case PauseRow::PosCoreY:
             return c.hud_y;
         default: {
+            for (const auto& s : kNativeWidgetScale) {
+                if (row == s.row) return std::clamp(c.*(s.member), 0.50f, 2.50f);
+            }
             for (const auto& w : kNativeWidgetPos) {
                 if (row == w.x_row || row == w.y_row) {
                     const float stored = (row == w.x_row) ? (c.*(w.x_member)) : (c.*(w.y_member));
@@ -1003,6 +1026,9 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             c.hud_gforce_y = def.hud_gforce_y;
             c.hud_drag_x = def.hud_drag_x;
             c.hud_drag_y = def.hud_drag_y;
+            for (const auto& s : kNativeWidgetScale) {
+                c.*(s.member) = def.*(s.member);
+            }
             return true;
         }
         case PauseRow::InputModeRow:
@@ -1074,6 +1100,12 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             c = Config{};
             return true;
         default: {
+            for (const auto& s : kNativeWidgetScale) {
+                if (row == s.row) {
+                    c.*(s.member) = std::clamp(fv, 0.50f, 2.50f);
+                    return false;
+                }
+            }
             for (const auto& w : kNativeWidgetPos) {
                 if (row == w.mode_row) {
                     if (iv != 0) {
@@ -1257,49 +1289,71 @@ constexpr std::array<RowSpec, 17> kTabHud = {
     bool_spec(PauseRow::HudDragTimers, true, HudLayoutHighlight::Drag),
 };
 
-constexpr std::array<RowSpec, 35> kTabHudLayout = {
+constexpr std::array<RowSpec, 47> kTabHudLayout = {
     float_spec(PauseRow::PosCoreX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Core, "CORE GAUGE",
                "Core Position X (%)"),
     float_spec(PauseRow::PosCoreY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Core, "", "Core Position Y (%)"),
+    float_spec(PauseRow::PosCoreScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::CoreDial, "",
+               "Core Gauge Size (x)"),
     bool_spec(PauseRow::PosSpeedMode, true, HudLayoutHighlight::Speed, "SPEEDOMETER", "Custom Position"),
     float_spec(PauseRow::PosSpeedX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Speed, "", "Speedometer X (%)"),
     float_spec(PauseRow::PosSpeedY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Speed, "", "Speedometer Y (%)"),
+    float_spec(PauseRow::PosSpeedScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Speed, "",
+               "Speedometer Size (x)"),
     bool_spec(PauseRow::PosSpeedUnitMode, true, HudLayoutHighlight::SpeedUnit, "SPEED UNIT", "Custom Position"),
     float_spec(PauseRow::PosSpeedUnitX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::SpeedUnit, "",
                "Speed Unit X (%)"),
     float_spec(PauseRow::PosSpeedUnitY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::SpeedUnit, "",
                "Speed Unit Y (%)"),
+    float_spec(PauseRow::PosSpeedUnitScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::SpeedUnit, "",
+               "Speed Unit Size (x)"),
     bool_spec(PauseRow::PosShiftLightMode, true, HudLayoutHighlight::ShiftLight, "SHIFT LIGHT", "Custom Position"),
     float_spec(PauseRow::PosShiftLightX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::ShiftLight, "",
                "Shift Light X (%)"),
     float_spec(PauseRow::PosShiftLightY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::ShiftLight, "",
                "Shift Light Y (%)"),
+    float_spec(PauseRow::PosShiftLightScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::ShiftLight, "",
+               "Shift Light Size (x)"),
     bool_spec(PauseRow::PosPedalsMode, true, HudLayoutHighlight::Pedals, "PEDAL BARS", "Custom Position"),
     float_spec(PauseRow::PosPedalsX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Pedals, "", "Pedal Bars X (%)"),
     float_spec(PauseRow::PosPedalsY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Pedals, "", "Pedal Bars Y (%)"),
+    float_spec(PauseRow::PosPedalsScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Pedals, "",
+               "Pedal Bars Size (x)"),
     bool_spec(PauseRow::PosBoostMode, true, HudLayoutHighlight::Boost, "BOOST GAUGE", "Custom Position"),
     float_spec(PauseRow::PosBoostX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Boost, "", "Boost Gauge X (%)"),
     float_spec(PauseRow::PosBoostY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Boost, "", "Boost Gauge Y (%)"),
+    float_spec(PauseRow::PosBoostScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Boost, "",
+               "Boost Gauge Size (x)"),
     bool_spec(PauseRow::PosFuelMode, true, HudLayoutHighlight::Fuel, "FUEL GAUGE", "Custom Position"),
     float_spec(PauseRow::PosFuelX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Fuel, "", "Fuel Gauge X (%)"),
     float_spec(PauseRow::PosFuelY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Fuel, "", "Fuel Gauge Y (%)"),
+    float_spec(PauseRow::PosFuelScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Fuel, "", "Fuel Gauge Size (x)"),
     bool_spec(PauseRow::PosPreviewMode, true, HudLayoutHighlight::Preview, "SHIFT PREVIEW", "Custom Position"),
     float_spec(PauseRow::PosPreviewX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Preview, "", "Shift Preview X (%)"),
     float_spec(PauseRow::PosPreviewY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Preview, "", "Shift Preview Y (%)"),
+    float_spec(PauseRow::PosPreviewScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Preview, "",
+               "Shift Preview Size (x)"),
     bool_spec(PauseRow::PosSensorsMode, true, HudLayoutHighlight::Sensors, "ENGINE SENSORS", "Custom Position"),
     float_spec(PauseRow::PosSensorsX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Sensors, "",
                "Engine Sensors X (%)"),
     float_spec(PauseRow::PosSensorsY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Sensors, "",
                "Engine Sensors Y (%)"),
+    float_spec(PauseRow::PosSensorsScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Sensors, "",
+               "Engine Sensors Size (x)"),
     bool_spec(PauseRow::PosDriftMode, true, HudLayoutHighlight::Drift, "DRIFT TELEMETRY", "Custom Position"),
     float_spec(PauseRow::PosDriftX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Drift, "", "Drift Telemetry X (%)"),
     float_spec(PauseRow::PosDriftY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Drift, "", "Drift Telemetry Y (%)"),
+    float_spec(PauseRow::PosDriftScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Drift, "",
+               "Drift Telemetry Size (x)"),
     bool_spec(PauseRow::PosGforceMode, true, HudLayoutHighlight::Gforce, "G-FORCE GLOBE", "Custom Position"),
     float_spec(PauseRow::PosGforceX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Gforce, "", "G-Force Globe X (%)"),
     float_spec(PauseRow::PosGforceY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Gforce, "", "G-Force Globe Y (%)"),
+    float_spec(PauseRow::PosGforceScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Gforce, "",
+               "G-Force Globe Size (x)"),
     bool_spec(PauseRow::PosDragMode, true, HudLayoutHighlight::Drag, "DRAG TIMERS", "Custom Position"),
     float_spec(PauseRow::PosDragX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Drag, "", "Drag Timers X (%)"),
     float_spec(PauseRow::PosDragY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Drag, "", "Drag Timers Y (%)"),
+    float_spec(PauseRow::PosDragScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Drag, "", "Drag Timers Size (x)"),
 };
 
 constexpr std::array<RowSpec, 18> kTabControls = {

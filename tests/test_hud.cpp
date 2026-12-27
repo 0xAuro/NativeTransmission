@@ -158,3 +158,26 @@ TEST_CASE("core_group_bounds excludes components pinned to Custom positions") {
     CHECK(bounds.x <= lay.core.x + 0.01f);
     CHECK(bounds.y <= lay.shift_light.y + 0.01f);
 }
+
+TEST_CASE("hud_layout scales each HUD element independently without altering others") {
+    Config base_cfg;
+    const HudLayout base = compute_hud_layout(1920.0f, 1080.0f, base_cfg, true, true, true, true, true, true, true);
+
+    Config scaled_cfg;
+    scaled_cfg.hud_speed_scale = 2.0f;
+    scaled_cfg.hud_core_scale = 0.75f;
+    scaled_cfg.hud_drag_scale = 1.5f;
+    const HudLayout scaled = compute_hud_layout(1920.0f, 1080.0f, scaled_cfg, true, true, true, true, true, true, true);
+
+    CHECK(scaled.speed.w == doctest::Approx(base.speed.w * 2.0f));
+    CHECK(scaled.speed.h == doctest::Approx(base.speed.h * 2.0f));
+    CHECK(scaled.core.w == doctest::Approx(base.core.w * 0.75f));
+    CHECK(scaled.core.h == doctest::Approx(base.core.h * 0.75f));
+    CHECK(scaled.drag.w == doctest::Approx(base.drag.w * 1.5f));
+    CHECK(scaled.drag.h == doctest::Approx(base.drag.h * 1.5f));
+    // Unchanged elements keep their exact base dimensions.
+    CHECK(scaled.boost.w == doctest::Approx(base.boost.w));
+    CHECK(scaled.boost.h == doctest::Approx(base.boost.h));
+    CHECK(scaled.pedals.w == doctest::Approx(base.pedals.w));
+    CHECK(scaled.pedals.h == doctest::Approx(base.pedals.h));
+}

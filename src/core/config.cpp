@@ -224,6 +224,28 @@ KeyMatch apply_widget_pos_key(Config& cfg, std::string_view key, std::string_vie
         }
         return KeyMatch::BadValue;
     }
+    static constexpr PosField kScaleFields[] = {
+        {"hud_core_scale", &Config::hud_core_scale},
+        {"hud_speed_scale", &Config::hud_speed_scale},
+        {"hud_speed_unit_scale", &Config::hud_speed_unit_scale},
+        {"hud_shift_light_scale", &Config::hud_shift_light_scale},
+        {"hud_pedals_scale", &Config::hud_pedals_scale},
+        {"hud_boost_scale", &Config::hud_boost_scale},
+        {"hud_fuel_scale", &Config::hud_fuel_scale},
+        {"hud_preview_scale", &Config::hud_preview_scale},
+        {"hud_sensors_scale", &Config::hud_sensors_scale},
+        {"hud_drift_scale", &Config::hud_drift_scale},
+        {"hud_gforce_scale", &Config::hud_gforce_scale},
+        {"hud_drag_scale", &Config::hud_drag_scale},
+    };
+    for (const auto& f : kScaleFields) {
+        if (key != f.name) continue;
+        if (const auto parsed = parse_float(value); parsed && *parsed >= 0.50f && *parsed <= 2.50f) {
+            cfg.*(f.member) = *parsed;
+            return KeyMatch::Ok;
+        }
+        return KeyMatch::BadValue;
+    }
     if (key == "hud_widgets_x" || key == "hud_widgets_y" || key == "hud_perf_x" || key == "hud_perf_y") {
         // Deprecated group keys replaced by per-widget coordinates; ignore silently.
         return KeyMatch::Ok;
@@ -774,6 +796,42 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"hud_drag_y",
      "; Custom Y position (% of screen height, 0..100) for Drag & Accel Timers card, or auto.\n"
      "hud_drag_y = auto"},
+    {"hud_core_scale",
+     "; Individual scale multiplier (0.50..2.50) for Core RPM & Gear dial.\n"
+     "hud_core_scale = 1.00"},
+    {"hud_speed_scale",
+     "; Individual scale multiplier (0.50..2.50) for Speedometer digits.\n"
+     "hud_speed_scale = 1.00"},
+    {"hud_speed_unit_scale",
+     "; Individual scale multiplier (0.50..2.50) for Speed Unit label (MPH / KM/H).\n"
+     "hud_speed_unit_scale = 1.00"},
+    {"hud_shift_light_scale",
+     "; Individual scale multiplier (0.50..2.50) for Shift Light LED bar.\n"
+     "hud_shift_light_scale = 1.00"},
+    {"hud_pedals_scale",
+     "; Individual scale multiplier (0.50..2.50) for Live Pedal Bars.\n"
+     "hud_pedals_scale = 1.00"},
+    {"hud_boost_scale",
+     "; Individual scale multiplier (0.50..2.50) for Boost Gauge.\n"
+     "hud_boost_scale = 1.00"},
+    {"hud_fuel_scale",
+     "; Individual scale multiplier (0.50..2.50) for Fuel Gauge.\n"
+     "hud_fuel_scale = 1.00"},
+    {"hud_preview_scale",
+     "; Individual scale multiplier (0.50..2.50) for Next-Gear RPM & Shift Preview.\n"
+     "hud_preview_scale = 1.00"},
+    {"hud_sensors_scale",
+     "; Individual scale multiplier (0.50..2.50) for Engine & Climate Sensors.\n"
+     "hud_sensors_scale = 1.00"},
+    {"hud_drift_scale",
+     "; Individual scale multiplier (0.50..2.50) for Drift Telemetry.\n"
+     "hud_drift_scale = 1.00"},
+    {"hud_gforce_scale",
+     "; Individual scale multiplier (0.50..2.50) for G-Force Globe.\n"
+     "hud_gforce_scale = 1.00"},
+    {"hud_drag_scale",
+     "; Individual scale multiplier (0.50..2.50) for Drag & Accel Timers.\n"
+     "hud_drag_scale = 1.00"},
     {"hud_passenger_mode",
      "; Show the HUD gauge when riding as a passenger (false hides it).\n"
      "hud_passenger_mode = false"},
