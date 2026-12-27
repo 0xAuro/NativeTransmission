@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <optional>
@@ -40,11 +41,15 @@ constexpr float kBackReleaseSettleSec = 0.08f;
 constexpr float kBackReleaseMaxWaitSec = 0.65f;
 constexpr std::uint64_t kPauseTickStaleMs = 120;
 
-// VISE text weights (ABI 1.8) & gradient directions (ABI 1.10).
+// VISE text weights (ABI 1.8), gradient directions (ABI 1.10), and backdrop presets (ABI 1.11).
 constexpr std::int32_t kWeightRegular = VISE_TEXT_WEIGHT_REGULAR;
 constexpr std::int32_t kWeightBold = VISE_TEXT_WEIGHT_BOLD;
 constexpr std::int32_t kGradHorizontal = 0;
 constexpr std::int32_t kGradVertical = 1;
+constexpr std::uint32_t kBackdropSettings = 0u;
+
+using DrawGameBackdropFn = int(VISE_CALL*)(void* ctx, std::uint32_t preset, float x, float y, float w, float h, float r,
+                                           float g, float b, float a);
 
 const vise_host_api_v1* g_host = nullptr;
 std::wstring g_ini_path;
@@ -768,6 +773,21 @@ bool has_abi_110(const vise_draw_api_v1* d) {
     return d->size >= kMinSize;
 }
 
+bool try_draw_game_backdrop(const vise_draw_api_v1* d, std::uint32_t preset, float x, float y, float w, float h,
+                            float r, float g, float b, float a) {
+    // ABI 1.11 appends `draw_game_backdrop` directly after ABI 1.10's `destroy_canvas`
+    // (offset 136 on x64). Reading via byte offset + memcpy stays compatible with both
+    // ABI 1.10 SDK headers and ABI 1.11+ VISE hosts.
+    constexpr std::size_t kBackdropOffset =
+        offsetof(vise_draw_api_v1, destroy_canvas) + sizeof(vise_draw_api_v1::destroy_canvas);
+    constexpr std::size_t kMinSize = kBackdropOffset + sizeof(DrawGameBackdropFn);
+    if (d == nullptr || d->size < kMinSize) return false;
+    DrawGameBackdropFn fn = nullptr;
+    std::memcpy(&fn, reinterpret_cast<const std::byte*>(d) + kBackdropOffset, sizeof(fn));
+    if (fn == nullptr) return false;
+    return fn(d->ctx, preset, x, y, w, h, r, g, b, a) != 0;
+}
+
 bool try_draw_gradient(const vise_draw_api_v1* d, float x, float y, float w, float h, float r0, float g0, float b0,
                        float a0, float r1, float g1, float b1, float a1, std::int32_t dir) {
     if (has_abi_110(d) && d->draw_rect_gradient != nullptr) {
@@ -792,7 +812,8 @@ void draw_crisp_text(const vise_draw_api_v1* d, float x, float y, std::string_vi
 void draw_pause_backdrop(const vise_draw_api_v1* d, float alpha) {
     const float vw = d->viewport_width;
     const float vh = d->viewport_height;
-    // Authentic native warm magenta-plum -> deep plum vertical gradient.
+    if (try_draw_game_backdrop(d, kBackdropSettings, 0.0f, 0.0f, vw, vh, 1.0f, 1.0f, 1.0f, alpha)) return;
+    // Fallback on VISE <= v1.1.0: authentic native warm magenta-plum -> deep plum vertical gradient.
     constexpr float r0 = 0.486f, g0 = 0.255f, b0 = 0.467f;  // #7C4177
     constexpr float r1 = 0.298f, g1 = 0.149f, b1 = 0.341f;  // #4C2657
     if (try_draw_gradient(d, 0.0f, 0.0f, vw, vh, r0, g0, b0, alpha, r1, g1, b1, alpha, kGradVertical)) return;
