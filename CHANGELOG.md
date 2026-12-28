@@ -5,6 +5,19 @@ All notable changes to NativeTransmission will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0](https://github.com/0xAuro/NativeTransmission/compare/v0.7.0...v0.8.0) (2026-12-28)
+
+
+### Features
+
+* add independent per-element size sliders for every component in the HUD Layout tab ([51444e9](https://github.com/0xAuro/NativeTransmission/commit/51444e97fcfd397ca3e790ffca3b4f125519821c))
+* redesign the in-game settings menu using the native game settings screen with tabs, live button icons, a dedicated HUD Layout preview tab, and built-in Restore Default / Restore All support (automatically falls back on older VISE builds) ([bedea87](https://github.com/0xAuro/NativeTransmission/commit/bedea87756a8ee171b1b7f22287096e3529cbf9c))
+
+
+### Bug Fixes
+
+* highlight the entire HUD group when adjusting Core Position X/Y in HUD Layout preview ([d10c5ff](https://github.com/0xAuro/NativeTransmission/commit/d10c5ffe786bc8b5b22516f3ab8a9a9e885ba2bd))
+
 ## [0.7.0](https://github.com/0xAuro/NativeTransmission/compare/v0.6.2...v0.7.0) (2026-12-27)
 
 
