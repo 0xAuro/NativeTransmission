@@ -253,18 +253,19 @@ void draw_dial(const Painter& p, const HudLayout& lay, const DialScale& dial, fl
     p.ring(0.072f, ring_color.with(0.95f), 0.012f);
     p.text(gear, 0.5f, 0.5f, 0.10f, ring_color);
 
-    // The speed (independently positionable) with a drop shadow, and the unit label (independently positionable).
+    // The speed (independently positionable & scalable) with a drop shadow, and the unit label.
     if (show_speed) {
+        const float spd_u = lay.unit * lay.s_speed;
+        const float su_u = lay.unit * lay.s_speed_unit;
         char line[16];
         const int n = std::snprintf(line, sizeof(line), "%d", static_cast<int>(std::lround(speed)));
         if (n > 0) {
             const std::string_view s(line, static_cast<std::size_t>(n));
             const float sr = lay.speed.x + lay.speed.w;
-            p.text_px(s, sr + 0.006f * p.unit, lay.speed.y + 0.008f * p.unit, 0.28f * p.unit, kBlack.with(0.45f), true);
-            p.text_px(s, sr, lay.speed.y, 0.28f * p.unit, kWhite, true);
+            p.text_px(s, sr + 0.006f * spd_u, lay.speed.y + 0.008f * spd_u, 0.28f * spd_u, kBlack.with(0.45f), true);
+            p.text_px(s, sr, lay.speed.y, 0.28f * spd_u, kWhite, true);
         }
-        p.text_px(units, lay.speed_unit.x + lay.speed_unit.w, lay.speed_unit.y, 0.059f * p.unit, kRed.with(0.95f),
-                  true);
+        p.text_px(units, lay.speed_unit.x + lay.speed_unit.w, lay.speed_unit.y, 0.059f * su_u, kRed.with(0.95f), true);
     }
 }
 
@@ -334,13 +335,15 @@ struct WidgetSample {
 
 void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const WidgetSample& w, float top_rpm, float rpm,
                             SpeedUnit unit) {
+    const float base_u = lay.unit;
     const float ws = lay.ws;
 
     // 1. Shift Light & Launch Ready LED
     if (w.show_shift_light && top_rpm > 100.0f) {
+        const float sl_u = base_u * lay.s_shift_light;
         const float share = std::clamp(rpm / top_rpm, 0.0f, 1.05f);
         constexpr int kLeds = 8;
-        const float gap_px = 0.02f * p.unit;
+        const float gap_px = 0.02f * sl_u;
         const float led_w = (lay.shift_light.w - gap_px * (kLeds - 1)) / kLeds;
         for (int i = 0; i < kLeds; ++i) {
             const float thresh = 0.55f + (static_cast<float>(i) / static_cast<float>(kLeds - 1)) * 0.42f;
@@ -353,18 +356,19 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
         }
         if (w.launch_staged) {
             p.text_px(w.launch_ready ? "LAUNCH READY" : "STAGING", lay.shift_light.x + lay.shift_light.w * 0.5f,
-                      lay.shift_light.y - 0.055f * p.unit, 0.055f * p.unit, w.launch_ready ? kPink : kYellow);
+                      lay.shift_light.y - 0.055f * sl_u, 0.055f * sl_u, w.launch_ready ? kPink : kYellow);
         }
     }
 
     // 2. Live Pedal Bars (Clutch BLUE, Brake RED, Gas GREEN)
     if (w.show_pedals) {
-        const float bw_px = 0.042f * p.unit;
+        const float ped_u = base_u * lay.s_pedals;
+        const float bw_px = 0.042f * ped_u;
         const float vals[3] = {std::clamp(w.clutch, 0.0f, 1.0f), std::clamp(w.brake, 0.0f, 1.0f),
                                std::clamp(w.gas, 0.0f, 1.0f)};
         const Rgba cols[3] = {kBlue, kRed, kGreen};
         for (int i = 0; i < 3; ++i) {
-            const float bx = lay.pedals.x + static_cast<float>(i) * 0.056f * p.unit;
+            const float bx = lay.pedals.x + static_cast<float>(i) * 0.056f * ped_u;
             p.d->draw_rect(p.d->ctx, bx, lay.pedals.y, bw_px, lay.pedals.h, 0.0f, 0.0f, 0.0f, 0.52f, 2.0f);
             const float fh = lay.pedals.h * vals[i];
             if (fh > 0.5f) {
@@ -382,17 +386,17 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
     // 4. Boost Gauge (automatically hidden on NA and electric vehicles)
     if (w.show_boost) {
         const HudRect& r = lay.boost;
+        const float su = ws * lay.s_boost * base_u;
         const float psi = w.boost_psi;
         const float frac = std::clamp((psi + 8.0f) / 30.0f, 0.0f, 1.0f);
         draw_panel_px(p, r, 0.58f);
         char buf[32];
         std::snprintf(buf, sizeof(buf), "BOOST %+.1f PSI", static_cast<double>(psi));
-        p.text_px(buf, r.x + r.w * 0.5f, r.y + 0.052f * ws * p.unit, 0.062f * ws * p.unit,
-                  psi > 0.5f ? kCyan : kWhite.with(0.92f));
-        const float bar_pad = 0.05f * ws * p.unit;
+        p.text_px(buf, r.x + r.w * 0.5f, r.y + 0.052f * su, 0.062f * su, psi > 0.5f ? kCyan : kWhite.with(0.92f));
+        const float bar_pad = 0.05f * su;
         const float bar_w = r.w - 2.0f * bar_pad;
-        const float bar_h = 0.032f * ws * p.unit;
-        const float bar_y = r.y + 0.105f * ws * p.unit;
+        const float bar_h = 0.032f * su;
+        const float bar_y = r.y + 0.105f * su;
         p.d->draw_rect(p.d->ctx, r.x + bar_pad, bar_y, bar_w, bar_h, 1.0f, 1.0f, 1.0f, 0.16f, 2.0f);
         p.d->draw_rect(p.d->ctx, r.x + bar_pad, bar_y, bar_w * frac, bar_h, kCyan.r, kCyan.g, kCyan.b, 0.94f, 2.0f);
     }
@@ -400,6 +404,7 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
     // 5. Fuel Gauge
     if (w.show_fuel) {
         const HudRect& r = lay.fuel;
+        const float su = ws * lay.s_fuel * base_u;
         const float pct = std::clamp(w.fuel_pct, 0.0f, 100.0f);
         const float fill = pct * 0.01f;
         const bool low = pct <= w.fuel_warn_pct;
@@ -407,11 +412,11 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
         draw_panel_px(p, r, 0.58f);
         char buf[32];
         std::snprintf(buf, sizeof(buf), "FUEL  %d%%", static_cast<int>(std::lround(pct)));
-        p.text_px(buf, r.x + r.w * 0.5f, r.y + 0.052f * ws * p.unit, 0.062f * ws * p.unit, low ? kRed : kWhite);
-        const float bar_pad = 0.05f * ws * p.unit;
+        p.text_px(buf, r.x + r.w * 0.5f, r.y + 0.052f * su, 0.062f * su, low ? kRed : kWhite);
+        const float bar_pad = 0.05f * su;
         const float bar_w = r.w - 2.0f * bar_pad;
-        const float bar_h = 0.032f * ws * p.unit;
-        const float bar_y = r.y + 0.105f * ws * p.unit;
+        const float bar_h = 0.032f * su;
+        const float bar_y = r.y + 0.105f * su;
         p.d->draw_rect(p.d->ctx, r.x + bar_pad, bar_y, bar_w, bar_h, 1.0f, 1.0f, 1.0f, 0.16f, 2.0f);
         p.d->draw_rect(p.d->ctx, r.x + bar_pad, bar_y, bar_w * fill, bar_h, fc.r, fc.g, fc.b, 0.94f, 2.0f);
     }
@@ -419,6 +424,7 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
     // 6. Next-Gear RPM Preview & Shift Latency
     if (w.show_preview) {
         const HudRect& r = lay.preview;
+        const float su = ws * lay.s_preview * base_u;
         draw_panel_px(p, r, 0.58f);
         char buf[40];
         if (w.next_gear_rpm > 100.0f) {
@@ -427,12 +433,13 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
         } else {
             std::snprintf(buf, sizeof(buf), "SHIFT  %ums", static_cast<unsigned>(w.last_shift_ms));
         }
-        p.text_px(buf, r.x + r.w * 0.5f, r.y + r.h * 0.5f, 0.060f * ws * p.unit, kWhite.with(0.94f));
+        p.text_px(buf, r.x + r.w * 0.5f, r.y + r.h * 0.5f, 0.060f * su, kWhite.with(0.94f));
     }
 
     // 7. Under-the-Hood Engine & Climate Sensors (°C / °F selectable)
     if (w.show_sensors) {
         const HudRect& r = lay.sensors;
+        const float su = ws * lay.s_sensors * base_u;
         const bool use_f = w.use_fahrenheit;
         const char* tu = use_f ? "\xC2\xB0"
                                  "F"
@@ -458,13 +465,14 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
         } else {
             std::snprintf(l2, sizeof(l2), "SENSORS LIVE");
         }
-        p.text_px(l1, r.x + r.w * 0.5f, r.y + 0.078f * ws * p.unit, 0.056f * ws * p.unit, kWhite.with(0.95f));
-        p.text_px(l2, r.x + r.w * 0.5f, r.y + 0.172f * ws * p.unit, 0.053f * ws * p.unit, kWhite.with(0.82f));
+        p.text_px(l1, r.x + r.w * 0.5f, r.y + 0.078f * su, 0.056f * su, kWhite.with(0.95f));
+        p.text_px(l2, r.x + r.w * 0.5f, r.y + 0.172f * su, 0.053f * su, kWhite.with(0.82f));
     }
 
     // 8. Drift Angle & Timer (always visible when enabled; highlights pink while drifting)
     if (w.show_drift) {
         const HudRect& r = lay.drift;
+        const float su = ws * lay.s_drift * base_u;
         const float ang = std::fabs(w.drift_angle_deg);
         const float dsec = w.drift_timer_sec;
         const bool sliding = ang >= 6.0f || dsec > 0.1f;
@@ -476,17 +484,18 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
         } else {
             std::snprintf(buf, sizeof(buf), "SLIDE %.0f\xC2\xB0", static_cast<double>(ang));
         }
-        p.text_px(buf, r.x + r.w * 0.5f, r.y + r.h * 0.5f, 0.058f * ws * p.unit, sliding ? kPink : kWhite.with(0.80f));
+        p.text_px(buf, r.x + r.w * 0.5f, r.y + r.h * 0.5f, 0.058f * su, sliding ? kPink : kWhite.with(0.80f));
     }
 
     // 9. 2D G-Force Globe (1.0 G full-scale outer ring / 0.5 G inner ring for crisp vertical & lateral travel)
     if (w.show_gforce) {
         const HudRect& r = lay.gforce;
+        const float su = ws * lay.s_gforce * base_u;
         const float gx = std::clamp(w.g_lat, -2.0f, 2.0f);
         const float gy = std::clamp(w.g_lon, -2.0f, 2.0f);
-        const float rpx = 0.17f * ws * p.unit;
+        const float rpx = 0.17f * su;
         const float cx = r.x + r.w * 0.5f;
-        const float cy = r.y + rpx + 0.02f * ws * p.unit;
+        const float cy = r.y + rpx + 0.02f * su;
         p.d->draw_rect(p.d->ctx, cx - rpx, cy - rpx, 2 * rpx, 2 * rpx, 0.04f, 0.04f, 0.06f, 0.58f, rpx);
         if (p.d->draw_rect_outline) {
             p.d->draw_rect_outline(p.d->ctx, cx - rpx, cy - rpx, 2 * rpx, 2 * rpx, 1.0f, 1.0f, 1.0f, 0.38f, rpx, 1.0f);
@@ -503,17 +512,18 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
             dx *= max_r / mag;
             dy *= max_r / mag;
         }
-        const float dot_r = 0.026f * ws * p.unit;
+        const float dot_r = 0.026f * su;
         p.d->draw_rect(p.d->ctx, cx + dx - dot_r, cy + dy - dot_r, 2 * dot_r, 2 * dot_r, kPink.r, kPink.g, kPink.b,
                        0.96f, dot_r);
         char gbuf[24];
         std::snprintf(gbuf, sizeof(gbuf), "%.2f G", static_cast<double>(std::hypot(gx, gy)));
-        p.text_px(gbuf, cx, cy + rpx + 0.055f * ws * p.unit, 0.055f * ws * p.unit, kWhite.with(0.92f));
+        p.text_px(gbuf, cx, cy + rpx + 0.055f * su, 0.055f * su, kWhite.with(0.92f));
     }
 
     // 10. Drag / Sprint / Braking Timers
     if (w.show_drag) {
         const HudRect& r = lay.drag;
+        const float su = ws * lay.s_drag * base_u;
         draw_panel_px(p, r, 0.58f);
         char r1[48], r2[48], r3[48];
         if (w.drag_armed) {
@@ -534,10 +544,9 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
         } else {
             std::snprintf(r3, sizeof(r3), "STOP TO ARM");
         }
-        p.text_px(r1, r.x + r.w * 0.5f, r.y + 0.075f * ws * p.unit, 0.060f * ws * p.unit,
-                  w.drag_armed ? kGreen : kPink);
-        p.text_px(r2, r.x + r.w * 0.5f, r.y + 0.180f * ws * p.unit, 0.054f * ws * p.unit, kWhite.with(0.94f));
-        p.text_px(r3, r.x + r.w * 0.5f, r.y + 0.280f * ws * p.unit, 0.054f * ws * p.unit, kWhite.with(0.82f));
+        p.text_px(r1, r.x + r.w * 0.5f, r.y + 0.075f * su, 0.060f * su, w.drag_armed ? kGreen : kPink);
+        p.text_px(r2, r.x + r.w * 0.5f, r.y + 0.180f * su, 0.054f * su, kWhite.with(0.94f));
+        p.text_px(r3, r.x + r.w * 0.5f, r.y + 0.280f * su, 0.054f * su, kWhite.with(0.82f));
     }
 }
 
@@ -688,6 +697,18 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         lay_cfg.hud_gforce_y = s.live_hud_gforce_y.load();
         lay_cfg.hud_drag_x = s.live_hud_drag_x.load();
         lay_cfg.hud_drag_y = s.live_hud_drag_y.load();
+        lay_cfg.hud_core_scale = s.live_hud_core_scale.load();
+        lay_cfg.hud_speed_scale = s.live_hud_speed_scale.load();
+        lay_cfg.hud_speed_unit_scale = s.live_hud_speed_unit_scale.load();
+        lay_cfg.hud_shift_light_scale = s.live_hud_shift_light_scale.load();
+        lay_cfg.hud_pedals_scale = s.live_hud_pedals_scale.load();
+        lay_cfg.hud_boost_scale = s.live_hud_boost_scale.load();
+        lay_cfg.hud_fuel_scale = s.live_hud_fuel_scale.load();
+        lay_cfg.hud_preview_scale = s.live_hud_preview_scale.load();
+        lay_cfg.hud_sensors_scale = s.live_hud_sensors_scale.load();
+        lay_cfg.hud_drift_scale = s.live_hud_drift_scale.load();
+        lay_cfg.hud_gforce_scale = s.live_hud_gforce_scale.load();
+        lay_cfg.hud_drag_scale = s.live_hud_drag_scale.load();
         cached_lay = compute_hud_layout(vw, vh, lay_cfg, show_boost, show_fuel, show_preview, show_sensors, show_drift,
                                         show_gforce, show_drag);
         lay_valid = true;
@@ -700,7 +721,7 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     if (!(lay.unit > 0.0f)) return;
 
     const bool font = g_font != 0 && g_bridge.push_font(g_bridge.ctx, g_font) != 0;
-    const Painter p{d, lay.core.x, lay.core.y, lay.unit, Painter::measure_digit_h(d)};
+    const Painter p{d, lay.core.x, lay.core.y, lay.core.w, Painter::measure_digit_h(d)};
     if (mode == GaugeMode::GearOnly) {
         draw_gear_only(p, gear_sv, ring);
     } else {
@@ -951,7 +972,7 @@ void hud_draw_layout_preview(const vise_draw_api_v1* d, const Config& cfg, HudLa
     w.drag_qmile_trap_ms = 55.4f;  // ~124 mph
 
     const bool font = g_font != 0 && g_bridge.push_font != nullptr && g_bridge.push_font(g_bridge.ctx, g_font) != 0;
-    const Painter p{d, lay.core.x, lay.core.y, lay.unit, Painter::measure_digit_h(d)};
+    const Painter p{d, lay.core.x, lay.core.y, lay.core.w, Painter::measure_digit_h(d)};
     draw_dial(p, lay, dial, kPreviewRpm, "3", kGreen, preview_speed, units, true);
     draw_telemetry_widgets(p, lay, w, kPreviewTopRpm, kPreviewRpm, unit_of_speed);
 
@@ -977,6 +998,9 @@ void hud_draw_layout_preview(const vise_draw_api_v1* d, const Config& cfg, HudLa
             switch (highlight) {
                 case HudLayoutHighlight::Core:
                     hr = core_group_bounds(lay, cfg);
+                    break;
+                case HudLayoutHighlight::CoreDial:
+                    hr = lay.core;
                     break;
                 case HudLayoutHighlight::Speed:
                     hr = lay.speed;

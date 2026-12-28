@@ -1976,38 +1976,40 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
         HudLayoutHighlight hl = HudLayoutHighlight::None;
         if (active_row == PauseRow::PosCoreX || active_row == PauseRow::PosCoreY)
             hl = HudLayoutHighlight::Core;
+        else if (active_row == PauseRow::PosCoreScale)
+            hl = HudLayoutHighlight::CoreDial;
         else if (active_row == PauseRow::PosSpeedMode || active_row == PauseRow::PosSpeedX ||
-                 active_row == PauseRow::PosSpeedY)
+                 active_row == PauseRow::PosSpeedY || active_row == PauseRow::PosSpeedScale)
             hl = HudLayoutHighlight::Speed;
         else if (active_row == PauseRow::PosSpeedUnitMode || active_row == PauseRow::PosSpeedUnitX ||
-                 active_row == PauseRow::PosSpeedUnitY)
+                 active_row == PauseRow::PosSpeedUnitY || active_row == PauseRow::PosSpeedUnitScale)
             hl = HudLayoutHighlight::SpeedUnit;
         else if (active_row == PauseRow::PosShiftLightMode || active_row == PauseRow::PosShiftLightX ||
-                 active_row == PauseRow::PosShiftLightY)
+                 active_row == PauseRow::PosShiftLightY || active_row == PauseRow::PosShiftLightScale)
             hl = HudLayoutHighlight::ShiftLight;
         else if (active_row == PauseRow::PosPedalsMode || active_row == PauseRow::PosPedalsX ||
-                 active_row == PauseRow::PosPedalsY)
+                 active_row == PauseRow::PosPedalsY || active_row == PauseRow::PosPedalsScale)
             hl = HudLayoutHighlight::Pedals;
         else if (active_row == PauseRow::PosBoostMode || active_row == PauseRow::PosBoostX ||
-                 active_row == PauseRow::PosBoostY)
+                 active_row == PauseRow::PosBoostY || active_row == PauseRow::PosBoostScale)
             hl = HudLayoutHighlight::Boost;
         else if (active_row == PauseRow::PosFuelMode || active_row == PauseRow::PosFuelX ||
-                 active_row == PauseRow::PosFuelY)
+                 active_row == PauseRow::PosFuelY || active_row == PauseRow::PosFuelScale)
             hl = HudLayoutHighlight::Fuel;
         else if (active_row == PauseRow::PosPreviewMode || active_row == PauseRow::PosPreviewX ||
-                 active_row == PauseRow::PosPreviewY)
+                 active_row == PauseRow::PosPreviewY || active_row == PauseRow::PosPreviewScale)
             hl = HudLayoutHighlight::Preview;
         else if (active_row == PauseRow::PosSensorsMode || active_row == PauseRow::PosSensorsX ||
-                 active_row == PauseRow::PosSensorsY)
+                 active_row == PauseRow::PosSensorsY || active_row == PauseRow::PosSensorsScale)
             hl = HudLayoutHighlight::Sensors;
         else if (active_row == PauseRow::PosDriftMode || active_row == PauseRow::PosDriftX ||
-                 active_row == PauseRow::PosDriftY)
+                 active_row == PauseRow::PosDriftY || active_row == PauseRow::PosDriftScale)
             hl = HudLayoutHighlight::Drift;
         else if (active_row == PauseRow::PosGforceMode || active_row == PauseRow::PosGforceX ||
-                 active_row == PauseRow::PosGforceY)
+                 active_row == PauseRow::PosGforceY || active_row == PauseRow::PosGforceScale)
             hl = HudLayoutHighlight::Gforce;
         else if (active_row == PauseRow::PosDragMode || active_row == PauseRow::PosDragX ||
-                 active_row == PauseRow::PosDragY)
+                 active_row == PauseRow::PosDragY || active_row == PauseRow::PosDragScale)
             hl = HudLayoutHighlight::Drag;
         hud_draw_layout_preview(d, st.cfg, hl, alpha);
     }

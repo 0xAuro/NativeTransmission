@@ -728,6 +728,48 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::PosDragY,
      {"Drag Timers Y", "DRAG & ACCEL TIMERS Y (PIXELS)", "Vertical position in pixels, clamped inside window.",
       "D-Pad Left/Right steps 10 px; Hold A + D-Pad Left/Right steps 50 px.", "", false, false, true, true}},
+    {PauseRow::PosCoreScale,
+     {"Core Gauge Size", "CORE GAUGE SIZE",
+      "Independently scales the circular RPM & Gear dial (0.50x to 2.50x) without resizing other HUD elements.",
+      "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
+    {PauseRow::PosSpeedScale,
+     {"Speedometer Size", "SPEEDOMETER SIZE", "Independently scales the Speedometer digits (0.50x to 2.50x).",
+      "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
+    {PauseRow::PosSpeedUnitScale,
+     {"Speed Unit Size", "SPEED UNIT SIZE", "Independently scales the MPH / KM/H label (0.50x to 2.50x).",
+      "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
+    {PauseRow::PosShiftLightScale,
+     {"Shift Light Size", "SHIFT LIGHT SIZE", "Independently scales the Shift Light LED bar (0.50x to 2.50x).",
+      "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
+    {PauseRow::PosPedalsScale,
+     {"Pedal Bars Size", "PEDAL BARS SIZE",
+      "Independently scales the live throttle, brake, and clutch bars (0.50x to 2.50x).",
+      "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
+    {PauseRow::PosBoostScale,
+     {"Boost Gauge Size", "BOOST GAUGE SIZE", "Independently scales the Boost Gauge card (0.50x to 2.50x).",
+      "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
+    {PauseRow::PosFuelScale,
+     {"Fuel Gauge Size", "FUEL GAUGE SIZE", "Independently scales the Fuel Gauge card (0.50x to 2.50x).",
+      "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
+    {PauseRow::PosPreviewScale,
+     {"Shift Preview Size", "SHIFT PREVIEW SIZE",
+      "Independently scales the Next-Gear RPM & Shift Latency card (0.50x to 2.50x).",
+      "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
+    {PauseRow::PosSensorsScale,
+     {"Engine Sensors Size", "ENGINE SENSORS SIZE",
+      "Independently scales the Engine & Climate Sensors card (0.50x to 2.50x).",
+      "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
+    {PauseRow::PosDriftScale,
+     {"Drift Telemetry Size", "DRIFT TELEMETRY SIZE",
+      "Independently scales the Drift Angle & Timer card (0.50x to 2.50x).",
+      "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
+    {PauseRow::PosGforceScale,
+     {"G-Force Globe Size", "G-FORCE GLOBE SIZE", "Independently scales the 2D G-Force Globe (0.50x to 2.50x).",
+      "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
+    {PauseRow::PosDragScale,
+     {"Drag Timers Size", "DRAG & ACCEL TIMERS SIZE",
+      "Independently scales the Drag & Accel Timers card (0.50x to 2.50x).",
+      "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
     {PauseRow::PosResetAll,
      {"Reset All HUD Positions", "RESET ALL HUD POSITIONS",
       "Restores RPM & Gear Gauge to default (18.5%, 96.5%) and every other element back to Auto.",
@@ -878,6 +920,7 @@ struct WidgetPosDescriptor {
     PauseRow mode_row;
     PauseRow x_row;
     PauseRow y_row;
+    PauseRow scale_row;
     float Config::* x_member;
     float Config::* y_member;
     HudRect HudLayout::* rect_member;
@@ -885,28 +928,49 @@ struct WidgetPosDescriptor {
 };
 
 constexpr WidgetPosDescriptor kWidgetPosTable[] = {
-    {PauseRow::PosSpeedMode, PauseRow::PosSpeedX, PauseRow::PosSpeedY, &Config::hud_speed_x, &Config::hud_speed_y,
-     &HudLayout::speed, 10.0f},
-    {PauseRow::PosSpeedUnitMode, PauseRow::PosSpeedUnitX, PauseRow::PosSpeedUnitY, &Config::hud_speed_unit_x,
-     &Config::hud_speed_unit_y, &HudLayout::speed_unit, 10.0f},
-    {PauseRow::PosShiftLightMode, PauseRow::PosShiftLightX, PauseRow::PosShiftLightY, &Config::hud_shift_light_x,
-     &Config::hud_shift_light_y, &HudLayout::shift_light, 10.0f},
-    {PauseRow::PosPedalsMode, PauseRow::PosPedalsX, PauseRow::PosPedalsY, &Config::hud_pedals_x, &Config::hud_pedals_y,
-     &HudLayout::pedals, 12.0f},
-    {PauseRow::PosBoostMode, PauseRow::PosBoostX, PauseRow::PosBoostY, &Config::hud_boost_x, &Config::hud_boost_y,
-     &HudLayout::boost, 16.0f},
-    {PauseRow::PosFuelMode, PauseRow::PosFuelX, PauseRow::PosFuelY, &Config::hud_fuel_x, &Config::hud_fuel_y,
-     &HudLayout::fuel, 16.0f},
-    {PauseRow::PosPreviewMode, PauseRow::PosPreviewX, PauseRow::PosPreviewY, &Config::hud_preview_x,
-     &Config::hud_preview_y, &HudLayout::preview, 16.0f},
-    {PauseRow::PosSensorsMode, PauseRow::PosSensorsX, PauseRow::PosSensorsY, &Config::hud_sensors_x,
-     &Config::hud_sensors_y, &HudLayout::sensors, 16.0f},
-    {PauseRow::PosDriftMode, PauseRow::PosDriftX, PauseRow::PosDriftY, &Config::hud_drift_x, &Config::hud_drift_y,
-     &HudLayout::drift, 16.0f},
-    {PauseRow::PosGforceMode, PauseRow::PosGforceX, PauseRow::PosGforceY, &Config::hud_gforce_x, &Config::hud_gforce_y,
-     &HudLayout::gforce, 16.0f},
-    {PauseRow::PosDragMode, PauseRow::PosDragX, PauseRow::PosDragY, &Config::hud_drag_x, &Config::hud_drag_y,
-     &HudLayout::drag, 16.0f},
+    {PauseRow::PosSpeedMode, PauseRow::PosSpeedX, PauseRow::PosSpeedY, PauseRow::PosSpeedScale, &Config::hud_speed_x,
+     &Config::hud_speed_y, &HudLayout::speed, 10.0f},
+    {PauseRow::PosSpeedUnitMode, PauseRow::PosSpeedUnitX, PauseRow::PosSpeedUnitY, PauseRow::PosSpeedUnitScale,
+     &Config::hud_speed_unit_x, &Config::hud_speed_unit_y, &HudLayout::speed_unit, 10.0f},
+    {PauseRow::PosShiftLightMode, PauseRow::PosShiftLightX, PauseRow::PosShiftLightY, PauseRow::PosShiftLightScale,
+     &Config::hud_shift_light_x, &Config::hud_shift_light_y, &HudLayout::shift_light, 10.0f},
+    {PauseRow::PosPedalsMode, PauseRow::PosPedalsX, PauseRow::PosPedalsY, PauseRow::PosPedalsScale,
+     &Config::hud_pedals_x, &Config::hud_pedals_y, &HudLayout::pedals, 12.0f},
+    {PauseRow::PosBoostMode, PauseRow::PosBoostX, PauseRow::PosBoostY, PauseRow::PosBoostScale, &Config::hud_boost_x,
+     &Config::hud_boost_y, &HudLayout::boost, 16.0f},
+    {PauseRow::PosFuelMode, PauseRow::PosFuelX, PauseRow::PosFuelY, PauseRow::PosFuelScale, &Config::hud_fuel_x,
+     &Config::hud_fuel_y, &HudLayout::fuel, 16.0f},
+    {PauseRow::PosPreviewMode, PauseRow::PosPreviewX, PauseRow::PosPreviewY, PauseRow::PosPreviewScale,
+     &Config::hud_preview_x, &Config::hud_preview_y, &HudLayout::preview, 16.0f},
+    {PauseRow::PosSensorsMode, PauseRow::PosSensorsX, PauseRow::PosSensorsY, PauseRow::PosSensorsScale,
+     &Config::hud_sensors_x, &Config::hud_sensors_y, &HudLayout::sensors, 16.0f},
+    {PauseRow::PosDriftMode, PauseRow::PosDriftX, PauseRow::PosDriftY, PauseRow::PosDriftScale, &Config::hud_drift_x,
+     &Config::hud_drift_y, &HudLayout::drift, 16.0f},
+    {PauseRow::PosGforceMode, PauseRow::PosGforceX, PauseRow::PosGforceY, PauseRow::PosGforceScale,
+     &Config::hud_gforce_x, &Config::hud_gforce_y, &HudLayout::gforce, 16.0f},
+    {PauseRow::PosDragMode, PauseRow::PosDragX, PauseRow::PosDragY, PauseRow::PosDragScale, &Config::hud_drag_x,
+     &Config::hud_drag_y, &HudLayout::drag, 16.0f},
+};
+
+struct WidgetScaleDescriptor {
+    PauseRow row;
+    float Config::* member;
+    std::string_view ini_key;
+};
+
+constexpr WidgetScaleDescriptor kWidgetScaleTable[] = {
+    {PauseRow::PosCoreScale, &Config::hud_core_scale, "hud_core_scale"},
+    {PauseRow::PosSpeedScale, &Config::hud_speed_scale, "hud_speed_scale"},
+    {PauseRow::PosSpeedUnitScale, &Config::hud_speed_unit_scale, "hud_speed_unit_scale"},
+    {PauseRow::PosShiftLightScale, &Config::hud_shift_light_scale, "hud_shift_light_scale"},
+    {PauseRow::PosPedalsScale, &Config::hud_pedals_scale, "hud_pedals_scale"},
+    {PauseRow::PosBoostScale, &Config::hud_boost_scale, "hud_boost_scale"},
+    {PauseRow::PosFuelScale, &Config::hud_fuel_scale, "hud_fuel_scale"},
+    {PauseRow::PosPreviewScale, &Config::hud_preview_scale, "hud_preview_scale"},
+    {PauseRow::PosSensorsScale, &Config::hud_sensors_scale, "hud_sensors_scale"},
+    {PauseRow::PosDriftScale, &Config::hud_drift_scale, "hud_drift_scale"},
+    {PauseRow::PosGforceScale, &Config::hud_gforce_scale, "hud_gforce_scale"},
+    {PauseRow::PosDragScale, &Config::hud_drag_scale, "hud_drag_scale"},
 };
 
 struct ToggleRowBinding {
@@ -980,6 +1044,18 @@ constexpr FloatSliderRowBinding kFloatSliderRows[] = {
     {PauseRow::HudSize, &Config::hud_size, 5.0f, 75.0f, 400.0f},
     {PauseRow::HudWidgetScale, &Config::hud_widget_scale, 0.05f, 0.75f, 2.00f},
     {PauseRow::HudFuelWarnPct, &Config::hud_fuel_warn_pct, 5.0f, 5.0f, 40.0f},
+    {PauseRow::PosCoreScale, &Config::hud_core_scale, 0.05f, 0.50f, 2.50f},
+    {PauseRow::PosSpeedScale, &Config::hud_speed_scale, 0.05f, 0.50f, 2.50f},
+    {PauseRow::PosSpeedUnitScale, &Config::hud_speed_unit_scale, 0.05f, 0.50f, 2.50f},
+    {PauseRow::PosShiftLightScale, &Config::hud_shift_light_scale, 0.05f, 0.50f, 2.50f},
+    {PauseRow::PosPedalsScale, &Config::hud_pedals_scale, 0.05f, 0.50f, 2.50f},
+    {PauseRow::PosBoostScale, &Config::hud_boost_scale, 0.05f, 0.50f, 2.50f},
+    {PauseRow::PosFuelScale, &Config::hud_fuel_scale, 0.05f, 0.50f, 2.50f},
+    {PauseRow::PosPreviewScale, &Config::hud_preview_scale, 0.05f, 0.50f, 2.50f},
+    {PauseRow::PosSensorsScale, &Config::hud_sensors_scale, 0.05f, 0.50f, 2.50f},
+    {PauseRow::PosDriftScale, &Config::hud_drift_scale, 0.05f, 0.50f, 2.50f},
+    {PauseRow::PosGforceScale, &Config::hud_gforce_scale, 0.05f, 0.50f, 2.50f},
+    {PauseRow::PosDragScale, &Config::hud_drag_scale, 0.05f, 0.50f, 2.50f},
 };
 
 struct U32SliderRowBinding {
@@ -1000,12 +1076,14 @@ constexpr U32SliderRowBinding kU32SliderRows[] = {
 void append_hud_layout_rows(const Config& cfg, std::vector<PauseRow>& rows) {
     rows.push_back(PauseRow::PosCoreX);
     rows.push_back(PauseRow::PosCoreY);
+    rows.push_back(PauseRow::PosCoreScale);
     for (const auto& w : kWidgetPosTable) {
         rows.push_back(w.mode_row);
         if (cfg.*(w.x_member) >= 0.0f && cfg.*(w.y_member) >= 0.0f) {
             rows.push_back(w.x_row);
             rows.push_back(w.y_row);
         }
+        rows.push_back(w.scale_row);
     }
     rows.push_back(PauseRow::PosResetAll);
 }
@@ -1282,6 +1360,9 @@ void reset_all_hud_positions(PauseMenuState& st) {
     for (const auto& w : kWidgetPosTable) {
         st.cfg.*(w.x_member) = -1.0f;
         st.cfg.*(w.y_member) = -1.0f;
+    }
+    for (const auto& s : kWidgetScaleTable) {
+        st.cfg.*(s.member) = def.*(s.member);
     }
     st.dirty = true;
 }
@@ -1753,6 +1834,13 @@ void PauseMenuState::set_slider_fraction(PauseRow row, float frac) {
             dirty = true;
             break;
         default:
+            for (const auto& s : kWidgetScaleTable) {
+                if (row == s.row) {
+                    cfg.*(s.member) = round_step(0.50f + f * 2.00f, 0.05f);
+                    dirty = true;
+                    break;
+                }
+            }
             break;
     }
 }
@@ -1810,6 +1898,9 @@ float PauseMenuState::slider_fraction(PauseRow row) const {
         case PauseRow::HudFuelWarnPct:
             return clampf((cfg.hud_fuel_warn_pct - 5.0f) / 35.0f, 0.0f, 1.0f);
         default:
+            for (const auto& s : kWidgetScaleTable) {
+                if (row == s.row) return clampf((cfg.*(s.member) - 0.50f) / 2.00f, 0.0f, 1.0f);
+            }
             return 0.0f;
     }
 }
@@ -2046,6 +2137,9 @@ std::optional<std::string> format_hud_pos_label(const PauseMenuState& st, PauseR
                        static_cast<int>(std::lround(st.cfg.*(w.y_member) * 0.01f * std::max(360.0f, st.view_h)))) +
                    " px";
         }
+    }
+    for (const auto& s : kWidgetScaleTable) {
+        if (row == s.row) return fmt_fixed2(st.cfg.*(s.member)) + "x";
     }
     return std::nullopt;
 }
@@ -2394,6 +2488,9 @@ void append_pos_and_binding_ini_updates(const Config& c, std::vector<std::pair<s
     for (const auto& p : kPosKeys) {
         u.emplace_back(p.x_key, ini_pos(c.*(p.x_member)));
         u.emplace_back(p.y_key, ini_pos(c.*(p.y_member)));
+    }
+    for (const auto& s : kWidgetScaleTable) {
+        u.emplace_back(s.ini_key, fmt_fixed2(c.*(s.member)));
     }
     u.emplace_back("pause_menu", ini_bool(c.pause_menu));
     u.emplace_back("input",

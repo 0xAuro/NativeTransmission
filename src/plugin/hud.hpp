@@ -26,6 +26,7 @@ void hud_mark_ini_synced();
 enum class HudLayoutHighlight : std::uint8_t {
     None = 0,
     Core,
+    CoreDial,
     Speed,
     SpeedUnit,
     ShiftLight,
