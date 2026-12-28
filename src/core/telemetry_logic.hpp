@@ -27,6 +27,16 @@ struct KinematicsTracker {
 };
 
 // ---- Boost Gauge Smoother ---------------------------------------------------
+// Latches turbo presence per vehicle so transient audio-voice dropouts or
+// negative vacuum dips never hide the boost gauge mid-drive.
+[[nodiscard]] inline bool resolve_turbo_fitted(bool factory_turbo, bool& seen_turbo, bool probe_fitted,
+                                               float probe_signal) noexcept {
+    if (probe_fitted && std::isfinite(probe_signal) && probe_signal > 0.02f) {
+        seen_turbo = true;
+    }
+    return factory_turbo || seen_turbo;
+}
+
 struct BoostTracker {
     float psi = 0.0f;
     float peak_psi = 0.0f;
