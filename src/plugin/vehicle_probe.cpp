@@ -447,6 +447,8 @@ InVehicle probe(double dt) {
         g_cached_veh_hi = 0;
         g_cached_veh_is_land = true;
         g_cached_veh_is_plane = false;
+        g_cached_veh_factory_turbo = false;
+        g_cached_veh_turbo_seen = false;
         shared().in_plane.store(false, std::memory_order_relaxed);
         g_redline_sec = 0.0f;
         g_accum_damage_hp = 0.0f;
@@ -519,6 +521,8 @@ InVehicle probe(double dt) {
             g_cached_veh_hi = 0;
             g_cached_veh_is_land = true;
             g_cached_veh_is_plane = false;
+            g_cached_veh_factory_turbo = false;
+            g_cached_veh_turbo_seen = false;
         }
         reset_vehicle_caches();
     }
@@ -761,7 +765,7 @@ InVehicle probe(double dt) {
             s.drag_brake_m.store(g_drag.last_brake_m);
         }
 
-        // 2. Fuel tank (sampled every 250 ms)
+        // 2. Fuel tank (sampled every 250 ms; preserve last valid sample on transient native misses)
         if (s.live_hud_fuel_gauge.load(std::memory_order_relaxed) &&
             (g_last_fuel_ms == 0 || now_t >= g_last_fuel_ms + 250u)) {
             g_last_fuel_ms = now_t;
@@ -769,16 +773,17 @@ InVehicle probe(double dt) {
             if (read_vehicle_fuel(veh_lo, veh_hi, cap, lvl)) {
                 s.fuel_capacity.store(cap);
                 s.fuel_level.store(lvl);
-            } else {
-                s.fuel_capacity.store(0.0f);
             }
         }
 
         // 3. ECS inspection (cached per vehicle, refreshed every 1 s), engine/climate/voltage
         // sensors, turbo boost, and mid-hook targeting
-        if (!g_cached_ecs_info.valid || g_cached_ecs_lo != veh_lo || g_cached_ecs_hi != veh_hi || g_last_ecs_ms == 0 ||
-            now_t >= g_last_ecs_ms + 1000u) {
-            g_cached_ecs_info = ecs_inspect_vehicle(veh_lo, veh_hi);
+        const bool same_ecs_veh = g_cached_ecs_lo == veh_lo && g_cached_ecs_hi == veh_hi;
+        if (!g_cached_ecs_info.valid || !same_ecs_veh || g_last_ecs_ms == 0 || now_t >= g_last_ecs_ms + 1000u) {
+            const EcsVehicleInfo fresh = ecs_inspect_vehicle(veh_lo, veh_hi);
+            if (!same_ecs_veh || fresh.valid || !g_cached_ecs_info.valid) {
+                g_cached_ecs_info = fresh;
+            }
             g_cached_ecs_lo = veh_lo;
             g_cached_ecs_hi = veh_hi;
             g_last_ecs_ms = now_t;
@@ -813,12 +818,10 @@ InVehicle probe(double dt) {
 
             if (want_boost && !ecs.is_electric) {
                 const TurboProbe turbo = ecs_probe_turbo(ecs);
-                if (turbo.fitted && turbo.signal > 0.02f) {
-                    g_cached_veh_turbo_seen = true;
-                }
-                const bool has_turbo = turbo.fitted && (g_cached_veh_factory_turbo || g_cached_veh_turbo_seen);
+                const bool has_turbo = resolve_turbo_fitted(g_cached_veh_factory_turbo, g_cached_veh_turbo_seen,
+                                                            turbo.fitted, turbo.signal);
                 s.turbo_fitted.store(has_turbo, std::memory_order_relaxed);
-                g_boost.update(has_turbo, turbo.signal, s.engine_load_pct.load(), dt_f);
+                g_boost.update(has_turbo, turbo.fitted ? turbo.signal : 0.0f, s.engine_load_pct.load(), dt_f);
                 s.boost_psi.store(g_boost.psi);
                 s.boost_peak_psi.store(g_boost.peak_psi);
             } else {
@@ -1274,6 +1277,8 @@ void vehicle_probe_shutdown(const vise_host_api_v1* host) {
     g_cached_veh_hi = 0;
     g_cached_veh_is_land = true;
     g_cached_veh_is_plane = false;
+    g_cached_veh_factory_turbo = false;
+    g_cached_veh_turbo_seen = false;
     shared().in_plane.store(false, std::memory_order_relaxed);
     g_last_veh_lo = 0;
     g_last_veh_hi = 0;

@@ -290,6 +290,18 @@ TEST_CASE("Telemetry trackers reject NaN and Infinity inputs without poisoning s
     CHECK(std::isfinite(b.psi));
     CHECK(std::isfinite(b.peak_psi));
 
+    // resolve_turbo_fitted latches per-vehicle turbo presence across transient audio-voice dropouts.
+    bool seen = false;
+    CHECK(!resolve_turbo_fitted(false, seen, false, 0.0f));
+    CHECK(!resolve_turbo_fitted(false, seen, true, 0.01f));
+    CHECK(!seen);
+    CHECK(resolve_turbo_fitted(false, seen, true, 0.25f));
+    CHECK(seen);
+    CHECK(resolve_turbo_fitted(false, seen, false, 0.0f));  // stays latched on transient probe miss
+    CHECK(resolve_turbo_fitted(false, seen, true, -0.5f));  // stays latched on vacuum/negative signal
+    bool factory_seen = false;
+    CHECK(resolve_turbo_fitted(true, factory_seen, false, 0.0f));  // factory turbo stays visible immediately
+
     DragTimerState d;
     d.update(0.0f, 0.0f, 0.0f, 0.016f);
     d.update(nan, inf, nan, 0.016f);

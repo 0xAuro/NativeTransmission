@@ -303,7 +303,7 @@ TurboProbe ecs_probe_turbo(const EcsVehicleInfo& info) {
         // Verify genuine turbo voice vtable (1.0.2.1); rejects placeholder induction slots on NA cars.
         if (read_mem<std::uintptr_t>(mod, 0x00) != g_base + 0x662ef90) return out;
         const float sig = read_mem<float>(mod, 0x68);
-        if (std::isfinite(sig) && sig >= 0.0f && sig <= 4.0f) {
+        if (std::isfinite(sig) && sig >= -1.0f && sig <= 4.0f) {
             out.fitted = true;
             out.signal = std::clamp(sig, 0.0f, 1.2f);
         }
