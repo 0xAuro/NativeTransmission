@@ -340,6 +340,9 @@ struct SharedState {
 
     AtomicFloat free_rev_norm;         // 0..1 normalized free-rev audio RPM pitch
     AtomicFloat limiter_throttle_cut;  // 0..1 active rev-limiter fuel cut (0 = none, 1 = full cut)
+    AtomicFloat limiter_target_rpm;    // > 0: direct engine RPM cap/bounce target (no dead-pedal cut)
+    AtomicFloat launch_throttle_cut;   // 0..1 active Launch Control staging/ramp throttle cut (0 = none, 1 = full cut)
+    AtomicFloat rev_retention_floor;   // 0..0.38 Manual-mode rev-retention throttle floor during shifts/clutch catch
     AtomicFloat boost_psi;             // current turbo boost (PSI)
     AtomicFloat boost_peak_psi;        // session peak boost (PSI)
     std::atomic<bool> turbo_fitted{false};
@@ -424,6 +427,7 @@ struct SharedState {
     std::atomic<bool> live_auto_temp_manual{false};
     std::atomic<std::uint8_t> live_auto_hold_gear{0};
     std::atomic<std::uint8_t> live_launch_control{0};
+    std::atomic<std::uint8_t> live_launch_trigger{0};
     AtomicFloat live_launch_rpm_pct;
     std::atomic<bool> live_launch_turbo_spool{true};
     std::atomic<std::uint8_t> live_burnout_mode{0};
@@ -473,6 +477,7 @@ struct SharedState {
     std::atomic<bool> live_shift_throttle_cut{true};
     std::atomic<std::uint32_t> live_shift_throttle_cut_ms{static_cast<std::uint32_t>(kShiftThrottleCutMs)};
     std::atomic<bool> live_auto_clutch_when_armed{true};
+    std::atomic<bool> live_auto_switch_weapon_manual{false};
     std::atomic<bool> live_stall_engine{false};
     std::atomic<bool> live_engine_damage{true};
     AtomicFloat live_engine_damage_scale;
@@ -552,6 +557,9 @@ struct SharedState {
         creep_target_ms.store(0.0f);
         creep_torque_scale.store(0.0f);
         limiter_throttle_cut.store(0.0f);
+        limiter_target_rpm.store(0.0f);
+        launch_throttle_cut.store(0.0f);
+        rev_retention_floor.store(0.0f);
         free_rev_norm.store(0.0f);
         launch_staged.store(false, std::memory_order_relaxed);
         launch_ready.store(false, std::memory_order_relaxed);

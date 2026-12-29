@@ -98,15 +98,23 @@ TEST_CASE("KinematicsTracker and DragTimerState compute drift angle, G-forces, a
 
 TEST_CASE("RevLimiter, EngineBraking, ClutchBite, AutoTempManual, and BoostTracker cover all branches") {
     RevLimiter rl;
-    CHECK_FALSE(rl.step(RevLimiterMode::Stock, 6900.0f, 7000.0f, 1.0f, 1000).cutting);
-    const auto soft = rl.step(RevLimiterMode::Soft, 6850.0f, 7000.0f, 1.0f, 1000);
+    CHECK_FALSE(rl.step(RevLimiterMode::Stock, 7500.0f, 7000.0f, 1.0f, 1000).cutting);
+    // Soft limiter: bounds overshoot directly at redline without cutting gas throttle.
+    CHECK_FALSE(rl.step(RevLimiterMode::Soft, 6950.0f, 7000.0f, 1.0f, 1000).cutting);
+    const auto soft = rl.step(RevLimiterMode::Soft, 7250.0f, 7000.0f, 1.0f, 1000);
     CHECK(soft.cutting);
-    CHECK(soft.throttle_mult < 1.0f);
-    const auto hard1 = rl.step(RevLimiterMode::Hard, 6900.0f, 7000.0f, 1.0f, 1000);
+    CHECK(soft.throttle_mult == doctest::Approx(1.0f));
+    CHECK(soft.target_rpm == doctest::Approx(7000.0f));
+    // Hard limiter: bounces engine RPM directly between 93% and 100% redline with pops, never cutting throttle.
+    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6800.0f, 7000.0f, 1.0f, 1000).cutting);
+    const auto hard1 = rl.step(RevLimiterMode::Hard, 6950.0f, 7000.0f, 1.0f, 1000);
     CHECK(hard1.cutting);
-    const auto hard2 = rl.step(RevLimiterMode::Hard, 6900.0f, 7000.0f, 1.0f, 1100);
+    CHECK(hard1.throttle_mult == doctest::Approx(1.0f));
+    CHECK(hard1.target_rpm == doctest::Approx(7000.0f * 0.93f));
+    const auto hard2 = rl.step(RevLimiterMode::Hard, 6950.0f, 7000.0f, 1.0f, 1060);
     CHECK(hard2.pop_trigger);
-    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6000.0f, 7000.0f, 1.0f, 1200).cutting);
+    CHECK(hard2.target_rpm == doctest::Approx(7000.0f));
+    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6200.0f, 7000.0f, 1.0f, 1200).cutting);
 
     const auto jake_hi = evaluate_engine_braking(EngineBrakeMode::Off, true, true, true, false, false, false, false,
                                                  0.0f, 0.0f, 20.0f, 3500.0f, 5000.0f, 130);
@@ -336,4 +344,49 @@ TEST_CASE("AutoTempManual transitions cleanly Stock -> D-MAN -> Stock on shift, 
     // Switching to Manual mode resets D-MAN immediately.
     CHECK(tm.step(true, false, 1, 2, 6, 12.0f, 0.5f, 12000u) == 3);
     CHECK(tm.step(true, true, 0, 3, 6, 12.0f, 0.5f, 12100u) == 0);
+}
+
+TEST_CASE("LaunchController supports HandbrakeGas (A+RT) trigger and forgiving roll hysteresis") {
+    LaunchController lc;
+    // HandbrakeGas ignores LT+RT (so LT+RT stays free for burnouts) and stages on A+RT.
+    auto out = lc.step(LaunchMode::Sport, 0.55f, true, true, false, false, 0.5f, 0.8f, 0.9f, false, 3000.0f, 7000.0f,
+                       100u, LaunchTrigger::HandbrakeGas, false);
+    CHECK_FALSE(out.staged);
+    out = lc.step(LaunchMode::Sport, 0.55f, true, true, false, false, 2.0f, 0.50f, 0.0f, false, 3500.0f, 7000.0f, 200u,
+                  LaunchTrigger::HandbrakeGas, true);
+    CHECK(out.staged);
+    // Stays staged across slight wheel-twitch speed up to 3.5 m/s once staged, and cuts
+    // throttle to 0% once at/above Launch Target RPM so unloaded revs hold cleanly.
+    out = lc.step(LaunchMode::Sport, 0.55f, true, true, false, false, 3.0f, 0.50f, 0.0f, false, 3900.0f, 7000.0f, 300u,
+                  LaunchTrigger::HandbrakeGas, true);
+    CHECK(out.staged);
+    CHECK(out.ready);
+    CHECK(out.throttle_cap == doctest::Approx(0.0f));
+}
+
+TEST_CASE("step_weapon_auto_switch temporarily switches Manual -> Stock while armed and leaves RealAuto untouched") {
+    std::optional<DriveMode> saved;
+    // Disabled: never switches.
+    CHECK_FALSE(step_weapon_auto_switch(false, true, true, DriveMode::Manual, saved).has_value());
+    // RealAuto is untouched so drive-by shooting works directly in RealAuto.
+    CHECK_FALSE(step_weapon_auto_switch(true, true, true, DriveMode::RealAuto, saved).has_value());
+    CHECK_FALSE(saved.has_value());
+    // Armed in Manual: switches to Stock and remembers Manual.
+    auto m = step_weapon_auto_switch(true, true, true, DriveMode::Manual, saved);
+    REQUIRE(m.has_value());
+    CHECK(*m == DriveMode::Stock);
+    CHECK(saved == DriveMode::Manual);
+    // Stays in Stock while armed.
+    CHECK_FALSE(step_weapon_auto_switch(true, true, true, DriveMode::Stock, saved).has_value());
+    // Holstered: restores Manual and clears latch.
+    m = step_weapon_auto_switch(true, true, false, DriveMode::Stock, saved);
+    REQUIRE(m.has_value());
+    CHECK(*m == DriveMode::Manual);
+    CHECK_FALSE(saved.has_value());
+    // If user manually switches to RealAuto while armed, do not override on holster.
+    m = step_weapon_auto_switch(true, true, true, DriveMode::Manual, saved);
+    REQUIRE(m.has_value());
+    CHECK_FALSE(step_weapon_auto_switch(true, true, true, DriveMode::RealAuto, saved).has_value());
+    CHECK_FALSE(saved.has_value());
+    CHECK_FALSE(step_weapon_auto_switch(true, true, false, DriveMode::RealAuto, saved).has_value());
 }

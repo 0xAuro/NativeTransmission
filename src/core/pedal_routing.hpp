@@ -23,9 +23,10 @@ inline constexpr float kAutoBrakeLightExitSpeedMs = 0.35f;
 // in reverse, use a gentler floor (kReverseLightBrakeLt) so brakes hold decisively.
 inline constexpr std::int16_t kReverseLightLt = 2048;
 inline constexpr std::int16_t kReverseLightBrakeLt = 1024;
-// Tiny RT nudge (~2.7%) sent while holding clutch off the brakes/gas so the game
-// releases its built-in standstill auto-brake on slopes without nudging forward on flat ground.
-inline constexpr std::int16_t kClutchCoastRt = 900;
+// Small RT nudge (~8%, just past the game's trigger deadzone) sent while holding clutch or
+// sitting in Neutral off the brakes/gas so the game releases its standstill auto-brake on slopes
+// while the gearbox is decoupled (kDriveStateNone) with zero forward creep on flat ground.
+inline constexpr std::int16_t kClutchCoastRt = 2600;
 inline constexpr std::int16_t kBrakeCancelRawLt = 200;
 inline constexpr float kBrakeCancelNorm = static_cast<float>(kBrakeCancelRawLt) / 32767.0f;
 
@@ -44,8 +45,8 @@ inline constexpr float kStallHoldSec = 0.6f;
 inline constexpr float kEngineDamageFloor = 0.10f;         // 10% floor: smoking/struggling, never explodes at 0.0
 inline constexpr float kRedlineGraceSec = 4.0f;            // sustained lower-gear limiter hold before wear begins
 inline constexpr float kUnloadedRedlineGraceSec = 3.0f;    // neutral/park/clutch/handbrake rev-bomb grace
-inline constexpr float kOverRevGraceSec = 0.35f;           // mechanical over-rev (> 102% top_rpm) grace
-inline constexpr float kMechanicalOverRevShare = 1.02f;    // > 102% of top_rpm = true mechanical overspin
+inline constexpr float kOverRevGraceSec = 0.35f;           // mechanical over-rev (> 114% top_rpm) grace
+inline constexpr float kMechanicalOverRevShare = 1.14f;    // > 114% of nominal top_rpm = true mechanical overspin
 inline constexpr float kRedlineWearMinThrottle = 0.35f;    // must actually be on gas (coasting/engine-braking is safe)
 inline constexpr float kRedlineBasePerSec = 0.004f;        // 0.4%/sec at scale 1.0 (~4% per 10s on limiter)
 inline constexpr float kMoneyShiftBase = 0.010f;           // 1.0% one-shot hit for an over-revving downshift
@@ -83,9 +84,9 @@ struct RedlineWearResult {
 
 // Car-by-car redline wear threshold derived from each vehicle's actual top_rpm:
 // low-revving diesels/trucks (<= 5500 RPM) sit at 97.0%, high-revving sports/supercars
-// (>= 8500 RPM) scale smoothly up to 98.5%. Hard rev-limiter mode bounces at 95.5%.
+// (>= 8500 RPM) scale smoothly up to 98.5%. Hard rev-limiter mode bounces at 100.0%.
 inline float redline_wear_threshold_for(float top_rpm, bool hard_limiter) {
-    if (hard_limiter) return 0.955f;
+    if (hard_limiter) return 0.995f;
     const float t = std::clamp((top_rpm - 5500.0f) / 3000.0f, 0.0f, 1.0f);
     return 0.970f + 0.015f * t;
 }
@@ -123,7 +124,7 @@ inline RedlineWearResult evaluate_redline_wear(const RedlineWearInput& in, float
     }
 
     const float threshold = redline_wear_threshold_for(in.top_rpm, in.hard_limiter);
-    const bool at_redline = share >= threshold || (in.hard_limiter && in.limiter_cutting && share >= 0.945f);
+    const bool at_redline = share >= threshold || (in.hard_limiter && in.limiter_cutting && share >= 0.985f);
     if (!at_redline) return cool_down();
 
     const float grace = in.unloaded ? kUnloadedRedlineGraceSec : kRedlineGraceSec;
@@ -207,10 +208,13 @@ inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt
         if (moving_bwd) {
             return {std::int16_t{0}, raw_lt > eff_rt ? raw_lt : eff_rt};
         }
+        // Stopped in a forward gear with firm Brake + Gas: pass both triggers through so
+        // the game's native standing burnout holds the front brakes solidly without flickering.
+        if (raw_rt >= 19000) return {raw_lt, eff_rt};
         return {std::int16_t{0}, eff_rt};
     }
     const std::int16_t fwd_rt = eff_rt > floor_rt ? eff_rt : floor_rt;
-    return {std::int16_t{0}, fwd_rt};
+    return {std::int16_t{0}, (throttle_cap < 0.999f) ? std::min(fwd_rt, cap_rt) : fwd_rt};
 }
 
 struct ParkStep {

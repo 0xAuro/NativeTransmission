@@ -5,21 +5,24 @@ namespace mt {
 namespace {
 
 std::uint64_t launch_ramp_ms(LaunchMode mode) noexcept {
-    if (mode == LaunchMode::Sport) return 750u;
-    if (mode == LaunchMode::Aggressive) return 400u;
-    return 1100u;
+    if (mode == LaunchMode::Sport) return 500u;
+    if (mode == LaunchMode::Aggressive) return 200u;
+    return 900u;
 }
 
 float launch_floor_cap(LaunchMode mode) noexcept {
-    if (mode == LaunchMode::Sport) return 0.72f;
-    if (mode == LaunchMode::Aggressive) return 0.88f;
-    return 0.55f;
+    if (mode == LaunchMode::Sport) return 0.85f;
+    if (mode == LaunchMode::Aggressive) return 1.00f;
+    return 0.65f;
 }
 
 float launch_stage_throttle_cap(float rpm, float target) noexcept {
-    if (rpm > target * 1.03f) return 0.05f;
-    if (rpm > target * 0.97f) return 0.35f;
-    return 0.85f;
+    // Drivetrain stays preloaded against the handbrake during staging (matching Native Auto's
+    // zero-bog launch); taper throttle smoothly into target RPM and cut to 0% above 101%.
+    if (rpm >= target * 1.01f) return 0.0f;
+    if (rpm >= target * 0.96f) return 0.15f;
+    if (rpm >= target * 0.88f) return 0.45f;
+    return 1.0f;
 }
 
 void apply_tcs_assist(AssistLevel tcs, float road_speed_ms, float raw_rt, const WheelSpeeds& wheels,
@@ -54,7 +57,8 @@ void apply_esc_assist(AssistLevel esc, float road_speed_ms, float abs_angle, flo
 
 LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_spool, bool in_first_or_auto,
                                     bool parked, bool neutral, float road_speed_ms, float raw_rt, float raw_lt,
-                                    bool clutch_held, float rpm, float top_rpm, std::uint64_t now_ms) {
+                                    bool clutch_held, float rpm, float top_rpm, std::uint64_t now_ms,
+                                    LaunchTrigger trigger, bool handbrake_held) {
     LaunchOutput out{};
     if (mode == LaunchMode::Off || parked || neutral || !in_first_or_auto || top_rpm <= 100.0f) {
         staged = false;
@@ -62,7 +66,12 @@ LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_s
     }
 
     const float target = top_rpm * std::clamp(rpm_pct, 0.30f, 0.90f);
-    const bool holding_stage = road_speed_ms <= 1.2f && raw_rt >= 0.60f && (raw_lt >= 0.50f || clutch_held);
+    // Allow slight roll/wheel-twitch hysteresis (2.5 m/s to enter, 3.5 m/s once staged) and
+    // forgiving trigger thresholds (0.45 gas / 0.40 brake) so launch staging engages reliably.
+    const float max_stage_speed = staged ? 3.5f : 2.5f;
+    const bool hold_trigger =
+        (trigger == LaunchTrigger::HandbrakeGas) ? (handbrake_held || clutch_held) : (raw_lt >= 0.40f || clutch_held);
+    const bool holding_stage = road_speed_ms <= max_stage_speed && raw_rt >= 0.45f && hold_trigger;
     if (holding_stage) {
         if (!staged) {
             staged = true;
@@ -108,33 +117,39 @@ BurnoutOutput evaluate_burnout(BurnoutMode mode, bool parked, bool neutral, bool
 
 RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm, float raw_rt, std::uint64_t now_ms) {
     RevLimiterOutput out{};
-    if (mode == RevLimiterMode::Stock || top_rpm <= 100.0f || raw_rt < 0.15f) {
+    if (mode == RevLimiterMode::Stock || top_rpm <= 100.0f || raw_rt < 0.20f) {
         cut_phase = false;
+        pinned_since_ms = 0;
         return out;
     }
-    const float share = rpm / top_rpm;
     if (mode == RevLimiterMode::Soft) {
-        // Progressive smooth taper below redline (91%..94%) so revs hold steadily without
-        // harsh bouncing and stay safely below the 94% redline engine-wear threshold.
-        if (share >= 0.91f) {
+        pinned_since_ms = 0;
+        // Soft limiter: bound actual overshoot directly at redline (engine angular velocity)
+        // without ever cutting the gas pedal, so upshifting stays 100% smooth and responsive.
+        if (rpm > top_rpm) {
             out.cutting = true;
-            const float over = std::clamp((share - 0.91f) / 0.03f, 0.0f, 1.0f);
-            out.throttle_mult = 1.0f - 0.92f * over;
+            out.target_rpm = top_rpm;
         }
         return out;
     }
-    // Hard cut: crisp rhythmic fuel/ignition bounce at >= 95.5% redline (75 ms cut / 65 ms power).
-    if (share >= 0.955f) {
-        if (now_ms >= next_bounce_ms) {
-            cut_phase = !cut_phase;
-            next_bounce_ms = now_ms + (cut_phase ? 75u : 65u);
-            if (!cut_phase) out.pop_trigger = true;
+    // Hard limiter: directly bounce engine angular velocity between 100% and 93% redline
+    // (55 ms dip / 45 ms recovery) with exhaust pops, while keeping the gas pedal 100% alive
+    // so shifting up at redline never hits a dead pedal or lurches.
+    const float share = rpm / top_rpm;
+    if (share < 0.99f) {
+        if (share < 0.92f) {
+            cut_phase = false;
+            pinned_since_ms = 0;
         }
-        out.cutting = cut_phase;
-        out.throttle_mult = cut_phase ? 0.0f : 1.0f;
-    } else if (share < 0.90f) {
-        cut_phase = false;
+        return out;
     }
+    if (now_ms >= next_bounce_ms) {
+        cut_phase = !cut_phase;
+        next_bounce_ms = now_ms + (cut_phase ? 55u : 45u);
+        if (!cut_phase) out.pop_trigger = true;
+    }
+    out.cutting = true;
+    out.target_rpm = cut_phase ? (top_rpm * 0.93f) : top_rpm;
     return out;
 }
 

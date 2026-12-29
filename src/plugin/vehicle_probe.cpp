@@ -78,6 +78,7 @@ std::uint64_t g_last_seat_ms = 0;
 bool g_cached_driver_seat = true;
 std::uint64_t g_last_armed_ms = 0;
 bool g_cached_ped_armed = false;
+std::optional<DriveMode> g_weapon_auto_saved_mode;
 std::uint64_t g_last_phone_ms = 0;
 bool g_cached_phone_open = false;
 std::uint64_t g_last_struggle_ms = 0;
@@ -94,6 +95,7 @@ void reset_vehicle_caches() {
     g_cached_driver_seat = true;
     g_last_armed_ms = 0;
     g_cached_ped_armed = false;
+    g_weapon_auto_saved_mode.reset();
     g_last_phone_ms = 0;
     g_cached_phone_open = false;
     g_last_struggle_ms = 0;
@@ -737,7 +739,9 @@ InVehicle probe(double dt) {
     if (shift_mode_in_car && !driving_now && (engine_on || s.stalled.load(std::memory_order_relaxed))) {
         s.step_pre_drive_shift(speed);
     }
-    if (in_veh == InVehicle::Yes && s.live_auto_clutch_when_armed.load(std::memory_order_relaxed)) {
+    const bool need_armed_probe = s.live_auto_clutch_when_armed.load(std::memory_order_relaxed) ||
+                                  s.live_auto_switch_weapon_manual.load(std::memory_order_relaxed);
+    if (in_veh == InVehicle::Yes && need_armed_probe) {
         if (g_last_armed_ms == 0 || now_t >= g_last_armed_ms + 100u) {
             g_last_armed_ms = now_t;
             g_cached_ped_armed = is_ped_armed(lo, hi);
@@ -747,6 +751,19 @@ InVehicle probe(double dt) {
         g_cached_ped_armed = false;
         g_last_armed_ms = 0;
         s.ped_armed.store(false, std::memory_order_relaxed);
+    }
+
+    if (const auto target_mode = step_weapon_auto_switch(
+            s.live_auto_switch_weapon_manual.load(std::memory_order_relaxed), in_veh == InVehicle::Yes && driver_seat,
+            g_cached_ped_armed, s.current_drive_mode(), g_weapon_auto_saved_mode)) {
+        const bool to_manual = (*target_mode == DriveMode::Manual);
+        s.drive_mode.store(static_cast<std::uint8_t>(*target_mode), std::memory_order_relaxed);
+        s.manual.store(to_manual, std::memory_order_relaxed);
+        s.held.store(-1, std::memory_order_relaxed);
+        s.pending.store(0, std::memory_order_relaxed);
+        s.parked.store(false, std::memory_order_relaxed);
+        s.neutral_gear.store(false, std::memory_order_relaxed);
+        s.in_reverse.store(false, std::memory_order_relaxed);
     }
 
     bool phone_open = false;
@@ -1029,14 +1046,28 @@ InVehicle probe(double dt) {
                 }
                 mid_hooks_set_wheel_brake(wb);
 
+                const float lim_target_rpm = s.limiter_target_rpm.load();
+                if (!ecs.is_electric && lim_target_rpm > 0.0f) {
+                    ecs_set_engine_rpm(ecs.engine, lim_target_rpm);
+                }
+
                 const float lim_cut = s.limiter_throttle_cut.load();
                 const float lim_cap = (lim_cut > 0.001f) ? std::clamp(1.0f - lim_cut, 0.0f, 1.0f) : 1.0f;
+                const float lc_cut = s.launch_throttle_cut.load();
+                const float lc_cap = (lc_cut > 0.001f) ? std::clamp(1.0f - lc_cut, 0.0f, 1.0f) : 1.0f;
                 const float kb_cap = (s.kb_soft_active.load(std::memory_order_relaxed) && !bo.active)
                                          ? std::clamp(s.kb_throttle_cap.load(), 0.20f, 1.0f)
                                          : 1.0f;
-                const float gas_cap = std::min({assist.throttle_cap, lim_cap, kb_cap});
+                const float gas_cap = std::min({assist.throttle_cap, lim_cap, kb_cap, lc_cap});
+                const float ret_floor = (s.manual.load(std::memory_order_relaxed) && !cur_rev_state &&
+                                         eff_brake <= kBrakeCancelNorm && gas_cap > 0.99f)
+                                            ? std::clamp(s.rev_retention_floor.load(), 0.0f, 0.38f)
+                                            : 0.0f;
                 if (!cur_rev_state && should_apply_gas_cap(gas_cap, eff_gas)) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey, gas_cap, 45);
+                    g_gas_override_active = true;
+                } else if (ret_floor > 0.001f && ret_floor > eff_gas) {
+                    write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey, ret_floor, 45);
                     g_gas_override_active = true;
                 } else if (g_gas_override_active) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey,
@@ -1203,23 +1234,18 @@ InVehicle probe(double dt) {
     };
     const bool user_hb_held = s.user_handbrake.load(std::memory_order_relaxed) ||
                               (game_window_focused() && (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0);
-    const bool native_auto_hb_rev_lights =
-        has_veh && driver_seat && s.live_auto_brake_lights.load(std::memory_order_relaxed) &&
-        in_veh == InVehicle::Yes && !s.manual.load(std::memory_order_relaxed) && engine_on && speed <= 0.35f &&
-        ((s.current_drive_mode() == DriveMode::RealAuto && s.neutral_gear.load(std::memory_order_relaxed)) ||
-         (s.current_drive_mode() == DriveMode::Stock && user_hb_held && rt_held));
 
     const bool dmg_enabled = s.live_engine_damage.load(std::memory_order_relaxed);
     const bool stall_enabled = s.live_stall_engine.load(std::memory_order_relaxed);
     has_veh = has_veh && (in_veh == InVehicle::Yes || s.stalled.load(std::memory_order_relaxed));
 
     const bool want_auto_brake_lights =
-        native_auto_hb_rev_lights ||
-        (has_veh && driver_seat &&
-         should_hold_auto_brake_lights(s.live_auto_brake_lights.load(std::memory_order_relaxed),
-                                       in_veh == InVehicle::Yes, s.manual.load(std::memory_order_relaxed), engine_on,
-                                       g_auto_brake_lights_active, speed, driver_gas, driver_brake,
-                                       driving_now ? s.engine_throttle.load() : 0.0f));
+        has_veh && driver_seat && !user_hb_held && !s.neutral_gear.load(std::memory_order_relaxed) &&
+        !s.parked.load(std::memory_order_relaxed) &&
+        should_hold_auto_brake_lights(s.live_auto_brake_lights.load(std::memory_order_relaxed),
+                                      in_veh == InVehicle::Yes, s.manual.load(std::memory_order_relaxed), engine_on,
+                                      g_auto_brake_lights_active, speed, driver_gas, driver_brake,
+                                      driving_now ? s.engine_throttle.load() : 0.0f);
 
     // In Park, Launch Control staging, or revving at a full stop in Neutral: hold native handbrake
     // so revving never creeps forward or burns out. Keep brake lights illuminated when holding
@@ -1278,6 +1304,13 @@ InVehicle probe(double dt) {
         set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, true);
     } else {
         release_brake_hold();
+        if (has_veh && controlled_in_car && !service_menu && !lt_held && !user_hb_held &&
+            (s.neutral_gear.load(std::memory_order_relaxed) || s.clutch.load(std::memory_order_relaxed))) {
+            // Explicitly clear RAGE's standstill wheel-brake / handbrake latch while free-rolling
+            // in Neutral or Clutch-in so wheels rotate cleanly down slopes instead of sliding locked.
+            set_vehicle_flag(native::kSetVehicleHandbrake, veh_lo, veh_hi, false);
+            set_vehicle_brake_amount(veh_lo, veh_hi, 0.0f);
+        }
     }
     s.brake_hold_active.store(g_brake_hold_active, std::memory_order_relaxed);
 

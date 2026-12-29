@@ -103,6 +103,7 @@ void set_config(const Config& c) {
     g_shared.live_auto_temp_manual.store(c.auto_temp_manual, std::memory_order_relaxed);
     g_shared.live_auto_hold_gear.store(static_cast<std::uint8_t>(c.auto_hold_gear), std::memory_order_relaxed);
     g_shared.live_launch_control.store(static_cast<std::uint8_t>(c.launch_control), std::memory_order_relaxed);
+    g_shared.live_launch_trigger.store(static_cast<std::uint8_t>(c.launch_trigger), std::memory_order_relaxed);
     g_shared.live_launch_rpm_pct.store(c.launch_rpm_pct);
     g_shared.live_launch_turbo_spool.store(c.launch_turbo_spool, std::memory_order_relaxed);
     g_shared.live_burnout_mode.store(static_cast<std::uint8_t>(c.burnout_mode), std::memory_order_relaxed);
@@ -153,6 +154,7 @@ void set_config(const Config& c) {
     g_shared.live_shift_throttle_cut.store(c.shift_throttle_cut, std::memory_order_relaxed);
     g_shared.live_shift_throttle_cut_ms.store(c.shift_throttle_cut_ms, std::memory_order_relaxed);
     g_shared.live_auto_clutch_when_armed.store(c.auto_clutch_when_armed, std::memory_order_relaxed);
+    g_shared.live_auto_switch_weapon_manual.store(c.auto_switch_weapon_manual, std::memory_order_relaxed);
     g_shared.live_stall_engine.store(c.stall_engine, std::memory_order_relaxed);
     g_shared.live_engine_damage.store(c.engine_damage, std::memory_order_relaxed);
     g_shared.live_engine_damage_scale.store(c.engine_damage_scale);

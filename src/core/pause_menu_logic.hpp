@@ -51,6 +51,7 @@ enum class PauseRow : std::size_t {
 
     // Tab 1: PERFORMANCE
     LaunchControl,
+    LaunchTriggerRow,
     LaunchRpmPct,
     LaunchTurboSpool,
     BurnoutMode,
@@ -83,6 +84,7 @@ enum class PauseRow : std::size_t {
     EscMode,
     PowerSlideProtection,
     AutoClutchArmed,
+    AutoSwitchWeaponManual,
     StallEngine,
     EngineDamage,
     EngineDamageScale,

@@ -130,9 +130,9 @@ ShiftOutput ShiftInput::update(std::uint32_t buttons, std::uint64_t now, const S
     }
 
     // In manual, in a car, the clutch button is the clutch's alone, held or not
-    // (unless bypassed while armed for drive-by aiming/shooting or while the phone is open).
-    const bool ours =
-        keys_.clutch != 0 && ctx.manual && ctx.in_car && !hands_off && !ctx.clutch_bypass && !ctx.phone_open;
+    // (never intercepted in Real Auto, and bypassed while armed or while the phone is open).
+    const bool ours = keys_.clutch != 0 && ctx.manual && ctx.clutch_active && ctx.in_car && !hands_off &&
+                      !ctx.clutch_bypass && !ctx.phone_open;
     out.clutch = ours && (buttons & keys_.clutch) != 0;
     if (ours) out.buttons &= ~keys_.clutch;
 

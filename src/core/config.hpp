@@ -25,6 +25,7 @@ enum class RevLimiterMode : std::uint8_t { Stock = 0, Soft = 1, Hard = 2 };
 enum class EngineBrakeMode : std::uint8_t { Off = 0, Normal = 1, Strong = 2 };
 enum class AutoHoldGearMode : std::uint8_t { Off = 0, NoUpshift = 1, LockGear = 2 };
 enum class LaunchMode : std::uint8_t { Off = 0, Classic = 1, Sport = 2, Aggressive = 3 };
+enum class LaunchTrigger : std::uint8_t { BrakeGas = 0, HandbrakeGas = 1 };
 enum class BurnoutMode : std::uint8_t { Off = 0, TwoPedal = 1, LineLock = 2 };
 enum class ExhaustFlameMode : std::uint8_t { Off = 0, Quickshift = 1, Backfire = 2 };
 enum class ExhaustSmokeMode : std::uint8_t { Off = 0, FreeRev = 1, UnderLoad = 2 };
@@ -58,12 +59,13 @@ struct Config {
     AutoHoldGearMode auto_hold_gear = AutoHoldGearMode::Off;  // coasting hold in Real Auto: off, no_upshift, lock_gear
 
     // Performance, launch, burnout & exhaust
-    LaunchMode launch_control = LaunchMode::Off;  // off, classic, sport, aggressive
-    float launch_rpm_pct = 0.55f;                 // 0.30..0.90 adaptive % of vehicle redline
-    bool launch_turbo_spool = true;               // build turbo spool audio during launch staging
-    BurnoutMode burnout_mode = BurnoutMode::Off;  // off, two_pedal, line_lock
-    bool free_rev_audio = false;                  // smooth free-rev audio pitch in Neutral / clutch-in
-    bool exhaust_on_stock = false;                // allow exhaust pops/burbles/flames on stock (unmodded) cars
+    LaunchMode launch_control = LaunchMode::Off;             // off, classic, sport, aggressive
+    LaunchTrigger launch_trigger = LaunchTrigger::BrakeGas;  // brake_gas (LT+RT) or handbrake_gas (A+RT)
+    float launch_rpm_pct = 0.55f;                            // 0.30..0.90 adaptive % of vehicle redline
+    bool launch_turbo_spool = true;                          // build turbo spool audio during launch staging
+    BurnoutMode burnout_mode = BurnoutMode::Off;             // off, two_pedal, line_lock
+    bool free_rev_audio = false;                             // smooth free-rev audio pitch in Neutral / clutch-in
+    bool exhaust_on_stock = false;  // allow exhaust pops/burbles/flames on stock (unmodded) cars
     ExhaustReverbMode exhaust_dynamics =
         ExhaustReverbMode::Subtle;                    // exhaust acoustic dynamics: off, subtle, realistic, loud
     bool exhaust_pops = false;                        // native exhaust pop/bang audio event on high-RPM shifts
@@ -172,6 +174,7 @@ struct Config {
     bool shift_throttle_cut = true;             // brief throttle cut on upshifts for crisp rev drop
     std::uint32_t shift_throttle_cut_ms = 120;  // upshift throttle cut duration in ms (20..500)
     bool auto_clutch_when_armed = true;         // return clutch button (LB) to game when driver holds a weapon
+    bool auto_switch_weapon_manual = false;     // temporarily switch Manual -> Native Auto while armed in a vehicle
     bool stall_engine = false;                  // opt-in: stall engine if lugged to a stop in 2nd+ gear without clutch
     bool engine_damage = true;                  // light engine wear from sustained redlining and bad downshifts
     float engine_damage_scale = 1.0f;           // multiplier (0.1..5.0); 1.0 is light/realistic wear

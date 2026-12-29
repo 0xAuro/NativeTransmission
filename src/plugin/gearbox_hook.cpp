@@ -454,7 +454,10 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             s.gear.store(driver_gear(b), kRelaxed);
             s.launch_staged.store(false, kRelaxed);
             s.launch_ready.store(false, kRelaxed);
+            s.launch_throttle_cut.store(0.0f);
+            s.rev_retention_floor.store(0.0f);
             s.limiter_throttle_cut.store(0.0f);
+            s.limiter_target_rpm.store(0.0f);
         }
         g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
         return;
@@ -562,7 +565,8 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                 // Idle creep in Real Auto: D1 creeps cleanly, D2 gently, Reverse gently; P/N/braking = 0.
                 float ra_creep_ms = 0.0f;
                 float ra_creep_scale = 0.0f;
-                if (!ra_park && !ra_neu && !s.stalled.load(kRelaxed) && drv_brk <= kBrakeCancelNorm) {
+                if (!ra_park && !ra_neu && !s.stalled.load(kRelaxed) && !s.user_handbrake.load(kRelaxed) &&
+                    drv_brk <= kBrakeCancelNorm) {
                     if (ra_rev) {
                         ra_creep_ms = kCreepReverseMs;
                         ra_creep_scale = 0.75f;
@@ -592,20 +596,28 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                 }
 
                 // Drive free-rev audio pitch, Launch Control, and Rev Limiter in Real Auto.
+                float ra_launch_slip = 1.0f;
                 if (!g_ctrl_busy.test_and_set(std::memory_order_acquire)) {
                     g_temp_manual.reset();
                     const float dt_s = step_dt_seconds();
                     const LaunchOutput lc = g_launch.step(
                         static_cast<LaunchMode>(s.live_launch_control.load(kRelaxed)), s.live_launch_rpm_pct.load(),
                         s.live_launch_turbo_spool.load(kRelaxed), !ra_park && !ra_neu && !ra_rev, ra_park, ra_neu, spd,
-                        drv_gas, drv_brk, false, speed * kRadPerSecToRpm, top * kRadPerSecToRpm, now);
+                        drv_gas, drv_brk, false, speed * kRadPerSecToRpm, top * kRadPerSecToRpm, now,
+                        static_cast<LaunchTrigger>(s.live_launch_trigger.load(kRelaxed)),
+                        s.user_handbrake.load(kRelaxed));
                     s.launch_staged.store(lc.staged, kRelaxed);
                     s.launch_ready.store(lc.ready, kRelaxed);
+                    s.launch_throttle_cut.store(lc.throttle_cap < 1.0f ? std::clamp(1.0f - lc.throttle_cap, 0.0f, 1.0f)
+                                                                       : 0.0f);
+                    ra_launch_slip = lc.clutch_slip;
+                    g_last_clutch_slip.store(ra_launch_slip);
                     if (lc.throttle_cap < 1.0f) auto_throttle = std::min(auto_throttle, lc.throttle_cap);
                     g_clutch_bite.step(false, ra_neu || ra_park || lc.staged, s.live_clutch_bite.load(),
                                        s.live_rev_retention.load(kRelaxed), drv_gas, speed * kRadPerSecToRpm,
                                        top * kRadPerSecToRpm, dt_s);
                     s.free_rev_norm.store(g_clutch_bite.free_rev_norm);
+                    s.rev_retention_floor.store(0.0f);
                     const bool ra_lim_ok = ra_park || ra_neu || hold_gear || s.launch_staged.load(kRelaxed) ||
                                            s.burnout_active.load(kRelaxed) || (b.engaged >= b.count - 1);
                     if (ra_lim_ok) {
@@ -614,6 +626,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                                            speed * kRadPerSecToRpm, top * kRadPerSecToRpm, drv_gas, now);
                         s.limiter_throttle_cut.store(rl.cutting ? std::clamp(1.0f - rl.throttle_mult, 0.0f, 1.0f)
                                                                 : 0.0f);
+                        s.limiter_target_rpm.store(rl.target_rpm > 0.0f ? rl.target_rpm : 0.0f);
                         g_last_rl_cutting.store(rl.cutting, kRelaxed);
                         g_last_rl_mult.store(rl.cutting ? rl.throttle_mult : 1.0f);
                         if (rl.cutting) auto_throttle *= rl.throttle_mult;
@@ -623,6 +636,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                         g_last_rl_cutting.store(false, kRelaxed);
                         g_last_rl_mult.store(1.0f);
                         s.limiter_throttle_cut.store(0.0f);
+                        s.limiter_target_rpm.store(0.0f);
                     }
                     g_ctrl_busy.clear(std::memory_order_release);
                 } else if (g_last_rl_cutting.load(kRelaxed)) {
@@ -700,9 +714,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             const bool ra_brake_decouple = s.uses_reverse_gear() && raw_brake_only &&
                                            (s.road_speed.load() <= kStoppedSpeedMs || ra_bwd_brake) &&
                                            !s.burnout_active.load(kRelaxed);
-            clutch_after(gearbox, key,
-                         s.parked.load(kRelaxed) || s.neutral_gear.load(kRelaxed) || s.launch_staged.load(kRelaxed) ||
-                             ra_brake_decouple);
+            clutch_after(gearbox, key, s.parked.load(kRelaxed) || s.neutral_gear.load(kRelaxed) || ra_brake_decouple);
         } else if (s.manual.load(kRelaxed) && s.is_driver.load(kRelaxed)) {
             const bool provisional_park = !player && !g_player_confirmed.load(kRelaxed) && in_veh == InVehicle::Yes &&
                                           fast_ecs_box != 0 && key == fast_ecs_box && s.parked.load(kRelaxed) &&
@@ -850,7 +862,8 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             torque_scale = 0.72f;
         }
     }
-    if (is_parked || s.stalled.load(kRelaxed) || drv_brk > kBrakeCancelNorm || s.clutch.load(kRelaxed)) {
+    if (is_parked || s.stalled.load(kRelaxed) || s.user_handbrake.load(kRelaxed) || drv_brk > kBrakeCancelNorm ||
+        s.clutch.load(kRelaxed)) {
         target_ms = 0.0f;
         torque_scale = 0.0f;
     }
@@ -890,17 +903,27 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         const float ret_floor = g_clutch_bite.rev_retention_throttle_floor(
             s.live_rev_retention.load(kRelaxed), clutch_held, raw_brake_only || drv_brk > kBrakeCancelNorm,
             s.road_speed.load(), engine_rpm, max_rpm, now);
-        if (!shift_cut && !is_parked && !is_neutral && !s.stalled.load(kRelaxed) && ret_floor > 0.0f) {
-            effective_throttle = std::max(effective_throttle, ret_floor);
+        const float active_ret_floor =
+            (!shift_cut && !is_parked && !is_neutral && !s.stalled.load(kRelaxed) && ret_floor > 0.0f) ? ret_floor
+                                                                                                       : 0.0f;
+        s.rev_retention_floor.store(active_ret_floor);
+        if (active_ret_floor > 0.0f) {
+            effective_throttle = std::max(effective_throttle, active_ret_floor);
         }
 
         const bool in_first = !is_parked && !is_neutral && !in_rev && (c.gear == b.first);
-        const LaunchOutput lc =
-            g_launch.step(static_cast<LaunchMode>(s.live_launch_control.load(kRelaxed)), s.live_launch_rpm_pct.load(),
-                          s.live_launch_turbo_spool.load(kRelaxed), in_first, is_parked, is_neutral,
-                          s.road_speed.load(), drv_gas, drv_brk, clutch_held, engine_rpm, max_rpm, now);
+        const LaunchOutput lc = g_launch.step(
+            static_cast<LaunchMode>(s.live_launch_control.load(kRelaxed)), s.live_launch_rpm_pct.load(),
+            s.live_launch_turbo_spool.load(kRelaxed), in_first, is_parked, is_neutral, s.road_speed.load(), drv_gas,
+            drv_brk, clutch_held, engine_rpm, max_rpm, now,
+            static_cast<LaunchTrigger>(s.live_launch_trigger.load(kRelaxed)), s.user_handbrake.load(kRelaxed));
         s.launch_staged.store(lc.staged, kRelaxed);
         s.launch_ready.store(lc.ready, kRelaxed);
+        s.launch_throttle_cut.store(lc.throttle_cap < 1.0f ? std::clamp(1.0f - lc.throttle_cap, 0.0f, 1.0f) : 0.0f);
+        if (lc.clutch_slip < clutch_slip) {
+            clutch_slip = lc.clutch_slip;
+            g_last_clutch_slip.store(clutch_slip);
+        }
         if (lc.throttle_cap < 1.0f) {
             effective_throttle = std::min(effective_throttle, lc.throttle_cap);
         }
@@ -908,6 +931,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         const RevLimiterOutput rl = g_limiter.step(static_cast<RevLimiterMode>(s.live_rev_limiter.load(kRelaxed)),
                                                    engine_rpm, max_rpm, drv_gas, now);
         s.limiter_throttle_cut.store(rl.cutting ? std::clamp(1.0f - rl.throttle_mult, 0.0f, 1.0f) : 0.0f);
+        s.limiter_target_rpm.store(rl.target_rpm > 0.0f ? rl.target_rpm : 0.0f);
         g_last_rl_cutting.store(rl.cutting, kRelaxed);
         g_last_rl_mult.store(rl.cutting ? rl.throttle_mult : 1.0f);
         if (rl.cutting) effective_throttle *= rl.throttle_mult;
@@ -961,15 +985,14 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         set_field<std::int32_t>(gearbox, gb::kHighest, b.highest);
         set_field<std::int32_t>(gearbox, gb::kLowest, b.lowest);
     }
-    // Decouple drivetrain when clutch is held, when in Neutral or Park, when Launch Control
-    // is staged, when stopped and holding the brake, or when braking backward motion in a forward gear.
+    // Decouple drivetrain when clutch is held, when in Neutral or Park, when stopped and holding
+    // the brake, or when braking backward motion in a forward gear. Keep the drivetrain preloaded
+    // against the handbrake during Launch Control staging (matching Native Auto's zero-bog launch).
     const bool bwd_brake_decouple = !in_rev && fwd_spd_manual < -kStoppedSpeedMs;
     const bool stopped_brake_decouple = use_rev && raw_brake_only &&
                                         (s.road_speed.load() <= kStoppedSpeedMs || bwd_brake_decouple) &&
-                                        !s.burnout_active.load(kRelaxed);
-    clutch_after(gearbox, key,
-                 clutch_held || is_parked || is_neutral || s.launch_staged.load(kRelaxed) || stopped_brake_decouple,
-                 clutch_slip);
+                                        !s.burnout_active.load(kRelaxed) && !s.launch_staged.load(kRelaxed);
+    clutch_after(gearbox, key, clutch_held || is_parked || is_neutral || stopped_brake_decouple, clutch_slip);
 }
 
 // ---- Script tick: the log -------------------------------------------------------

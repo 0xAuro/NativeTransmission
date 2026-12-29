@@ -47,6 +47,7 @@ struct ShiftContext {
     bool clutch_bypass = false;  // return clutch button to game (e.g. driver is armed for drive-by)
     bool phone_open = false;     // return shift/clutch buttons to game while the in-game phone is open
     bool temp_manual = false;    // Stock auto mode with temporary manual paddle override enabled
+    bool clutch_active = true;   // true only in Manual mode (Real Auto has no clutch, so never intercept LB)
 };
 
 struct ShiftOutput {

@@ -250,6 +250,15 @@ void ecs_write_pedal(std::uintptr_t control, std::uint64_t action, float value, 
     }
 }
 
+void ecs_set_engine_rpm(std::uintptr_t engine, float rpm) {
+    if (!g_layout_ok || !ptr_ok(engine) || !std::isfinite(rpm) || rpm < 0.0f || rpm > 25000.0f) return;
+    constexpr float kRpmPerRad = 9.5492966f;
+    __try {
+        *reinterpret_cast<float*>(engine + 0x34u) = rpm / kRpmPerRad;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
 DirectEngineProbe ecs_probe_engine(const EcsVehicleInfo& info) {
     DirectEngineProbe out{};
     if (!g_probe_ok || !info.valid) return out;

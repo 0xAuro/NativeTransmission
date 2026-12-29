@@ -1,6 +1,7 @@
 #include "core/pad_router.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace mt {
 namespace {
@@ -48,11 +49,11 @@ PadShiftDispatch build_pad_shift_dispatch(const SharedState& s, std::uint64_t no
                                        : (s.manual.load(kRelaxed) || s.current_drive_mode() == DriveMode::RealAuto);
     const bool temp_manual =
         !in_plane && s.current_drive_mode() == DriveMode::Stock && s.live_auto_temp_manual.load(kRelaxed);
-    return {
-        ShiftContext{in_plane || driving || live_in_car,
-                     !in_plane && is_in_car(s.vehicle(), driving) && (driving || live_in_car), shift_active,
-                     !in_plane && s.gauge_ready.load(kRelaxed), !in_plane && clutch_bypass, suppressed, temp_manual},
-        in_plane};
+    return {ShiftContext{in_plane || driving || live_in_car,
+                         !in_plane && is_in_car(s.vehicle(), driving) && (driving || live_in_car), shift_active,
+                         !in_plane && s.gauge_ready.load(kRelaxed), !in_plane && clutch_bypass, suppressed, temp_manual,
+                         !in_plane && s.manual.load(kRelaxed)},
+            in_plane};
 }
 
 void apply_pad_shift_output(SharedState& s, const ShiftOutput& o, bool in_plane, bool pad_shifts, std::uint32_t raw,
@@ -113,17 +114,31 @@ PadTriggerResult route_pad_triggers(const SharedState& s, std::uint64_t now_ms, 
     const bool parked = s.parked.load(kRelaxed);
     const bool stalled = s.stalled.load(kRelaxed);
     const float speed = s.road_speed.load();
+    const bool launch_staged = s.launch_staged.load(kRelaxed);
+    const bool user_hb = s.user_handbrake.load(kRelaxed);
     const bool clutch_or_neutral = s.clutch.load(kRelaxed) || s.neutral_gear.load(kRelaxed);
-    const float throttle_cap =
-        s.kb_soft_active.load(kRelaxed) ? std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f) : 1.0f;
-    const std::int16_t creep = compute_creep_trigger(s.live_idle_creep.load(kRelaxed) && !stalled && !kb_pedal_active,
-                                                     clutch_or_neutral, raw_lt, speed, s.creep_target_ms.load(),
-                                                     s.creep_torque_scale.load(), parked, s.live_creep_strength.load());
+    const float kb_cap = s.kb_soft_active.load(kRelaxed) ? std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f) : 1.0f;
+    const float lc_cut = s.launch_throttle_cut.load();
+    const float lc_cap = (lc_cut > 0.001f) ? std::clamp(1.0f - lc_cut, 0.0f, 1.0f) : 1.0f;
+    const float throttle_cap = std::min(kb_cap, lc_cap);
+    const std::int16_t creep = compute_creep_trigger(
+        s.live_idle_creep.load(kRelaxed) && !stalled && !kb_pedal_active && !launch_staged && !user_hb,
+        clutch_or_neutral, raw_lt, speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked,
+        s.live_creep_strength.load());
     const TriggerOut routed = route_manual_triggers(
-        raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral, s.signed_forward_speed(),
-        s.burnout_two_pedal.load(kRelaxed), s.uses_reverse_gear(), s.burnout_line_lock.load(kRelaxed), throttle_cap);
+        raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral && !launch_staged, s.signed_forward_speed(),
+        s.burnout_two_pedal.load(kRelaxed) && !launch_staged, s.uses_reverse_gear(),
+        s.burnout_line_lock.load(kRelaxed) && !launch_staged, throttle_cap);
     res.lt = routed.lt;
     res.rt = routed.rt;
+    if (s.manual.load(kRelaxed) && !parked && !stalled && !in_rev && raw_lt <= kBrakeCancelRawLt &&
+        throttle_cap > 0.99f) {
+        const float ret_floor = std::clamp(s.rev_retention_floor.load(), 0.0f, 0.38f);
+        if (ret_floor > 0.001f) {
+            const auto floor_rt = static_cast<std::int16_t>(std::lround(ret_floor * 32767.0f));
+            res.rt = std::max(res.rt, floor_rt);
+        }
+    }
     const float lim_cut = s.limiter_throttle_cut.load();
     if (lim_cut > 0.001f && res.rt > 0) {
         res.rt = static_cast<std::int16_t>(static_cast<float>(res.rt) * std::clamp(1.0f - lim_cut, 0.0f, 1.0f));

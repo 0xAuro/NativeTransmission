@@ -18,10 +18,11 @@ TEST_CASE("gear labels: P, R, N, forward gears, ? for nonsense") {
     CHECK(gear_label(-3) == "?");
 }
 
-TEST_CASE("the dial's top is the limiter + 500 up to the next thousand, as larp-gauge") {
+TEST_CASE("the dial's top gives 12% (min +500 RPM) headroom up to the next thousand") {
     CHECK(dial_scale(6000.0f).top_k == 7);
-    CHECK(dial_scale(7200.0f).top_k == 8);
-    CHECK(dial_scale(6500.0f).top_k == 7);
+    CHECK(dial_scale(7200.0f).top_k == 9);
+    CHECK(dial_scale(6500.0f).top_k == 8);
+    CHECK(dial_scale(8500.0f).top_k == 10);   // high-revving supercar matches 10k dash
     CHECK(dial_scale(1000.0f).top_k == 3);    // at least 3
     CHECK(dial_scale(20000.0f).top_k == 12);  // at most 12
     CHECK(dial_scale(6000.0f).red_from == doctest::Approx(6000.0f * 0.88f / 7000.0f));

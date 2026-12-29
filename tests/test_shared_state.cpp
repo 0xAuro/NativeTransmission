@@ -226,6 +226,9 @@ TEST_CASE("manual trigger routing suppresses brake-as-reverse in forward gears a
           TriggerOut{24000, 26000});
     CHECK(route_manual_triggers(24000, 10000, false, 0.0f, 0, false, false, std::nullopt, true) ==
           TriggerOut{0, 10000});
+    // Stopped with firm Brake + Gas passes both through for a clean native standing burnout (no brake flicker).
+    CHECK(route_manual_triggers(24000, 26000, false, 0.0f, 0, false, false, std::nullopt, false) ==
+          TriggerOut{24000, 26000});
 
     // Reverse gear, moving backward: RT drives reverse (sent as LT), LT brakes (sent as RT).
     CHECK(route_manual_triggers(0, 25000, true, 4.0f) == TriggerOut{25000, 0});
@@ -284,7 +287,7 @@ TEST_CASE("car-aware engine damage respects per-car redline, top-gear cruising, 
     CHECK(redline_wear_threshold_for(5000.0f, false) == doctest::Approx(0.970f));
     CHECK(redline_wear_threshold_for(7000.0f, false) == doctest::Approx(0.9775f));
     CHECK(redline_wear_threshold_for(9000.0f, false) == doctest::Approx(0.985f));
-    CHECK(redline_wear_threshold_for(9000.0f, true) == doctest::Approx(0.955f));
+    CHECK(redline_wear_threshold_for(9000.0f, true) == doctest::Approx(0.995f));
 
     // Thermal multiplier stays 1.0x at normal/unknown temps and scales smoothly up to 1.5x when overheating.
     CHECK(redline_thermal_multiplier(std::numeric_limits<float>::quiet_NaN()) == doctest::Approx(1.0f));
@@ -382,7 +385,7 @@ TEST_CASE("car-aware engine damage respects per-car redline, top-gear cruising, 
         rev_bomb.unloaded = true;
         rev_bomb.hard_limiter = true;
         rev_bomb.limiter_cutting = true;
-        rev_bomb.rpm = 8500.0f * 0.95f;
+        rev_bomb.rpm = 8500.0f * 0.99f;
         rev_bomb.dt_sec = kUnloadedRedlineGraceSec;
         CHECK(evaluate_redline_wear(rev_bomb, timer).damage_hp == 0.0f);
         rev_bomb.dt_sec = 1.0f;
@@ -391,14 +394,14 @@ TEST_CASE("car-aware engine damage respects per-car redline, top-gear cruising, 
         CHECK(res.damage_hp == doctest::Approx(kRedlineBasePerSec * 1.15f));
     }
 
-    // True mechanical over-rev (> 102% top_rpm) deals faster wear even in top gear or with soft limiter.
+    // True mechanical over-rev (> 114% top_rpm) deals faster wear even in top gear or with soft limiter.
     {
         timer = 0.0f;
         RedlineWearInput overrev = base_input();
         overrev.in_top_gear = true;
         overrev.soft_limiter = true;
         overrev.throttle = 0.0f;
-        overrev.rpm = 8500.0f * 1.10f;
+        overrev.rpm = 8500.0f * 1.20f;
         overrev.dt_sec = kOverRevGraceSec;
         CHECK(evaluate_redline_wear(overrev, timer).damage_hp == 0.0f);
         overrev.dt_sec = 1.0f;

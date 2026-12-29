@@ -624,6 +624,9 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     }
 
     const float top_rpm = s.top_rpm.load();
+    // Wait until the vehicle's real top_rpm has been reported by gearbox_hook before drawing
+    // the dial so entering a parked car never flashes the 7k fallback before jumping to 10k.
+    if (top_rpm <= 100.0f) return;
     const DialScale dial = dial_scale(top_rpm);
     g_rpm_shown = ease_toward(g_rpm_shown, s.rpm.load(), dt, 18.0f);
     const SpeedUnit unit_of_speed = g_live.mph.load(kRelaxed) ? SpeedUnit::Mph : SpeedUnit::Kmh;

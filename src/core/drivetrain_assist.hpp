@@ -12,6 +12,41 @@
 
 namespace mt {
 
+// ---- Drive-by Weapon Auto-Switch (Manual -> Native Auto while armed) --------
+// Returns a target DriveMode when the mode should switch, or std::nullopt when unchanged.
+[[nodiscard]] inline std::optional<DriveMode> step_weapon_auto_switch(bool enabled, bool in_driver_seat, bool ped_armed,
+                                                                      DriveMode current_mode,
+                                                                      std::optional<DriveMode>& saved_mode) noexcept {
+    if (!in_driver_seat) {
+        saved_mode.reset();
+        return std::nullopt;
+    }
+    if (enabled && ped_armed) {
+        if (current_mode == DriveMode::Manual) {
+            if (saved_mode.has_value()) {
+                // User manually switched back to Manual while armed; don't fight them.
+                saved_mode.reset();
+                return std::nullopt;
+            }
+            saved_mode = DriveMode::Manual;
+            return DriveMode::Stock;
+        }
+        if (saved_mode.has_value() && current_mode != DriveMode::Stock) {
+            // User manually changed mode while armed; don't fight them on holster.
+            saved_mode.reset();
+        }
+        return std::nullopt;
+    }
+    if (saved_mode.has_value()) {
+        const DriveMode restore = *saved_mode;
+        saved_mode.reset();
+        if (current_mode == DriveMode::Stock) {
+            return restore;
+        }
+    }
+    return std::nullopt;
+}
+
 // ---- Full-duration suppression with post-release grace (carjack / grapple / phone) ----
 struct HoldWithGrace {
     bool active = false;
@@ -43,6 +78,7 @@ struct LaunchOutput {
     bool spool_audio = false;
     float throttle_cap = 1.0f;  // 0..1 cap during staging or controlled launch ramp
     float target_rpm = 0.0f;    // > 0 when holding staging RPM
+    float clutch_slip = 1.0f;   // 0..1 progressive clutch slip after launch release (prevents RPM bog)
 };
 
 struct LaunchController {
@@ -52,7 +88,8 @@ struct LaunchController {
 
     LaunchOutput step(LaunchMode mode, float rpm_pct, bool turbo_spool, bool in_first_or_auto, bool parked,
                       bool neutral, float road_speed_ms, float raw_rt, float raw_lt, bool clutch_held, float rpm,
-                      float top_rpm, std::uint64_t now_ms);
+                      float top_rpm, std::uint64_t now_ms, LaunchTrigger trigger = LaunchTrigger::BrakeGas,
+                      bool handbrake_held = false);
 
     void reset() {
         staged = false;
@@ -76,17 +113,20 @@ BurnoutOutput evaluate_burnout(BurnoutMode mode, bool parked, bool neutral, bool
 struct RevLimiterOutput {
     bool cutting = false;
     float throttle_mult = 1.0f;
+    float target_rpm = -1.0f;  // >= 0: write directly to engine angular velocity (no dead-pedal throttle cut)
     bool pop_trigger = false;
 };
 
 struct RevLimiter {
     std::uint64_t next_bounce_ms = 0;
+    std::uint64_t pinned_since_ms = 0;
     bool cut_phase = false;
 
     RevLimiterOutput step(RevLimiterMode mode, float rpm, float top_rpm, float raw_rt, std::uint64_t now_ms);
 
     void reset() {
         next_bounce_ms = 0;
+        pinned_since_ms = 0;
         cut_phase = false;
     }
 };
