@@ -2922,11 +2922,8 @@ bool apply_drivetrain_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRo
             apply_plane_hold_desc(cfg, is_pad, out);
             return true;
         case PauseRow::PlaneThrottlePreset:
-            out.desc2 =
-                is_pad
-                    ? "Default 50%. Step live with {shift_up} / {shift_down}. Hold {fast_step} + {dpad_lr} for fast "
-                      "step."
-                    : "Default 50%. Step live with {key_up} / {key_down}. Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = is_pad ? "Default 50%. Step live with {shift_up} / {shift_down}."
+                               : "Default 50%. Step live with {key_up} / {key_down}.";
             return true;
         case PauseRow::AutoTempManual:
             out.desc1 = is_pad ? "Tap {shift_up} / {shift_down} in Native Auto to temporarily hold a gear (D-MAN)."
@@ -3002,7 +2999,7 @@ bool apply_binding_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDe
             return true;
         case PauseRow::KbSoftThrottleCap:
             out.desc1 = "Throttle applied on a single {key_w} hold before double-tapping {key_w} (20% to 85%).";
-            out.desc2 = "Default 45%. Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Default 45%.";
             return true;
         case PauseRow::AutoClutchArmed:
             out.desc1 = cfg.clutch != 0 ? "Returns the gamepad clutch button ({pad_clutch}) to the game when armed."
@@ -3022,49 +3019,46 @@ bool apply_binding_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDe
 bool apply_exhaust_slider_desc(PauseRow row, PauseRowDesc& out) {
     switch (row) {
         case PauseRow::ExhaustPopMin:
-            out.desc2 = "Range 0..Max pops per burst. Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Range 0..Max pops per burst.";
             return true;
         case PauseRow::ExhaustPopMax:
-            out.desc2 = "Range 1..6 pops per shift. Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Range 1..6 pops per shift.";
             return true;
         case PauseRow::ExhaustPopIntervalMs:
-            out.desc2 = "Default 110 ms (50-300 ms). Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Default 110 ms (50-300 ms).";
             return true;
         case PauseRow::ExhaustPopIntervalMinMs:
-            out.desc2 = "Default 60 ms (50-300 ms, <= Max). Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Default 60 ms (50-300 ms, <= Max).";
             return true;
         case PauseRow::ExhaustPopIntervalMaxMs:
-            out.desc2 = "Default 160 ms (50-300 ms, >= Min). Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Default 160 ms (50-300 ms, >= Min).";
             return true;
         case PauseRow::ExhaustPopMinRpm:
-            out.desc2 = "Range 30%-95% of redline. Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Range 30%-95% of redline.";
             return true;
         case PauseRow::ExhaustPopChance:
-            out.desc2 = "Default 80% (10%-100%). Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Default 80% (10%-100%).";
             return true;
         case PauseRow::BurbleMaxPops:
-            out.desc2 = "Default 6 (1-12 pops per lift). Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Default 6 (1-12 pops per lift).";
             return true;
         case PauseRow::BurbleIntensity:
-            out.desc2 = "Range 10%-100% crackle density. Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Range 10%-100% crackle density.";
             return true;
         case PauseRow::BurbleDurationMs:
-            out.desc2 = "Default 1200 ms (200-3000 ms). Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Default 1200 ms (200-3000 ms).";
             return true;
         case PauseRow::BurbleMinRpmPct:
-            out.desc2 = "Range 20%-85% of redline. Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Range 20%-85% of redline.";
             return true;
         case PauseRow::BurbleMinSpeedMph:
-            out.desc2 = "Range 0-80 MPH (0 = stationary). Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Range 0-80 MPH (0 = stationary).";
             return true;
         case PauseRow::ExhaustFlameScale:
-            out.desc2 = "Default 100% (25%-200%). Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Default 100% (25%-200%).";
             return true;
         case PauseRow::ExhaustFlameIntervalMs:
-            out.desc2 = "Default 320 ms (100-1200 ms). Hold {fast_step} + {dpad_lr} for fast step.";
-            return true;
-        case PauseRow::ExhaustVolumeBoost:
-            out.desc2 = "0.0-8.0 dB (Sport S adds +3.5 dB). Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Default 320 ms (100-1200 ms).";
             return true;
         default:
             return false;
@@ -3140,31 +3134,31 @@ void apply_tuning_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDes
             out.desc2 = "Use {dpad_lr} to switch between Auto and Custom X/Y placement.";
             break;
         case PauseRow::CreepStrength:
-            out.desc2 = "Range 0.2x-2.0x (default 1.0x). Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Range 0.2x-2.0x (default 1.0x).";
             break;
         case PauseRow::ShiftThrottleCutMs:
-            out.desc2 = "Default 120 ms. Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Default 120 ms.";
             break;
         case PauseRow::EngineDamageScale:
-            out.desc2 = "Range 0.1x-5.0x (default 1.0x). Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Range 0.1x-5.0x (default 1.0x).";
             break;
         case PauseRow::OverRevLimit:
-            out.desc2 = "Default 1.15x (Off = unrestricted). Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Default 1.15x (Off = unrestricted).";
             break;
         case PauseRow::HudSize:
-            out.desc2 = "Scales with display resolution. Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Scales with display resolution.";
             break;
         case PauseRow::ClutchBite:
-            out.desc2 = "Lower values snap quickly; higher slip smoothly. Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Lower values snap quickly; higher slip smoothly.";
             break;
         case PauseRow::LaunchRpmPct:
-            out.desc2 = "Range 30%-90% (default 55%). Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Range 30%-90% (default 55%).";
             break;
         case PauseRow::HudWidgetScale:
-            out.desc2 = "Range 0.75x-2.00x (default 1.35x). Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Range 0.75x-2.00x (default 1.35x).";
             break;
         case PauseRow::HudFuelWarnPct:
-            out.desc2 = "Range 5%-40% (default 15%). Hold {fast_step} + {dpad_lr} for fast step.";
+            out.desc2 = "Range 5%-40% (default 15%).";
             break;
         default:
             break;
@@ -3177,7 +3171,7 @@ PauseRowDesc resolve_pause_row_desc(const Config& cfg, PauseRow row, bool is_pad
     const PauseRowMeta meta = pause_row_meta(row);
     PauseRowDesc out{meta.desc1, meta.desc2};
     if (is_pixel_stepper_row(row)) {
-        out.desc2 = "{dpad_lr} steps 10 px; hold {fast_step} + {dpad_lr} for 50 px fast step.";
+        out.desc2 = "{dpad_lr} steps 10 px.";
     }
     if (apply_drivetrain_desc(cfg, row, is_pad, out)) return out;
     if (apply_binding_desc(cfg, row, is_pad, out)) return out;
