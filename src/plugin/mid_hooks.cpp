@@ -442,14 +442,20 @@ void on_exhaust_reverb_seh(std::uintptr_t engine, std::uintptr_t init, std::uint
         // intensity = 0.27 (0% below 0.27 so idle/overrun crackles stay natural, ramping
         // smoothly to 100% by 0.55 for big lift flame bangs). All other backfire/pop hashes
         // get full 100% weight.
-        // Exclude NativeTransmission's own audio-only Overrun Burble on Lift and the game's
-        // rapid-fire popcorn crackle hash (0x4F40F76C). For throttle-lift events (0xD09AE492),
-        // apply a soft-knee audio expander curve (<0.24 = 0%, 0.24..0.35 cubic toe to 15%,
-        // 0.35..0.52 steep punchy knee to 100%). Big backfire/flame hashes get 100%.
+        // Exclude NativeTransmission's own audio-only Overrun Burble on Lift, rapid-fire
+        // popcorn crackles (0x4F40F76C), and coasting downshift blips (0x5BBB19E3). For all
+        // remaining events carrying an intensity param (throttle-lift 0xD09AE492, upshift
+        // 0xF57E41C7, backfire 0x5F6B9093), apply a soft-knee audio expander curve:
+        //   <= 0.24      : 0.00 (gentle upshifts & overrun burbles stay completely natural)
+        //   0.24 .. 0.35 : gentle cubic toe (0.00 -> 0.15)
+        //   0.35 .. 0.52 : steep punchy knee (0.15 -> 1.00)
+        //   >= 0.52      : 1.00 (full tunnel/underpass explosion on big bangs)
         const bool nt_overrun_burble = g_mix_lift.load(std::memory_order_relaxed) &&
                                        (g_mix_thread.load(std::memory_order_acquire) == GetCurrentThreadId());
-        float lift_weight = (nt_overrun_burble || event_hash == game::ecs::kExhaustCrackleHash) ? 0.0f : 1.0f;
-        if (is_player_engine && !nt_overrun_burble && event_hash == game::ecs::kExhaustLiftHash) {
+        const bool excluded_hash =
+            (event_hash == game::ecs::kExhaustCrackleHash) || (event_hash == game::ecs::kExhaustDownshiftHash);
+        float lift_weight = (nt_overrun_burble || excluded_hash) ? 0.0f : 1.0f;
+        if (is_player_engine && lift_weight > 0.0f) {
             float intensity = -1.0f;
             const std::uint32_t pcount = std::min(rd<std::uint32_t>(init, 0x44), 32u);
             for (std::uint32_t i = 0; i < pcount; ++i) {
