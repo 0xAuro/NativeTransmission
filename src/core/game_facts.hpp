@@ -160,7 +160,17 @@ inline constexpr std::uint64_t kUiPromptDelete = 0xB2EC30A6FF121772ull;         
 inline constexpr std::uint64_t kUiPromptIsValid = 0x22EA7656CB8B9604ull;           // (i32) -> bool
 // VEHICLE::_SET_VEHICLE_CONTROL_INPUT_FLOAT (veh, key_u64, f32, i32) -> void
 inline constexpr std::uint64_t kSetVehicleControlInputFloat = 0x67ECBD982B3D09A5ull;
+// VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE (veh_lo, veh_hi, u32 slot_hash) -> u32 item_hash
+inline constexpr std::uint64_t kGetCurrentModItemInSlotOnVehicle = 0x5F92584040AFFA8Bull;
 }  // namespace native
+
+// ---- Verified CVehicleModComponent drivetrain slot hashes (1.0.2.1) ----------
+// Stock vehicles return 0x00000000 in these slots; any upgrade returns a non-zero item hash.
+namespace mod_slot {
+inline constexpr std::uint32_t kEngine = 0x1324C9DAu;        // Engine Upgrade Stage 1-4
+inline constexpr std::uint32_t kTransmission = 0x03BC4FB4u;  // Transmission Upgrade Level 1-3
+inline constexpr std::uint32_t kInduction = 0xDA2AA669u;     // Induction / Turbo Upgrade
+}  // namespace mod_slot
 
 // ---- Control action hashes for VISE GameUI prompt_show_for() -----------------
 inline constexpr std::uint32_t kInputContextA = 0x5181713Du;

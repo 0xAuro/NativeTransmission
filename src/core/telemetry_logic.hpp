@@ -26,15 +26,24 @@ struct KinematicsTracker {
     void reset() { *this = {}; }
 };
 
-// ---- Boost Gauge Smoother ---------------------------------------------------
-// Latches turbo presence per vehicle so transient audio-voice dropouts or
-// negative vacuum dips never hide the boost gauge mid-drive.
-[[nodiscard]] inline bool resolve_turbo_fitted(bool factory_turbo, bool& seen_turbo, bool probe_fitted,
-                                               float probe_signal) noexcept {
-    if (probe_fitted && std::isfinite(probe_signal) && probe_signal > 0.02f) {
-        seen_turbo = true;
-    }
-    return factory_turbo || seen_turbo;
+// ---- Vehicle Mod Slot & Boost Gauge Helpers ---------------------------------
+// Returns true when VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE reports
+// a non-stock upgrade item hash (stock returns 0 or 0xFFFFFFFF).
+[[nodiscard]] inline bool is_mod_slot_upgraded(std::uint32_t item_hash) noexcept {
+    return item_hash != 0u && item_hash != 0xFFFFFFFFu;
+}
+
+// Returns true when exhaust pops, overrun burbles, and exhaust flames are allowed.
+// By default (allow_on_stock == false), requires at least a Stage 1 Engine upgrade.
+[[nodiscard]] inline bool exhaust_fx_allowed(bool allow_on_stock, bool engine_modded) noexcept {
+    return allow_on_stock || engine_modded;
+}
+
+// Authoritative turbocharger presence for Boost Gauge visibility: true only on
+// factory-turbocharged models or vehicles with an installed Induction/Turbo mod
+// (avoids false positives from NA induction audio voices on street cars).
+[[nodiscard]] inline bool resolve_turbo_fitted(bool factory_turbo, bool induction_modded) noexcept {
+    return factory_turbo || induction_modded;
 }
 
 struct BoostTracker {
