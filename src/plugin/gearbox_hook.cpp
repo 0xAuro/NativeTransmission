@@ -457,6 +457,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             s.launch_throttle_cut.store(0.0f);
             s.rev_retention_floor.store(0.0f);
             s.limiter_throttle_cut.store(0.0f);
+            s.limiter_target_rpm.store(0.0f);
         }
         g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
         return;
@@ -625,6 +626,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                                            speed * kRadPerSecToRpm, top * kRadPerSecToRpm, drv_gas, now);
                         s.limiter_throttle_cut.store(rl.cutting ? std::clamp(1.0f - rl.throttle_mult, 0.0f, 1.0f)
                                                                 : 0.0f);
+                        s.limiter_target_rpm.store(rl.target_rpm > 0.0f ? rl.target_rpm : 0.0f);
                         g_last_rl_cutting.store(rl.cutting, kRelaxed);
                         g_last_rl_mult.store(rl.cutting ? rl.throttle_mult : 1.0f);
                         if (rl.cutting) auto_throttle *= rl.throttle_mult;
@@ -634,6 +636,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                         g_last_rl_cutting.store(false, kRelaxed);
                         g_last_rl_mult.store(1.0f);
                         s.limiter_throttle_cut.store(0.0f);
+                        s.limiter_target_rpm.store(0.0f);
                     }
                     g_ctrl_busy.clear(std::memory_order_release);
                 } else if (g_last_rl_cutting.load(kRelaxed)) {
@@ -928,6 +931,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         const RevLimiterOutput rl = g_limiter.step(static_cast<RevLimiterMode>(s.live_rev_limiter.load(kRelaxed)),
                                                    engine_rpm, max_rpm, drv_gas, now);
         s.limiter_throttle_cut.store(rl.cutting ? std::clamp(1.0f - rl.throttle_mult, 0.0f, 1.0f) : 0.0f);
+        s.limiter_target_rpm.store(rl.target_rpm > 0.0f ? rl.target_rpm : 0.0f);
         g_last_rl_cutting.store(rl.cutting, kRelaxed);
         g_last_rl_mult.store(rl.cutting ? rl.throttle_mult : 1.0f);
         if (rl.cutting) effective_throttle *= rl.throttle_mult;

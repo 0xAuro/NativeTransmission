@@ -1046,6 +1046,11 @@ InVehicle probe(double dt) {
                 }
                 mid_hooks_set_wheel_brake(wb);
 
+                const float lim_target_rpm = s.limiter_target_rpm.load();
+                if (!ecs.is_electric && lim_target_rpm > 0.0f) {
+                    ecs_set_engine_rpm(ecs.engine, lim_target_rpm);
+                }
+
                 const float lim_cut = s.limiter_throttle_cut.load();
                 const float lim_cap = (lim_cut > 0.001f) ? std::clamp(1.0f - lim_cut, 0.0f, 1.0f) : 1.0f;
                 const float lc_cut = s.launch_throttle_cut.load();

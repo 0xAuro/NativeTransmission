@@ -42,6 +42,10 @@ EcsVehicleInfo ecs_inspect_vehicle(std::uint64_t veh_lo, std::uint64_t veh_hi);
 // Writes a short-lived pedal input override (gas or brake, 0..1) directly to the vehicle controller.
 void ecs_write_pedal(std::uintptr_t control, std::uint64_t action, float value, int duration_ms = 55);
 
+// Writes the engine's live angular velocity (rad/s at engine + 0x34) directly for rev-limiter
+// overshoot capping / hard-cut bounce without ever cutting the driver's gas pedal.
+void ecs_set_engine_rpm(std::uintptr_t engine, float rpm);
+
 // Reads coolant/motor temp, ambient outside temp, battery/alternator voltage, and engine load.
 DirectEngineProbe ecs_probe_engine(const EcsVehicleInfo& info);
 

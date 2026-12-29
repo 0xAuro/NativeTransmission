@@ -113,6 +113,7 @@ BurnoutOutput evaluate_burnout(BurnoutMode mode, bool parked, bool neutral, bool
 struct RevLimiterOutput {
     bool cutting = false;
     float throttle_mult = 1.0f;
+    float target_rpm = -1.0f;  // >= 0: write directly to engine angular velocity (no dead-pedal throttle cut)
     bool pop_trigger = false;
 };
 

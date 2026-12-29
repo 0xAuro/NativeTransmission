@@ -117,43 +117,39 @@ BurnoutOutput evaluate_burnout(BurnoutMode mode, bool parked, bool neutral, bool
 
 RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm, float raw_rt, std::uint64_t now_ms) {
     RevLimiterOutput out{};
-    if (mode == RevLimiterMode::Stock || top_rpm <= 100.0f || raw_rt < 0.15f) {
+    if (mode == RevLimiterMode::Stock || top_rpm <= 100.0f || raw_rt < 0.20f) {
         cut_phase = false;
         pinned_since_ms = 0;
         return out;
     }
-    const float share = rpm / top_rpm;
     if (mode == RevLimiterMode::Soft) {
         pinned_since_ms = 0;
-        // RAGE's steady-state engine ceiling sits right at 99%-100% of top_rpm (verified via live
-        // telemetry: Stock holds ~8400-8500 on an 8500-top supercar once tires hook). Taper smoothly
-        // just below 100% (96.5%..99.5% down to 5% throttle) so revs hold steadily without bouncing.
-        if (share >= 0.965f) {
+        // Soft limiter: bound actual overshoot directly at redline (engine angular velocity)
+        // without ever cutting the gas pedal, so upshifting stays 100% smooth and responsive.
+        if (rpm > top_rpm) {
             out.cutting = true;
-            const float over = std::clamp((share - 0.965f) / 0.03f, 0.0f, 1.0f);
-            out.throttle_mult = 1.0f - 0.95f * over;
+            out.target_rpm = top_rpm;
         }
         return out;
     }
-    // Hard cut: 120 ms shift-friendly grace at >= 99.0% of top_rpm so upshifting at redline stays
-    // completely smooth with zero dead-pedal lurch; once pinned past 120 ms, fire a crisp ~12 Hz
-    // motorsport ignition-cut bounce (40 ms cut / 45 ms power) with exhaust pops.
+    // Hard limiter: directly bounce engine angular velocity between 100% and 93% redline
+    // (55 ms dip / 45 ms recovery) with exhaust pops, while keeping the gas pedal 100% alive
+    // so shifting up at redline never hits a dead pedal or lurches.
+    const float share = rpm / top_rpm;
     if (share < 0.99f) {
-        if (share < 0.955f) {
+        if (share < 0.92f) {
             cut_phase = false;
             pinned_since_ms = 0;
         }
         return out;
     }
-    if (pinned_since_ms == 0) pinned_since_ms = now_ms;
-    if (now_ms < pinned_since_ms || now_ms - pinned_since_ms < 120u) return out;
     if (now_ms >= next_bounce_ms) {
         cut_phase = !cut_phase;
-        next_bounce_ms = now_ms + (cut_phase ? 40u : 45u);
+        next_bounce_ms = now_ms + (cut_phase ? 55u : 45u);
         if (!cut_phase) out.pop_trigger = true;
     }
-    out.cutting = cut_phase;
-    out.throttle_mult = cut_phase ? 0.0f : 1.0f;
+    out.cutting = true;
+    out.target_rpm = cut_phase ? (top_rpm * 0.93f) : top_rpm;
     return out;
 }
 
