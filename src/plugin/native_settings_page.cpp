@@ -582,8 +582,8 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return static_cast<std::int32_t>(c.rev_limiter);
         case PauseRow::FreeRevAudio:
             return c.free_rev_audio ? 1 : 0;
-        case PauseRow::ExhaustModdedOnly:
-            return c.exhaust_modded_only ? 1 : 0;
+        case PauseRow::ExhaustOnStock:
+            return c.exhaust_on_stock ? 1 : 0;
         case PauseRow::ExhaustPops:
             return c.exhaust_pops ? 1 : 0;
         case PauseRow::ExhaustPopMin:
@@ -831,8 +831,8 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
         case PauseRow::FreeRevAudio:
             c.free_rev_audio = (iv != 0);
             return false;
-        case PauseRow::ExhaustModdedOnly:
-            c.exhaust_modded_only = (iv != 0);
+        case PauseRow::ExhaustOnStock:
+            c.exhaust_on_stock = (iv != 0);
             return false;
         case PauseRow::ExhaustPops:
             c.exhaust_pops = (iv != 0);
@@ -1239,7 +1239,7 @@ constexpr std::array<RowSpec, 26> kTabPerformance = {
     list_spec(PauseRow::BurnoutMode, kBurnoutModeOpts),
     list_spec(PauseRow::RevLimiter, kRevLimiterOpts),
     bool_spec(PauseRow::FreeRevAudio),
-    bool_spec(PauseRow::ExhaustModdedOnly),
+    bool_spec(PauseRow::ExhaustOnStock),
     bool_spec(PauseRow::ExhaustPops),
     int_spec(PauseRow::ExhaustPopMin, 0, 6, 1),
     int_spec(PauseRow::ExhaustPopMax, 1, 6, 1),

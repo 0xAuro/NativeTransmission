@@ -61,7 +61,7 @@ struct Config {
     bool launch_turbo_spool = true;                   // build turbo spool audio during launch staging
     BurnoutMode burnout_mode = BurnoutMode::Off;      // off, two_pedal, line_lock
     bool free_rev_audio = false;                      // smooth free-rev audio pitch in Neutral / clutch-in
-    bool exhaust_modded_only = false;                 // limit exhaust pops/burbles/flames to drivetrain-modded cars
+    bool exhaust_on_stock = false;                    // allow exhaust pops/burbles/flames on stock (unmodded) cars
     bool exhaust_pops = false;                        // native exhaust pop/bang audio event on high-RPM shifts
     std::uint32_t exhaust_pop_min = 1;                // 0..6 minimum pops per shift/lift burst
     std::uint32_t exhaust_pop_max = 2;                // 1..6 maximum pops per shift burst (random range [min..max])

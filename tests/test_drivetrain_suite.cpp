@@ -305,14 +305,14 @@ TEST_CASE("Telemetry trackers reject NaN and Infinity inputs without poisoning s
     bool ind_seen = false;
     CHECK(resolve_turbo_fitted(false, true, ind_seen, false, 0.0f));  // aftermarket turbo visible at idle
 
-    // Mod slot & modded-only exhaust gating helpers.
+    // Mod slot & stock-car exhaust gating helpers.
     CHECK(!is_mod_slot_upgraded(0u));
     CHECK(!is_mod_slot_upgraded(0xFFFFFFFFu));
     CHECK(is_mod_slot_upgraded(0xAD4B8624u));
-    CHECK(exhaust_fx_allowed(false, false));
-    CHECK(exhaust_fx_allowed(false, true));
-    CHECK(!exhaust_fx_allowed(true, false));
-    CHECK(exhaust_fx_allowed(true, true));
+    CHECK(!exhaust_fx_allowed(false, false));  // default: stock car blocked
+    CHECK(exhaust_fx_allowed(false, true));    // default: modded car allowed
+    CHECK(exhaust_fx_allowed(true, false));    // allow_on_stock=true: stock car allowed
+    CHECK(exhaust_fx_allowed(true, true));     // allow_on_stock=true: modded car allowed
 
     DragTimerState d;
     d.update(0.0f, 0.0f, 0.0f, 0.016f);

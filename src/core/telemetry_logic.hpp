@@ -34,8 +34,9 @@ struct KinematicsTracker {
 }
 
 // Returns true when exhaust pops, overrun burbles, and exhaust flames are allowed.
-[[nodiscard]] inline bool exhaust_fx_allowed(bool modded_only, bool drivetrain_modded) noexcept {
-    return !modded_only || drivetrain_modded;
+// By default (allow_on_stock == false), only drivetrain-modded vehicles trigger exhaust FX.
+[[nodiscard]] inline bool exhaust_fx_allowed(bool allow_on_stock, bool drivetrain_modded) noexcept {
+    return allow_on_stock || drivetrain_modded;
 }
 
 // Latches turbo presence per vehicle so transient audio-voice dropouts or

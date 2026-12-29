@@ -403,10 +403,10 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Free-Rev Audio Pitch", "FREE-REV NEUTRAL AUDIO",
       "Drives smooth engine audio pitch when revving in Neutral, Park, or clutch-in.",
       "No lugging or silent revs when the drivetrain is decoupled.", "", false, true, false}},
-    {PauseRow::ExhaustModdedOnly,
-     {"Modded Drivetrain Only", "EXHAUST FX MODDED DRIVETRAIN ONLY",
-      "Only trigger Exhaust Pops, Overrun Burble, and Exhaust Flames on upgraded cars.",
-      "Checks Engine, Transmission, and Turbo/Induction slots; stays quiet on stock cars.", "", false, true, false}},
+    {PauseRow::ExhaustOnStock,
+     {"Allow Exhaust FX on Stock", "ALLOW EXHAUST FX ON STOCK CARS",
+      "Off (default): pops, burbles & flames only trigger on drivetrain-modded cars.",
+      "On: bypasses the Engine/Transmission/Turbo check so stock cars pop & flame too.", "", false, true, false}},
     {PauseRow::ExhaustPops,
      {"Exhaust Pops & Bangs", "EXHAUST POPS & BANGS (SHIFTS, LIFT & LIMITER)",
       "Fires loud native bangs + your car's own/mod-shop flames on shifts, lift-offs & limiter.",
@@ -997,7 +997,7 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::AutoBrakeLights, &Config::auto_brake_lights},
     {PauseRow::LaunchTurboSpool, &Config::launch_turbo_spool},
     {PauseRow::FreeRevAudio, &Config::free_rev_audio},
-    {PauseRow::ExhaustModdedOnly, &Config::exhaust_modded_only},
+    {PauseRow::ExhaustOnStock, &Config::exhaust_on_stock},
     {PauseRow::ExhaustPops, &Config::exhaust_pops},
     {PauseRow::ExhaustPopIntervalRandom, &Config::exhaust_pop_interval_random},
     {PauseRow::OverrunBurble, &Config::overrun_burble},
@@ -1113,7 +1113,7 @@ void append_performance_rows(const Config& cfg, std::vector<PauseRow>& rows) {
         rows.push_back(PauseRow::LaunchTurboSpool);
     }
     rows.insert(rows.end(), {PauseRow::BurnoutMode, PauseRow::RevLimiter, PauseRow::FreeRevAudio,
-                             PauseRow::ExhaustModdedOnly, PauseRow::ExhaustPops});
+                             PauseRow::ExhaustOnStock, PauseRow::ExhaustPops});
     if (cfg.exhaust_pops) {
         rows.push_back(PauseRow::ExhaustPopMin);
         rows.push_back(PauseRow::ExhaustPopMax);
@@ -1942,8 +1942,8 @@ bool PauseMenuState::toggle_value(PauseRow row) const {
             return cfg.launch_turbo_spool;
         case PauseRow::FreeRevAudio:
             return cfg.free_rev_audio;
-        case PauseRow::ExhaustModdedOnly:
-            return cfg.exhaust_modded_only;
+        case PauseRow::ExhaustOnStock:
+            return cfg.exhaust_on_stock;
         case PauseRow::ExhaustPops:
             return cfg.exhaust_pops;
         case PauseRow::ExhaustPopIntervalRandom:
@@ -2405,7 +2405,7 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
                                        ? "off"
                                        : (c.burnout_mode == BurnoutMode::TwoPedal ? "two_pedal" : "line_lock"));
     u.emplace_back("free_rev_audio", ini_bool(c.free_rev_audio));
-    u.emplace_back("exhaust_modded_only", ini_bool(c.exhaust_modded_only));
+    u.emplace_back("exhaust_on_stock", ini_bool(c.exhaust_on_stock));
     u.emplace_back("exhaust_pops", ini_bool(c.exhaust_pops));
     u.emplace_back("exhaust_pop_min", std::to_string(c.exhaust_pop_min));
     u.emplace_back("exhaust_pop_max", std::to_string(c.exhaust_pop_max));

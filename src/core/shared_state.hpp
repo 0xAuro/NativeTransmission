@@ -428,7 +428,7 @@ struct SharedState {
     std::atomic<bool> live_launch_turbo_spool{true};
     std::atomic<std::uint8_t> live_burnout_mode{0};
     std::atomic<bool> live_free_rev_audio{false};
-    std::atomic<bool> live_exhaust_modded_only{false};
+    std::atomic<bool> live_exhaust_on_stock{false};
     std::atomic<bool> live_exhaust_pops{false};
     std::atomic<std::uint32_t> live_exhaust_pop_min{1};
     std::atomic<std::uint32_t> live_exhaust_pop_max{2};

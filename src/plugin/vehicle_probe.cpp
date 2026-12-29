@@ -999,7 +999,7 @@ InVehicle probe(double dt) {
 
             // 5. Exhaust Pops, Overrun Burble, Native PTFX Flames & Exhaust Smoke (driver only)
             if (driver_seat) {
-                const bool fx_allowed = exhaust_fx_allowed(s.live_exhaust_modded_only.load(std::memory_order_relaxed),
+                const bool fx_allowed = exhaust_fx_allowed(s.live_exhaust_on_stock.load(std::memory_order_relaxed),
                                                            g_cached_veh_drivetrain_modded);
                 const auto flame_mode =
                     fx_allowed ? static_cast<ExhaustFlameMode>(s.live_exhaust_flames.load(std::memory_order_relaxed))
