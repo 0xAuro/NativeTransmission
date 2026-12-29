@@ -1062,6 +1062,7 @@ PromptPlace hud_prompt_place() {
 void hud_shutdown(const vise_host_api_v1* host) {
     shared().gauge_ready.store(false, kRelaxed);
     shared().gauge_prompt.store(false, kRelaxed);
+    shared().mode_switch_prompt.store(false, kRelaxed);
     if (vise_handle_valid(g_watch) && host != nullptr && host->unregister_tick != nullptr) {
         host->unregister_tick(host->ctx, g_watch);
     }

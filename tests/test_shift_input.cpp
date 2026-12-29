@@ -360,7 +360,7 @@ TEST_CASE("ShiftInput temp_manual allows Stock-mode shift taps without capturing
     CHECK_FALSE(s.update(kKeys.down, 2000 + shift_timing::kParkHoldMs + 100, stock_tm).park);
 }
 
-TEST_CASE("hands_off + RB mode switch toggles transmission mode and suppresses RB while held") {
+TEST_CASE("hands_off + RB mode switch toggles transmission mode and passes RB through to the game") {
     ShiftKeys keys = kGaugeKeys;
     keys.mode_switch = button::kRB;
     ShiftInput s(keys);
@@ -371,19 +371,31 @@ TEST_CASE("hands_off + RB mode switch toggles transmission mode and suppresses R
     CHECK(rb_alone.buttons == button::kRB);
     (void)s.update(0, 150, kManual);
 
-    // Holding hands_off + pressing RB in a car fires toggled once and hides RB until released.
-    CHECK_FALSE(s.update(kDown, 200, kManual).toggled);
+    // Holding hands_off + pressing RB in a car fires toggled once while passing RB through.
+    const auto early = s.update(kDown, 200, kManual);
+    CHECK_FALSE(early.toggled);
+    CHECK_FALSE(early.mode_switch_prompt);
     const auto press = s.update(kDown | button::kRB, 220, kManual);
     CHECK(press.toggled);
-    CHECK((press.buttons & button::kRB) == 0u);
+    CHECK((press.buttons & button::kRB) == button::kRB);
     const auto held = s.update(kDown | button::kRB, 260, kManual);
     CHECK_FALSE(held.toggled);
-    CHECK((held.buttons & button::kRB) == 0u);
+    CHECK((held.buttons & button::kRB) == button::kRB);
     (void)s.update(kDown, 300, kManual);
+    // Once the hands-off view opens, mode_switch_prompt shows even if gauge is off.
+    CHECK(s.update(kDown, 200 + kOpen, kManual).mode_switch_prompt);
 
     // Pressing RB while on foot or with phone open does not toggle and passes through.
     const ShiftContext phone{true, true, true, false, false, true};
-    const auto in_phone = s.update(kDown | button::kRB, 350, phone);
+    const auto in_phone = s.update(kDown | button::kRB, 350 + kOpen, phone);
     CHECK_FALSE(in_phone.toggled);
+    CHECK_FALSE(in_phone.mode_switch_prompt);
     CHECK((in_phone.buttons & button::kRB) == button::kRB);
+
+    // Without mode_switch configured, mode_switch_prompt never shows.
+    ShiftInput disabled(kGaugeKeys);
+    (void)disabled.update(kDown, 1000, kInCarGauge);
+    const auto disabled_open = disabled.update(kDown, 1000 + kOpen, kInCarGauge);
+    CHECK(disabled_open.gauge_prompt);
+    CHECK_FALSE(disabled_open.mode_switch_prompt);
 }

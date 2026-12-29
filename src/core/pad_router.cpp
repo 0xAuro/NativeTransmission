@@ -62,6 +62,7 @@ void apply_pad_shift_output(SharedState& s, const ShiftOutput& o, bool in_plane,
         if (o.toggled) s.plane_toggle_req.store(true, kRelaxed);
         if (o.shift != 0) s.plane_step_req.fetch_add(o.shift, kRelaxed);
         s.gauge_prompt.store(false, kRelaxed);
+        s.mode_switch_prompt.store(false, kRelaxed);
         if (pad_shifts) s.set_pad_clutch(false);
         return;
     }
@@ -75,6 +76,7 @@ void apply_pad_shift_output(SharedState& s, const ShiftOutput& o, bool in_plane,
         s.hands_off_since_ms.store(now_ms, kRelaxed);
     }
     s.gauge_prompt.store(o.gauge_prompt, kRelaxed);
+    s.mode_switch_prompt.store(o.mode_switch_prompt, kRelaxed);
     if (o.park) s.park_req.store(true, kRelaxed);
     if (o.shift != 0) s.pending.fetch_add(o.shift, kRelaxed);
     if (pad_shifts) s.set_pad_clutch(o.clutch);

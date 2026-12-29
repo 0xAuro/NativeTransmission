@@ -185,6 +185,8 @@ inline constexpr std::uint32_t kInputContextA = 0x5181713Du;
 inline constexpr std::uint32_t kInputContextB = 0x3B24C470u;
 inline constexpr std::uint32_t kInputContextX = 0xE3BF959Bu;
 inline constexpr std::uint32_t kInputContextY = 0xD51B784Fu;
+inline constexpr std::uint32_t kInputFrontendLb = 0xE885EF16u;
+inline constexpr std::uint32_t kInputFrontendRb = 0x17BEC168u;
 
 // ---- Camera-menu prompt manager (fallback when prompt_stack_snapshot absent) --
 inline constexpr std::uint64_t kPromptMgrGlobalRva = 0xA9B3E18;  // ptr to prompt manager
