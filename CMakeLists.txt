@@ -141,6 +141,7 @@ add_library(mt_core STATIC
     src/core/shift_input.cpp
     src/core/sony_hid_parse.cpp
     src/core/telemetry_logic.cpp
+    src/core/trigger_haptics.cpp
     src/core/update_compat.cpp
     src/core/vehicle_filter.cpp
     src/core/vehicle_tunes.cpp)
@@ -216,6 +217,7 @@ if(MT_BUILD_TESTS)
         tests/test_shared_state.cpp
         tests/test_shift_input.cpp
         tests/test_sony_hid_parse.cpp
+        tests/test_trigger_haptics.cpp
         tests/test_update_compat.cpp
         tests/test_vehicle_filter.cpp
         tests/test_vehicle_tunes.cpp)

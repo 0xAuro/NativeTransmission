@@ -13,6 +13,7 @@
 #include "core/exhaust_logic.hpp"
 #include "core/game_facts.hpp"
 #include "core/telemetry_logic.hpp"
+#include "core/trigger_haptics.hpp"
 #include "core/vehicle_filter.hpp"
 #include "core/vehicle_tunes.hpp"
 #include "plugin/exhaust_fx.hpp"
@@ -73,6 +74,7 @@ DragTimerState g_drag;
 ExhaustController g_exhaust;
 TractionControlState g_tcs;
 DriftAssistState g_drift_assist;
+TriggerHapticsController g_haptics;
 VehicleTuneCache g_tune_cache;
 std::uint64_t g_last_tune_ms = 0;
 std::uint64_t g_last_fuel_ms = 0;
@@ -120,6 +122,7 @@ void reset_vehicle_caches() {
     g_coast_rpm_cap = 0.0f;
     g_tcs.reset();
     g_drift_assist.reset();
+    g_haptics.reset();
     exhaust_fx_invalidate_cache();
 }
 
@@ -1194,6 +1197,16 @@ InVehicle probe(double dt) {
                 const float assist_cap_now = std::min({assist.throttle_cap, tcs_cap, da_out.throttle_cap});
                 s.assist_throttle_cut.store(assist_cap_now < 0.999f ? std::clamp(1.0f - assist_cap_now, 0.0f, 1.0f)
                                                                     : 0.0f);
+                const auto trig_mode =
+                    static_cast<TriggerFeedbackMode>(s.live_trigger_grip_feedback.load(std::memory_order_relaxed));
+                const bool haptics_ok = !s.pause_menu_open.load(std::memory_order_relaxed) &&
+                                        !host_is_menu_open(g_host) && game_input_focus_allowed() && !bo.active &&
+                                        !staged_lc && !cur_rev_state;
+                const TriggerHapticsOut hap =
+                    g_haptics.step(trig_mode, haptics_ok, wheels, eff_gas, eff_brake,
+                                   has_per_wheel ? tcs_out.active : assist.tcs_active, tcs_cap, dt_f);
+                s.haptic_left_trigger.store(hap.left_trigger);
+                s.haptic_right_trigger.store(hap.right_trigger);
                 const float gas_cap = std::min({assist_cap_now, lim_cap, kb_cap, lc_cap});
                 const float ret_floor = (s.manual.load(std::memory_order_relaxed) && !cur_rev_state &&
                                          !rolling_bwd_now && eff_brake <= kBrakeCancelNorm && gas_cap > 0.99f)
@@ -1252,6 +1265,22 @@ InVehicle probe(double dt) {
                 g_last_jake_pulse = false;
                 g_tcs.reset();
                 g_drift_assist.reset();
+                const auto trig_mode =
+                    static_cast<TriggerFeedbackMode>(s.live_trigger_grip_feedback.load(std::memory_order_relaxed));
+                const bool stock_haptics_ok = driver_seat && !service_menu &&
+                                              !s.pause_menu_open.load(std::memory_order_relaxed) &&
+                                              !host_is_menu_open(g_host) && game_input_focus_allowed();
+                if (stock_haptics_ok && trig_mode != TriggerFeedbackMode::Off) {
+                    const WheelSpeeds stock_wheels = mid_hooks_poll_wheels();
+                    const TriggerHapticsOut hap =
+                        g_haptics.step(trig_mode, true, stock_wheels, eff_gas, eff_brake, false, 1.0f, dt_f);
+                    s.haptic_left_trigger.store(hap.left_trigger);
+                    s.haptic_right_trigger.store(hap.right_trigger);
+                } else {
+                    g_haptics.reset();
+                    s.haptic_left_trigger.store(0.0f);
+                    s.haptic_right_trigger.store(0.0f);
+                }
                 s.yield_gear_lock.store(false, std::memory_order_relaxed);
                 s.on_slope.store(false, std::memory_order_relaxed);
                 g_coast_rpm_cap = 0.0f;
@@ -1328,6 +1357,7 @@ InVehicle probe(double dt) {
         g_exhaust.reset();
         g_tcs.reset();
         g_drift_assist.reset();
+        g_haptics.reset();
         g_last_fuel_ms = 0;
         g_last_jake_pulse = false;
         s.burnout_active.store(false, std::memory_order_relaxed);
@@ -1335,6 +1365,8 @@ InVehicle probe(double dt) {
         s.drift_steer_scale.store(1.0f);
         s.assist_throttle_cut.store(0.0f);
         s.driven_wheel_slip.store(0.0f);
+        s.haptic_left_trigger.store(0.0f);
+        s.haptic_right_trigger.store(0.0f);
         s.veh_ecs_id.store(0, std::memory_order_relaxed);
         s.veh_ecs_gearbox.store(0, std::memory_order_relaxed);
         s.forward_speed.store(0.0f);

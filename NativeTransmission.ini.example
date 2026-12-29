@@ -132,6 +132,9 @@ esc_mode = off
 ; Look-Ahead Drift Assist: off, light, balanced, or strong.
 drift_assist = off
 
+; Controller trigger grip feedback (tire-slip hum, TCS beat, ABS pulse): off, subtle, realistic, or strong.
+trigger_grip_feedback = off
+
 ; Yield gear lock and trim torque during uncontrolled power slides.
 power_slide_protection = false
 

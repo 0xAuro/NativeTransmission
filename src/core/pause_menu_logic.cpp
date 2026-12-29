@@ -513,6 +513,10 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Look-Ahead Drift Assist", "LOOK-AHEAD DRIFT ASSIST",
       "Tracks body slip rate (+0.25s look-ahead) above 25 MPH to keep slides from spinning out.",
       "Counter-steering always passes 100%; eases over-steer and throttle smoothly.", "", false, false, true}},
+    {PauseRow::TriggerGripFeedback,
+     {"Trigger Grip Feedback", "CONTROLLER TRIGGER GRIP FEEDBACK",
+      "Sends tire-slip hum, 7.5 Hz TCS beat, and 7.5 Hz ABS lockup pulse to impulse triggers.",
+      "Supports Xbox impulse triggers via GameInput/SDL3 without wiping native rumble.", "", false, false, true}},
     {PauseRow::PowerSlideProtection,
      {"Power-Slide Protection", "POWER-SLIDE PROTECTION",
       "Yields gear lock and trims torque during deep uncontrolled slides.",
@@ -1353,6 +1357,9 @@ bool reset_single_pause_row(Config& cfg, PauseRow row) {
         case PauseRow::DriftAssist:
             cfg.drift_assist = def.drift_assist;
             return true;
+        case PauseRow::TriggerGripFeedback:
+            cfg.trigger_grip_feedback = def.trigger_grip_feedback;
+            return true;
         case PauseRow::TruckRangeSplitter:
             cfg.truck_range_splitter = def.truck_range_splitter;
             return true;
@@ -1555,6 +1562,9 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
         case PauseRow::DriftAssist:
             cfg.drift_assist = cycle_enum(cfg.drift_assist, dir, 4);
             return true;
+        case PauseRow::TriggerGripFeedback:
+            cfg.trigger_grip_feedback = cycle_enum(cfg.trigger_grip_feedback, dir, 4);
+            return true;
         case PauseRow::TruckRangeSplitter:
             cfg.truck_range_splitter = cycle_enum(cfg.truck_range_splitter, dir, 3);
             return true;
@@ -1738,9 +1748,10 @@ std::vector<PauseRow> PauseMenuState::visible_rows() const {
             append_performance_rows(cfg, rows);
             break;
         case PauseTab::Assists:
-            rows.insert(rows.end(), {PauseRow::TcsMode, PauseRow::EscMode, PauseRow::DriftAssist,
-                                     PauseRow::PowerSlideProtection, PauseRow::AutoClutchArmed,
-                                     PauseRow::AutoSwitchWeaponManual, PauseRow::StallEngine, PauseRow::EngineDamage});
+            rows.insert(rows.end(),
+                        {PauseRow::TcsMode, PauseRow::EscMode, PauseRow::DriftAssist, PauseRow::TriggerGripFeedback,
+                         PauseRow::PowerSlideProtection, PauseRow::AutoClutchArmed, PauseRow::AutoSwitchWeaponManual,
+                         PauseRow::StallEngine, PauseRow::EngineDamage});
             if (cfg.engine_damage) rows.push_back(PauseRow::EngineDamageScale);
             rows.push_back(PauseRow::TruckRangeSplitter);
             rows.push_back(PauseRow::JakeBrake);
@@ -2106,6 +2117,8 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
             return {static_cast<std::size_t>(cfg.esc_mode) + 1, 3};
         case PauseRow::DriftAssist:
             return {static_cast<std::size_t>(cfg.drift_assist) + 1, 4};
+        case PauseRow::TriggerGripFeedback:
+            return {static_cast<std::size_t>(cfg.trigger_grip_feedback) + 1, 4};
         case PauseRow::TruckRangeSplitter:
             return {static_cast<std::size_t>(cfg.truck_range_splitter) + 1, 3};
         case PauseRow::SpeedUnit:
@@ -2328,6 +2341,12 @@ const char* drift_assist_label(DriftAssistLevel d) {
     return d == DriftAssistLevel::Balanced ? "Balanced" : "Strong";
 }
 
+const char* trigger_feedback_label(TriggerFeedbackMode m) {
+    if (m == TriggerFeedbackMode::Off) return "Off";
+    if (m == TriggerFeedbackMode::Subtle) return "Subtle";
+    return m == TriggerFeedbackMode::Realistic ? "Realistic" : "Strong";
+}
+
 const char* truck_mode_label(TruckMode m) {
     if (m == TruckMode::Off) return "Off";
     return m == TruckMode::Auto ? "Auto" : "Always";
@@ -2412,6 +2431,8 @@ std::string format_system_label(const Config& cfg, PauseRow row, bool is_gamepad
             return assist_label(cfg.esc_mode);
         case PauseRow::DriftAssist:
             return drift_assist_label(cfg.drift_assist);
+        case PauseRow::TriggerGripFeedback:
+            return trigger_feedback_label(cfg.trigger_grip_feedback);
         case PauseRow::EngineDamageScale:
             return fmt_fixed1(cfg.engine_damage_scale) + "x";
         case PauseRow::PlaneThrottlePreset:
@@ -2460,6 +2481,12 @@ std::string ini_drift_assist(DriftAssistLevel d) {
     if (d == DriftAssistLevel::Off) return "off";
     if (d == DriftAssistLevel::Light) return "light";
     return d == DriftAssistLevel::Balanced ? "balanced" : "strong";
+}
+
+std::string ini_trigger_feedback(TriggerFeedbackMode m) {
+    if (m == TriggerFeedbackMode::Off) return "off";
+    if (m == TriggerFeedbackMode::Subtle) return "subtle";
+    return m == TriggerFeedbackMode::Realistic ? "realistic" : "strong";
 }
 
 std::string ini_launch(LaunchMode m) {
@@ -2541,6 +2568,7 @@ void append_hud_and_system_ini_updates(const Config& c, std::vector<std::pair<st
     u.emplace_back("tcs_mode", ini_assist(c.tcs_mode));
     u.emplace_back("esc_mode", ini_assist(c.esc_mode));
     u.emplace_back("drift_assist", ini_drift_assist(c.drift_assist));
+    u.emplace_back("trigger_grip_feedback", ini_trigger_feedback(c.trigger_grip_feedback));
     u.emplace_back("power_slide_protection", ini_bool(c.power_slide_protection));
     u.emplace_back("truck_range_splitter", c.truck_range_splitter == TruckMode::Off
                                                ? "off"
@@ -3076,8 +3104,27 @@ bool apply_exhaust_slider_desc(PauseRow row, PauseRowDesc& out) {
     }
 }
 
+bool apply_assist_desc(PauseRow row, PauseRowDesc& out) {
+    switch (row) {
+        case PauseRow::TcsMode:
+            out.desc2 = "Use {dpad_lr} to choose Off, Sport, or Full traction control.";
+            return true;
+        case PauseRow::EscMode:
+            out.desc2 = "Use {dpad_lr} to choose Off, Sport, or Full stability control.";
+            return true;
+        case PauseRow::DriftAssist:
+            out.desc2 = "Use {dpad_lr} to choose Off, Light, Balanced, or Strong drift assist.";
+            return true;
+        case PauseRow::TriggerGripFeedback:
+            out.desc2 = "Use {dpad_lr} to choose Off, Subtle, Realistic, or Strong trigger haptics.";
+            return true;
+        default:
+            return false;
+    }
+}
+
 void apply_tuning_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDesc& out) {
-    if (apply_exhaust_slider_desc(row, out)) return;
+    if (apply_exhaust_slider_desc(row, out) || apply_assist_desc(row, out)) return;
     switch (row) {
         case PauseRow::SpeedUnit:
             out.desc2 = "Use {dpad_lr} to choose. Applies live and saves to INI.";
@@ -3118,15 +3165,6 @@ void apply_tuning_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDes
             break;
         case PauseRow::ExhaustSmoke:
             out.desc2 = "Use {dpad_lr} to choose Off, Free Rev, or Under Heavy Load smoke.";
-            break;
-        case PauseRow::TcsMode:
-            out.desc2 = "Use {dpad_lr} to choose Off, Sport, or Full traction control.";
-            break;
-        case PauseRow::EscMode:
-            out.desc2 = "Use {dpad_lr} to choose Off, Sport, or Full stability control.";
-            break;
-        case PauseRow::DriftAssist:
-            out.desc2 = "Use {dpad_lr} to choose Off, Light, Balanced, or Strong drift assist.";
             break;
         case PauseRow::TempUnitRow:
             out.desc2 = "Use {dpad_lr} to switch between Celsius and Fahrenheit.";

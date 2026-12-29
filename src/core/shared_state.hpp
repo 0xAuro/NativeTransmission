@@ -350,6 +350,8 @@ struct SharedState {
     AtomicFloat drift_steer_scale;     // 0.45..1.00 Look-Ahead Drift Assist steering scale (1.0 when counter-steering)
     AtomicFloat assist_throttle_cut;   // 0..1 combined TCS / ESC / Drift Assist throttle cut for pad triggers
     AtomicFloat driven_wheel_slip;     // 0..1 worst grounded driven-wheel slip ratio (for TCS & trigger haptics)
+    AtomicFloat haptic_left_trigger;   // 0..0.60 ABS / brake-lockup trigger vibration demand
+    AtomicFloat haptic_right_trigger;  // 0..0.60 tire-slip / TCS beat trigger vibration demand
     AtomicFloat boost_psi;             // current turbo boost (PSI)
     AtomicFloat boost_peak_psi;        // session peak boost (PSI)
     std::atomic<bool> turbo_fitted{false};
@@ -467,6 +469,7 @@ struct SharedState {
     std::atomic<std::uint8_t> live_tcs_mode{0};
     std::atomic<std::uint8_t> live_esc_mode{0};
     std::atomic<std::uint8_t> live_drift_assist{0};
+    std::atomic<std::uint8_t> live_trigger_grip_feedback{0};
     std::atomic<bool> live_power_slide_protection{false};
     std::atomic<std::uint8_t> live_truck_range_splitter{0};
     std::atomic<bool> live_jake_brake{false};
@@ -584,6 +587,8 @@ struct SharedState {
         drift_steer_scale.store(1.0f);
         assist_throttle_cut.store(0.0f);
         driven_wheel_slip.store(0.0f);
+        haptic_left_trigger.store(0.0f);
+        haptic_right_trigger.store(0.0f);
         yield_gear_lock.store(false, std::memory_order_relaxed);
         jake_active.store(false, std::memory_order_relaxed);
         temp_manual_gear.store(0, std::memory_order_relaxed);

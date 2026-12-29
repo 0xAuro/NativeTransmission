@@ -498,6 +498,15 @@ KeyMatch apply_misc_enum_key(Config& cfg, std::string_view key, std::string_view
         };
         return parse_enum_table(cfg.drift_assist, v, kMap);
     }
+    if (key == "trigger_grip_feedback") {
+        static constexpr std::pair<std::string_view, TriggerFeedbackMode> kMap[] = {
+            {"off", TriggerFeedbackMode::Off},
+            {"subtle", TriggerFeedbackMode::Subtle},
+            {"realistic", TriggerFeedbackMode::Realistic},
+            {"strong", TriggerFeedbackMode::Strong},
+        };
+        return parse_enum_table(cfg.trigger_grip_feedback, v, kMap);
+    }
     if (key == "truck_range_splitter") {
         static constexpr std::pair<std::string_view, TruckMode> kMap[] = {
             {"off", TruckMode::Off},
@@ -770,6 +779,9 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"drift_assist",
      "; Look-Ahead Drift Assist: off, light, balanced, or strong.\n"
      "drift_assist = off"},
+    {"trigger_grip_feedback",
+     "; Controller trigger grip feedback (tire slip, TCS beat, ABS pulse): off, subtle, realistic, or strong.\n"
+     "trigger_grip_feedback = off"},
     {"power_slide_protection",
      "; Yield gear lock and trim torque during uncontrolled power slides.\n"
      "power_slide_protection = false"},

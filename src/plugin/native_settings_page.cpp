@@ -175,6 +175,7 @@ constexpr std::array<const char*, 4> kExhaustDynamicsOpts = {"Off", "Subtle", "R
 constexpr std::array<const char*, 3> kExhaustSmokeOpts = {"Off", "Free Rev", "Under Load"};
 constexpr std::array<const char*, 3> kAssistLevelOpts = {"Off", "Sport", "Full"};
 constexpr std::array<const char*, 4> kDriftAssistOpts = {"Off", "Light", "Balanced", "Strong"};
+constexpr std::array<const char*, 4> kTriggerFeedbackOpts = {"Off", "Subtle", "Realistic", "Strong"};
 constexpr std::array<const char*, 3> kTruckModeOpts = {"Off", "Auto", "Always"};
 constexpr std::array<const char*, 2> kSpeedUnitOpts = {"KM/H", "MPH"};
 constexpr std::array<const char*, 3> kHudStartOpts = {"Full", "Minimal", "Off"};
@@ -654,6 +655,8 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return static_cast<std::int32_t>(c.esc_mode);
         case PauseRow::DriftAssist:
             return static_cast<std::int32_t>(c.drift_assist);
+        case PauseRow::TriggerGripFeedback:
+            return static_cast<std::int32_t>(c.trigger_grip_feedback);
         case PauseRow::PowerSlideProtection:
             return c.power_slide_protection ? 1 : 0;
         case PauseRow::AutoClutchArmed:
@@ -969,6 +972,9 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             return false;
         case PauseRow::DriftAssist:
             c.drift_assist = static_cast<DriftAssistLevel>(std::clamp(iv, 0, 3));
+            return false;
+        case PauseRow::TriggerGripFeedback:
+            c.trigger_grip_feedback = static_cast<TriggerFeedbackMode>(std::clamp(iv, 0, 3));
             return false;
         case PauseRow::PowerSlideProtection:
             c.power_slide_protection = (iv != 0);
@@ -1320,10 +1326,11 @@ constexpr std::array<RowSpec, 29> kTabPerformance = {
     list_spec(PauseRow::ExhaustSmoke, kExhaustSmokeOpts),
 };
 
-constexpr std::array<RowSpec, 13> kTabAssists = {
+constexpr std::array<RowSpec, 14> kTabAssists = {
     list_spec(PauseRow::TcsMode, kAssistLevelOpts),
     list_spec(PauseRow::EscMode, kAssistLevelOpts),
     list_spec(PauseRow::DriftAssist, kDriftAssistOpts),
+    list_spec(PauseRow::TriggerGripFeedback, kTriggerFeedbackOpts),
     bool_spec(PauseRow::PowerSlideProtection),
     bool_spec(PauseRow::AutoClutchArmed),
     bool_spec(PauseRow::AutoSwitchWeaponManual),
