@@ -154,8 +154,22 @@ std::int16_t axis_detour(void* gamepad, int axis) {
     InflightGuard guard;
     const std::int16_t v = g_axis_original(gamepad, axis);
     if (g_stopping.load(std::memory_order_acquire)) return v;
-    if (axis != kSdlAxisLeftTrigger && axis != kSdlAxisRightTrigger) return v;
+    constexpr int kSdlAxisLeftX = 0;
     SharedState& s = shared();
+    if (axis == kSdlAxisLeftX) {
+        const std::uint64_t now = now_ms();
+        if (!is_player_pad(gamepad, now, std::abs(static_cast<int>(v)) > 4000)) return v;
+        const float steer_norm = std::clamp(static_cast<float>(v) / 32767.0f, -1.0f, 1.0f);
+        s.steer_x.store(steer_norm);
+        if (!s.pause_menu_open.load(std::memory_order_relaxed) && !s.is_paused(now) &&
+            !s.in_service_menu.load(std::memory_order_relaxed) && s.is_driver.load(std::memory_order_relaxed) &&
+            s.drift_assist_active.load(std::memory_order_relaxed)) {
+            const float ss = std::clamp(s.drift_steer_scale.load(), 0.25f, 1.0f);
+            if (ss < 0.995f) return static_cast<std::int16_t>(std::lround(static_cast<float>(v) * ss));
+        }
+        return v;
+    }
+    if (axis != kSdlAxisLeftTrigger && axis != kSdlAxisRightTrigger) return v;
 
     const std::uint64_t now = now_ms();
     // Claims the pad too: with input = keyboard and no pad button watched, this is

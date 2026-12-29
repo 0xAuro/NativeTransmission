@@ -71,6 +71,8 @@ KinematicsTracker g_kinematics;
 BoostTracker g_boost;
 DragTimerState g_drag;
 ExhaustController g_exhaust;
+TractionControlState g_tcs;
+DriftAssistState g_drift_assist;
 VehicleTuneCache g_tune_cache;
 std::uint64_t g_last_tune_ms = 0;
 std::uint64_t g_last_fuel_ms = 0;
@@ -116,6 +118,8 @@ void reset_vehicle_caches() {
     g_gas_override_active = false;
     g_brake_override_active = false;
     g_coast_rpm_cap = 0.0f;
+    g_tcs.reset();
+    g_drift_assist.reset();
     exhaust_fx_invalidate_cache();
 }
 
@@ -1105,13 +1109,26 @@ InVehicle probe(double dt) {
                 s.burnout_active.store(bo.active, std::memory_order_relaxed);
 
                 const WheelSpeeds wheels = mid_hooks_poll_wheels();
+                const auto tcs_level = static_cast<AssistLevel>(s.live_tcs_mode.load(std::memory_order_relaxed));
+                const bool has_per_wheel = wheels.sample_count > 0u;
+                const TcsOutput tcs_out =
+                    has_per_wheel ? g_tcs.step(tcs_level, bo.active, eff_gas, wheels, dt_f) : TcsOutput{};
+                if (!has_per_wheel) g_tcs.reset();
                 const AssistOutput assist =
-                    evaluate_driving_assists(static_cast<AssistLevel>(s.live_tcs_mode.load(std::memory_order_relaxed)),
+                    evaluate_driving_assists(has_per_wheel ? AssistLevel::Off : tcs_level,
                                              static_cast<AssistLevel>(s.live_esc_mode.load(std::memory_order_relaxed)),
                                              s.live_power_slide_protection.load(std::memory_order_relaxed), bo.active,
                                              speed, eff_gas, g_kinematics.drift_angle_deg, local_vx, wheels);
-                s.tcs_active.store(assist.tcs_active, std::memory_order_relaxed);
+                const float signed_slip_deg = speed_vec_ok ? compute_body_slip_angle_deg(local_vx, local_vy) : 0.0f;
+                const DriftAssistOutput da_out = g_drift_assist.step(
+                    static_cast<DriftAssistLevel>(s.live_drift_assist.load(std::memory_order_relaxed)),
+                    !bo.active && !staged_lc && !cur_rev_state, eff_gas, speed, signed_slip_deg, s.steer_x.load(),
+                    dt_f);
+                s.tcs_active.store(has_per_wheel ? tcs_out.active : assist.tcs_active, std::memory_order_relaxed);
+                s.driven_wheel_slip.store(tcs_out.worst_slip);
                 s.esc_active.store(assist.esc_active, std::memory_order_relaxed);
+                s.drift_assist_active.store(da_out.active, std::memory_order_relaxed);
+                s.drift_steer_scale.store(da_out.steer_scale);
                 s.yield_gear_lock.store(assist.yield_gear_lock, std::memory_order_relaxed);
 
                 const bool kb_space_hb = !host_is_menu_open(g_host) && game_input_focus_allowed() &&
@@ -1173,7 +1190,9 @@ InVehicle probe(double dt) {
                 const float kb_cap = (s.kb_soft_active.load(std::memory_order_relaxed) && !bo.active)
                                          ? std::clamp(s.kb_throttle_cap.load(), 0.20f, 1.0f)
                                          : 1.0f;
-                const float gas_cap = std::min({assist.throttle_cap, lim_cap, kb_cap, lc_cap});
+                const float tcs_cap = has_per_wheel ? tcs_out.throttle_scale : 1.0f;
+                const float gas_cap =
+                    std::min({assist.throttle_cap, tcs_cap, da_out.throttle_cap, lim_cap, kb_cap, lc_cap});
                 const float ret_floor = (s.manual.load(std::memory_order_relaxed) && !cur_rev_state &&
                                          !rolling_bwd_now && eff_brake <= kBrakeCancelNorm && gas_cap > 0.99f)
                                             ? std::clamp(s.rev_retention_floor.load(), 0.0f, 0.38f)
@@ -1223,8 +1242,13 @@ InVehicle probe(double dt) {
                 s.burnout_active.store(false, std::memory_order_relaxed);
                 s.tcs_active.store(false, std::memory_order_relaxed);
                 s.esc_active.store(false, std::memory_order_relaxed);
+                s.drift_assist_active.store(false, std::memory_order_relaxed);
+                s.drift_steer_scale.store(1.0f);
+                s.driven_wheel_slip.store(0.0f);
                 s.jake_active.store(false, std::memory_order_relaxed);
                 g_last_jake_pulse = false;
+                g_tcs.reset();
+                g_drift_assist.reset();
                 s.yield_gear_lock.store(false, std::memory_order_relaxed);
                 s.on_slope.store(false, std::memory_order_relaxed);
                 g_coast_rpm_cap = 0.0f;
@@ -1299,9 +1323,14 @@ InVehicle probe(double dt) {
         g_boost.reset();
         g_drag.reset();
         g_exhaust.reset();
+        g_tcs.reset();
+        g_drift_assist.reset();
         g_last_fuel_ms = 0;
         g_last_jake_pulse = false;
         s.burnout_active.store(false, std::memory_order_relaxed);
+        s.drift_assist_active.store(false, std::memory_order_relaxed);
+        s.drift_steer_scale.store(1.0f);
+        s.driven_wheel_slip.store(0.0f);
         s.veh_ecs_id.store(0, std::memory_order_relaxed);
         s.veh_ecs_gearbox.store(0, std::memory_order_relaxed);
         s.forward_speed.store(0.0f);

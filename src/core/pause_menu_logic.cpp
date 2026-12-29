@@ -503,13 +503,16 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     // ---- TAB 2: ASSISTS ----
     {PauseRow::TcsMode,
      {"Traction Control (TCS)", "TRACTION CONTROL (TCS)",
-      "Monitors real per-wheel speeds to trim throttle when rear tires spin.",
-      "Sport: allows playful slip | Full: tight grip. Auto-pauses during burnouts.", "DRIVING ASSISTS", false, false,
-      true}},
+      "Monitors grounded driven-wheel slip (FWD/RWD/AWD) with 20 MPH launch exemption.",
+      "Sport: playful slip | Full: tight grip. Auto-pauses during burnouts.", "DRIVING ASSISTS", false, false, true}},
     {PauseRow::EscMode,
      {"Stability Control (ESC)", "ELECTRONIC STABILITY CONTROL",
       "Detects oversteer slides and brakes the outer front wheel to stabilize.",
       "Sport: high slip threshold | Full: strict yaw correction.", "", false, false, true}},
+    {PauseRow::DriftAssist,
+     {"Look-Ahead Drift Assist", "LOOK-AHEAD DRIFT ASSIST",
+      "Tracks body slip rate (+0.25s look-ahead) above 25 MPH to keep slides from spinning out.",
+      "Counter-steering always passes 100%; eases over-steer and throttle smoothly.", "", false, false, true}},
     {PauseRow::PowerSlideProtection,
      {"Power-Slide Protection", "POWER-SLIDE PROTECTION",
       "Yields gear lock and trims torque during deep uncontrolled slides.",
@@ -1347,6 +1350,9 @@ bool reset_single_pause_row(Config& cfg, PauseRow row) {
         case PauseRow::EscMode:
             cfg.esc_mode = def.esc_mode;
             return true;
+        case PauseRow::DriftAssist:
+            cfg.drift_assist = def.drift_assist;
+            return true;
         case PauseRow::TruckRangeSplitter:
             cfg.truck_range_splitter = def.truck_range_splitter;
             return true;
@@ -1546,6 +1552,9 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
         case PauseRow::EscMode:
             cfg.esc_mode = cycle_enum(cfg.esc_mode, dir, 3);
             return true;
+        case PauseRow::DriftAssist:
+            cfg.drift_assist = cycle_enum(cfg.drift_assist, dir, 4);
+            return true;
         case PauseRow::TruckRangeSplitter:
             cfg.truck_range_splitter = cycle_enum(cfg.truck_range_splitter, dir, 3);
             return true;
@@ -1729,9 +1738,9 @@ std::vector<PauseRow> PauseMenuState::visible_rows() const {
             append_performance_rows(cfg, rows);
             break;
         case PauseTab::Assists:
-            rows.insert(rows.end(), {PauseRow::TcsMode, PauseRow::EscMode, PauseRow::PowerSlideProtection,
-                                     PauseRow::AutoClutchArmed, PauseRow::AutoSwitchWeaponManual, PauseRow::StallEngine,
-                                     PauseRow::EngineDamage});
+            rows.insert(rows.end(), {PauseRow::TcsMode, PauseRow::EscMode, PauseRow::DriftAssist,
+                                     PauseRow::PowerSlideProtection, PauseRow::AutoClutchArmed,
+                                     PauseRow::AutoSwitchWeaponManual, PauseRow::StallEngine, PauseRow::EngineDamage});
             if (cfg.engine_damage) rows.push_back(PauseRow::EngineDamageScale);
             rows.push_back(PauseRow::TruckRangeSplitter);
             rows.push_back(PauseRow::JakeBrake);
@@ -2095,6 +2104,8 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
             return {static_cast<std::size_t>(cfg.tcs_mode) + 1, 3};
         case PauseRow::EscMode:
             return {static_cast<std::size_t>(cfg.esc_mode) + 1, 3};
+        case PauseRow::DriftAssist:
+            return {static_cast<std::size_t>(cfg.drift_assist) + 1, 4};
         case PauseRow::TruckRangeSplitter:
             return {static_cast<std::size_t>(cfg.truck_range_splitter) + 1, 3};
         case PauseRow::SpeedUnit:
@@ -2311,6 +2322,12 @@ const char* assist_label(AssistLevel a) {
     return a == AssistLevel::Sport ? "Sport" : "Full";
 }
 
+const char* drift_assist_label(DriftAssistLevel d) {
+    if (d == DriftAssistLevel::Off) return "Off";
+    if (d == DriftAssistLevel::Light) return "Light";
+    return d == DriftAssistLevel::Balanced ? "Balanced" : "Strong";
+}
+
 const char* truck_mode_label(TruckMode m) {
     if (m == TruckMode::Off) return "Off";
     return m == TruckMode::Auto ? "Auto" : "Always";
@@ -2393,6 +2410,8 @@ std::string format_system_label(const Config& cfg, PauseRow row, bool is_gamepad
             return assist_label(cfg.tcs_mode);
         case PauseRow::EscMode:
             return assist_label(cfg.esc_mode);
+        case PauseRow::DriftAssist:
+            return drift_assist_label(cfg.drift_assist);
         case PauseRow::EngineDamageScale:
             return fmt_fixed1(cfg.engine_damage_scale) + "x";
         case PauseRow::PlaneThrottlePreset:
@@ -2435,6 +2454,12 @@ std::string ini_pos(float v) {
 
 std::string ini_assist(AssistLevel a) {
     return a == AssistLevel::Off ? "off" : (a == AssistLevel::Sport ? "sport" : "full");
+}
+
+std::string ini_drift_assist(DriftAssistLevel d) {
+    if (d == DriftAssistLevel::Off) return "off";
+    if (d == DriftAssistLevel::Light) return "light";
+    return d == DriftAssistLevel::Balanced ? "balanced" : "strong";
 }
 
 std::string ini_launch(LaunchMode m) {
@@ -2515,6 +2540,7 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
 void append_hud_and_system_ini_updates(const Config& c, std::vector<std::pair<std::string_view, std::string>>& u) {
     u.emplace_back("tcs_mode", ini_assist(c.tcs_mode));
     u.emplace_back("esc_mode", ini_assist(c.esc_mode));
+    u.emplace_back("drift_assist", ini_drift_assist(c.drift_assist));
     u.emplace_back("power_slide_protection", ini_bool(c.power_slide_protection));
     u.emplace_back("truck_range_splitter", c.truck_range_splitter == TruckMode::Off
                                                ? "off"
@@ -3098,6 +3124,9 @@ void apply_tuning_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDes
             break;
         case PauseRow::EscMode:
             out.desc2 = "Use {dpad_lr} to choose Off, Sport, or Full stability control.";
+            break;
+        case PauseRow::DriftAssist:
+            out.desc2 = "Use {dpad_lr} to choose Off, Light, Balanced, or Strong drift assist.";
             break;
         case PauseRow::TempUnitRow:
             out.desc2 = "Use {dpad_lr} to switch between Celsius and Fahrenheit.";

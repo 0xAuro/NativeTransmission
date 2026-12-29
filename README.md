@@ -103,7 +103,7 @@ Most settings can be tuned live from the 5-tab in-game **Pause Menu -> Native Tr
   - `real_world_tunes` (176 real-world vehicle powerband & gearing curves with automatic mod-shop stock restore), `launch_control` (`off`/`classic`/`sport`/`aggressive`), `launch_trigger` (`brake_gas`/`handbrake_gas`), `launch_rpm_pct`, `launch_turbo_spool`, `rev_limiter` (`stock`/`soft`/`hard`), `free_rev_audio`, `exhaust_volume_boost` (`0.0`–`8.0 dB`).
   - `exhaust_pops` (loud native bangs + car's own/mod-shop flames with min/max burst range, interval, min RPM, frequency), `overrun_burble` (audio-only lift crackles), `exhaust_flames` (`off`/`quickshift`/`backfire` supplemental stock PTFX flames), `exhaust_smoke`.
 - **Assists, Realism & Heavy Trucks:**
-  - `tcs_mode`, `esc_mode` (`off`/`sport`/`full`), `power_slide_protection = false`.
+  - `tcs_mode`, `esc_mode` (`off`/`sport`/`full`), `drift_assist` (`off`/`light`/`balanced`/`strong`), `power_slide_protection = false`.
   - `auto_clutch_when_armed = true`, `stall_engine = false`, `engine_damage = true`, `engine_damage_scale = 1.0`, `over_rev_limit = 1.15`.
   - `truck_range_splitter = off` (keyboard `L`/`K`), `jake_brake = false`.
 - **HUD, Telemetry & Layout:**
@@ -127,7 +127,7 @@ NativeTransmission builds directly on the work of:
 - **[Eq-Transmission-control](https://github.com/MonolithBI/Eq-Transmission-control)** by **MonolithBI** (GPL-3.0-or-later) — standalone VISE C++ plugin architecture, SDL3/keyboard hooks, native camera-menu prompt, and ImGui tachometer HUD.
 - **[Manual-6](https://github.com/jackonick/Manual-6)** by **jackonick** (GPL-3.0-or-later) — original manual gearbox logic, game RVA/offset research, and `larp-gauge` dial design.
 - **[Kerosene](https://github.com/ACDevkit/Kerosene)** by **ACDevkit** (MIT) — drivetrain, ECS component accessors, mid-function telemetry/audio/per-wheel brake hooks, launch control, overrun burble, exhaust flame/smoke research, turbo boost & sensor probing, and heavy truck drivetrain ideas (which in turn credits **VIper Manual Transmission** for upstream drivetrain research).
-- **[DriveLab](https://codefloe.com/eswrg1243124srg/DriveLab)** by **DriveLab contributors** (MIT) — native continuous exhaust & engine volume mixer hook (`0x83cad0`) and real-world 176-vehicle gearing/torque tuning curves & torque-capacity gate sync.
+- **[DriveLab](https://codefloe.com/eswrg1243124srg/DriveLab)** by **DriveLab contributors** (MIT) — native continuous exhaust & engine volume mixer hook (`0x83cad0`), real-world 176-vehicle gearing/torque tuning curves & torque-capacity gate sync, and per-wheel Traction Control (TCS) & Look-Ahead Drift Assist models.
 - **NativeTransmission** enhancements & maintenance — [@0xAuro](https://github.com/0xAuro).
 - **Button prompt icons** — [Kenney Input Prompts](https://kenney.nl/assets/input-prompts) (CC0 1.0 Public Domain), adapted via [@thyaguster](https://github.com/thyaguster) (MIT).
 

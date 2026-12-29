@@ -520,6 +520,9 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
     // never leaves stuck throttle/brake on unpause.
     s.lt.store(raw_lt_f);
     s.rt.store(raw_rt_f);
+    if (std::isfinite(out->left_thumbstick_x)) {
+        s.steer_x.store(std::clamp(out->left_thumbstick_x, -1.0f, 1.0f));
+    }
     s.gi_pause_mask.store(gameinput_to_pause_mask(out->buttons, out->left_thumbstick_x, out->left_thumbstick_y),
                           std::memory_order_relaxed);
     s.gi_pause_seen_ms.store(now, std::memory_order_relaxed);
@@ -574,6 +577,10 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
     if (tr.remapped) {
         out->left_trigger = tr.kb_yield ? 0.0f : static_cast<float>(tr.lt) / 32767.0f;
         out->right_trigger = tr.kb_yield ? 0.0f : static_cast<float>(tr.rt) / 32767.0f;
+        if (s.drift_assist_active.load(std::memory_order_relaxed) && std::isfinite(out->left_thumbstick_x)) {
+            const float ss = std::clamp(s.drift_steer_scale.load(), 0.25f, 1.0f);
+            if (ss < 0.995f) out->left_thumbstick_x *= ss;
+        }
     } else {
         out->right_trigger = apply_plane_throttle_floor(s, now, out->right_trigger);
     }

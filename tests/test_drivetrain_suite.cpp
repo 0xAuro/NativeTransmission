@@ -428,3 +428,74 @@ TEST_CASE("step_weapon_auto_switch temporarily switches Manual -> Stock while ar
     CHECK_FALSE(saved.has_value());
     CHECK_FALSE(step_weapon_auto_switch(true, true, false, DriveMode::RealAuto, saved).has_value());
 }
+
+TEST_CASE("TractionControlState evaluates grounded driven-wheel slip with 20 MPH launch exemption") {
+    auto make_wheels = [](float road_mps, float driven_rolling_mps, bool grounded = true) {
+        WheelSpeeds w{};
+        w.valid = true;
+        w.sample_count = 4;
+        // Front wheels: undriven
+        w.samples[0] = {road_mps, road_mps, 0.0f, grounded, false, true};
+        w.samples[1] = {road_mps, road_mps, 0.0f, grounded, false, true};
+        // Rear wheels: driven
+        w.samples[2] = {driven_rolling_mps, road_mps, 0.0f, grounded, true, true};
+        w.samples[3] = {driven_rolling_mps, road_mps, 0.0f, grounded, true, true};
+        return w;
+    };
+
+    TractionControlState tcs;
+    // Below 20 MPH (6 m/s ~ 13.4 mph): standing-launch exemption keeps throttle 100% open.
+    const auto launch = tcs.step(AssistLevel::Full, false, 1.0f, make_wheels(6.0f, 12.0f), 0.016f);
+    CHECK_FALSE(launch.active);
+    CHECK(launch.throttle_scale == doctest::Approx(1.0f));
+    CHECK(launch.worst_slip == doctest::Approx(0.5f));
+
+    // Above 20 MPH (15 m/s ~ 33.5 mph) with 40% rear slip: Full TCS cuts swiftly (30 ms attack).
+    TcsOutput cut{};
+    for (int i = 0; i < 4; ++i) {
+        cut = tcs.step(AssistLevel::Full, false, 1.0f, make_wheels(15.0f, 25.0f), 0.016f);
+    }
+    CHECK(cut.active);
+    CHECK(cut.throttle_scale < 0.35f);
+
+    // Airborne wheels are ignored; burnouts pause TCS cleanly.
+    const auto air = tcs.step(AssistLevel::Full, false, 1.0f, make_wheels(15.0f, 25.0f, false), 0.016f);
+    CHECK_FALSE(air.active);
+    CHECK(air.throttle_scale == doctest::Approx(1.0f));
+    const auto bo = tcs.step(AssistLevel::Full, true, 1.0f, make_wheels(15.0f, 25.0f, true), 0.016f);
+    CHECK_FALSE(bo.active);
+    CHECK(bo.throttle_scale == doctest::Approx(1.0f));
+}
+
+TEST_CASE("DriftAssistState uses look-ahead slip angle and always passes counter-steering 100%") {
+    // Reverse and slow motion report 0 deg body slip.
+    CHECK(compute_body_slip_angle_deg(4.0f, -2.0f) == 0.0f);
+    CHECK(compute_body_slip_angle_deg(0.2f, 0.2f) == 0.0f);
+    CHECK(compute_body_slip_angle_deg(10.0f, 10.0f) == doctest::Approx(45.0f).epsilon(0.01));
+
+    DriftAssistState da;
+    // Below 25 MPH (10 m/s ~ 22 mph): completely inert.
+    const auto slow = da.step(DriftAssistLevel::Balanced, true, 1.0f, 10.0f, 50.0f, -0.8f, 0.016f);
+    CHECK_FALSE(slow.active);
+    CHECK(slow.steer_scale == doctest::Approx(1.0f));
+    CHECK(slow.throttle_cap == doctest::Approx(1.0f));
+
+    // At 50 MPH (22.4 m/s) in a +50 deg slide (car sliding right of nose):
+    // Steering FURTHER into the slide (steer_x = -0.8, opposite sign) trims both steer & throttle.
+    DriftAssistOutput spin{};
+    for (int i = 0; i < 12; ++i) {
+        spin = da.step(DriftAssistLevel::Balanced, true, 1.0f, 22.4f, 50.0f, -0.8f, 0.016f);
+    }
+    CHECK(spin.active);
+    CHECK(spin.steer_scale < 0.85f);
+    CHECK(spin.throttle_cap < 0.75f);
+
+    // Counter-steering OUT of the slide (steer_x = +0.8, same sign as +50 deg) restores steer_scale to 1.0
+    // and halves the throttle cut so the player can hold a clean drift.
+    DriftAssistOutput catch_out{};
+    for (int i = 0; i < 15; ++i) {
+        catch_out = da.step(DriftAssistLevel::Balanced, true, 1.0f, 22.4f, 50.0f, +0.8f, 0.016f);
+    }
+    CHECK(catch_out.steer_scale > 0.98f);
+    CHECK(catch_out.throttle_cap > spin.throttle_cap);
+}

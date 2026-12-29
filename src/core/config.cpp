@@ -489,6 +489,15 @@ KeyMatch apply_misc_enum_key(Config& cfg, std::string_view key, std::string_view
         };
         return parse_enum_table(key == "tcs_mode" ? cfg.tcs_mode : cfg.esc_mode, v, kMap);
     }
+    if (key == "drift_assist") {
+        static constexpr std::pair<std::string_view, DriftAssistLevel> kMap[] = {
+            {"off", DriftAssistLevel::Off},
+            {"light", DriftAssistLevel::Light},
+            {"balanced", DriftAssistLevel::Balanced},
+            {"strong", DriftAssistLevel::Strong},
+        };
+        return parse_enum_table(cfg.drift_assist, v, kMap);
+    }
     if (key == "truck_range_splitter") {
         static constexpr std::pair<std::string_view, TruckMode> kMap[] = {
             {"off", TruckMode::Off},
@@ -758,6 +767,9 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"esc_mode",
      "; Electronic stability control (ESC): off, sport, or full.\n"
      "esc_mode = off"},
+    {"drift_assist",
+     "; Look-Ahead Drift Assist: off, light, balanced, or strong.\n"
+     "drift_assist = off"},
     {"power_slide_protection",
      "; Yield gear lock and trim torque during uncontrolled power slides.\n"
      "power_slide_protection = false"},
