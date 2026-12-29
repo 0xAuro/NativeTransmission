@@ -23,9 +23,10 @@ inline constexpr float kAutoBrakeLightExitSpeedMs = 0.35f;
 // in reverse, use a gentler floor (kReverseLightBrakeLt) so brakes hold decisively.
 inline constexpr std::int16_t kReverseLightLt = 2048;
 inline constexpr std::int16_t kReverseLightBrakeLt = 1024;
-// Tiny RT nudge (~2.7%) sent while holding clutch off the brakes/gas so the game
-// releases its built-in standstill auto-brake on slopes without nudging forward on flat ground.
-inline constexpr std::int16_t kClutchCoastRt = 900;
+// Small RT nudge (~8%, just past the game's trigger deadzone) sent while holding clutch or
+// sitting in Neutral off the brakes/gas so the game releases its standstill auto-brake on slopes
+// while the gearbox is decoupled (kDriveStateNone) with zero forward creep on flat ground.
+inline constexpr std::int16_t kClutchCoastRt = 2600;
 inline constexpr std::int16_t kBrakeCancelRawLt = 200;
 inline constexpr float kBrakeCancelNorm = static_cast<float>(kBrakeCancelRawLt) / 32767.0f;
 

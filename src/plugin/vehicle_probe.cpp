@@ -1232,8 +1232,7 @@ InVehicle probe(double dt) {
     const bool native_auto_hb_rev_lights =
         has_veh && driver_seat && s.live_auto_brake_lights.load(std::memory_order_relaxed) &&
         in_veh == InVehicle::Yes && !s.manual.load(std::memory_order_relaxed) && engine_on && speed <= 0.35f &&
-        ((s.current_drive_mode() == DriveMode::RealAuto && s.neutral_gear.load(std::memory_order_relaxed)) ||
-         (s.current_drive_mode() == DriveMode::Stock && user_hb_held && rt_held));
+        (s.current_drive_mode() == DriveMode::Stock && user_hb_held && rt_held);
 
     const bool dmg_enabled = s.live_engine_damage.load(std::memory_order_relaxed);
     const bool stall_enabled = s.live_stall_engine.load(std::memory_order_relaxed);
@@ -1241,7 +1240,8 @@ InVehicle probe(double dt) {
 
     const bool want_auto_brake_lights =
         native_auto_hb_rev_lights ||
-        (has_veh && driver_seat &&
+        (has_veh && driver_seat && !s.neutral_gear.load(std::memory_order_relaxed) &&
+         !s.parked.load(std::memory_order_relaxed) &&
          should_hold_auto_brake_lights(s.live_auto_brake_lights.load(std::memory_order_relaxed),
                                        in_veh == InVehicle::Yes, s.manual.load(std::memory_order_relaxed), engine_on,
                                        g_auto_brake_lights_active, speed, driver_gas, driver_brake,
