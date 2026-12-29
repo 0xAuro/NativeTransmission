@@ -118,12 +118,14 @@ struct RevLimiterOutput {
 
 struct RevLimiter {
     std::uint64_t next_bounce_ms = 0;
+    std::uint64_t pinned_since_ms = 0;
     bool cut_phase = false;
 
     RevLimiterOutput step(RevLimiterMode mode, float rpm, float top_rpm, float raw_rt, std::uint64_t now_ms);
 
     void reset() {
         next_bounce_ms = 0;
+        pinned_since_ms = 0;
         cut_phase = false;
     }
 };

@@ -99,15 +99,18 @@ TEST_CASE("KinematicsTracker and DragTimerState compute drift angle, G-forces, a
 TEST_CASE("RevLimiter, EngineBraking, ClutchBite, AutoTempManual, and BoostTracker cover all branches") {
     RevLimiter rl;
     CHECK_FALSE(rl.step(RevLimiterMode::Stock, 7000.0f, 7000.0f, 1.0f, 1000).cutting);
-    // Below 96.5% / 98.5% redline, Soft and Hard stay wide open; right at RAGE's 99%-100% ceiling they engage.
+    // Below 96.5% / 99.0% redline, Soft and Hard stay wide open; Hard gives 120 ms shift grace before bouncing.
     CHECK_FALSE(rl.step(RevLimiterMode::Soft, 6700.0f, 7000.0f, 1.0f, 1000).cutting);
-    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6850.0f, 7000.0f, 1.0f, 1000).cutting);
+    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6900.0f, 7000.0f, 1.0f, 1000).cutting);
     const auto soft = rl.step(RevLimiterMode::Soft, 6900.0f, 7000.0f, 1.0f, 1000);
     CHECK(soft.cutting);
     CHECK(soft.throttle_mult < 1.0f);
-    const auto hard1 = rl.step(RevLimiterMode::Hard, 6950.0f, 7000.0f, 1.0f, 1000);
+    // First touch at >= 99.0% stays smooth during 120 ms shift grace.
+    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6950.0f, 7000.0f, 1.0f, 1000).cutting);
+    // Pinned past 120 ms: crisp 40 ms / 45 ms bounce + pop on recovery.
+    const auto hard1 = rl.step(RevLimiterMode::Hard, 6950.0f, 7000.0f, 1.0f, 1130);
     CHECK(hard1.cutting);
-    const auto hard2 = rl.step(RevLimiterMode::Hard, 6950.0f, 7000.0f, 1.0f, 1100);
+    const auto hard2 = rl.step(RevLimiterMode::Hard, 6950.0f, 7000.0f, 1.0f, 1175);
     CHECK(hard2.pop_trigger);
     CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6500.0f, 7000.0f, 1.0f, 1200).cutting);
 
