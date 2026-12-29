@@ -123,18 +123,18 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
     }
     const float share = rpm / top_rpm;
     if (mode == RevLimiterMode::Soft) {
-        // Progressive smooth taper right at the stock peak band (106.5%..109.0% of nominal top_rpm,
-        // tapering down to 2% throttle before RAGE's own stock hard-cut ceiling so revs hold smoothly).
-        if (share >= 1.065f) {
+        // RAGE's own manual-gear ceiling clamps right at 100% of top_rpm, so taper smoothly
+        // just below it (96.5%..99.5% down to 5% throttle) to hold steady without bouncing.
+        if (share >= 0.965f) {
             out.cutting = true;
-            const float over = std::clamp((share - 1.065f) / 0.025f, 0.0f, 1.0f);
-            out.throttle_mult = 1.0f - 0.98f * over;
+            const float over = std::clamp((share - 0.965f) / 0.03f, 0.0f, 1.0f);
+            out.throttle_mult = 1.0f - 0.95f * over;
         }
         return out;
     }
-    // Hard cut: crisp rhythmic fuel/ignition bounce at >= 108% of nominal top_rpm (75 ms cut / 65 ms power)
-    // matching RAGE's true stock peak RPM ceiling (e.g. ~9.2k+ on an 8.5k nominal / 10k-dash supercar).
-    if (share >= 1.08f) {
+    // Hard cut: crisp rhythmic fuel/ignition bounce right at 98.5% of top_rpm (75 ms cut / 65 ms power)
+    // so it fires reliably right at RAGE's 100% manual-gear ceiling on every vehicle.
+    if (share >= 0.985f) {
         if (now_ms >= next_bounce_ms) {
             cut_phase = !cut_phase;
             next_bounce_ms = now_ms + (cut_phase ? 75u : 65u);
@@ -142,7 +142,7 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
         }
         out.cutting = cut_phase;
         out.throttle_mult = cut_phase ? 0.0f : 1.0f;
-    } else if (share < 1.04f) {
+    } else if (share < 0.95f) {
         cut_phase = false;
     }
     return out;

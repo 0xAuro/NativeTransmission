@@ -1229,23 +1229,18 @@ InVehicle probe(double dt) {
     };
     const bool user_hb_held = s.user_handbrake.load(std::memory_order_relaxed) ||
                               (game_window_focused() && (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0);
-    const bool native_auto_hb_rev_lights =
-        has_veh && driver_seat && s.live_auto_brake_lights.load(std::memory_order_relaxed) &&
-        in_veh == InVehicle::Yes && !s.manual.load(std::memory_order_relaxed) && engine_on && speed <= 0.35f &&
-        (s.current_drive_mode() == DriveMode::Stock && user_hb_held && rt_held);
 
     const bool dmg_enabled = s.live_engine_damage.load(std::memory_order_relaxed);
     const bool stall_enabled = s.live_stall_engine.load(std::memory_order_relaxed);
     has_veh = has_veh && (in_veh == InVehicle::Yes || s.stalled.load(std::memory_order_relaxed));
 
     const bool want_auto_brake_lights =
-        native_auto_hb_rev_lights ||
-        (has_veh && driver_seat && !s.neutral_gear.load(std::memory_order_relaxed) &&
-         !s.parked.load(std::memory_order_relaxed) &&
-         should_hold_auto_brake_lights(s.live_auto_brake_lights.load(std::memory_order_relaxed),
-                                       in_veh == InVehicle::Yes, s.manual.load(std::memory_order_relaxed), engine_on,
-                                       g_auto_brake_lights_active, speed, driver_gas, driver_brake,
-                                       driving_now ? s.engine_throttle.load() : 0.0f));
+        has_veh && driver_seat && !user_hb_held && !s.neutral_gear.load(std::memory_order_relaxed) &&
+        !s.parked.load(std::memory_order_relaxed) &&
+        should_hold_auto_brake_lights(s.live_auto_brake_lights.load(std::memory_order_relaxed),
+                                      in_veh == InVehicle::Yes, s.manual.load(std::memory_order_relaxed), engine_on,
+                                      g_auto_brake_lights_active, speed, driver_gas, driver_brake,
+                                      driving_now ? s.engine_throttle.load() : 0.0f);
 
     // In Park, Launch Control staging, or revving at a full stop in Neutral: hold native handbrake
     // so revving never creeps forward or burns out. Keep brake lights illuminated when holding

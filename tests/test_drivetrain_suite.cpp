@@ -98,18 +98,18 @@ TEST_CASE("KinematicsTracker and DragTimerState compute drift angle, G-forces, a
 
 TEST_CASE("RevLimiter, EngineBraking, ClutchBite, AutoTempManual, and BoostTracker cover all branches") {
     RevLimiter rl;
-    CHECK_FALSE(rl.step(RevLimiterMode::Stock, 7600.0f, 7000.0f, 1.0f, 1000).cutting);
-    // Below 106.5% / 108% redline, Soft and Hard stay wide open so high-revving cars reach full stock peak.
-    CHECK_FALSE(rl.step(RevLimiterMode::Soft, 7400.0f, 7000.0f, 1.0f, 1000).cutting);
-    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 7500.0f, 7000.0f, 1.0f, 1000).cutting);
-    const auto soft = rl.step(RevLimiterMode::Soft, 7550.0f, 7000.0f, 1.0f, 1000);
+    CHECK_FALSE(rl.step(RevLimiterMode::Stock, 7000.0f, 7000.0f, 1.0f, 1000).cutting);
+    // Below 96.5% / 98.5% redline, Soft and Hard stay wide open; right below RAGE's 100% cap they engage.
+    CHECK_FALSE(rl.step(RevLimiterMode::Soft, 6700.0f, 7000.0f, 1.0f, 1000).cutting);
+    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6850.0f, 7000.0f, 1.0f, 1000).cutting);
+    const auto soft = rl.step(RevLimiterMode::Soft, 6900.0f, 7000.0f, 1.0f, 1000);
     CHECK(soft.cutting);
     CHECK(soft.throttle_mult < 1.0f);
-    const auto hard1 = rl.step(RevLimiterMode::Hard, 7600.0f, 7000.0f, 1.0f, 1000);
+    const auto hard1 = rl.step(RevLimiterMode::Hard, 6950.0f, 7000.0f, 1.0f, 1000);
     CHECK(hard1.cutting);
-    const auto hard2 = rl.step(RevLimiterMode::Hard, 7600.0f, 7000.0f, 1.0f, 1100);
+    const auto hard2 = rl.step(RevLimiterMode::Hard, 6950.0f, 7000.0f, 1.0f, 1100);
     CHECK(hard2.pop_trigger);
-    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 7100.0f, 7000.0f, 1.0f, 1200).cutting);
+    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6500.0f, 7000.0f, 1.0f, 1200).cutting);
 
     const auto jake_hi = evaluate_engine_braking(EngineBrakeMode::Off, true, true, true, false, false, false, false,
                                                  0.0f, 0.0f, 20.0f, 3500.0f, 5000.0f, 130);
