@@ -353,9 +353,9 @@ std::string build_live_help_text(PauseRow row, const Config& cfg) {
             out.append(second);
         }
     }
-    // Allow room for expanded ~INPUT_...~ control icon tags (which can be ~22 chars each)
-    // and never truncate in the middle of a ~TOKEN~ tag (which would display raw tag text).
-    constexpr std::size_t kMaxHelpBytes = 380u;
+    // Keep within the native Scaleform help-text buffer (~255 bytes) and never truncate
+    // in the middle of a ~TOKEN~ tag (which would display raw tag text).
+    constexpr std::size_t kMaxHelpBytes = 254u;
     if (out.size() > kMaxHelpBytes) {
         std::size_t cut = kMaxHelpBytes;
         const std::size_t last_tilde = out.rfind('~', cut - 1u);

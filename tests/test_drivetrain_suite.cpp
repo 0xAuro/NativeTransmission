@@ -356,26 +356,36 @@ TEST_CASE("LaunchController supports HandbrakeGas (A+RT) trigger and forgiving r
     CHECK(out.throttle_cap == doctest::Approx(0.0f));
 }
 
-TEST_CASE("step_weapon_auto_switch temporarily switches Manual -> Stock while armed and restores Manual") {
-    bool switched = false;
+TEST_CASE("step_weapon_auto_switch temporarily switches Manual or RealAuto -> Stock while armed and restores") {
+    std::optional<DriveMode> saved;
     // Disabled: never switches.
-    CHECK_FALSE(step_weapon_auto_switch(false, true, true, DriveMode::Manual, switched).has_value());
-    // Armed in Manual: switches to Stock and latches.
-    auto m = step_weapon_auto_switch(true, true, true, DriveMode::Manual, switched);
+    CHECK_FALSE(step_weapon_auto_switch(false, true, true, DriveMode::Manual, saved).has_value());
+    CHECK_FALSE(step_weapon_auto_switch(false, true, true, DriveMode::RealAuto, saved).has_value());
+    // Armed in Manual: switches to Stock and remembers Manual.
+    auto m = step_weapon_auto_switch(true, true, true, DriveMode::Manual, saved);
     REQUIRE(m.has_value());
     CHECK(*m == DriveMode::Stock);
-    CHECK(switched);
+    CHECK(saved == DriveMode::Manual);
     // Stays in Stock while armed.
-    CHECK_FALSE(step_weapon_auto_switch(true, true, true, DriveMode::Stock, switched).has_value());
+    CHECK_FALSE(step_weapon_auto_switch(true, true, true, DriveMode::Stock, saved).has_value());
     // Holstered: restores Manual and clears latch.
-    m = step_weapon_auto_switch(true, true, false, DriveMode::Stock, switched);
+    m = step_weapon_auto_switch(true, true, false, DriveMode::Stock, saved);
     REQUIRE(m.has_value());
     CHECK(*m == DriveMode::Manual);
-    CHECK_FALSE(switched);
-    // If user manually switches to RealAuto while armed, do not override on holster.
-    m = step_weapon_auto_switch(true, true, true, DriveMode::Manual, switched);
+    CHECK_FALSE(saved.has_value());
+    // Armed in RealAuto: switches to Stock and restores RealAuto on holster.
+    m = step_weapon_auto_switch(true, true, true, DriveMode::RealAuto, saved);
     REQUIRE(m.has_value());
-    CHECK_FALSE(step_weapon_auto_switch(true, true, true, DriveMode::RealAuto, switched).has_value());
-    CHECK_FALSE(switched);
-    CHECK_FALSE(step_weapon_auto_switch(true, true, false, DriveMode::RealAuto, switched).has_value());
+    CHECK(*m == DriveMode::Stock);
+    CHECK(saved == DriveMode::RealAuto);
+    m = step_weapon_auto_switch(true, true, false, DriveMode::Stock, saved);
+    REQUIRE(m.has_value());
+    CHECK(*m == DriveMode::RealAuto);
+    CHECK_FALSE(saved.has_value());
+    // If user manually switches back out of Stock while armed, do not override on holster.
+    m = step_weapon_auto_switch(true, true, true, DriveMode::Manual, saved);
+    REQUIRE(m.has_value());
+    CHECK_FALSE(step_weapon_auto_switch(true, true, true, DriveMode::RealAuto, saved).has_value());
+    CHECK_FALSE(saved.has_value());
+    CHECK_FALSE(step_weapon_auto_switch(true, true, false, DriveMode::RealAuto, saved).has_value());
 }

@@ -78,7 +78,7 @@ std::uint64_t g_last_seat_ms = 0;
 bool g_cached_driver_seat = true;
 std::uint64_t g_last_armed_ms = 0;
 bool g_cached_ped_armed = false;
-bool g_weapon_auto_switched = false;
+std::optional<DriveMode> g_weapon_auto_saved_mode;
 std::uint64_t g_last_phone_ms = 0;
 bool g_cached_phone_open = false;
 std::uint64_t g_last_struggle_ms = 0;
@@ -95,7 +95,7 @@ void reset_vehicle_caches() {
     g_cached_driver_seat = true;
     g_last_armed_ms = 0;
     g_cached_ped_armed = false;
-    g_weapon_auto_switched = false;
+    g_weapon_auto_saved_mode.reset();
     g_last_phone_ms = 0;
     g_cached_phone_open = false;
     g_last_struggle_ms = 0;
@@ -755,7 +755,7 @@ InVehicle probe(double dt) {
 
     if (const auto target_mode = step_weapon_auto_switch(
             s.live_auto_switch_weapon_manual.load(std::memory_order_relaxed), in_veh == InVehicle::Yes && driver_seat,
-            g_cached_ped_armed, s.current_drive_mode(), g_weapon_auto_switched)) {
+            g_cached_ped_armed, s.current_drive_mode(), g_weapon_auto_saved_mode)) {
         const bool to_manual = (*target_mode == DriveMode::Manual);
         s.drive_mode.store(static_cast<std::uint8_t>(*target_mode), std::memory_order_relaxed);
         s.manual.store(to_manual, std::memory_order_relaxed);
@@ -1048,10 +1048,12 @@ InVehicle probe(double dt) {
 
                 const float lim_cut = s.limiter_throttle_cut.load();
                 const float lim_cap = (lim_cut > 0.001f) ? std::clamp(1.0f - lim_cut, 0.0f, 1.0f) : 1.0f;
+                const float lc_cut = s.launch_throttle_cut.load();
+                const float lc_cap = (lc_cut > 0.001f) ? std::clamp(1.0f - lc_cut, 0.0f, 1.0f) : 1.0f;
                 const float kb_cap = (s.kb_soft_active.load(std::memory_order_relaxed) && !bo.active)
                                          ? std::clamp(s.kb_throttle_cap.load(), 0.20f, 1.0f)
                                          : 1.0f;
-                const float gas_cap = std::min({assist.throttle_cap, lim_cap, kb_cap});
+                const float gas_cap = std::min({assist.throttle_cap, lim_cap, kb_cap, lc_cap});
                 if (!cur_rev_state && should_apply_gas_cap(gas_cap, eff_gas)) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey, gas_cap, 45);
                     g_gas_override_active = true;

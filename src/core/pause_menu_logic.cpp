@@ -510,8 +510,8 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Phone use, carjacking, and grapples are also automatically protected.", "REALISM & SAFETY", false, true, false}},
     {PauseRow::AutoSwitchWeaponManual,
      {"Auto-Switch on Weapon", "AUTO-SWITCH TO AUTO WHEN ARMED",
-      "Temporarily switches Manual -> Native Auto while a weapon is equipped in a vehicle.",
-      "Restores Manual automatically when you holster (frees RB/LB for drive-by shooting).", "", false, true, false}},
+      "Temporarily switches Manual or Real Auto -> Native Auto while a weapon is equipped in a vehicle.",
+      "Restores your previous mode on holster (frees RB/LB for drive-by shooting).", "", false, true, false}},
     {PauseRow::StallEngine,
      {"Stall Engine", "STALL ENGINE", "Stalls the engine if lugged to a stop in 2nd+ gear without clutch.",
       "Hold clutch + RT, or shift to Park/1st and tap RT to restart.", "", false, true, false}},
@@ -532,7 +532,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "No extra button needed: engages automatically off-throttle and shows JAKE on the HUD.", "", false, true, false}},
     {PauseRow::PlaneThrottleHold,
      {"Plane Throttle Hold", "AIRCRAFT THROTTLE HOLD (OPT-IN)",
-      "Holds aircraft cruise throttle at a set % while piloting a plane (car gauge stays hidden).",
+      "Holds aircraft cruise throttle at a set % while flying.",
       "Toggle with = (or Shift Up+Down on pad); step +/-10% with shift keys; double-tap gas or brake to cancel.",
       "AIRCRAFT", false, true, false}},
     {PauseRow::PlaneThrottlePreset,
@@ -2852,14 +2852,12 @@ void apply_launch_desc(const Config& cfg, bool is_pad, PauseRowDesc& out) {
 void apply_plane_hold_desc(const Config& cfg, bool is_pad, PauseRowDesc& out) {
     if (is_pad) {
         out.desc2 =
-            "Toggle {shift_up} + {shift_down}; step +/-10% with {shift_up} / {shift_down}; 2x {throttle} or "
-            "{brake} cancels.";
+            "Toggle: {shift_up}+{shift_down}. Step +/-10%: {shift_up}/{shift_down}. 2x {throttle} or {brake} cancels.";
         return;
     }
     out.desc2 = cfg.keys.toggle != 0
-                    ? "Toggle {key_toggle}; step +/-10% with {key_up} / {key_down}; 2x {throttle} or {brake} cancels."
-                    : "Bind toggle in Controls; step +/-10% with {key_up} / {key_down}; 2x {throttle} or {brake} "
-                      "cancels.";
+                    ? "Toggle: {key_toggle}. Step +/-10%: {key_up}/{key_down}. 2x {throttle} or {brake} cancels."
+                    : "Bind toggle in Controls. Step +/-10%: {key_up}/{key_down}. 2x {throttle} or {brake} cancels.";
 }
 
 bool apply_drivetrain_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDesc& out) {

@@ -454,6 +454,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             s.gear.store(driver_gear(b), kRelaxed);
             s.launch_staged.store(false, kRelaxed);
             s.launch_ready.store(false, kRelaxed);
+            s.launch_throttle_cut.store(0.0f);
             s.limiter_throttle_cut.store(0.0f);
         }
         g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
@@ -603,6 +604,8 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                         s.user_handbrake.load(kRelaxed));
                     s.launch_staged.store(lc.staged, kRelaxed);
                     s.launch_ready.store(lc.ready, kRelaxed);
+                    s.launch_throttle_cut.store(lc.throttle_cap < 1.0f ? std::clamp(1.0f - lc.throttle_cap, 0.0f, 1.0f)
+                                                                       : 0.0f);
                     if (lc.throttle_cap < 1.0f) auto_throttle = std::min(auto_throttle, lc.throttle_cap);
                     g_clutch_bite.step(false, ra_neu || ra_park || lc.staged, s.live_clutch_bite.load(),
                                        s.live_rev_retention.load(kRelaxed), drv_gas, speed * kRadPerSecToRpm,
@@ -904,6 +907,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             static_cast<LaunchTrigger>(s.live_launch_trigger.load(kRelaxed)), s.user_handbrake.load(kRelaxed));
         s.launch_staged.store(lc.staged, kRelaxed);
         s.launch_ready.store(lc.ready, kRelaxed);
+        s.launch_throttle_cut.store(lc.throttle_cap < 1.0f ? std::clamp(1.0f - lc.throttle_cap, 0.0f, 1.0f) : 0.0f);
         if (lc.throttle_cap < 1.0f) {
             effective_throttle = std::min(effective_throttle, lc.throttle_cap);
         }
