@@ -732,7 +732,7 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"exhaust_dynamics",
      "; Exhaust acoustic dynamics (tunnel, underpass, and wall echo/bass on pops & bangs): off, subtle, realistic, or "
      "loud.\n"
-     "exhaust_dynamics = realistic"},
+     "exhaust_dynamics = subtle"},
     {"exhaust_flames",
      "; Supplemental stock tailpipe flames (for cars without native flames): off, quickshift, or backfire.\n"
      "exhaust_flames = off"},

@@ -89,7 +89,7 @@ free_rev_audio = false
 exhaust_on_stock = false
 
 ; Exhaust acoustic dynamics (tunnel, underpass, and wall echo/bass on pops & bangs): off, subtle, realistic, or loud.
-exhaust_dynamics = realistic
+exhaust_dynamics = subtle
 
 ; Native exhaust pop/bang audio event on high-RPM shifts and redline.
 exhaust_pops = false
