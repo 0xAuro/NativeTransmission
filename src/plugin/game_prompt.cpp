@@ -48,10 +48,12 @@ std::uint64_t g_key = 0;
 std::uint32_t g_texture = 0;
 float g_atlas_w = 0, g_atlas_h = 0;
 AtlasFont g_font;
-AtlasRect g_button{}, g_button_a{};
+AtlasRect g_button{}, g_button_a{}, g_button_rs{};
+bool g_has_button_rs = false;
 std::vector<std::pair<std::string, AtlasRect>> g_atlas_icons;
 std::uint32_t g_cached_cfg_gen = 0;
 std::uint32_t g_cached_gauge_toggle = 0;
+bool g_cached_mode_switch = false;
 bool g_cached_gauge_init = false;
 
 bool is_nfp_module_loaded() {
@@ -90,34 +92,44 @@ float g_alpha = 0.0f;
 double g_show_delay = 0.0;
 double g_hide_hold = 0.0;
 bool g_shown = false;
+bool g_latched_atlas_gauge = false;
+bool g_latched_atlas_mode = false;
 int g_latched_extra_rows = 0;
 std::int32_t g_last_frame = -1;
 int g_skipped = 0;  // prompt frames VISE ticked past (logged once at 30)
 
 constexpr const char* kWordZ = "CAR GAUGE";
 constexpr std::string_view kWord = kWordZ;
+constexpr const char* kModeWordZ = "TOGGLE TRANSMISSION";
+constexpr std::string_view kModeWord = kModeWordZ;
 
 // ---- Native UI prompt (Tier 1: HUD::UI_PROMPT_SET_TEXT + VISE text_key) ------
-// Registers "CAR GAUGE" using verified HUD::_UI_PROMPT_* natives paired with
+// Registers prompts using verified HUD::_UI_PROMPT_* natives paired with
 // VISE's text_key() label hook. Because HUD::UI_PROMPT_SET_TEXT acquires the
 // title's own UI lock internally, this works universally on every host runtime
 // -- including hosts that patch 0x4B40 with a TTAS spinlock (where VISE's own
 // prompt_show_for / game_atlas reject 0x4B40's prologue). Zero hardcoded RVAs.
 //
 // Tier 2 fallback: VISE GameUI prompt_show_for() (when game_ui_text = false).
-// Tier 3 fallback: VISE game_atlas sprite renderer (e.g. non-ABXY bindings).
-std::int32_t g_text_prompt_handle = 0;
-std::uint32_t g_text_prompt_action = 0;
-std::uint32_t g_text_hash = 0;
+// Tier 3 fallback: VISE game_atlas sprite renderer (e.g. non-ABXY/bumper bindings).
+struct PromptSlot {
+    const char* label = "";
+    std::int32_t text_handle = 0;
+    std::uint32_t text_action = 0;
+    std::uint32_t text_hash = 0;
+    bool text_logged = false;
+    std::uint32_t native_id = 0;
+    std::uint32_t native_action = 0;
+    bool native_logged = false;
+};
+
+PromptSlot g_gauge_slot{kWordZ};
+PromptSlot g_mode_slot{kModeWordZ};
 bool g_has_text_key_api = false;
 bool g_text_prompt_failed = false;
-bool g_text_prompt_logged = false;
 
-std::uint32_t g_native_id = 0;
-std::uint32_t g_native_action = 0;
 bool g_has_native_prompt_api = false;
 bool g_native_failed = false;
-bool g_native_logged = false;
 bool g_has_game_atlas_api = false;
 
 std::uint32_t control_action_for_button(std::uint32_t btn) {
@@ -130,6 +142,8 @@ std::uint32_t control_action_for_button(std::uint32_t btn) {
             return game::kInputContextX;
         case button::kY:
             return game::kInputContextY;
+        case button::kRS:
+            return game::kInputLookBehind;
         default:
             return 0u;
     }
@@ -167,22 +181,23 @@ bool text_prompt_is_valid(std::int32_t handle) {
 
 // Returns true when Tier 1 handled this tick (prompt active, hidden, or waiting
 // for script thread readiness); returns false to fall through to Tier 2/3.
-bool step_text_key_prompt(bool want, std::uint32_t action) {
+bool step_text_key_prompt(PromptSlot& slot, bool want, std::uint32_t action, std::uint32_t btn,
+                          bool low_priority = false) {
     if (!g_has_text_key_api || g_text_prompt_failed || action == 0u) {
-        text_prompt_hide(g_text_prompt_handle);
-        g_text_prompt_action = 0u;
+        text_prompt_hide(slot.text_handle);
+        slot.text_action = 0u;
         return false;
     }
     if (!want) {
-        text_prompt_hide(g_text_prompt_handle);
-        g_text_prompt_action = 0u;
+        text_prompt_hide(slot.text_handle);
+        slot.text_action = 0u;
         return true;
     }
-    if (g_text_hash == 0u) {
+    if (slot.text_hash == 0u) {
         std::uint32_t h = 0u;
-        const vise_status_t st = g_ui.text_key(g_ui.ctx, kWordZ, &h);
+        const vise_status_t st = g_ui.text_key(g_ui.ctx, slot.label, &h);
         if (st == VISE_OK && h != 0u) {
-            g_text_hash = h;
+            slot.text_hash = h;
         } else if (st == VISE_ERR_UNAVAILABLE) {
             return true;
         } else {
@@ -191,11 +206,11 @@ bool step_text_key_prompt(bool want, std::uint32_t action) {
             return false;
         }
     }
-    if (g_text_prompt_handle != 0 && (g_text_prompt_action != action || !text_prompt_is_valid(g_text_prompt_handle))) {
-        text_prompt_hide(g_text_prompt_handle);
-        g_text_prompt_action = 0u;
+    if (slot.text_handle != 0 && (slot.text_action != action || !text_prompt_is_valid(slot.text_handle))) {
+        text_prompt_hide(slot.text_handle);
+        slot.text_action = 0u;
     }
-    if (g_text_prompt_handle != 0) return true;
+    if (slot.text_handle != 0) return true;
 
     vise_native_ctx_v1 begin{};
     if (!call_native(g_host, game::native::kUiPromptRegisterBegin, begin) || begin.return_count < 1) {
@@ -204,12 +219,16 @@ bool step_text_key_prompt(bool want, std::uint32_t action) {
     const auto handle = static_cast<std::int32_t>(static_cast<std::uint32_t>(begin.returns[0]));
     if (handle == 0) return true;
 
-    const bool ok = call_prompt_u32_u32(game::native::kUiPromptSetType, handle, 7u) &&
-                    call_prompt_u32_u32(game::native::kUiPromptSetType, handle, 17u) &&
-                    call_prompt_u32_u32(game::native::kUiPromptSetControlAction, handle, action) &&
-                    call_prompt_u32_u32(game::native::kUiPromptSetStandardMode, handle, 0u) &&
-                    call_prompt_u32_u32(game::native::kUiPromptSetText, handle, g_text_hash) &&
-                    call_prompt_u32(game::native::kUiPromptEndRegistration, handle);
+    bool ok = call_prompt_u32_u32(game::native::kUiPromptSetType, handle, 7u) &&
+              call_prompt_u32_u32(game::native::kUiPromptSetType, handle, 17u) &&
+              call_prompt_u32_u32(game::native::kUiPromptSetControlAction, handle, action) &&
+              call_prompt_u32_u32(game::native::kUiPromptSetStandardMode, handle, 0u) &&
+              call_prompt_u32_u32(game::native::kUiPromptSetText, handle, slot.text_hash);
+    if (ok && low_priority) {
+        // Priority 0 (PP_Low): automatically yields to higher-priority world/marker prompts on the same button.
+        (void)call_prompt_u32_u32(game::native::kUiPromptSetPriority, handle, 0u);
+    }
+    ok = ok && call_prompt_u32(game::native::kUiPromptEndRegistration, handle);
     if (!ok) {
         std::int32_t tmp = handle;
         text_prompt_hide(tmp);
@@ -217,12 +236,12 @@ bool step_text_key_prompt(bool want, std::uint32_t action) {
         MT_WARN("hud: native UI_PROMPT_SET_TEXT registration failed; falling back to prompt_show_for");
         return false;
     }
-    g_text_prompt_handle = handle;
-    g_text_prompt_action = action;
-    if (!g_text_prompt_logged) {
-        g_text_prompt_logged = true;
-        MT_INFO("hud: registered native UI prompt via UI_PROMPT_SET_TEXT + VISE text_key (%s)",
-                std::string(button_name(config().gauge_toggle)).c_str());
+    slot.text_handle = handle;
+    slot.text_action = action;
+    if (!slot.text_logged) {
+        slot.text_logged = true;
+        MT_INFO("hud: registered native UI prompt \"%s\" via UI_PROMPT_SET_TEXT + VISE text_key (%s)", slot.label,
+                std::string(button_name(btn)).c_str());
     }
     return true;
 }
@@ -239,6 +258,73 @@ bool native_prompt_is_shown(std::uint32_t id) {
     if (id == 0u || !g_has_native_prompt_api || g_ui.prompt_shown == nullptr) return false;
     std::int32_t shown = 0;
     return g_ui.prompt_shown(g_ui.ctx, id, &shown) == VISE_OK && shown != 0;
+}
+
+bool step_native_prompt(PromptSlot& slot, bool want, std::uint32_t action, std::uint32_t btn,
+                        bool low_priority = false) {
+    if (step_text_key_prompt(slot, want, action, btn, low_priority)) {
+        if (slot.native_id != 0u) {
+            native_prompt_hide(slot.native_id);
+            slot.native_action = 0u;
+        }
+        return true;
+    }
+    if (g_has_native_prompt_api && !g_native_failed && action != 0u) {
+        if (!want) {
+            native_prompt_hide(slot.native_id);
+            slot.native_action = 0u;
+            return true;
+        }
+        if (slot.native_id != 0u && (slot.native_action != action || !native_prompt_is_shown(slot.native_id))) {
+            native_prompt_hide(slot.native_id);
+            slot.native_action = 0u;
+        }
+        if (slot.native_id == 0u) {
+            std::uint32_t created = 0u;
+            const vise_status_t st = g_ui.prompt_show_for(g_ui.ctx, slot.label, action, &created);
+            if (st == VISE_OK && created != 0u) {
+                slot.native_id = created;
+                slot.native_action = action;
+                if (!slot.native_logged) {
+                    slot.native_logged = true;
+                    MT_INFO("hud: registered native UI prompt \"%s\" via VISE GameUI (%s)", slot.label,
+                            std::string(button_name(btn)).c_str());
+                }
+                return true;
+            }
+            if (st == VISE_ERR_UNAVAILABLE) {
+                return true;
+            }
+            g_native_failed = true;
+            MT_WARN("hud: VISE GameUI prompt_show_for failed (%s); falling back to game atlas", vise_status_name(st));
+        } else {
+            return true;
+        }
+    } else if (slot.native_id != 0u) {
+        native_prompt_hide(slot.native_id);
+        slot.native_action = 0u;
+    }
+    return false;
+}
+
+void hide_prompt_slot(PromptSlot& slot) {
+    text_prompt_hide(slot.text_handle);
+    slot.text_action = 0u;
+    native_prompt_hide(slot.native_id);
+    slot.native_action = 0u;
+}
+
+void shutdown_prompt_slot(PromptSlot& slot) {
+    const bool prompt_hidden = text_prompt_hide(slot.text_handle);
+    slot.text_action = 0u;
+    if (prompt_hidden && slot.text_hash != 0u && g_has_text_key_api && g_ui.text_key_release != nullptr) {
+        (void)g_ui.text_key_release(g_ui.ctx, slot.text_hash);
+    }
+    slot.text_hash = 0u;
+    slot.text_logged = false;
+    native_prompt_hide(slot.native_id);
+    slot.native_action = 0u;
+    slot.native_logged = false;
 }
 
 // ---- Read-only observer on prompt_mgr::register_prompt (dynamic row offset) --
@@ -503,6 +589,7 @@ bool take(const vise_gameui_atlas& a, std::string& why) {
         why = "no " + icon + " picture";
         return false;
     }
+    g_has_button_rs = find_icon(a, atlas_button_icon(button_name(button::kRS)), g_button_rs);
     g_font = std::move(fonts[static_cast<std::size_t>(pick)]);
     g_key = a.key;
     g_texture = a.texture_hash;
@@ -575,6 +662,7 @@ void VISE_CALL tick(void* /*user*/, double dt) {
     if (!g_cached_gauge_init || gen != g_cached_cfg_gen) {
         g_cached_gauge_init = true;
         g_cached_cfg_gen = gen;
+        g_cached_mode_switch = config().hands_off_mode_switch;
         const std::uint32_t next_btn = config().gauge_toggle;
         if (next_btn != g_cached_gauge_toggle) {
             g_cached_gauge_toggle = next_btn;
@@ -590,59 +678,28 @@ void VISE_CALL tick(void* /*user*/, double dt) {
         }
     }
 
-    const bool active_binding = s.gauge_ready.load(kRelaxed) && g_cached_gauge_toggle != 0u;
-    const bool want = active_binding && s.gauge_prompt.load(kRelaxed) && s.vehicle() == InVehicle::Yes &&
-                      !s.screen_hidden.load(kRelaxed);
-    const std::uint32_t action = active_binding ? control_action_for_button(g_cached_gauge_toggle) : 0u;
+    const bool in_car_visible = s.vehicle() == InVehicle::Yes && !s.screen_hidden.load(kRelaxed);
+    const bool active_gauge = s.gauge_ready.load(kRelaxed) && g_cached_gauge_toggle != 0u;
+    const bool want_gauge = active_gauge && s.gauge_prompt.load(kRelaxed) && in_car_visible;
+    const std::uint32_t gauge_action = active_gauge ? control_action_for_button(g_cached_gauge_toggle) : 0u;
 
-    // Tier 1: HUD::UI_PROMPT_SET_TEXT + VISE text_key (universal across all hosts,
-    // including spinfix hosts where 0x4B40's prologue differs from stock).
-    if (step_text_key_prompt(want, action)) {
-        if (g_native_id != 0u) {
-            native_prompt_hide(g_native_id);
-            g_native_action = 0u;
-        }
-        return;
-    }
+    const bool active_mode = g_cached_mode_switch;
+    const bool want_mode = active_mode && s.mode_switch_prompt.load(kRelaxed) && in_car_visible;
+    const std::uint32_t mode_action = active_mode ? control_action_for_button(button::kRS) : 0u;
 
-    // Tier 2 fallback: VISE GameUI prompt_show_for() when text_key is unavailable.
-    if (g_has_native_prompt_api && !g_native_failed && action != 0u) {
-        if (!want) {
-            native_prompt_hide(g_native_id);
-            g_native_action = 0u;
-            return;
-        }
-        if (g_native_id != 0u && (g_native_action != action || !native_prompt_is_shown(g_native_id))) {
-            native_prompt_hide(g_native_id);
-            g_native_action = 0u;
-        }
-        if (g_native_id == 0u) {
-            std::uint32_t created = 0u;
-            const vise_status_t st = g_ui.prompt_show_for(g_ui.ctx, kWordZ, action, &created);
-            if (st == VISE_OK && created != 0u) {
-                g_native_id = created;
-                g_native_action = action;
-                if (!g_native_logged) {
-                    g_native_logged = true;
-                    MT_INFO("hud: registered native UI prompt via VISE GameUI (%s)",
-                            std::string(button_name(g_cached_gauge_toggle)).c_str());
-                }
-                return;
-            }
-            if (st == VISE_ERR_UNAVAILABLE) {
-                return;
-            }
-            g_native_failed = true;
-            MT_WARN("hud: VISE GameUI prompt_show_for failed (%s); falling back to game atlas", vise_status_name(st));
-        } else {
-            return;
-        }
-    } else if (g_native_id != 0u) {
-        native_prompt_hide(g_native_id);
-        g_native_action = 0u;
-    }
+    // Register CAR GAUGE first, then TOGGLE TRANSMISSION (low priority so any
+    // world/marker prompt using R3 automatically hides it and takes priority).
+    const bool gauge_native = active_gauge
+                                  ? step_native_prompt(g_gauge_slot, want_gauge, gauge_action, g_cached_gauge_toggle)
+                                  : (hide_prompt_slot(g_gauge_slot), true);
+    const bool mode_native = active_mode ? step_native_prompt(g_mode_slot, want_mode, mode_action, button::kRS, true)
+                                         : (hide_prompt_slot(g_mode_slot), true);
+    if (gauge_native && mode_native) return;
 
-    if (!active_binding || !g_has_game_atlas_api) return;
+    const bool need_atlas_gauge = active_gauge && !gauge_native && want_gauge;
+    const bool need_atlas_mode = active_mode && !mode_native && want_mode && g_has_button_rs;
+    const bool want_atlas = need_atlas_gauge || need_atlas_mode;
+    if (!g_has_game_atlas_api) return;
     ensure_atlas_prompt_observer();
     if (g_state == Atlas::Asking) ask_for_atlas(dt);
     if (g_state != Atlas::Ready) return;
@@ -650,7 +707,9 @@ void VISE_CALL tick(void* /*user*/, double dt) {
     const double step = std::min(std::max(dt, 0.0), 0.1);
     // Match native camera-menu rows measured frame-by-frame at 60fps:
     // snap to 1.0 ~33ms after opening, hold at 1.0 for ~115ms after releasing DOWN, then snap off.
-    if (want) {
+    if (want_atlas) {
+        g_latched_atlas_gauge = need_atlas_gauge;
+        g_latched_atlas_mode = need_atlas_mode;
         g_hide_hold = 0.0;
         if (!g_shown) {
             g_show_delay += step;
@@ -676,7 +735,7 @@ void VISE_CALL tick(void* /*user*/, double dt) {
     // CINEMATIC) plus REMOVE DESTINATION (MAP::IS_WAYPOINT_ACTIVE). Freeze the latched row
     // offset while fading out after releasing DOWN so the prompt never jumps mid-fade.
     if (std::fabs(place.y_pct - kDefaultPromptY) < 0.05f) {
-        if (want) {
+        if (want_atlas) {
             g_latched_extra_rows = observed_extra_prompt_rows(now_ms(), s.live_log.load(kRelaxed));
         }
         if (g_latched_extra_rows != 0) {
@@ -698,13 +757,30 @@ void VISE_CALL tick(void* /*user*/, double dt) {
         g_last_frame = frame;
     }
 
-    const PromptRow row = prompt_row(place.vw, place.vh, place.x_pct, place.y_pct);
-    const auto sprites = prompt_sprites(g_font, g_button, g_button_a, g_atlas_w, g_atlas_h, row, kWord, g_alpha);
-    for (const Sprite& sp : sprites) {
-        if (!draw(sp, place.vw, place.vh)) {
-            g_state = Atlas::Never;
-            MT_WARN("hud: the game's sprite call failed; gauge button prompt off");
-            return;
+    const float row_step_pct = (kPromptPitch / 1080.0f) * 100.0f;
+    float next_y_pct = place.y_pct;
+    if (g_latched_atlas_gauge) {
+        const PromptRow row = prompt_row(place.vw, place.vh, place.x_pct, next_y_pct);
+        const auto sprites = prompt_sprites(g_font, g_button, g_button_a, g_atlas_w, g_atlas_h, row, kWord, g_alpha);
+        for (const Sprite& sp : sprites) {
+            if (!draw(sp, place.vw, place.vh)) {
+                g_state = Atlas::Never;
+                MT_WARN("hud: the game's sprite call failed; gauge button prompt off");
+                return;
+            }
+        }
+        next_y_pct -= row_step_pct;
+    }
+    if (g_latched_atlas_mode && g_has_button_rs) {
+        const PromptRow row = prompt_row(place.vw, place.vh, place.x_pct, next_y_pct);
+        const auto sprites =
+            prompt_sprites(g_font, g_button_rs, g_button_a, g_atlas_w, g_atlas_h, row, kModeWord, g_alpha);
+        for (const Sprite& sp : sprites) {
+            if (!draw(sp, place.vw, place.vh)) {
+                g_state = Atlas::Never;
+                MT_WARN("hud: the game's sprite call failed; gauge button prompt off");
+                return;
+            }
         }
     }
 }
@@ -716,20 +792,17 @@ void game_prompt_install(const vise_host_api_v1* host) {
 
     g_cached_cfg_gen = shared().config_gen.load(std::memory_order_acquire);
     g_cached_gauge_toggle = config().gauge_toggle;
+    g_cached_mode_switch = config().hands_off_mode_switch;
     g_cached_gauge_init = true;
     g_atlas_icons.clear();
+    g_has_button_rs = false;
 
-    g_text_prompt_handle = 0;
-    g_text_prompt_action = 0u;
-    g_text_hash = 0u;
+    g_gauge_slot = PromptSlot{kWordZ};
+    g_mode_slot = PromptSlot{kModeWordZ};
     g_has_text_key_api = false;
     g_text_prompt_failed = false;
-    g_text_prompt_logged = false;
-    g_native_id = 0u;
-    g_native_action = 0u;
     g_has_native_prompt_api = false;
     g_native_failed = false;
-    g_native_logged = false;
     g_has_game_atlas_api = false;
 
     const HMODULE core = GetModuleHandleW(L"vise_core.dll");
@@ -768,6 +841,8 @@ void game_prompt_install(const vise_host_api_v1* host) {
     g_show_delay = 0.0;
     g_hide_hold = 0.0;
     g_shown = false;
+    g_latched_atlas_gauge = false;
+    g_latched_atlas_mode = false;
     g_latched_extra_rows = 0;
     g_last_frame = -1;
     g_skipped = 0;
@@ -809,26 +884,22 @@ void game_prompt_shutdown(const vise_host_api_v1* host) {
         host->unregister_tick(host->ctx, g_tick);
     }
     g_tick = {};
-    const bool prompt_hidden = text_prompt_hide(g_text_prompt_handle);
-    g_text_prompt_action = 0u;
-    if (prompt_hidden && g_text_hash != 0u && g_has_text_key_api && g_ui.text_key_release != nullptr) {
-        (void)g_ui.text_key_release(g_ui.ctx, g_text_hash);
-    }
-    g_text_hash = 0u;
+    shutdown_prompt_slot(g_gauge_slot);
+    shutdown_prompt_slot(g_mode_slot);
     g_atlas_icons.clear();
+    g_has_button_rs = false;
     g_cached_gauge_init = false;
+    g_cached_mode_switch = false;
     g_has_text_key_api = false;
     g_text_prompt_failed = false;
-    g_text_prompt_logged = false;
-    native_prompt_hide(g_native_id);
-    g_native_action = 0u;
     g_has_native_prompt_api = false;
     g_native_failed = false;
-    g_native_logged = false;
     g_has_game_atlas_api = false;
     g_show_delay = 0.0;
     g_hide_hold = 0.0;
     g_shown = false;
+    g_latched_atlas_gauge = false;
+    g_latched_atlas_mode = false;
     g_latched_extra_rows = 0;
     g_state = Atlas::Asking;
     g_host = nullptr;

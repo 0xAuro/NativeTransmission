@@ -66,6 +66,8 @@ void ShiftInput::reset() {
     hands_off_was_down_ = false;
     gauge_was_down_ = false;
     gauge_ours_ = false;
+    mode_switch_was_down_ = false;
+    mode_switch_ours_ = false;
     down_hold_since_ = 0;
     down_hold_active_ = false;
     down_park_fired_ = false;
@@ -110,6 +112,18 @@ void ShiftInput::update_gauge_prompt(std::uint32_t buttons, std::uint64_t now, b
     }
     gauge_was_down_ = gauge_down;
     if (gauge_ours_) out.buttons &= ~keys_.gauge;
+
+    const bool mode_down = keys_.mode_switch != 0 && (buttons & keys_.mode_switch) != 0;
+    const bool mode_ready = keys_.mode_switch != 0 && hands_off && ctx.in_car && !ctx.phone_open;
+    out.mode_switch_prompt = keys_.mode_switch != 0 && view_open && ctx.in_car && !ctx.phone_open;
+    if (mode_switch_ours_) {
+        mode_switch_ours_ = mode_down;
+    } else if (mode_down && !mode_switch_was_down_ && mode_ready) {
+        mode_switch_ours_ = true;
+        out.toggled = true;
+    }
+    mode_switch_was_down_ = mode_down;
+    if (mode_switch_ours_) out.buttons &= ~keys_.mode_switch;
 }
 
 ShiftOutput ShiftInput::update(std::uint32_t buttons, std::uint64_t now, const ShiftContext& ctx) {

@@ -359,3 +359,43 @@ TEST_CASE("ShiftInput temp_manual allows Stock-mode shift taps without capturing
     (void)s.update(kKeys.down, 2000, stock_tm);
     CHECK_FALSE(s.update(kKeys.down, 2000 + shift_timing::kParkHoldMs + 100, stock_tm).park);
 }
+
+TEST_CASE("hands_off + R3 mode switch toggles transmission mode and suppresses R3 while held") {
+    ShiftKeys keys = kGaugeKeys;
+    keys.mode_switch = button::kRS;
+    ShiftInput s(keys);
+
+    // R3 alone passes through to the game without toggling mode.
+    const auto rs_alone = s.update(button::kRS, 100, kManual);
+    CHECK_FALSE(rs_alone.toggled);
+    CHECK(rs_alone.buttons == button::kRS);
+    (void)s.update(0, 150, kManual);
+
+    // Holding hands_off + pressing R3 in a car fires toggled once and hides R3 until released.
+    const auto early = s.update(kDown, 200, kManual);
+    CHECK_FALSE(early.toggled);
+    CHECK_FALSE(early.mode_switch_prompt);
+    const auto press = s.update(kDown | button::kRS, 220, kManual);
+    CHECK(press.toggled);
+    CHECK((press.buttons & button::kRS) == 0u);
+    const auto held = s.update(kDown | button::kRS, 260, kManual);
+    CHECK_FALSE(held.toggled);
+    CHECK((held.buttons & button::kRS) == 0u);
+    (void)s.update(kDown, 300, kManual);
+    // Once the hands-off view opens, mode_switch_prompt shows even if gauge is off.
+    CHECK(s.update(kDown, 200 + kOpen, kManual).mode_switch_prompt);
+
+    // Pressing R3 while on foot or with phone open does not toggle and passes through.
+    const ShiftContext phone{true, true, true, false, false, true};
+    const auto in_phone = s.update(kDown | button::kRS, 350 + kOpen, phone);
+    CHECK_FALSE(in_phone.toggled);
+    CHECK_FALSE(in_phone.mode_switch_prompt);
+    CHECK((in_phone.buttons & button::kRS) == button::kRS);
+
+    // Without mode_switch configured, mode_switch_prompt never shows.
+    ShiftInput disabled(kGaugeKeys);
+    (void)disabled.update(kDown, 1000, kInCarGauge);
+    const auto disabled_open = disabled.update(kDown, 1000 + kOpen, kInCarGauge);
+    CHECK(disabled_open.gauge_prompt);
+    CHECK_FALSE(disabled_open.mode_switch_prompt);
+}

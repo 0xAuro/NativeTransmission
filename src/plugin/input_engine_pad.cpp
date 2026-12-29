@@ -74,8 +74,10 @@ void apply_engine_pad_bindings(const Config& c) {
     const std::uint32_t clutch = g_pad_shifts ? c.clutch : 0;
     const std::uint32_t gauge = c.gauge_toggle;
     const bool gauge_elsewhere = c.input != InputMode::Gamepad && c.keys.gauge != 0;
-    g_shift = ShiftInput(ShiftKeys{up, down, clutch, c.hands_off, gauge, gauge_elsewhere});
-    g_watched.store(up | down | clutch | c.hands_off | gauge, kRelaxed);
+    const std::uint32_t mode_switch =
+        (g_pad_shifts && c.hands_off_mode_switch && c.hands_off != 0 && c.hands_off != button::kRS) ? button::kRS : 0;
+    g_shift = ShiftInput(ShiftKeys{up, down, clutch, c.hands_off, gauge, gauge_elsewhere, mode_switch});
+    g_watched.store(up | down | clutch | c.hands_off | gauge | mode_switch, kRelaxed);
     g_hands_off.store(c.hands_off, kRelaxed);
     g_raw.store(0, kRelaxed);
     g_out.store(0, kRelaxed);

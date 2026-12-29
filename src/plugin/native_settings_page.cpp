@@ -284,6 +284,8 @@ std::string resolve_native_help_token(std::string_view tok, const Config& cfg, b
     if (tok == "pad_clutch") return std::string(native_pad_blip(cfg.clutch));
     if (tok == "hands_off") return std::string(native_pad_blip(cfg.hands_off));
     if (tok == "gauge_pad") return std::string(native_pad_blip(cfg.gauge_toggle));
+    if (tok == "rb") return std::string(native_pad_blip(button::kRB));
+    if (tok == "rs") return std::string(native_pad_blip(button::kRS));
     if (tok == "dpad_down") return "~INPUT_FRONTEND_DOWN~";
     if (tok == "dpad_lr") return is_pad ? "~INPUT_FRONTEND_LEFT~ / ~INPUT_FRONTEND_RIGHT~" : "Left/Right";
     if (tok == "key_up") return cfg.keys.up ? key_name(cfg.keys.up) : "Off";
@@ -711,6 +713,8 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return pad_bit_to_idx(c.hands_off, true);
         case PauseRow::PadGaugeToggle:
             return pad_bit_to_idx(c.gauge_toggle, true);
+        case PauseRow::PadHandsOffModeSwitch:
+            return c.hands_off_mode_switch ? 1 : 0;
         case PauseRow::KeyShiftUp:
             return key_vk_to_idx(c.keys.up, false);
         case PauseRow::KeyShiftDown:
@@ -1093,6 +1097,9 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             c.gauge_toggle = kPadOptionBits[static_cast<std::size_t>(
                 std::clamp(iv, 0, static_cast<int>(kPadOptionBits.size()) - 1))];
             return false;
+        case PauseRow::PadHandsOffModeSwitch:
+            c.hands_off_mode_switch = iv != 0;
+            return false;
         case PauseRow::KeyShiftUp:
             c.keys.up = kKeyOptionVks[1u + static_cast<std::size_t>(
                                                std::clamp(iv, 0, static_cast<int>(kKeyOptionVks.size()) - 2))];
@@ -1399,13 +1406,14 @@ constexpr std::array<RowSpec, 47> kTabHudLayout = {
     float_spec(PauseRow::PosDragScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Drag, "", "Drag Timers Size (x)"),
 };
 
-constexpr std::array<RowSpec, 18> kTabControls = {
+constexpr std::array<RowSpec, 19> kTabControls = {
     list_spec(PauseRow::InputModeRow, kInputModeOpts),
     list_spec(PauseRow::PadShiftUp, kPadReqOptionLabels),
     list_spec(PauseRow::PadShiftDown, kPadReqOptionLabels),
     list_spec(PauseRow::PadClutch, kPadOptionLabels),
     list_spec(PauseRow::PadHandsOff, kPadOptionLabels),
     list_spec(PauseRow::PadGaugeToggle, kPadOptionLabels),
+    bool_spec(PauseRow::PadHandsOffModeSwitch),
     list_spec(PauseRow::KeyShiftUp, kKeyReqOptionLabels),
     list_spec(PauseRow::KeyShiftDown, kKeyReqOptionLabels),
     list_spec(PauseRow::KeyPark, kKeyOptionLabels),
@@ -1451,6 +1459,7 @@ bool is_binding_or_input_row(PauseRow row) noexcept {
         case PauseRow::PadClutch:
         case PauseRow::PadHandsOff:
         case PauseRow::PadGaugeToggle:
+        case PauseRow::PadHandsOffModeSwitch:
         case PauseRow::KeyShiftUp:
         case PauseRow::KeyShiftDown:
         case PauseRow::KeyPark:

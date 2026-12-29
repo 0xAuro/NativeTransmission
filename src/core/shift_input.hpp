@@ -32,11 +32,12 @@ inline constexpr std::uint64_t kParkHoldMs = 1200;  // shift-down held this long
 struct ShiftKeys {
     std::uint32_t up = 0;
     std::uint32_t down = 0;
-    std::uint32_t clutch = 0;      // 0 = no clutch button
-    std::uint32_t hands_off = 0;   // while held, every button is the game's (0 = none)
-    std::uint32_t gauge = 0;       // with hands-off held, in a car: show/hide the gauge (0 = none)
-    bool gauge_elsewhere = false;  // a key shows/hides the gauge (input = keyboard): the view still shows
-                                   // the prompt, but no pad button is taken for it
+    std::uint32_t clutch = 0;       // 0 = no clutch button
+    std::uint32_t hands_off = 0;    // while held, every button is the game's (0 = none)
+    std::uint32_t gauge = 0;        // with hands-off held, in a car: show/hide the gauge (0 = none)
+    bool gauge_elsewhere = false;   // a key shows/hides the gauge (input = keyboard): the view still shows
+                                    // the prompt, but no pad button is taken for it
+    std::uint32_t mode_switch = 0;  // with hands-off held, in a car: cycle transmission mode (0 = none)
 };
 
 struct ShiftContext {
@@ -51,14 +52,15 @@ struct ShiftContext {
 };
 
 struct ShiftOutput {
-    std::uint32_t buttons = 0;   // what the game gets
-    std::int32_t shift = 0;      // shifts asked for: + up, - down
-    bool park = false;           // shift-down held long enough in manual: engage Park (P)
-    bool park_toggle = false;    // dedicated Park key tapped: toggle Park (P) while stopped
-    bool toggled = false;        // the switch was pressed: flip manual
-    bool clutch = false;         // the clutch is held
-    bool gauge_prompt = false;   // hands-off is held in a car with a gauge: show the gauge button's prompt
-    bool gauge_toggled = false;  // the gauge button was pressed there: show/hide the gauge
+    std::uint32_t buttons = 0;        // what the game gets
+    std::int32_t shift = 0;           // shifts asked for: + up, - down
+    bool park = false;                // shift-down held long enough in manual: engage Park (P)
+    bool park_toggle = false;         // dedicated Park key tapped: toggle Park (P) while stopped
+    bool toggled = false;             // the switch was pressed: flip manual
+    bool clutch = false;              // the clutch is held
+    bool gauge_prompt = false;        // hands-off is held in a car with a gauge: show the gauge button's prompt
+    bool gauge_toggled = false;       // the gauge button was pressed there: show/hide the gauge
+    bool mode_switch_prompt = false;  // hands-off is held in a car with mode switch opted in: show RB prompt
 };
 
 class ShiftInput {
@@ -98,6 +100,8 @@ private:
     bool hands_off_was_down_ = false;
     bool gauge_was_down_ = false;  // the gauge button, last reading
     bool gauge_ours_ = false;      // its press showed/hid the gauge: hidden from the game until let go
+    bool mode_switch_was_down_ = false;
+    bool mode_switch_ours_ = false;
     std::uint64_t down_hold_since_ = 0;
     bool down_hold_active_ = false;
     bool down_park_fired_ = false;
