@@ -123,12 +123,12 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
     }
     const float share = rpm / top_rpm;
     if (mode == RevLimiterMode::Soft) {
-        // Progressive smooth taper right at the real stock peak ceiling (107.5%..111.5% of nominal
-        // top_rpm, matching Hard at 108% with a gentle 20% floor so revs hold smoothly without bouncing).
-        if (share >= 1.075f) {
+        // Progressive smooth taper right at the stock peak band (106.5%..109.0% of nominal top_rpm,
+        // tapering down to 2% throttle before RAGE's own stock hard-cut ceiling so revs hold smoothly).
+        if (share >= 1.065f) {
             out.cutting = true;
-            const float over = std::clamp((share - 1.075f) / 0.04f, 0.0f, 1.0f);
-            out.throttle_mult = 1.0f - 0.80f * over;
+            const float over = std::clamp((share - 1.065f) / 0.025f, 0.0f, 1.0f);
+            out.throttle_mult = 1.0f - 0.98f * over;
         }
         return out;
     }

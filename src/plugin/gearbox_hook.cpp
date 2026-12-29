@@ -564,7 +564,8 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                 // Idle creep in Real Auto: D1 creeps cleanly, D2 gently, Reverse gently; P/N/braking = 0.
                 float ra_creep_ms = 0.0f;
                 float ra_creep_scale = 0.0f;
-                if (!ra_park && !ra_neu && !s.stalled.load(kRelaxed) && drv_brk <= kBrakeCancelNorm) {
+                if (!ra_park && !ra_neu && !s.stalled.load(kRelaxed) && !s.user_handbrake.load(kRelaxed) &&
+                    drv_brk <= kBrakeCancelNorm) {
                     if (ra_rev) {
                         ra_creep_ms = kCreepReverseMs;
                         ra_creep_scale = 0.75f;
@@ -858,7 +859,8 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             torque_scale = 0.72f;
         }
     }
-    if (is_parked || s.stalled.load(kRelaxed) || drv_brk > kBrakeCancelNorm || s.clutch.load(kRelaxed)) {
+    if (is_parked || s.stalled.load(kRelaxed) || s.user_handbrake.load(kRelaxed) || drv_brk > kBrakeCancelNorm ||
+        s.clutch.load(kRelaxed)) {
         target_ms = 0.0f;
         torque_scale = 0.0f;
     }

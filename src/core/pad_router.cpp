@@ -115,14 +115,16 @@ PadTriggerResult route_pad_triggers(const SharedState& s, std::uint64_t now_ms, 
     const bool stalled = s.stalled.load(kRelaxed);
     const float speed = s.road_speed.load();
     const bool launch_staged = s.launch_staged.load(kRelaxed);
+    const bool user_hb = s.user_handbrake.load(kRelaxed);
     const bool clutch_or_neutral = s.clutch.load(kRelaxed) || s.neutral_gear.load(kRelaxed);
     const float kb_cap = s.kb_soft_active.load(kRelaxed) ? std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f) : 1.0f;
     const float lc_cut = s.launch_throttle_cut.load();
     const float lc_cap = (lc_cut > 0.001f) ? std::clamp(1.0f - lc_cut, 0.0f, 1.0f) : 1.0f;
     const float throttle_cap = std::min(kb_cap, lc_cap);
     const std::int16_t creep = compute_creep_trigger(
-        s.live_idle_creep.load(kRelaxed) && !stalled && !kb_pedal_active && !launch_staged, clutch_or_neutral, raw_lt,
-        speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked, s.live_creep_strength.load());
+        s.live_idle_creep.load(kRelaxed) && !stalled && !kb_pedal_active && !launch_staged && !user_hb,
+        clutch_or_neutral, raw_lt, speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked,
+        s.live_creep_strength.load());
     const TriggerOut routed = route_manual_triggers(
         raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral && !launch_staged, s.signed_forward_speed(),
         s.burnout_two_pedal.load(kRelaxed) && !launch_staged, s.uses_reverse_gear(),
