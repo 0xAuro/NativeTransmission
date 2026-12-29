@@ -56,6 +56,7 @@ enum class PauseRow : std::size_t {
     BurnoutMode,
     RevLimiter,
     FreeRevAudio,
+    ExhaustModdedOnly,
     ExhaustPops,
     ExhaustPopMin,
     ExhaustPopMax,

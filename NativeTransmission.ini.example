@@ -83,6 +83,10 @@ rev_limiter = stock
 ; Smooth free-rev engine audio pitch in Neutral or with clutch held.
 free_rev_audio = false
 
+; Only trigger exhaust pops, overrun burbles, and exhaust flames on vehicles
+; with Engine, Transmission, or Turbo/Induction upgrades (disabled on stock cars).
+exhaust_modded_only = false
+
 ; Native exhaust pop/bang audio event on high-RPM shifts and redline.
 exhaust_pops = false
 exhaust_pop_min = 1

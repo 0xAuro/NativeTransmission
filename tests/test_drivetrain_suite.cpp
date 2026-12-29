@@ -290,17 +290,29 @@ TEST_CASE("Telemetry trackers reject NaN and Infinity inputs without poisoning s
     CHECK(std::isfinite(b.psi));
     CHECK(std::isfinite(b.peak_psi));
 
-    // resolve_turbo_fitted latches per-vehicle turbo presence across transient audio-voice dropouts.
+    // resolve_turbo_fitted latches per-vehicle turbo presence across transient audio-voice dropouts
+    // and detects aftermarket induction/turbo upgrades immediately at idle.
     bool seen = false;
-    CHECK(!resolve_turbo_fitted(false, seen, false, 0.0f));
-    CHECK(!resolve_turbo_fitted(false, seen, true, 0.01f));
+    CHECK(!resolve_turbo_fitted(false, false, seen, false, 0.0f));
+    CHECK(!resolve_turbo_fitted(false, false, seen, true, 0.01f));
     CHECK(!seen);
-    CHECK(resolve_turbo_fitted(false, seen, true, 0.25f));
+    CHECK(resolve_turbo_fitted(false, false, seen, true, 0.25f));
     CHECK(seen);
-    CHECK(resolve_turbo_fitted(false, seen, false, 0.0f));  // stays latched on transient probe miss
-    CHECK(resolve_turbo_fitted(false, seen, true, -0.5f));  // stays latched on vacuum/negative signal
+    CHECK(resolve_turbo_fitted(false, false, seen, false, 0.0f));  // stays latched on transient probe miss
+    CHECK(resolve_turbo_fitted(false, false, seen, true, -0.5f));  // stays latched on vacuum/negative signal
     bool factory_seen = false;
-    CHECK(resolve_turbo_fitted(true, factory_seen, false, 0.0f));  // factory turbo stays visible immediately
+    CHECK(resolve_turbo_fitted(true, false, factory_seen, false, 0.0f));  // factory turbo stays visible immediately
+    bool ind_seen = false;
+    CHECK(resolve_turbo_fitted(false, true, ind_seen, false, 0.0f));  // aftermarket turbo visible at idle
+
+    // Mod slot & modded-only exhaust gating helpers.
+    CHECK(!is_mod_slot_upgraded(0u));
+    CHECK(!is_mod_slot_upgraded(0xFFFFFFFFu));
+    CHECK(is_mod_slot_upgraded(0xAD4B8624u));
+    CHECK(exhaust_fx_allowed(false, false));
+    CHECK(exhaust_fx_allowed(false, true));
+    CHECK(!exhaust_fx_allowed(true, false));
+    CHECK(exhaust_fx_allowed(true, true));
 
     DragTimerState d;
     d.update(0.0f, 0.0f, 0.0f, 0.016f);

@@ -86,6 +86,7 @@ KeyMatch apply_bool_key(Config& cfg, std::string_view key, std::string_view valu
         {"auto_hold_gear", &Config::auto_hold_gear},
         {"launch_turbo_spool", &Config::launch_turbo_spool},
         {"free_rev_audio", &Config::free_rev_audio},
+        {"exhaust_modded_only", &Config::exhaust_modded_only},
         {"exhaust_pops", &Config::exhaust_pops},
         {"exhaust_pop_interval_random", &Config::exhaust_pop_interval_random},
         {"overrun_burble", &Config::overrun_burble},
@@ -652,6 +653,10 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"free_rev_audio",
      "; Smooth free-rev engine audio pitch in Neutral or with clutch held.\n"
      "free_rev_audio = false"},
+    {"exhaust_modded_only",
+     "; Only trigger exhaust pops, overrun burbles, and exhaust flames on vehicles\n"
+     "; with Engine, Transmission, or Turbo/Induction upgrades (disabled on stock cars).\n"
+     "exhaust_modded_only = false"},
     {"exhaust_pops",
      "; Native exhaust pop/bang audio event on high-RPM shifts and redline.\n"
      "exhaust_pops = false"},

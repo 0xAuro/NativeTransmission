@@ -343,6 +343,7 @@ struct SharedState {
     AtomicFloat boost_psi;             // current turbo boost (PSI)
     AtomicFloat boost_peak_psi;        // session peak boost (PSI)
     std::atomic<bool> turbo_fitted{false};
+    std::atomic<bool> drivetrain_modded{false};
     AtomicFloat fuel_level;                       // current fuel level
     AtomicFloat fuel_capacity;                    // fuel tank capacity (0 = unavailable)
     AtomicFloat coolant_temp_c;                   // engine coolant temp (C, NaN = unavailable)
@@ -427,6 +428,7 @@ struct SharedState {
     std::atomic<bool> live_launch_turbo_spool{true};
     std::atomic<std::uint8_t> live_burnout_mode{0};
     std::atomic<bool> live_free_rev_audio{false};
+    std::atomic<bool> live_exhaust_modded_only{false};
     std::atomic<bool> live_exhaust_pops{false};
     std::atomic<std::uint32_t> live_exhaust_pop_min{1};
     std::atomic<std::uint32_t> live_exhaust_pop_max{2};
@@ -882,6 +884,7 @@ struct SharedState {
         boost_psi.store(0.0f);
         boost_peak_psi.store(0.0f);
         turbo_fitted.store(false, std::memory_order_relaxed);
+        drivetrain_modded.store(false, std::memory_order_relaxed);
         fuel_level.store(0.0f);
         fuel_capacity.store(0.0f);
         g_lat.store(0.0f);

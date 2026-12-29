@@ -55,6 +55,9 @@ bool g_cached_veh_is_heavy_truck = false;
 bool g_cached_veh_is_motorcycle = false;
 bool g_cached_veh_factory_turbo = false;
 bool g_cached_veh_turbo_seen = false;
+bool g_cached_veh_drivetrain_modded = false;
+bool g_cached_veh_induction_modded = false;
+std::uint64_t g_last_mod_probe_ms = 0;
 std::uint64_t g_last_veh_lo = 0;
 std::uint64_t g_last_veh_hi = 0;
 float g_redline_sec = 0.0f;
@@ -243,6 +246,9 @@ bool is_land_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t v
     g_cached_veh_is_land = res.eligible;
     g_cached_veh_factory_turbo = is_factory_turbo_model(in.model_hash);
     g_cached_veh_turbo_seen = false;
+    g_cached_veh_drivetrain_modded = false;
+    g_cached_veh_induction_modded = false;
+    g_last_mod_probe_ms = 0;
     return res.eligible;
 }
 
@@ -402,6 +408,31 @@ bool read_vehicle_fuel(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_ca
     return true;
 }
 
+bool read_vehicle_mod_slot(std::uint64_t veh_lo, std::uint64_t veh_hi, std::uint32_t slot_hash,
+                           std::uint32_t& out_item) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 3;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    c.args[2] = slot_hash;
+    if (!call(native::kGetCurrentModItemInSlotOnVehicle, c)) return false;
+    out_item = static_cast<std::uint32_t>(c.returns[0] & 0xFFFFFFFFull);
+    return true;
+}
+
+bool read_vehicle_drivetrain_mods(std::uint64_t veh_lo, std::uint64_t veh_hi, bool& out_drivetrain_modded,
+                                  bool& out_induction_modded) {
+    std::uint32_t eng = 0, trans = 0, ind = 0;
+    const bool ok_e = read_vehicle_mod_slot(veh_lo, veh_hi, game::mod_slot::kEngine, eng);
+    const bool ok_t = read_vehicle_mod_slot(veh_lo, veh_hi, game::mod_slot::kTransmission, trans);
+    const bool ok_i = read_vehicle_mod_slot(veh_lo, veh_hi, game::mod_slot::kInduction, ind);
+    if (!ok_e && !ok_t && !ok_i) return false;
+    out_induction_modded = ok_i && is_mod_slot_upgraded(ind);
+    out_drivetrain_modded =
+        (ok_e && is_mod_slot_upgraded(eng)) || (ok_t && is_mod_slot_upgraded(trans)) || out_induction_modded;
+    return true;
+}
+
 void release_brake_hold() {
     if (!g_brake_hold_active && !g_handbrake_active && !g_auto_brake_lights_active) return;
     if (g_brake_veh_lo != 0 || g_brake_veh_hi != 0) {
@@ -449,6 +480,9 @@ InVehicle probe(double dt) {
         g_cached_veh_is_plane = false;
         g_cached_veh_factory_turbo = false;
         g_cached_veh_turbo_seen = false;
+        g_cached_veh_drivetrain_modded = false;
+        g_cached_veh_induction_modded = false;
+        g_last_mod_probe_ms = 0;
         shared().in_plane.store(false, std::memory_order_relaxed);
         g_redline_sec = 0.0f;
         g_accum_damage_hp = 0.0f;
@@ -523,6 +557,9 @@ InVehicle probe(double dt) {
             g_cached_veh_is_plane = false;
             g_cached_veh_factory_turbo = false;
             g_cached_veh_turbo_seen = false;
+            g_cached_veh_drivetrain_modded = false;
+            g_cached_veh_induction_modded = false;
+            g_last_mod_probe_ms = 0;
         }
         reset_vehicle_caches();
     }
@@ -776,6 +813,19 @@ InVehicle probe(double dt) {
             }
         }
 
+        // 2b. Drivetrain & induction/turbo mod slots (sampled on vehicle entry + every 1 s so live shop/trainer
+        // upgrades apply immediately without exiting the car; preserves last valid state on transient misses).
+        if (g_last_mod_probe_ms == 0 || now_t >= g_last_mod_probe_ms + 1000u) {
+            g_last_mod_probe_ms = now_t;
+            bool dt_modded = false;
+            bool ind_modded = false;
+            if (read_vehicle_drivetrain_mods(veh_lo, veh_hi, dt_modded, ind_modded)) {
+                g_cached_veh_drivetrain_modded = dt_modded;
+                g_cached_veh_induction_modded = ind_modded;
+            }
+        }
+        s.drivetrain_modded.store(g_cached_veh_drivetrain_modded, std::memory_order_relaxed);
+
         // 3. ECS inspection (cached per vehicle, refreshed every 1 s), engine/climate/voltage
         // sensors, turbo boost, and mid-hook targeting
         const bool same_ecs_veh = g_cached_ecs_lo == veh_lo && g_cached_ecs_hi == veh_hi;
@@ -818,8 +868,8 @@ InVehicle probe(double dt) {
 
             if (want_boost && !ecs.is_electric) {
                 const TurboProbe turbo = ecs_probe_turbo(ecs);
-                const bool has_turbo = resolve_turbo_fitted(g_cached_veh_factory_turbo, g_cached_veh_turbo_seen,
-                                                            turbo.fitted, turbo.signal);
+                const bool has_turbo = resolve_turbo_fitted(g_cached_veh_factory_turbo, g_cached_veh_induction_modded,
+                                                            g_cached_veh_turbo_seen, turbo.fitted, turbo.signal);
                 s.turbo_fitted.store(has_turbo, std::memory_order_relaxed);
                 g_boost.update(has_turbo, turbo.fitted ? turbo.signal : 0.0f, s.engine_load_pct.load(), dt_f);
                 s.boost_psi.store(g_boost.psi);
@@ -949,8 +999,11 @@ InVehicle probe(double dt) {
 
             // 5. Exhaust Pops, Overrun Burble, Native PTFX Flames & Exhaust Smoke (driver only)
             if (driver_seat) {
+                const bool fx_allowed = exhaust_fx_allowed(s.live_exhaust_modded_only.load(std::memory_order_relaxed),
+                                                           g_cached_veh_drivetrain_modded);
                 const auto flame_mode =
-                    static_cast<ExhaustFlameMode>(s.live_exhaust_flames.load(std::memory_order_relaxed));
+                    fx_allowed ? static_cast<ExhaustFlameMode>(s.live_exhaust_flames.load(std::memory_order_relaxed))
+                               : ExhaustFlameMode::Off;
                 if (flame_mode != ExhaustFlameMode::Off) {
                     exhaust_fx_preload(g_host);
                 }
@@ -965,8 +1018,8 @@ InVehicle probe(double dt) {
                 const std::uint32_t pop_gap_hi =
                     rand_gap ? s.live_exhaust_pop_interval_max_ms.load(std::memory_order_relaxed) : 0u;
                 const ExhaustOutput ex = g_exhaust.step(
-                    s.live_exhaust_pops.load(std::memory_order_relaxed),
-                    s.live_overrun_burble.load(std::memory_order_relaxed), burble_int,
+                    fx_allowed && s.live_exhaust_pops.load(std::memory_order_relaxed),
+                    fx_allowed && s.live_overrun_burble.load(std::memory_order_relaxed), burble_int,
                     s.live_burble_duration_ms.load(std::memory_order_relaxed), s.live_burble_min_rpm_pct.load(),
                     s.live_burble_min_speed_mph.load(), flame_mode,
                     s.live_exhaust_flame_interval_ms.load(std::memory_order_relaxed),
@@ -1279,6 +1332,9 @@ void vehicle_probe_shutdown(const vise_host_api_v1* host) {
     g_cached_veh_is_plane = false;
     g_cached_veh_factory_turbo = false;
     g_cached_veh_turbo_seen = false;
+    g_cached_veh_drivetrain_modded = false;
+    g_cached_veh_induction_modded = false;
+    g_last_mod_probe_ms = 0;
     shared().in_plane.store(false, std::memory_order_relaxed);
     g_last_veh_lo = 0;
     g_last_veh_hi = 0;

@@ -105,6 +105,7 @@ void set_config(const Config& c) {
     g_shared.live_launch_turbo_spool.store(c.launch_turbo_spool, std::memory_order_relaxed);
     g_shared.live_burnout_mode.store(static_cast<std::uint8_t>(c.burnout_mode), std::memory_order_relaxed);
     g_shared.live_free_rev_audio.store(c.free_rev_audio, std::memory_order_relaxed);
+    g_shared.live_exhaust_modded_only.store(c.exhaust_modded_only, std::memory_order_relaxed);
     g_shared.live_exhaust_pops.store(c.exhaust_pops, std::memory_order_relaxed);
     g_shared.live_exhaust_pop_min.store(c.exhaust_pop_min, std::memory_order_relaxed);
     g_shared.live_exhaust_pop_max.store(c.exhaust_pop_max, std::memory_order_relaxed);
