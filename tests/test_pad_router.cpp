@@ -164,6 +164,12 @@ TEST_CASE("route_pad_triggers yields to keyboard pedals, applies rev-limiter cut
     s.forward_speed.store(1.2f);
     const PadTriggerResult fwd_rev = route_pad_triggers(s, 1050u, 0, 32767);
     CHECK(fwd_rev.rt == 32767);
+
+    // TCS / Drift Assist throttle cut trims pad RT directly (matching DriveLab pad_assist.h).
+    s.neutral_gear.store(false);
+    s.assist_throttle_cut.store(0.5f);
+    const PadTriggerResult tcs_trim = route_pad_triggers(s, 1050u, 0, 32767);
+    CHECK(tcs_trim.rt == static_cast<std::int16_t>(0.5f * 32767.0f + 0.5f));
 }
 
 TEST_CASE("GameProfile table locates build 1.0.2.1 and rejects unknown builds") {

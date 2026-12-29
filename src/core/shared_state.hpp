@@ -348,6 +348,7 @@ struct SharedState {
     AtomicFloat rev_retention_floor;   // 0..0.38 Manual-mode rev-retention throttle floor during shifts/clutch catch
     AtomicFloat steer_x;               // -1..+1 live steering input (+1 = right) from controller
     AtomicFloat drift_steer_scale;     // 0.45..1.00 Look-Ahead Drift Assist steering scale (1.0 when counter-steering)
+    AtomicFloat assist_throttle_cut;   // 0..1 combined TCS / ESC / Drift Assist throttle cut for pad triggers
     AtomicFloat driven_wheel_slip;     // 0..1 worst grounded driven-wheel slip ratio (for TCS & trigger haptics)
     AtomicFloat boost_psi;             // current turbo boost (PSI)
     AtomicFloat boost_peak_psi;        // session peak boost (PSI)
@@ -581,6 +582,7 @@ struct SharedState {
         esc_active.store(false, std::memory_order_relaxed);
         drift_assist_active.store(false, std::memory_order_relaxed);
         drift_steer_scale.store(1.0f);
+        assist_throttle_cut.store(0.0f);
         driven_wheel_slip.store(0.0f);
         yield_gear_lock.store(false, std::memory_order_relaxed);
         jake_active.store(false, std::memory_order_relaxed);
