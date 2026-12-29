@@ -48,11 +48,11 @@ PadShiftDispatch build_pad_shift_dispatch(const SharedState& s, std::uint64_t no
                                        : (s.manual.load(kRelaxed) || s.current_drive_mode() == DriveMode::RealAuto);
     const bool temp_manual =
         !in_plane && s.current_drive_mode() == DriveMode::Stock && s.live_auto_temp_manual.load(kRelaxed);
-    return {
-        ShiftContext{in_plane || driving || live_in_car,
-                     !in_plane && is_in_car(s.vehicle(), driving) && (driving || live_in_car), shift_active,
-                     !in_plane && s.gauge_ready.load(kRelaxed), !in_plane && clutch_bypass, suppressed, temp_manual},
-        in_plane};
+    return {ShiftContext{in_plane || driving || live_in_car,
+                         !in_plane && is_in_car(s.vehicle(), driving) && (driving || live_in_car), shift_active,
+                         !in_plane && s.gauge_ready.load(kRelaxed), !in_plane && clutch_bypass, suppressed, temp_manual,
+                         !in_plane && s.manual.load(kRelaxed)},
+            in_plane};
 }
 
 void apply_pad_shift_output(SharedState& s, const ShiftOutput& o, bool in_plane, bool pad_shifts, std::uint32_t raw,

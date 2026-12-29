@@ -12,7 +12,7 @@
 
 namespace mt {
 
-// ---- Drive-by Weapon Auto-Switch (Manual / Real Auto -> Native Auto while armed) ----
+// ---- Drive-by Weapon Auto-Switch (Manual -> Native Auto while armed) --------
 // Returns a target DriveMode when the mode should switch, or std::nullopt when unchanged.
 [[nodiscard]] inline std::optional<DriveMode> step_weapon_auto_switch(bool enabled, bool in_driver_seat, bool ped_armed,
                                                                       DriveMode current_mode,
@@ -22,14 +22,18 @@ namespace mt {
         return std::nullopt;
     }
     if (enabled && ped_armed) {
-        if (current_mode == DriveMode::Manual || current_mode == DriveMode::RealAuto) {
+        if (current_mode == DriveMode::Manual) {
             if (saved_mode.has_value()) {
-                // User manually switched back out of Stock while armed; don't fight them.
+                // User manually switched back to Manual while armed; don't fight them.
                 saved_mode.reset();
                 return std::nullopt;
             }
-            saved_mode = current_mode;
+            saved_mode = DriveMode::Manual;
             return DriveMode::Stock;
+        }
+        if (saved_mode.has_value() && current_mode != DriveMode::Stock) {
+            // User manually changed mode while armed; don't fight them on holster.
+            saved_mode.reset();
         }
         return std::nullopt;
     }

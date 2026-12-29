@@ -356,11 +356,13 @@ TEST_CASE("LaunchController supports HandbrakeGas (A+RT) trigger and forgiving r
     CHECK(out.throttle_cap == doctest::Approx(0.0f));
 }
 
-TEST_CASE("step_weapon_auto_switch temporarily switches Manual or RealAuto -> Stock while armed and restores") {
+TEST_CASE("step_weapon_auto_switch temporarily switches Manual -> Stock while armed and leaves RealAuto untouched") {
     std::optional<DriveMode> saved;
     // Disabled: never switches.
     CHECK_FALSE(step_weapon_auto_switch(false, true, true, DriveMode::Manual, saved).has_value());
-    CHECK_FALSE(step_weapon_auto_switch(false, true, true, DriveMode::RealAuto, saved).has_value());
+    // RealAuto is untouched so drive-by shooting works directly in RealAuto.
+    CHECK_FALSE(step_weapon_auto_switch(true, true, true, DriveMode::RealAuto, saved).has_value());
+    CHECK_FALSE(saved.has_value());
     // Armed in Manual: switches to Stock and remembers Manual.
     auto m = step_weapon_auto_switch(true, true, true, DriveMode::Manual, saved);
     REQUIRE(m.has_value());
@@ -373,16 +375,7 @@ TEST_CASE("step_weapon_auto_switch temporarily switches Manual or RealAuto -> St
     REQUIRE(m.has_value());
     CHECK(*m == DriveMode::Manual);
     CHECK_FALSE(saved.has_value());
-    // Armed in RealAuto: switches to Stock and restores RealAuto on holster.
-    m = step_weapon_auto_switch(true, true, true, DriveMode::RealAuto, saved);
-    REQUIRE(m.has_value());
-    CHECK(*m == DriveMode::Stock);
-    CHECK(saved == DriveMode::RealAuto);
-    m = step_weapon_auto_switch(true, true, false, DriveMode::Stock, saved);
-    REQUIRE(m.has_value());
-    CHECK(*m == DriveMode::RealAuto);
-    CHECK_FALSE(saved.has_value());
-    // If user manually switches back out of Stock while armed, do not override on holster.
+    // If user manually switches to RealAuto while armed, do not override on holster.
     m = step_weapon_auto_switch(true, true, true, DriveMode::Manual, saved);
     REQUIRE(m.has_value());
     CHECK_FALSE(step_weapon_auto_switch(true, true, true, DriveMode::RealAuto, saved).has_value());
