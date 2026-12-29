@@ -5,6 +5,47 @@ All notable changes to NativeTransmission will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0](https://github.com/0xAuro/NativeTransmission/compare/v0.8.0...v0.9.0) (2026-12-29)
+
+
+### Features
+
+* add A + RT Launch Control trigger option so LT + RT stays free for standing burnouts ([32b01c3](https://github.com/0xAuro/NativeTransmission/commit/32b01c37de609ca47ac7cb4c91fa896a17315477))
+* add an optional Hands-Off + R3 toggle in Controls to cycle transmission modes, with a matching TOGGLE TRANSMISSION prompt above CAR GAUGE ([2c37246](https://github.com/0xAuro/NativeTransmission/commit/2c3724644ff3431ea914dbcb268a1c52cd2b3962))
+* add Auto-Switch on Weapon toggle to switch Manual to Auto while armed and restore Manual when holstered ([32b01c3](https://github.com/0xAuro/NativeTransmission/commit/32b01c37de609ca47ac7cb4c91fa896a17315477))
+* add Controller Trigger Grip Feedback (Off, Subtle, Realistic, Strong) in the Assists tab delivering tire-slip hum, 7.5 Hz TCS beat, and 7.5 Hz ABS lockup pulses to impulse triggers ([5e4e310](https://github.com/0xAuro/NativeTransmission/commit/5e4e31093a4155dba3eda705c97c65698f70f353))
+* add Exhaust Dynamics setting (Off, Subtle, Realistic, Loud) for realistic tunnel, underpass, and wall reverb on exhaust pops and bangs ([21e4ced](https://github.com/0xAuro/NativeTransmission/commit/21e4cedf593609e181d638bfb70120cb87df5570))
+* add Look-Ahead Drift Assist (Off / Light / Balanced / Strong) in the Assists tab to help catch high-speed slides while passing counter-steering 100% through ([f97581e](https://github.com/0xAuro/NativeTransmission/commit/f97581e44f3cb4a322ae0e69ff67b0a6945ae523))
+* add Native Exhaust Volume Boost slider (0.0 to 8.0 dB) in the Exhaust tab without affecting Exhaust Dynamics pops ([2e8adbe](https://github.com/0xAuro/NativeTransmission/commit/2e8adbeab253328222d7474e805166c316ed9ce4))
+* add optional Speed-Sensitive Rear-Wheel Steering (4WS) under Performance for 10 modern performance vehicles ([4fe8b34](https://github.com/0xAuro/NativeTransmission/commit/4fe8b34eed5da925e820a28db9b983fe822d251c))
+* add optional Tyre Heat Simulation under Performance that warms tyres during sustained wheelspin and sliding to soften grip up to 15% ([4fe8b34](https://github.com/0xAuro/NativeTransmission/commit/4fe8b34eed5da925e820a28db9b983fe822d251c))
+* add Real Auto Sport Mode (P R N D S) with automatic fast shifts, powerband hold on coast, amber S1-S8 HUD indicator, and active exhaust valves ([2e8adbe](https://github.com/0xAuro/NativeTransmission/commit/2e8adbeab253328222d7474e805166c316ed9ce4))
+* add Real-World Vehicle Tunes toggle in the Performance tab reshaping gear ratios and torque curves for 176 vehicles to match real-world performance ([7d18082](https://github.com/0xAuro/NativeTransmission/commit/7d180820adbddf173298c049595cb6cfc7fa6f57))
+* reorganize in-game settings into 7 cleaner tabs with a dedicated Exhaust tab, clearer section headers, and less repetitive hint text ([b01aa93](https://github.com/0xAuro/NativeTransmission/commit/b01aa9354274171285cce9f61c89f331bea5058e))
+* require at least a Stage 1 Engine upgrade for exhaust pops, burbles, and flames by default (with an Allow Exhaust FX on Stock toggle) ([ff379b7](https://github.com/0xAuro/NativeTransmission/commit/ff379b78d6ba58fbc02b51db28adec004d0a61db))
+* upgrade Launch Control with direct 2-step RPM staging and per-mode anti-bog RPM hold on release (Classic, Sport, Aggressive) ([36e9640](https://github.com/0xAuro/NativeTransmission/commit/36e9640655a92248a3f4836fa45bd84f4de3f255))
+* upgrade Traction Control (TCS) to monitor grounded driven-wheel slip across FWD, RWD, and AWD vehicles with a 20 MPH launch exemption and smoother throttle recovery ([f97581e](https://github.com/0xAuro/NativeTransmission/commit/f97581e44f3cb4a322ae0e69ff67b0a6945ae523))
+
+
+### Bug Fixes
+
+* calibrate Soft and Hard rev limiters to each car's true redline and give high-revving cars accurate tachometer dial headroom ([32b01c3](https://github.com/0xAuro/NativeTransmission/commit/32b01c37de609ca47ac7cb4c91fa896a17315477))
+* fix Launch Control so Launch Target RPM and launch modes hold and limit RPM as configured ([32b01c3](https://github.com/0xAuro/NativeTransmission/commit/32b01c37de609ca47ac7cb4c91fa896a17315477))
+* fix Rev Retention so RPM momentum holds cleanly across Manual shifts and clutch catches ([32b01c3](https://github.com/0xAuro/NativeTransmission/commit/32b01c37de609ca47ac7cb4c91fa896a17315477))
+* improve Hold Gear on Coast in Real Auto so gears stay in the powerband until near redline without premature upshifts or hunting ([7d18082](https://github.com/0xAuro/NativeTransmission/commit/7d180820adbddf173298c049595cb6cfc7fa6f57))
+* keep brake lights off in Real Auto Neutral and Park when off the brake pedal ([32b01c3](https://github.com/0xAuro/NativeTransmission/commit/32b01c37de609ca47ac7cb4c91fa896a17315477))
+* prevent Auto Fast Shifts from overriding Hold Gear on Coast while coasting ([0a6e354](https://github.com/0xAuro/NativeTransmission/commit/0a6e354191eb0e41560efeb7136cec278be4aa94))
+* prevent Plane Throttle Hold settings hint from cutting off the brake button icon or trailing text ([32b01c3](https://github.com/0xAuro/NativeTransmission/commit/32b01c37de609ca47ac7cb4c91fa896a17315477))
+* remove outdated fast-step hint text from native Pause Menu slider descriptions ([2e8adbe](https://github.com/0xAuro/NativeTransmission/commit/2e8adbeab253328222d7474e805166c316ed9ce4))
+* remove redundant Standing Burnout and Line-Lock menu options so native two-pedal burnouts and automatic TCS pause work out of the box ([36e9640](https://github.com/0xAuro/NativeTransmission/commit/36e9640655a92248a3f4836fa45bd84f4de3f255))
+* restrict controller Gauge Cycle button options to Off, A, B, or Y to prevent conflicting Hands-Off prompt bindings ([b01aa93](https://github.com/0xAuro/NativeTransmission/commit/b01aa9354274171285cce9f61c89f331bea5058e))
+* show the Boost Gauge immediately at idle on turbo cars and stop it from appearing on non-turbo stock street cars ([ff379b7](https://github.com/0xAuro/NativeTransmission/commit/ff379b78d6ba58fbc02b51db28adec004d0a61db))
+* stop blocking the Clutch button (LB) in Real Auto so drive-by weapons work directly without switching modes ([32b01c3](https://github.com/0xAuro/NativeTransmission/commit/32b01c37de609ca47ac7cb4c91fa896a17315477))
+* stop brake-light flickering and forward creep when holding Brake + Gas for a native standing burnout in Real Auto or Manual ([32b01c3](https://github.com/0xAuro/NativeTransmission/commit/32b01c37de609ca47ac7cb4c91fa896a17315477))
+* stop Real Auto Neutral and Manual Clutch-In from revving or sliding like ice on hills while rolling naturally with spinning wheels and pure idle RPM ([7d18082](https://github.com/0xAuro/NativeTransmission/commit/7d180820adbddf173298c049595cb6cfc7fa6f57))
+* stop the Boost Gauge and Fuel Gauge from flickering off during low-speed driving ([4ecf8f1](https://github.com/0xAuro/NativeTransmission/commit/4ecf8f18a90edb30ba5719a1bf0e0451aaeb1ad8))
+* suppress Idle Creep while holding the handbrake so the car never accelerates against the handbrake ([32b01c3](https://github.com/0xAuro/NativeTransmission/commit/32b01c37de609ca47ac7cb4c91fa896a17315477))
+
 ## [0.8.0](https://github.com/0xAuro/NativeTransmission/compare/v0.7.0...v0.8.0) (2026-12-28)
 
 
