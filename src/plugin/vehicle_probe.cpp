@@ -1012,15 +1012,12 @@ InVehicle probe(double dt) {
             if (driver_seat && !service_menu && controlled_mode) {
                 // Launch Control takes priority over Burnout so staging never spins the rear wheels.
                 const bool staged_lc = s.launch_staged.load(std::memory_order_relaxed);
-                const auto bmode = static_cast<BurnoutMode>(s.live_burnout_mode.load(std::memory_order_relaxed));
                 const BurnoutOutput bo =
                     staged_lc ? BurnoutOutput{}
-                              : evaluate_burnout(bmode, s.parked.load(std::memory_order_relaxed),
+                              : evaluate_burnout(s.parked.load(std::memory_order_relaxed),
                                                  s.neutral_gear.load(std::memory_order_relaxed), cur_rev_state, speed,
                                                  eff_gas, eff_brake, s.clutch.load(std::memory_order_relaxed));
                 s.burnout_active.store(bo.active, std::memory_order_relaxed);
-                s.burnout_line_lock.store(bo.active && bo.lock_front_wheels, std::memory_order_relaxed);
-                s.burnout_two_pedal.store(bo.active && !bo.lock_front_wheels, std::memory_order_relaxed);
 
                 const WheelSpeeds wheels = mid_hooks_poll_wheels();
                 const AssistOutput assist =
@@ -1036,12 +1033,8 @@ InVehicle probe(double dt) {
                 wb.gearbox = ecs.gearbox;
                 wb.engine = ecs.engine;
                 wb.vehicle_speed_ms = speed;
-                if (bo.lock_front_wheels) {
-                    wb.wheel_mask = 0x03u;  // FL + FR locked dead still for line-lock burnout
-                    wb.line_lock = true;
-                } else if (assist.brake_wheel_mask != 0) {
+                if (assist.brake_wheel_mask != 0) {
                     wb.wheel_mask = assist.brake_wheel_mask;
-                    wb.line_lock = false;
                     wb.esc_strength = assist.brake_wheel_strength;
                 }
                 mid_hooks_set_wheel_brake(wb);
@@ -1097,13 +1090,9 @@ InVehicle probe(double dt) {
                     controlled_now && s.uses_reverse_gear() && speed_vec_ok && eff_brake > kBrakeCancelNorm &&
                     eff_gas < 0.05f &&
                     ((!cur_rev_state && local_vy < -kStoppedSpeedMs) || (cur_rev_state && local_vy > kStoppedSpeedMs));
-                const bool want_brake_zero = bo.active && bo.lock_front_wheels && s.kb_brake.load() > kBrakeCancelNorm;
                 const float ecs_brake =
                     std::max(eb.brake_force, mismatch_brake_ecs ? std::clamp(eff_brake, 0.0f, 1.0f) : 0.0f);
-                if (want_brake_zero) {
-                    write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalBrakeKey, 0.0f, 45);
-                    g_brake_override_active = true;
-                } else if (ecs_brake > 0.01f) {
+                if (ecs_brake > 0.01f) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalBrakeKey, ecs_brake, 45);
                     g_brake_override_active = true;
                 } else if (g_brake_override_active) {
@@ -1112,8 +1101,6 @@ InVehicle probe(double dt) {
                 }
             } else {
                 s.burnout_active.store(false, std::memory_order_relaxed);
-                s.burnout_line_lock.store(false, std::memory_order_relaxed);
-                s.burnout_two_pedal.store(false, std::memory_order_relaxed);
                 s.tcs_active.store(false, std::memory_order_relaxed);
                 s.esc_active.store(false, std::memory_order_relaxed);
                 s.jake_active.store(false, std::memory_order_relaxed);
@@ -1193,8 +1180,6 @@ InVehicle probe(double dt) {
         g_last_fuel_ms = 0;
         g_last_jake_pulse = false;
         s.burnout_active.store(false, std::memory_order_relaxed);
-        s.burnout_line_lock.store(false, std::memory_order_relaxed);
-        s.burnout_two_pedal.store(false, std::memory_order_relaxed);
         s.veh_ecs_id.store(0, std::memory_order_relaxed);
         s.veh_ecs_gearbox.store(0, std::memory_order_relaxed);
         s.forward_speed.store(0.0f);

@@ -791,15 +791,13 @@ TEST_CASE("route_manual_triggers passes LT through when vehicle has no reverse g
     CHECK(s.neutral_gear);
 }
 
-TEST_CASE("route_manual_triggers supports rolling Line-Lock burnout in Manual and Real Auto") {
-    // At 3.0 m/s (above kStoppedSpeedMs, below Line-Lock 6.5 m/s ceiling) with Brake+Gas held:
-    // without Line-Lock, LT passes through to rear brakes; with Line-Lock, LT is zeroed so rear tires spin freely.
-    CHECK(route_manual_triggers(26000, 28000, false, 3.0f, 0, false, false, 3.0f, false, true, false) ==
+TEST_CASE("route_manual_triggers passes both pedals through for rolling native two-pedal burnouts") {
+    // At 3.0 m/s (above kStoppedSpeedMs, below burnout 6.5 m/s ceiling) with Brake+Gas held:
+    // both LT and full RT pass through cleanly (bypassing soft-throttle caps during burnout).
+    CHECK(route_manual_triggers(26000, 28000, false, 3.0f, 0, false, false, 3.0f, true, true, 0.45f) ==
           TriggerOut{26000, 28000});
-    CHECK(route_manual_triggers(26000, 28000, false, 3.0f, 0, false, false, 3.0f, false, true, true) ==
-          TriggerOut{0, 28000});
-    // Below gas threshold (raw_rt < 19000), Line-Lock does not suppress braking.
-    CHECK(route_manual_triggers(26000, 12000, false, 3.0f, 0, false, false, 3.0f, false, true, true) ==
+    // Below gas threshold (raw_rt < 19000), normal braking applies throttle_cap.
+    CHECK(route_manual_triggers(26000, 12000, false, 3.0f, 0, false, false, 3.0f, true, true, 1.0f) ==
           TriggerOut{26000, 12000});
 }
 
@@ -940,8 +938,6 @@ TEST_CASE("toggling into Native Auto (Stock) clears all creep, limiter, launch, 
     s.launch_staged.store(true);
     s.launch_ready.store(true);
     s.burnout_active.store(true);
-    s.burnout_line_lock.store(true);
-    s.burnout_two_pedal.store(true);
     s.tcs_active.store(true);
     s.esc_active.store(true);
     s.yield_gear_lock.store(true);
@@ -960,8 +956,6 @@ TEST_CASE("toggling into Native Auto (Stock) clears all creep, limiter, launch, 
     CHECK_FALSE(s.launch_staged.load());
     CHECK_FALSE(s.launch_ready.load());
     CHECK_FALSE(s.burnout_active.load());
-    CHECK_FALSE(s.burnout_line_lock.load());
-    CHECK_FALSE(s.burnout_two_pedal.load());
     CHECK_FALSE(s.tcs_active.load());
     CHECK_FALSE(s.esc_active.load());
     CHECK_FALSE(s.yield_gear_lock.load());
@@ -1030,18 +1024,6 @@ TEST_CASE("transform_gameinput_keys prevents stop-revving and gives W=gas / S=br
         CHECK(run({kW, kS}, r) == std::vector<GameInputKeyEntry>{kW, kS});
     }
 
-    // Active Line-Lock burnout: drops S while keeping W so rear wheels spin freely while front wheels lock.
-    {
-        KbKeyRoute r{};
-        r.active = true;
-        r.burnout_active = true;
-        r.burnout_line_lock = true;
-        r.road_speed_ms = 0.0f;
-        r.forward_speed_ms = 0.0f;
-        CHECK(run({kW, kS}, r) == std::vector<GameInputKeyEntry>{kW});
-        CHECK(run({kA, kW, kS}, r) == std::vector<GameInputKeyEntry>{kA, kW});
-    }
-
     // Park: drops S while keeping W for free-revving.
     {
         KbKeyRoute r{};
@@ -1092,19 +1074,12 @@ TEST_CASE("transform_gameinput_keys prevents stop-revving and gives W=gas / S=br
 }
 
 TEST_CASE("soft throttle cap applies after burnout detection so 45% cap never blocks burnout staging") {
-    // Line-Lock with 45% soft throttle active: full raw_rt >= 19000 still stages Line-Lock at full gas and drops LT.
-    const TriggerOut ll =
-        route_manual_triggers(32767, 32767, false, 0.0f, 0, false, false, 0.0f, false, true, true, 0.45f);
-    CHECK(ll == TriggerOut{0, 32767});
-
     // Two-Pedal burnout with 45% soft throttle active: passes both LT and full RT through.
-    const TriggerOut tp =
-        route_manual_triggers(32767, 32767, false, 0.0f, 0, false, false, 0.0f, true, true, false, 0.45f);
+    const TriggerOut tp = route_manual_triggers(32767, 32767, false, 0.0f, 0, false, false, 0.0f, true, true, 0.45f);
     CHECK(tp == TriggerOut{32767, 32767});
 
     // Normal forward driving with 45% soft throttle active (no burnout): caps RT to ~45%.
-    const TriggerOut normal =
-        route_manual_triggers(0, 32767, false, 5.0f, 0, false, false, 5.0f, false, true, false, 0.45f);
+    const TriggerOut normal = route_manual_triggers(0, 32767, false, 5.0f, 0, false, false, 5.0f, false, true, 0.45f);
     CHECK(normal.lt == 0);
     CHECK(normal.rt == static_cast<std::int16_t>(0.45f * 32767.0f + 0.5f));
 }

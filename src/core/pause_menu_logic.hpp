@@ -54,7 +54,6 @@ enum class PauseRow : std::size_t {
     LaunchTriggerRow,
     LaunchRpmPct,
     LaunchTurboSpool,
-    BurnoutMode,
     RevLimiter,
     FreeRevAudio,
     ExhaustOnStock,

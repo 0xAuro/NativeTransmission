@@ -31,18 +31,19 @@ TEST_CASE("LaunchController stages at adaptive RPM and ramps on release") {
     CHECK(released.throttle_cap < 1.0f);
 }
 
-TEST_CASE("evaluate_burnout activates TwoPedal and LineLock appropriately") {
-    const auto off = evaluate_burnout(BurnoutMode::Off, false, false, false, 0.0f, 0.9f, 0.9f, false);
-    CHECK_FALSE(off.active);
+TEST_CASE("evaluate_burnout detects native two-pedal burnouts automatically") {
+    const auto active = evaluate_burnout(false, false, false, 0.5f, 0.9f, 0.8f, false);
+    CHECK(active.active);
+    CHECK(active.suppress_reverse);
 
-    const auto two = evaluate_burnout(BurnoutMode::TwoPedal, false, false, false, 0.5f, 0.9f, 0.8f, false);
-    CHECK(two.active);
-    CHECK(two.suppress_reverse);
-    CHECK_FALSE(two.lock_front_wheels);
+    const auto parked = evaluate_burnout(true, false, false, 0.0f, 0.9f, 0.8f, false);
+    CHECK_FALSE(parked.active);
 
-    const auto ll = evaluate_burnout(BurnoutMode::LineLock, false, false, false, 0.5f, 0.9f, 0.8f, false);
-    CHECK(ll.active);
-    CHECK(ll.lock_front_wheels);
+    const auto fast = evaluate_burnout(false, false, false, 8.0f, 0.9f, 0.8f, false);
+    CHECK_FALSE(fast.active);
+
+    const auto clutch = evaluate_burnout(false, false, false, 0.5f, 0.9f, 0.8f, true);
+    CHECK_FALSE(clutch.active);
 }
 
 TEST_CASE("TCS and ESC intervene on wheel spin and slide angle") {

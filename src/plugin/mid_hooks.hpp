@@ -19,7 +19,6 @@ struct WheelBrakeCmd {
     std::uintptr_t gearbox = 0;
     std::uintptr_t engine = 0;
     std::uint8_t wheel_mask = 0;  // bit0=FL, bit1=FR, bit2=RL, bit3=RR
-    bool line_lock = false;       // true = cap wheels to 0 rad/s (full hold), false = slip-limited ESC
     float vehicle_speed_ms = 0.0f;
     float esc_strength = 0.0f;  // 0..1
     std::uint64_t stamp_ms = 0;

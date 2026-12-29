@@ -120,7 +120,6 @@ TEST_CASE("update_ini_from_pause_state preserves comments and round-trips throug
     st.cfg.over_rev_limit = 0.0f;
     st.cfg.creep_strength = 1.4f;
     st.cfg.launch_control = LaunchMode::Sport;
-    st.cfg.burnout_mode = BurnoutMode::LineLock;
     st.cfg.overrun_burble = true;
     st.cfg.exhaust_dynamics = ExhaustReverbMode::Loud;
     st.cfg.exhaust_flames = ExhaustFlameMode::Backfire;
@@ -142,7 +141,6 @@ TEST_CASE("update_ini_from_pause_state preserves comments and round-trips throug
     CHECK(parsed.config.over_rev_limit == 0.0f);
     CHECK(parsed.config.creep_strength == doctest::Approx(1.4f));
     CHECK(parsed.config.launch_control == LaunchMode::Sport);
-    CHECK(parsed.config.burnout_mode == BurnoutMode::LineLock);
     CHECK(parsed.config.overrun_burble);
     CHECK(parsed.config.exhaust_dynamics == ExhaustReverbMode::Loud);
     CHECK(parsed.config.exhaust_flames == ExhaustFlameMode::Backfire);

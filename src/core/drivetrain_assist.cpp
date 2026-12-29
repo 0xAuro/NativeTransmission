@@ -158,16 +158,15 @@ LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_s
     return out;
 }
 
-BurnoutOutput evaluate_burnout(BurnoutMode mode, bool parked, bool neutral, bool in_reverse, float road_speed_ms,
-                               float raw_rt, float raw_lt, bool clutch_held) {
+BurnoutOutput evaluate_burnout(bool parked, bool neutral, bool in_reverse, float road_speed_ms, float raw_rt,
+                               float raw_lt, bool clutch_held) {
     BurnoutOutput out{};
-    if (mode == BurnoutMode::Off || parked || neutral || in_reverse || clutch_held) return out;
+    if (parked || neutral || in_reverse || clutch_held) return out;
     const bool both_pedals = raw_rt >= 0.65f && raw_lt >= 0.55f;
     const bool low_speed = road_speed_ms <= 6.5f;  // allow rolling into a burnout up to ~14 mph
     if (both_pedals && low_speed) {
         out.active = true;
         out.suppress_reverse = true;
-        out.lock_front_wheels = (mode == BurnoutMode::LineLock);
         out.rear_gas_floor = raw_rt;
     }
     return out;

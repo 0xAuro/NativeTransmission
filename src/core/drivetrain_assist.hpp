@@ -107,16 +107,15 @@ struct LaunchController {
     }
 };
 
-// ---- Two-Pedal Burnout & Front-Wheel Line-Lock ------------------------------
+// ---- Native Two-Pedal Standing Burnout Detection ----------------------------
 struct BurnoutOutput {
     bool active = false;
-    bool suppress_reverse = false;   // prevent brake+gas from flipping into reverse
-    bool lock_front_wheels = false;  // line-lock: hold FL/FR while letting rear spin
+    bool suppress_reverse = false;  // prevent brake+gas from flipping into reverse
     float rear_gas_floor = 0.0f;
 };
 
-BurnoutOutput evaluate_burnout(BurnoutMode mode, bool parked, bool neutral, bool in_reverse, float road_speed_ms,
-                               float raw_rt, float raw_lt, bool clutch_held);
+BurnoutOutput evaluate_burnout(bool parked, bool neutral, bool in_reverse, float road_speed_ms, float raw_rt,
+                               float raw_lt, bool clutch_held);
 
 // ---- Rev Limiter (Stock / Soft / Hard Cut) ----------------------------------
 struct RevLimiterOutput {

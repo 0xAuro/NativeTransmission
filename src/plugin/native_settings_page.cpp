@@ -170,7 +170,6 @@ constexpr std::array<const char*, 3> kEngineBrakeOpts = {"Off", "Normal", "Stron
 constexpr std::array<const char*, 3> kAutoHoldGearOpts = {"Off", "No Upshift", "Lock Gear"};
 constexpr std::array<const char*, 4> kLaunchModeOpts = {"Off", "Classic", "Sport", "Aggressive"};
 constexpr std::array<const char*, 2> kLaunchTriggerOpts = {"Brake + Gas", "Handbrake + Gas"};
-constexpr std::array<const char*, 3> kBurnoutModeOpts = {"Off", "Two-Pedal", "Line-Lock"};
 constexpr std::array<const char*, 3> kRevLimiterOpts = {"Stock", "Soft", "Hard"};
 constexpr std::array<const char*, 3> kExhaustFlameOpts = {"Off", "Quickshift", "Backfire"};
 constexpr std::array<const char*, 4> kExhaustDynamicsOpts = {"Off", "Subtle", "Realistic", "Loud"};
@@ -599,8 +598,6 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return pct_from_frac(c.launch_rpm_pct, 30, 90);
         case PauseRow::LaunchTurboSpool:
             return c.launch_turbo_spool ? 1 : 0;
-        case PauseRow::BurnoutMode:
-            return static_cast<std::int32_t>(c.burnout_mode);
         case PauseRow::RevLimiter:
             return static_cast<std::int32_t>(c.rev_limiter);
         case PauseRow::FreeRevAudio:
@@ -853,9 +850,6 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             return false;
         case PauseRow::LaunchTurboSpool:
             c.launch_turbo_spool = (iv != 0);
-            return false;
-        case PauseRow::BurnoutMode:
-            c.burnout_mode = static_cast<BurnoutMode>(std::clamp(iv, 0, 2));
             return false;
         case PauseRow::RevLimiter:
             c.rev_limiter = static_cast<RevLimiterMode>(std::clamp(iv, 0, 2));
@@ -1273,12 +1267,11 @@ constexpr std::array<RowSpec, 19> kTabTransmission = {
     bool_spec(PauseRow::AutoBrakeLights),
 };
 
-constexpr std::array<RowSpec, 28> kTabPerformance = {
+constexpr std::array<RowSpec, 27> kTabPerformance = {
     list_spec(PauseRow::LaunchControl, kLaunchModeOpts),
     list_spec(PauseRow::LaunchTriggerRow, kLaunchTriggerOpts),
     int_spec(PauseRow::LaunchRpmPct, 30, 90, 5),
     bool_spec(PauseRow::LaunchTurboSpool),
-    list_spec(PauseRow::BurnoutMode, kBurnoutModeOpts),
     list_spec(PauseRow::RevLimiter, kRevLimiterOpts),
     bool_spec(PauseRow::FreeRevAudio),
     bool_spec(PauseRow::ExhaustOnStock),

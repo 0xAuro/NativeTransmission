@@ -329,10 +329,8 @@ struct SharedState {
     std::atomic<bool> launch_staged{false};          // Launch Control actively holding staging RPM
     std::atomic<bool> launch_ready{false};           // Launch Control ready for release
     std::atomic<bool> burnout_active{false};
-    std::atomic<bool> burnout_line_lock{false};
-    std::atomic<bool> burnout_two_pedal{false};  // Two-pedal or line-lock burnout active
-    std::atomic<bool> tcs_active{false};         // TCS actively trimming torque
-    std::atomic<bool> esc_active{false};         // ESC actively intervening
+    std::atomic<bool> tcs_active{false};       // TCS actively trimming torque
+    std::atomic<bool> esc_active{false};       // ESC actively intervening
     std::atomic<bool> yield_gear_lock{false};  // Power-Slide Protection: temporarily yield gear lock during deep slide
     std::atomic<bool> truck_low_range{false};  // Heavy truck low range active
     std::atomic<bool> truck_split_hi{false};   // Heavy truck splitter high active
@@ -432,7 +430,6 @@ struct SharedState {
     std::atomic<std::uint8_t> live_launch_trigger{0};
     AtomicFloat live_launch_rpm_pct;
     std::atomic<bool> live_launch_turbo_spool{true};
-    std::atomic<std::uint8_t> live_burnout_mode{0};
     std::atomic<bool> live_free_rev_audio{false};
     std::atomic<bool> live_exhaust_on_stock{false};
     std::atomic<bool> live_exhaust_pops{false};
@@ -567,8 +564,6 @@ struct SharedState {
         launch_staged.store(false, std::memory_order_relaxed);
         launch_ready.store(false, std::memory_order_relaxed);
         burnout_active.store(false, std::memory_order_relaxed);
-        burnout_line_lock.store(false, std::memory_order_relaxed);
-        burnout_two_pedal.store(false, std::memory_order_relaxed);
         tcs_active.store(false, std::memory_order_relaxed);
         esc_active.store(false, std::memory_order_relaxed);
         yield_gear_lock.store(false, std::memory_order_relaxed);

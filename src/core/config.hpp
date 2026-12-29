@@ -26,7 +26,6 @@ enum class EngineBrakeMode : std::uint8_t { Off = 0, Normal = 1, Strong = 2 };
 enum class AutoHoldGearMode : std::uint8_t { Off = 0, NoUpshift = 1, LockGear = 2 };
 enum class LaunchMode : std::uint8_t { Off = 0, Classic = 1, Sport = 2, Aggressive = 3 };
 enum class LaunchTrigger : std::uint8_t { BrakeGas = 0, HandbrakeGas = 1 };
-enum class BurnoutMode : std::uint8_t { Off = 0, TwoPedal = 1, LineLock = 2 };
 enum class ExhaustFlameMode : std::uint8_t { Off = 0, Quickshift = 1, Backfire = 2 };
 enum class ExhaustSmokeMode : std::uint8_t { Off = 0, FreeRev = 1, UnderLoad = 2 };
 enum class ExhaustReverbMode : std::uint8_t { Off = 0, Subtle = 1, Realistic = 2, Loud = 3 };
@@ -63,7 +62,6 @@ struct Config {
     LaunchTrigger launch_trigger = LaunchTrigger::BrakeGas;  // brake_gas (LT+RT) or handbrake_gas (A+RT)
     float launch_rpm_pct = 0.55f;                            // 0.30..0.90 adaptive % of vehicle redline
     bool launch_turbo_spool = true;                          // build turbo spool audio during launch staging
-    BurnoutMode burnout_mode = BurnoutMode::Off;             // off, two_pedal, line_lock
     bool free_rev_audio = false;                             // smooth free-rev audio pitch in Neutral / clutch-in
     bool exhaust_on_stock = false;  // allow exhaust pops/burbles/flames on stock (unmodded) cars
     ExhaustReverbMode exhaust_dynamics =
