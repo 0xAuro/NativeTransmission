@@ -1,6 +1,7 @@
 #include "core/pad_router.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace mt {
 namespace {
@@ -126,6 +127,14 @@ PadTriggerResult route_pad_triggers(const SharedState& s, std::uint64_t now_ms, 
         s.burnout_two_pedal.load(kRelaxed), s.uses_reverse_gear(), s.burnout_line_lock.load(kRelaxed), throttle_cap);
     res.lt = routed.lt;
     res.rt = routed.rt;
+    if (s.manual.load(kRelaxed) && !parked && !stalled && !in_rev && raw_lt <= kBrakeCancelRawLt &&
+        throttle_cap > 0.99f) {
+        const float ret_floor = std::clamp(s.rev_retention_floor.load(), 0.0f, 0.38f);
+        if (ret_floor > 0.001f) {
+            const auto floor_rt = static_cast<std::int16_t>(std::lround(ret_floor * 32767.0f));
+            res.rt = std::max(res.rt, floor_rt);
+        }
+    }
     const float lim_cut = s.limiter_throttle_cut.load();
     if (lim_cut > 0.001f && res.rt > 0) {
         res.rt = static_cast<std::int16_t>(static_cast<float>(res.rt) * std::clamp(1.0f - lim_cut, 0.0f, 1.0f));

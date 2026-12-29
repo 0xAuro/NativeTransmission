@@ -455,6 +455,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             s.launch_staged.store(false, kRelaxed);
             s.launch_ready.store(false, kRelaxed);
             s.launch_throttle_cut.store(0.0f);
+            s.rev_retention_floor.store(0.0f);
             s.limiter_throttle_cut.store(0.0f);
         }
         g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
@@ -611,6 +612,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                                        s.live_rev_retention.load(kRelaxed), drv_gas, speed * kRadPerSecToRpm,
                                        top * kRadPerSecToRpm, dt_s);
                     s.free_rev_norm.store(g_clutch_bite.free_rev_norm);
+                    s.rev_retention_floor.store(0.0f);
                     const bool ra_lim_ok = ra_park || ra_neu || hold_gear || s.launch_staged.load(kRelaxed) ||
                                            s.burnout_active.load(kRelaxed) || (b.engaged >= b.count - 1);
                     if (ra_lim_ok) {
@@ -895,8 +897,12 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         const float ret_floor = g_clutch_bite.rev_retention_throttle_floor(
             s.live_rev_retention.load(kRelaxed), clutch_held, raw_brake_only || drv_brk > kBrakeCancelNorm,
             s.road_speed.load(), engine_rpm, max_rpm, now);
-        if (!shift_cut && !is_parked && !is_neutral && !s.stalled.load(kRelaxed) && ret_floor > 0.0f) {
-            effective_throttle = std::max(effective_throttle, ret_floor);
+        const float active_ret_floor =
+            (!shift_cut && !is_parked && !is_neutral && !s.stalled.load(kRelaxed) && ret_floor > 0.0f) ? ret_floor
+                                                                                                       : 0.0f;
+        s.rev_retention_floor.store(active_ret_floor);
+        if (active_ret_floor > 0.0f) {
+            effective_throttle = std::max(effective_throttle, active_ret_floor);
         }
 
         const bool in_first = !is_parked && !is_neutral && !in_rev && (c.gear == b.first);

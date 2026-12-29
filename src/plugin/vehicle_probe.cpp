@@ -1054,8 +1054,15 @@ InVehicle probe(double dt) {
                                          ? std::clamp(s.kb_throttle_cap.load(), 0.20f, 1.0f)
                                          : 1.0f;
                 const float gas_cap = std::min({assist.throttle_cap, lim_cap, kb_cap, lc_cap});
+                const float ret_floor = (s.manual.load(std::memory_order_relaxed) && !cur_rev_state &&
+                                         eff_brake <= kBrakeCancelNorm && gas_cap > 0.99f)
+                                            ? std::clamp(s.rev_retention_floor.load(), 0.0f, 0.38f)
+                                            : 0.0f;
                 if (!cur_rev_state && should_apply_gas_cap(gas_cap, eff_gas)) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey, gas_cap, 45);
+                    g_gas_override_active = true;
+                } else if (ret_floor > 0.001f && ret_floor > eff_gas) {
+                    write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey, ret_floor, 45);
                     g_gas_override_active = true;
                 } else if (g_gas_override_active) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey,
