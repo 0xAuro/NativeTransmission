@@ -129,17 +129,25 @@ PadTriggerResult route_pad_triggers(const SharedState& s, std::uint64_t now_ms, 
         s.live_idle_creep.load(kRelaxed) && !stalled && !kb_pedal_active && !launch_staged && !user_hb,
         clutch_or_neutral, raw_lt, speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked,
         s.live_creep_strength.load());
+    const std::optional<float> signed_fwd = s.signed_forward_speed();
+    const bool rolling_bwd = signed_fwd.has_value() && *signed_fwd < -0.05f;
+    // While rolling backwards in Neutral or Manual Clutch-In, RAGE treats RT > 0 as the foot brake.
+    // Suppress pad RT so free-rev blips never slow the car; vehicle_probe drives engine RPM directly.
+    const bool suppress_bwd_rev_brake = clutch_or_neutral && !parked && !in_rev && !launch_staged &&
+                                        raw_lt <= kBrakeCancelRawLt && raw_rt > kBrakeCancelRawLt && rolling_bwd;
+    const std::int16_t pad_raw_rt = suppress_bwd_rev_brake ? std::int16_t{0} : raw_rt;
     // Release RAGE's standstill auto-brake on genuine hills (|fwd_z| >= 0.044) while stopped or
     // starting to roll (<= 0.85 m/s) in Neutral or Clutch-In. vehicle_probe pins engine RPM at
     // true idle while off-gas so this never revs the engine, and mid_hooks syncs wheel spin to
     // real chassis velocity once moving. Flat ground stays at 0% RT with zero ice-sliding.
-    const bool coast_nudge = clutch_or_neutral && s.on_slope.load(kRelaxed) && speed <= 0.85f;
+    const bool coast_nudge =
+        clutch_or_neutral && !suppress_bwd_rev_brake && s.on_slope.load(kRelaxed) && speed <= 0.85f;
     const TriggerOut routed = route_manual_triggers(
-        raw_lt, raw_rt, in_rev, speed, creep, parked, coast_nudge && !launch_staged, s.signed_forward_speed(),
+        raw_lt, pad_raw_rt, in_rev, speed, creep, parked, coast_nudge && !launch_staged, signed_fwd,
         s.burnout_active.load(kRelaxed) && !launch_staged, s.uses_reverse_gear(), throttle_cap);
     res.lt = routed.lt;
     res.rt = routed.rt;
-    if (s.manual.load(kRelaxed) && !parked && !stalled && !in_rev && raw_lt <= kBrakeCancelRawLt &&
+    if (s.manual.load(kRelaxed) && !parked && !stalled && !in_rev && !rolling_bwd && raw_lt <= kBrakeCancelRawLt &&
         throttle_cap > 0.99f) {
         const float ret_floor = std::clamp(s.rev_retention_floor.load(), 0.0f, 0.38f);
         if (ret_floor > 0.001f) {

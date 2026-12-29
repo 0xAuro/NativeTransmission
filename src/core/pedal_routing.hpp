@@ -375,6 +375,24 @@ inline float step_coast_idle_rpm_cap(bool active, float current_rpm, float idle_
     return cap_rpm;
 }
 
+// Computes direct engine RPM climb when free-revving while rolling backwards in Neutral or
+// Manual Clutch-In (where pad RT is suppressed so RAGE does not treat RT as the foot brake).
+// Returns 0 when inactive, off-gas, or already at/above the throttle target.
+inline float step_backward_free_rev_rpm(bool active, float driver_gas, float current_rpm, float idle_rpm, float top_rpm,
+                                        float dt_sec) {
+    if (!active || !std::isfinite(driver_gas) || driver_gas < 0.05f || !std::isfinite(top_rpm) || top_rpm <= 100.0f) {
+        return 0.0f;
+    }
+    const float idle = (std::isfinite(idle_rpm) && idle_rpm >= 400.0f && idle_rpm <= 2200.0f) ? idle_rpm : 850.0f;
+    const float cur = (std::isfinite(current_rpm) && current_rpm > 0.0f) ? current_rpm : idle;
+    const float gas = std::clamp(driver_gas, 0.0f, 1.0f);
+    const float target = idle + (top_rpm - idle) * gas;
+    if (cur >= target) return 0.0f;
+    const float dt = (std::isfinite(dt_sec) && dt_sec > 0.0f) ? std::min(dt_sec, 0.1f) : 0.0f;
+    const float rate = std::max(2500.0f, (top_rpm - idle) * 1.45f * gas);
+    return std::min(target, cur + rate * dt);
+}
+
 // GameInput keyboard reading entry (official GameInputKeyState ABI, 12 bytes).
 struct GameInputKeyEntry {
     std::uint32_t scan_code = 0;

@@ -1149,11 +1149,19 @@ InVehicle probe(double dt) {
                                             !ecs.is_electric && engine_on;
                 const float coast_cap =
                     step_coast_idle_rpm_cap(coast_idle_pin, s.rpm.load(), s.idle_rpm.load(), dt_f, g_coast_rpm_cap);
+                const bool rolling_bwd_now = speed_vec_ok && local_vy < -0.05f;
+                const bool bwd_free_rev = free_roll_eligible && !cur_rev_state && rolling_bwd_now && eff_gas >= 0.05f &&
+                                          !ecs.is_electric && engine_on;
+                const float bwd_rev_rpm = step_backward_free_rev_rpm(bwd_free_rev, eff_gas, s.rpm.load(),
+                                                                     s.idle_rpm.load(), s.top_rpm.load(), dt_f);
                 const float launch_rpm = s.launch_target_rpm.load();
                 const float lim_target_rpm = s.limiter_target_rpm.load();
                 const float idle_clamp_rpm = (coast_cap > 0.0f && s.rpm.load() > coast_cap) ? coast_cap : 0.0f;
                 const float direct_rpm =
-                    (launch_rpm > 0.0f) ? launch_rpm : ((lim_target_rpm > 0.0f) ? lim_target_rpm : idle_clamp_rpm);
+                    (launch_rpm > 0.0f)
+                        ? launch_rpm
+                        : ((lim_target_rpm > 0.0f) ? lim_target_rpm
+                                                   : ((bwd_rev_rpm > 0.0f) ? bwd_rev_rpm : idle_clamp_rpm));
                 if (!ecs.is_electric && direct_rpm > 0.0f) {
                     ecs_set_engine_rpm(ecs.engine, direct_rpm);
                 }
@@ -1167,7 +1175,7 @@ InVehicle probe(double dt) {
                                          : 1.0f;
                 const float gas_cap = std::min({assist.throttle_cap, lim_cap, kb_cap, lc_cap});
                 const float ret_floor = (s.manual.load(std::memory_order_relaxed) && !cur_rev_state &&
-                                         eff_brake <= kBrakeCancelNorm && gas_cap > 0.99f)
+                                         !rolling_bwd_now && eff_brake <= kBrakeCancelNorm && gas_cap > 0.99f)
                                             ? std::clamp(s.rev_retention_floor.load(), 0.0f, 0.38f)
                                             : 0.0f;
                 if (!cur_rev_state && should_apply_gas_cap(gas_cap, eff_gas)) {

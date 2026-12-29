@@ -1167,3 +1167,13 @@ TEST_CASE("step_coast_idle_rpm_cap pins standstill idle and glides higher RPM sm
     CHECK(cap == doctest::Approx(850.0f));
     CHECK(step_coast_idle_rpm_cap(false, 850.0f, 850.0f, 0.016f, cap) == 0.0f);
 }
+
+TEST_CASE("step_backward_free_rev_rpm climbs smoothly toward throttle target and yields off-gas") {
+    CHECK(step_backward_free_rev_rpm(false, 1.0f, 900.0f, 850.0f, 9500.0f, 0.016f) == 0.0f);
+    CHECK(step_backward_free_rev_rpm(true, 0.02f, 900.0f, 850.0f, 9500.0f, 0.016f) == 0.0f);
+    const float next = step_backward_free_rev_rpm(true, 1.0f, 900.0f, 850.0f, 9500.0f, 0.016f);
+    CHECK(next > 1050.0f);
+    CHECK(next < 1400.0f);
+    // Already at or above throttle target yields cleanly.
+    CHECK(step_backward_free_rev_rpm(true, 0.5f, 6000.0f, 850.0f, 9500.0f, 0.016f) == 0.0f);
+}

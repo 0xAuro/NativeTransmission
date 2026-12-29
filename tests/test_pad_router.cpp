@@ -139,6 +139,18 @@ TEST_CASE("route_pad_triggers yields to keyboard pedals, applies rev-limiter cut
     s.road_speed.store(1.0f);
     const PadTriggerResult hill_roll = route_pad_triggers(s, 1050u, 0, 0);
     CHECK(hill_roll.rt == 0);
+
+    // Rolling backwards in Neutral or Manual Clutch-In with RT mashed suppresses pad RT (zero braking).
+    s.forward_speed_valid.store(true);
+    s.forward_speed.store(-1.2f);
+    const PadTriggerResult bwd_rev = route_pad_triggers(s, 1050u, 0, 32767);
+    CHECK(bwd_rev.rt == 0);
+    CHECK(bwd_rev.lt == 0);
+
+    // Rolling forwards in Neutral with RT mashed passes RT through normally.
+    s.forward_speed.store(1.2f);
+    const PadTriggerResult fwd_rev = route_pad_triggers(s, 1050u, 0, 32767);
+    CHECK(fwd_rev.rt == 32767);
 }
 
 TEST_CASE("GameProfile table locates build 1.0.2.1 and rejects unknown builds") {
