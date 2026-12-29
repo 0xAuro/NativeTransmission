@@ -101,6 +101,7 @@ private:
     bool gauge_was_down_ = false;  // the gauge button, last reading
     bool gauge_ours_ = false;      // its press showed/hid the gauge: hidden from the game until let go
     bool mode_switch_was_down_ = false;
+    bool mode_switch_ours_ = false;
     std::uint64_t down_hold_since_ = 0;
     bool down_hold_active_ = false;
     bool down_park_fired_ = false;

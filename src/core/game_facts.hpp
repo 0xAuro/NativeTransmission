@@ -166,6 +166,7 @@ inline constexpr std::uint64_t kUiPromptSetText = 0x62CFE87AB90C8339ull;        
 inline constexpr std::uint64_t kUiPromptEndRegistration = 0x5DD527460855D969ull;   // (i32) -> void
 inline constexpr std::uint64_t kUiPromptDelete = 0xB2EC30A6FF121772ull;            // (i32) -> void
 inline constexpr std::uint64_t kUiPromptIsValid = 0x22EA7656CB8B9604ull;           // (i32) -> bool
+inline constexpr std::uint64_t kUiPromptSetPriority = 0x2F2E9D7635DB0AD7ull;       // (i32, i32) -> void
 // VEHICLE::_SET_VEHICLE_CONTROL_INPUT_FLOAT (veh, key_u64, f32, i32) -> void
 inline constexpr std::uint64_t kSetVehicleControlInputFloat = 0x67ECBD982B3D09A5ull;
 // VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE (veh_lo, veh_hi, u32 slot_hash) -> u32 item_hash
@@ -185,8 +186,7 @@ inline constexpr std::uint32_t kInputContextA = 0x5181713Du;
 inline constexpr std::uint32_t kInputContextB = 0x3B24C470u;
 inline constexpr std::uint32_t kInputContextX = 0xE3BF959Bu;
 inline constexpr std::uint32_t kInputContextY = 0xD51B784Fu;
-inline constexpr std::uint32_t kInputFrontendLb = 0xE885EF16u;
-inline constexpr std::uint32_t kInputFrontendRb = 0x17BEC168u;
+inline constexpr std::uint32_t kInputLookBehind = 0x9959A6F0u;
 
 // ---- Camera-menu prompt manager (fallback when prompt_stack_snapshot absent) --
 inline constexpr std::uint64_t kPromptMgrGlobalRva = 0xA9B3E18;  // ptr to prompt manager

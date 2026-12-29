@@ -818,8 +818,8 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Hold Hands-Off and press this button in a car to cycle Full -> Gear -> Off.",
       "Set to Off to disable controller gauge cycling.", "", false, false, true}},
     {PauseRow::PadHandsOffModeSwitch,
-     {"Hands-Off + RB Mode Switch", "HANDS-OFF + RB MODE SWITCH",
-      "Hold Hands-Off and press RB in a car to cycle transmission modes.",
+     {"Hands-Off + R3 Mode Switch", "HANDS-OFF + R3 MODE SWITCH",
+      "Hold Hands-Off and press R3 in a car to cycle transmission modes.",
       "Useful alongside or instead of X + B; remap Hands-Off if D-Pad Down opens the HUD menu.", "", false, false,
       true}},
     {PauseRow::KeyShiftUp,
@@ -2774,7 +2774,7 @@ bool is_known_inline_token(std::string_view tok) noexcept {
         "key_gauge", "key_w",     "key_n",   "key_l",     "key_k",      "active_shift_up", "active_shift_down",
         "clutch",    "throttle",  "brake",   "handbrake", "dpad_lr",
     };
-    if (tok == "fast_step" || tok == "rb") return true;
+    if (tok == "fast_step" || tok == "rb" || tok == "rs") return true;
     return std::ranges::find(kTokens, tok) != kTokens.end();
 }
 
@@ -2818,6 +2818,7 @@ InlineToken resolve_inline_token(std::string_view tok, bool is_pad, std::uint8_t
     if (tok == "hands_off") return pad_badge_for_button(cfg.hands_off, gk);
     if (tok == "gauge_pad") return pad_badge_for_button(cfg.gauge_toggle, gk);
     if (tok == "rb") return pad_badge_for_button(button::kRB, gk);
+    if (tok == "rs") return pad_badge_for_button(button::kRS, gk);
     if (tok == "dpad_down") return {"DPAD_DOWN", false, false, true};
     if (tok == "dpad_lr") return {"DPAD_LR", false, false, is_pad};
     if (tok == "key_up") return key_badge_for_vk(cfg.keys.up);
@@ -2970,7 +2971,7 @@ bool apply_binding_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDe
             out.desc2 = "Applies immediately and saves to NativeTransmission.ini.";
             return true;
         case PauseRow::PadHandsOffModeSwitch:
-            out.desc1 = "Hold {hands_off} + press {rb} in a car to cycle transmission modes.";
+            out.desc1 = "Hold {hands_off} + press {rs} in a car to cycle transmission modes.";
             out.desc2 = "Applies live and saves to NativeTransmission.ini (requires Hands-Off assigned).";
             return true;
         case PauseRow::KeyShiftUp:

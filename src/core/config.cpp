@@ -992,7 +992,7 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Gamepad gauge cycle button (hold hands_off + press this to cycle HUD, or \"off\").\n"
      "gauge_toggle = B"},
     {"hands_off_mode_switch",
-     "; Opt-in: hold hands_off + press RB in a car to cycle transmission modes (Native Auto / Real Auto / Manual).\n"
+     "; Opt-in: hold hands_off + press R3 in a car to cycle transmission modes (Native Auto / Real Auto / Manual).\n"
      "hands_off_mode_switch = false"},
     {"key_up",
      "; Keyboard or mouse shift-up binding (supports Mouse3/Mouse4/Mouse5, PgUp/PgDn, Num+/-).\n"

@@ -285,6 +285,7 @@ std::string resolve_native_help_token(std::string_view tok, const Config& cfg, b
     if (tok == "hands_off") return std::string(native_pad_blip(cfg.hands_off));
     if (tok == "gauge_pad") return std::string(native_pad_blip(cfg.gauge_toggle));
     if (tok == "rb") return std::string(native_pad_blip(button::kRB));
+    if (tok == "rs") return std::string(native_pad_blip(button::kRS));
     if (tok == "dpad_down") return "~INPUT_FRONTEND_DOWN~";
     if (tok == "dpad_lr") return is_pad ? "~INPUT_FRONTEND_LEFT~ / ~INPUT_FRONTEND_RIGHT~" : "Left/Right";
     if (tok == "key_up") return cfg.keys.up ? key_name(cfg.keys.up) : "Off";

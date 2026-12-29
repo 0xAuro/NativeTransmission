@@ -48,8 +48,8 @@ std::uint64_t g_key = 0;
 std::uint32_t g_texture = 0;
 float g_atlas_w = 0, g_atlas_h = 0;
 AtlasFont g_font;
-AtlasRect g_button{}, g_button_a{}, g_button_rb{};
-bool g_has_button_rb = false;
+AtlasRect g_button{}, g_button_a{}, g_button_rs{};
+bool g_has_button_rs = false;
 std::vector<std::pair<std::string, AtlasRect>> g_atlas_icons;
 std::uint32_t g_cached_cfg_gen = 0;
 std::uint32_t g_cached_gauge_toggle = 0;
@@ -142,10 +142,8 @@ std::uint32_t control_action_for_button(std::uint32_t btn) {
             return game::kInputContextX;
         case button::kY:
             return game::kInputContextY;
-        case button::kLB:
-            return game::kInputFrontendLb;
-        case button::kRB:
-            return game::kInputFrontendRb;
+        case button::kRS:
+            return game::kInputLookBehind;
         default:
             return 0u;
     }
@@ -183,7 +181,8 @@ bool text_prompt_is_valid(std::int32_t handle) {
 
 // Returns true when Tier 1 handled this tick (prompt active, hidden, or waiting
 // for script thread readiness); returns false to fall through to Tier 2/3.
-bool step_text_key_prompt(PromptSlot& slot, bool want, std::uint32_t action, std::uint32_t btn) {
+bool step_text_key_prompt(PromptSlot& slot, bool want, std::uint32_t action, std::uint32_t btn,
+                          bool low_priority = false) {
     if (!g_has_text_key_api || g_text_prompt_failed || action == 0u) {
         text_prompt_hide(slot.text_handle);
         slot.text_action = 0u;
@@ -220,12 +219,16 @@ bool step_text_key_prompt(PromptSlot& slot, bool want, std::uint32_t action, std
     const auto handle = static_cast<std::int32_t>(static_cast<std::uint32_t>(begin.returns[0]));
     if (handle == 0) return true;
 
-    const bool ok = call_prompt_u32_u32(game::native::kUiPromptSetType, handle, 7u) &&
-                    call_prompt_u32_u32(game::native::kUiPromptSetType, handle, 17u) &&
-                    call_prompt_u32_u32(game::native::kUiPromptSetControlAction, handle, action) &&
-                    call_prompt_u32_u32(game::native::kUiPromptSetStandardMode, handle, 0u) &&
-                    call_prompt_u32_u32(game::native::kUiPromptSetText, handle, slot.text_hash) &&
-                    call_prompt_u32(game::native::kUiPromptEndRegistration, handle);
+    bool ok = call_prompt_u32_u32(game::native::kUiPromptSetType, handle, 7u) &&
+              call_prompt_u32_u32(game::native::kUiPromptSetType, handle, 17u) &&
+              call_prompt_u32_u32(game::native::kUiPromptSetControlAction, handle, action) &&
+              call_prompt_u32_u32(game::native::kUiPromptSetStandardMode, handle, 0u) &&
+              call_prompt_u32_u32(game::native::kUiPromptSetText, handle, slot.text_hash);
+    if (ok && low_priority) {
+        // Priority 0 (PP_Low): automatically yields to higher-priority world/marker prompts on the same button.
+        (void)call_prompt_u32_u32(game::native::kUiPromptSetPriority, handle, 0u);
+    }
+    ok = ok && call_prompt_u32(game::native::kUiPromptEndRegistration, handle);
     if (!ok) {
         std::int32_t tmp = handle;
         text_prompt_hide(tmp);
@@ -257,8 +260,9 @@ bool native_prompt_is_shown(std::uint32_t id) {
     return g_ui.prompt_shown(g_ui.ctx, id, &shown) == VISE_OK && shown != 0;
 }
 
-bool step_native_prompt(PromptSlot& slot, bool want, std::uint32_t action, std::uint32_t btn) {
-    if (step_text_key_prompt(slot, want, action, btn)) {
+bool step_native_prompt(PromptSlot& slot, bool want, std::uint32_t action, std::uint32_t btn,
+                        bool low_priority = false) {
+    if (step_text_key_prompt(slot, want, action, btn, low_priority)) {
         if (slot.native_id != 0u) {
             native_prompt_hide(slot.native_id);
             slot.native_action = 0u;
@@ -585,7 +589,7 @@ bool take(const vise_gameui_atlas& a, std::string& why) {
         why = "no " + icon + " picture";
         return false;
     }
-    g_has_button_rb = find_icon(a, atlas_button_icon(button_name(button::kRB)), g_button_rb);
+    g_has_button_rs = find_icon(a, atlas_button_icon(button_name(button::kRS)), g_button_rs);
     g_font = std::move(fonts[static_cast<std::size_t>(pick)]);
     g_key = a.key;
     g_texture = a.texture_hash;
@@ -681,19 +685,19 @@ void VISE_CALL tick(void* /*user*/, double dt) {
 
     const bool active_mode = g_cached_mode_switch;
     const bool want_mode = active_mode && s.mode_switch_prompt.load(kRelaxed) && in_car_visible;
-    const std::uint32_t mode_action = active_mode ? control_action_for_button(button::kRB) : 0u;
+    const std::uint32_t mode_action = active_mode ? control_action_for_button(button::kRS) : 0u;
 
-    // Register CAR GAUGE first, then TOGGLE TRANSMISSION so the native prompt
-    // stack places TOGGLE TRANSMISSION [RB] right above CAR GAUGE [B].
+    // Register CAR GAUGE first, then TOGGLE TRANSMISSION (low priority so any
+    // world/marker prompt using R3 automatically hides it and takes priority).
     const bool gauge_native = active_gauge
                                   ? step_native_prompt(g_gauge_slot, want_gauge, gauge_action, g_cached_gauge_toggle)
                                   : (hide_prompt_slot(g_gauge_slot), true);
-    const bool mode_native = active_mode ? step_native_prompt(g_mode_slot, want_mode, mode_action, button::kRB)
+    const bool mode_native = active_mode ? step_native_prompt(g_mode_slot, want_mode, mode_action, button::kRS, true)
                                          : (hide_prompt_slot(g_mode_slot), true);
     if (gauge_native && mode_native) return;
 
     const bool need_atlas_gauge = active_gauge && !gauge_native && want_gauge;
-    const bool need_atlas_mode = active_mode && !mode_native && want_mode && g_has_button_rb;
+    const bool need_atlas_mode = active_mode && !mode_native && want_mode && g_has_button_rs;
     const bool want_atlas = need_atlas_gauge || need_atlas_mode;
     if (!g_has_game_atlas_api) return;
     ensure_atlas_prompt_observer();
@@ -767,10 +771,10 @@ void VISE_CALL tick(void* /*user*/, double dt) {
         }
         next_y_pct -= row_step_pct;
     }
-    if (g_latched_atlas_mode && g_has_button_rb) {
+    if (g_latched_atlas_mode && g_has_button_rs) {
         const PromptRow row = prompt_row(place.vw, place.vh, place.x_pct, next_y_pct);
         const auto sprites =
-            prompt_sprites(g_font, g_button_rb, g_button_a, g_atlas_w, g_atlas_h, row, kModeWord, g_alpha);
+            prompt_sprites(g_font, g_button_rs, g_button_a, g_atlas_w, g_atlas_h, row, kModeWord, g_alpha);
         for (const Sprite& sp : sprites) {
             if (!draw(sp, place.vw, place.vh)) {
                 g_state = Atlas::Never;
@@ -791,7 +795,7 @@ void game_prompt_install(const vise_host_api_v1* host) {
     g_cached_mode_switch = config().hands_off_mode_switch;
     g_cached_gauge_init = true;
     g_atlas_icons.clear();
-    g_has_button_rb = false;
+    g_has_button_rs = false;
 
     g_gauge_slot = PromptSlot{kWordZ};
     g_mode_slot = PromptSlot{kModeWordZ};
@@ -883,7 +887,7 @@ void game_prompt_shutdown(const vise_host_api_v1* host) {
     shutdown_prompt_slot(g_gauge_slot);
     shutdown_prompt_slot(g_mode_slot);
     g_atlas_icons.clear();
-    g_has_button_rb = false;
+    g_has_button_rs = false;
     g_cached_gauge_init = false;
     g_cached_mode_switch = false;
     g_has_text_key_api = false;
