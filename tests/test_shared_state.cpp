@@ -226,6 +226,9 @@ TEST_CASE("manual trigger routing suppresses brake-as-reverse in forward gears a
           TriggerOut{24000, 26000});
     CHECK(route_manual_triggers(24000, 10000, false, 0.0f, 0, false, false, std::nullopt, true) ==
           TriggerOut{0, 10000});
+    // Stopped with firm Brake + Gas passes both through for a clean native standing burnout (no brake flicker).
+    CHECK(route_manual_triggers(24000, 26000, false, 0.0f, 0, false, false, std::nullopt, false) ==
+          TriggerOut{24000, 26000});
 
     // Reverse gear, moving backward: RT drives reverse (sent as LT), LT brakes (sent as RT).
     CHECK(route_manual_triggers(0, 25000, true, 4.0f) == TriggerOut{25000, 0});

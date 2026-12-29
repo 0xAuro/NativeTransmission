@@ -207,6 +207,9 @@ inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt
         if (moving_bwd) {
             return {std::int16_t{0}, raw_lt > eff_rt ? raw_lt : eff_rt};
         }
+        // Stopped in a forward gear with firm Brake + Gas: pass both triggers through so
+        // the game's native standing burnout holds the front brakes solidly without flickering.
+        if (raw_rt >= 19000) return {raw_lt, eff_rt};
         return {std::int16_t{0}, eff_rt};
     }
     const std::int16_t fwd_rt = eff_rt > floor_rt ? eff_rt : floor_rt;

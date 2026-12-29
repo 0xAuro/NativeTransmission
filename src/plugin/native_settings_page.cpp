@@ -169,7 +169,7 @@ constexpr std::array<const char*, 3> kStartGearOpts = {"1st Gear", "Neutral (N)"
 constexpr std::array<const char*, 3> kEngineBrakeOpts = {"Off", "Normal", "Strong"};
 constexpr std::array<const char*, 3> kAutoHoldGearOpts = {"Off", "No Upshift", "Lock Gear"};
 constexpr std::array<const char*, 4> kLaunchModeOpts = {"Off", "Classic", "Sport", "Aggressive"};
-constexpr std::array<const char*, 2> kLaunchTriggerOpts = {"LT + RT", "A + RT"};
+constexpr std::array<const char*, 2> kLaunchTriggerOpts = {"Brake + Gas", "Handbrake + Gas"};
 constexpr std::array<const char*, 3> kBurnoutModeOpts = {"Off", "Two-Pedal", "Line-Lock"};
 constexpr std::array<const char*, 3> kRevLimiterOpts = {"Stock", "Soft", "Hard"};
 constexpr std::array<const char*, 3> kExhaustFlameOpts = {"Off", "Quickshift", "Backfire"};
@@ -303,6 +303,7 @@ std::string resolve_native_help_token(std::string_view tok, const Config& cfg, b
         if (tok == "fast_step") return "Shift";
         if (tok == "throttle") return "W";
         if (tok == "brake") return "S";
+        if (tok == "handbrake") return "Space";
         if (tok == "active_shift_up") return cfg.keys.up ? key_name(cfg.keys.up) : "Off";
         if (tok == "active_shift_down") return cfg.keys.down ? key_name(cfg.keys.down) : "Off";
         if (tok == "clutch") return cfg.keys.clutch ? key_name(cfg.keys.clutch) : "Off";
@@ -314,6 +315,7 @@ std::string resolve_native_help_token(std::string_view tok, const Config& cfg, b
     if (tok == "fast_step") return "~INPUT_FRONTEND_ACCEPT~";
     if (tok == "throttle") return "~INPUT_VEH_ACCELERATE~";
     if (tok == "brake") return "~INPUT_VEH_BRAKE~";
+    if (tok == "handbrake") return "~INPUT_VEH_HANDBRAKE~";
     if (tok == "active_shift_up") return std::string(native_pad_blip(cfg.shift_up));
     if (tok == "active_shift_down") return std::string(native_pad_blip(cfg.shift_down));
     if (tok == "clutch") return std::string(native_pad_blip(cfg.clutch));
