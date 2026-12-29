@@ -104,6 +104,8 @@ void set_config(const Config& c) {
     g_shared.live_auto_hold_gear.store(c.auto_hold_gear, std::memory_order_relaxed);
     g_shared.live_auto_sport_mode.store(c.auto_sport_mode, std::memory_order_relaxed);
     g_shared.live_real_world_tunes.store(c.real_world_tunes, std::memory_order_relaxed);
+    g_shared.live_tyre_heat.store(c.tyre_heat, std::memory_order_relaxed);
+    g_shared.live_rear_wheel_steering.store(c.rear_wheel_steering, std::memory_order_relaxed);
     g_shared.live_launch_control.store(static_cast<std::uint8_t>(c.launch_control), std::memory_order_relaxed);
     g_shared.live_launch_trigger.store(static_cast<std::uint8_t>(c.launch_trigger), std::memory_order_relaxed);
     g_shared.live_launch_rpm_pct.store(c.launch_rpm_pct);

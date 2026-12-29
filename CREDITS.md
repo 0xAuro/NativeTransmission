@@ -19,7 +19,8 @@
 - **DriveLab** by **DriveLab contributors**: https://codefloe.com/eswrg1243124srg/DriveLab (MIT).
   Native continuous exhaust & engine volume mixer hook (`0x83cad0`), real-world 176-vehicle gearing/powerband
   tuning curves & torque-capacity gate sync, per-wheel Traction Control (TCS) & Look-Ahead Drift Assist models,
-  and impulse-trigger tire-slip / TCS / ABS feedback.
+  impulse-trigger tire-slip / TCS / ABS feedback, per-wheel tyre heat simulation (`0x5191270`), and speed-sensitive
+  rear-wheel steering (`0x5135ca0`).
 - **SafetyHook** by **cursey**: https://github.com/cursey/safetyhook (BSL-1.0) with **Zydis** (MIT).
   Mid-function hooking for per-wheel telemetry, line-lock/ESC intervention, free-rev audio pitch, and dashboard sensors.
 - **MinHook** by **Tsuda Kageyu**: https://github.com/TsudaKageyu/minhook (BSD-2-Clause). Inline hooks on

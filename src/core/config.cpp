@@ -85,6 +85,8 @@ KeyMatch apply_bool_key(Config& cfg, std::string_view key, std::string_view valu
         {"auto_temp_manual", &Config::auto_temp_manual},
         {"auto_sport_mode", &Config::auto_sport_mode},
         {"real_world_tunes", &Config::real_world_tunes},
+        {"tyre_heat", &Config::tyre_heat},
+        {"rear_wheel_steering", &Config::rear_wheel_steering},
         {"launch_turbo_spool", &Config::launch_turbo_spool},
         {"free_rev_audio", &Config::free_rev_audio},
         {"exhaust_on_stock", &Config::exhaust_on_stock},
@@ -687,6 +689,14 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Real-world powerband & gearing tunes for 176 vehicles (MIT DriveLab).\n"
      "; Restores stock automatically in mod shops or when toggled false.\n"
      "real_world_tunes = false"},
+    {"tyre_heat",
+     "; Tyre heat simulation: sustained wheelspin & hard sliding warms tyres and reduces grip up to 15% (MIT "
+     "DriveLab).\n"
+     "tyre_heat = false"},
+    {"rear_wheel_steering",
+     "; Speed-sensitive rear-wheel steering (4WS) on 10 supported performance vehicles (MIT DriveLab).\n"
+     "; Counter-steers at low speed for tight turns and steers in-phase at highway speed for stability.\n"
+     "rear_wheel_steering = false"},
     {"launch_control",
      "; Launch control mode: off, classic, sport, or aggressive.\n"
      "launch_control = off"},

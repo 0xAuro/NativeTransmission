@@ -8,6 +8,7 @@
 #include <cstring>
 #include <safetyhook.hpp>
 
+#include "core/chassis_physics.hpp"
 #include "core/game_facts.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/vise_util.hpp"
@@ -40,6 +41,8 @@ SafetyHookMid g_dash_hook;
 SafetyHookMid g_mix_hook;
 SafetyHookMid g_exhaust_reverb_hook;
 SafetyHookInline g_exhaust_vol_hook;
+SafetyHookInline g_tyre_heat_hook;
+SafetyHookInline g_rear_steer_hook;
 SafetyHookMid g_disable_ctrl_hook;
 SafetyHookMid g_open_list_hook;
 SafetyHookMid g_close_list_hook;
@@ -659,6 +662,310 @@ void on_close_list(SafetyHookContext&) {
     }
 }
 
+// ---- 9. Tyre Heat Simulation (0x5191270) & Rear-Wheel Steering (0x5135ca0) --
+// Ported from DriveLab (MIT License). Exact build 1.0.2.1 byte signatures are
+// verified before installing; on any mismatch the hook stays uninstalled.
+std::atomic<bool> g_tyre_heat_on{false};
+std::atomic<bool> g_rear_steer_on{false};
+std::atomic<std::uint32_t> g_chassis_model_joaat{0u};
+std::atomic<float> g_chassis_fwd_ms{0.0f};
+std::atomic<float> g_chassis_slide_deg{0.0f};
+std::atomic<std::uint64_t> g_chassis_stamp_ms{0u};
+
+// Tyre heat hook state (accessed on the player vehicle's physics thread)
+std::atomic<std::uintptr_t> g_tyre_touched{0u};
+std::atomic<bool> g_tyre_faulted{false};
+TyreHeatModel g_tyre_models[8]{};
+std::uintptr_t g_tyre_heated_veh = 0u;
+std::int64_t g_tyre_last_qpc = 0;
+struct TyreWritten {
+    std::uintptr_t wheel = 0u;
+    float ours = 0.0f;
+    float own = 0.0f;
+};
+TyreWritten g_tyre_written[8]{};
+
+// Rear-wheel steering hook state (accessed on the player vehicle's physics thread)
+std::atomic<bool> g_rear_straight{true};
+std::atomic<bool> g_rear_faulted{false};
+RearSteerModel g_rear_model{};
+std::uintptr_t g_rear_steered_veh = 0u;
+std::int64_t g_rear_last_qpc = 0;
+struct RearWritten {
+    std::uintptr_t wheel = 0u;
+    std::uint32_t bits = 0u;
+};
+RearWritten g_rear_written[4]{};
+
+bool chassis_stamp_fresh() noexcept {
+    const std::uint64_t stamp = g_chassis_stamp_ms.load(std::memory_order_relaxed);
+    if (stamp == 0u) return false;
+    const std::uint64_t now = GetTickCount64();
+    return now >= stamp && (now - stamp) <= 250u;
+}
+
+float step_qpc_dt(std::int64_t& last_qpc) noexcept {
+    LARGE_INTEGER now{}, freq{};
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    const float dt =
+        (last_qpc != 0 && freq.QuadPart > 0)
+            ? static_cast<float>(static_cast<double>(now.QuadPart - last_qpc) / static_cast<double>(freq.QuadPart))
+            : 0.0f;
+    last_qpc = now.QuadPart;
+    return dt;
+}
+
+bool tyre_heat_layout_ok() {
+    static constexpr std::uint8_t kSigPrepare[34] = {
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x78, 0xc5,
+        0x78, 0x29, 0x44, 0x24, 0x60, 0xc5, 0xf8, 0x29, 0x7c, 0x24, 0x50, 0xc5, 0xf8, 0x29, 0x74, 0x24, 0x40,
+    };
+    static constexpr std::uint8_t kSigGripStore[39] = {
+        0xc5, 0xfa, 0x10, 0x87, 0xc4, 0x02, 0x00, 0x00, 0xc5, 0xc2, 0x5c, 0x8f, 0xd8,
+        0x02, 0x00, 0x00, 0x48, 0x89, 0xd9, 0xc4, 0xc1, 0x7a, 0x58, 0x84, 0x24, 0xe0,
+        0x0b, 0x00, 0x00, 0xc4, 0xe3, 0x79, 0x21, 0xc1, 0x10, 0xc5, 0xf8, 0x5f, 0xc6,
+    };
+    static constexpr std::uint8_t kSigGripUse[13] = {
+        0xc5, 0xb2, 0x59, 0x4e, 0x20, 0xc5, 0xfa, 0x59, 0x86, 0x00, 0x01, 0x00, 0x00,
+    };
+    return bytes_eq(game::ecs::kTyrePrepareRva, kSigPrepare, sizeof(kSigPrepare)) &&
+           bytes_eq(0x51913ebu, kSigGripStore, sizeof(kSigGripStore)) &&
+           bytes_eq(0x4ea9fa3u, kSigGripUse, sizeof(kSigGripUse));
+}
+
+struct PhysicsWheels {
+    std::uintptr_t vehicle = 0u;
+    int count = 0;
+    const std::uintptr_t* list = nullptr;
+};
+
+PhysicsWheels read_step_wheels(std::uintptr_t step) {
+    if (!ptr_ok(step)) return {};
+    const std::uintptr_t comp = rd<std::uintptr_t>(step, 0x10);
+    if (!ptr_ok(comp)) return {};
+    return {rd<std::uintptr_t>(comp, 0x08) & ~static_cast<std::uintptr_t>(15u), rd<int>(comp, 0x94),
+            rd<const std::uintptr_t*>(comp, 0x98)};
+}
+
+void tyre_restore_seh(std::uintptr_t step, std::uintptr_t touched) {
+    __try {
+        const PhysicsWheels w = read_step_wheels(step);
+        if (w.vehicle != touched) return;
+        if (w.list && ptr_ok(reinterpret_cast<std::uintptr_t>(w.list)) && w.count > 0 && w.count <= 8) {
+            for (int i = 0; i < w.count; ++i) {
+                const std::uintptr_t wh = w.list[i];
+                if (!ptr_ok(wh)) continue;
+                for (const TyreWritten& one : g_tyre_written) {
+                    if (one.wheel == wh) {
+                        auto& grip = *reinterpret_cast<float*>(wh + 0xbe0);
+                        if (grip == one.ours) grip = one.own;
+                    }
+                }
+            }
+        }
+        std::memset(g_tyre_written, 0, sizeof(g_tyre_written));
+        g_tyre_touched.store(0u, std::memory_order_release);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_tyre_faulted.store(true, std::memory_order_relaxed);
+        g_tyre_touched.store(0u, std::memory_order_release);
+    }
+}
+
+void tyre_apply_seh(std::uintptr_t step, std::uint32_t target_ecs) {
+    __try {
+        const PhysicsWheels w = read_step_wheels(step);
+        if (!ptr_ok(w.vehicle) || rd<std::uint32_t>(w.vehicle, 0x9c) != target_ecs) return;
+        if (w.count < 4 || w.count > 8 || !w.list || !ptr_ok(reinterpret_cast<std::uintptr_t>(w.list))) return;
+        if (g_tyre_heated_veh != w.vehicle) {
+            for (auto& m : g_tyre_models) m.reset();
+            g_tyre_heated_veh = w.vehicle;
+            g_tyre_last_qpc = 0;
+        }
+        bool driven = false;
+        float speed = 0.0f;
+        for (int i = 0; i < w.count; ++i) {
+            const std::uintptr_t wheel = w.list[i];
+            if (!ptr_ok(wheel) || rd<std::uintptr_t>(wheel, 0x1160) != w.vehicle) {
+                g_tyre_faulted.store(true, std::memory_order_relaxed);
+                return;
+            }
+            driven |= (rd<std::uint32_t>(wheel, 0x1198) & 0x10u) != 0u;
+            speed = std::max(speed, std::fabs(rd<float>(wheel, 0xb94)));
+        }
+        if (!driven) return;
+        const float dt = step_qpc_dt(g_tyre_last_qpc);
+        for (int i = 0; i < w.count; ++i) {
+            const std::uintptr_t wheel = w.list[i];
+            const float radius = rd<float>(wheel, 0x1290);
+            const float along = rd<float>(wheel, 0xb94);
+            const float across = rd<float>(wheel, 0xb90);
+            const float spin = rd<float>(wheel, 0x14);
+            TyreHeatInput in{};
+            in.rub_mps = std::hypot(spin * radius - along, across);
+            in.speed_mps = speed;
+            in.grounded = rd<std::uint32_t>(wheel, 0xa0) != 0u && radius > 0.1f && radius < 3.0f;
+            const float grip = g_tyre_models[i].step(in, dt);
+            auto& stored = *reinterpret_cast<float*>(wheel + 0xbe0);
+            if (!std::isfinite(stored) || stored < 0.0f || stored >= 10.0f) {
+                g_tyre_faulted.store(true, std::memory_order_relaxed);
+                return;
+            }
+            const float ours = stored * grip;
+            if (ours == stored) continue;
+            g_tyre_written[i] = {wheel, ours, stored};
+            g_tyre_touched.store(w.vehicle, std::memory_order_release);
+            stored = ours;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_tyre_faulted.store(true, std::memory_order_relaxed);
+    }
+}
+
+std::uintptr_t on_tyre_prepare(std::uintptr_t step, std::uintptr_t out, std::uintptr_t c, std::uintptr_t d) {
+    InflightGuard guard;
+    const std::uintptr_t touched = g_tyre_touched.load(std::memory_order_acquire);
+    if (touched != 0u) {
+        tyre_restore_seh(step, touched);
+    }
+    const std::uintptr_t result = g_tyre_heat_hook.call<std::uintptr_t>(step, out, c, d);
+    if (!g_stopping.load(std::memory_order_acquire) && g_tyre_heat_on.load(std::memory_order_relaxed) &&
+        !g_tyre_faulted.load(std::memory_order_relaxed) && g_tyre_touched.load(std::memory_order_acquire) == 0u) {
+        const std::uint32_t target_ecs = g_target_ecs.load(std::memory_order_relaxed);
+        if (target_ecs != 0u && chassis_stamp_fresh()) {
+            tyre_apply_seh(step, target_ecs);
+        }
+    }
+    return result;
+}
+
+bool rear_steer_layout_ok() {
+    static constexpr std::uint8_t kSigSteerWheels[36] = {
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0x28, 0x01, 0x00,
+        0x00, 0xc5, 0x78, 0x29, 0xbc, 0x24, 0x10, 0x01, 0x00, 0x00, 0xc5, 0x78, 0x29, 0xb4, 0x24, 0x00, 0x01, 0x00,
+    };
+    static constexpr std::uint8_t kSigSetAngle[29] = {
+        0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x60, 0xc5, 0x78, 0x29, 0x4c,
+        0x24, 0x50, 0xc5, 0x78, 0x29, 0x44, 0x24, 0x40, 0xc5, 0xf8, 0x29, 0x7c, 0x24, 0x30,
+    };
+    static constexpr std::uint8_t kSigHeading[25] = {
+        0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0x90, 0x00, 0x00, 0x00, 0xc5, 0x78, 0x29,
+        0xa4, 0x24, 0x80, 0x00, 0x00, 0x00, 0xc5, 0x78, 0x29, 0x5c, 0x24, 0x70,
+    };
+    static constexpr std::uint8_t kSigSteerLoop[23] = {
+        0x48, 0x8b, 0x83, 0x98, 0x11, 0x00, 0x00, 0xa8, 0x08, 0x75, 0x24, 0xc5,
+        0xf0, 0x57, 0xc9, 0x48, 0x89, 0xd9, 0xe8, 0x62, 0x04, 0x00, 0x00,
+    };
+    static constexpr std::uint8_t kSigAngleStore[24] = {
+        0xc5, 0xf8, 0x28, 0xc8, 0xc5, 0xf9, 0x7e, 0xc8, 0xc5, 0xfa, 0x11, 0x81,
+        0xc4, 0x12, 0x00, 0x00, 0xc5, 0xfa, 0x11, 0x89, 0xbc, 0x12, 0x00, 0x00,
+    };
+    return bytes_eq(game::ecs::kSteerWheelsRva, kSigSteerWheels, sizeof(kSigSteerWheels)) &&
+           bytes_eq(0x5136380u, kSigSetAngle, sizeof(kSigSetAngle)) &&
+           bytes_eq(0x5138250u, kSigHeading, sizeof(kSigHeading)) &&
+           bytes_eq(0x5135f07u, kSigSteerLoop, sizeof(kSigSteerLoop)) &&
+           bytes_eq(0x5136691u, kSigAngleStore, sizeof(kSigAngleStore));
+}
+
+float wheel_heading_per_angle(std::uintptr_t wheel) noexcept {
+    const float k = rd<float>(wheel, 0x1300);
+    return (std::isfinite(k) && k > 0.0f) ? (0.75f * k + 0.25f) / k : 1.0f;
+}
+
+void rear_steer_apply_seh(std::uintptr_t comp, std::uint32_t target_ecs, const RearSteerCar& car, bool on) {
+    __try {
+        if (!ptr_ok(comp)) return;
+        const std::uintptr_t veh = rd<std::uintptr_t>(comp, 0x08) & ~static_cast<std::uintptr_t>(15u);
+        if (!ptr_ok(veh) || rd<std::uint32_t>(veh, 0x9c) != target_ecs) return;
+        if (g_rear_steered_veh != veh) {
+            g_rear_model.reset();
+            g_rear_steered_veh = veh;
+            g_rear_last_qpc = 0;
+            std::memset(g_rear_written, 0, sizeof(g_rear_written));
+        }
+        if (!on && g_rear_model.angle() == 0.0f) {
+            g_rear_straight.store(true, std::memory_order_relaxed);
+            return;
+        }
+        const int count = rd<int>(comp, 0x94);
+        const auto* wheels = rd<const std::uintptr_t*>(comp, 0x98);
+        if (count < 3 || count > 8 || !wheels || !ptr_ok(reinterpret_cast<std::uintptr_t>(wheels))) {
+            g_rear_faulted.store(true, std::memory_order_relaxed);
+            return;
+        }
+        std::uintptr_t rear[4]{};
+        int rears = 0;
+        int fronts = 0;
+        RearSteerInput in{};
+        in.enabled = on;
+        for (int i = 0; i < count; ++i) {
+            const std::uintptr_t w = wheels[i];
+            if (!ptr_ok(w)) {
+                g_rear_faulted.store(true, std::memory_order_relaxed);
+                return;
+            }
+            const std::uint32_t flags = rd<std::uint32_t>(w, 0x1198);
+            if ((flags & 0x04u) != 0u) {
+                if ((flags & 0x08u) != 0u) return;  // game steers these rear wheels natively
+                if (rears == 4) {
+                    g_rear_faulted.store(true, std::memory_order_relaxed);
+                    return;
+                }
+                rear[rears++] = w;
+                in.grounded |= rd<std::uint32_t>(w, 0xa0) != 0u;
+            } else if ((flags & 0x08u) != 0u) {
+                in.front_rad += rd<float>(w, 0x12c4) * wheel_heading_per_angle(w);
+                ++fronts;
+            }
+        }
+        if (rears == 0 || fronts == 0) return;
+        in.front_rad /= static_cast<float>(fronts);
+        constexpr float kMsToMph = 2.23693629f;
+        in.speed_mph = g_chassis_fwd_ms.load(std::memory_order_relaxed) * kMsToMph;
+        in.slide_deg = g_chassis_slide_deg.load(std::memory_order_relaxed);
+        const float dt = step_qpc_dt(g_rear_last_qpc);
+        const float angle = g_rear_model.step(car, in, dt);
+        for (int i = 0; i < rears; ++i) {
+            auto& stored = *reinterpret_cast<float*>(rear[i] + 0x12bc);
+            std::uint32_t bits = 0u;
+            std::memcpy(&bits, &stored, sizeof(bits));
+            if (g_rear_written[i].wheel == rear[i] && g_rear_written[i].bits == bits) {
+                g_rear_faulted.store(true, std::memory_order_relaxed);
+                return;
+            }
+            if (!std::isfinite(stored) || std::fabs(stored) >= 0.5f) {
+                g_rear_faulted.store(true, std::memory_order_relaxed);
+                return;
+            }
+            const float with = stored + angle / wheel_heading_per_angle(rear[i]);
+            if (with == stored) {
+                g_rear_written[i] = {};
+                continue;
+            }
+            stored = with;
+            std::memcpy(&g_rear_written[i].bits, &with, sizeof(with));
+            g_rear_written[i].wheel = rear[i];
+        }
+        g_rear_straight.store(false, std::memory_order_relaxed);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_rear_faulted.store(true, std::memory_order_relaxed);
+    }
+}
+
+void on_steer_wheels(std::uintptr_t component, float steer, float handbrake_steer, float correction, int mode,
+                     const void* wheel_speeds) {
+    InflightGuard guard;
+    g_rear_steer_hook.call<void>(component, steer, handbrake_steer, correction, mode, wheel_speeds);
+    if (g_stopping.load(std::memory_order_acquire) || g_rear_faulted.load(std::memory_order_relaxed)) return;
+    const std::uint32_t target_ecs = g_target_ecs.load(std::memory_order_relaxed);
+    if (target_ecs == 0u || !chassis_stamp_fresh()) return;
+    const RearSteerCar* car = find_rear_steer_car(g_chassis_model_joaat.load(std::memory_order_relaxed));
+    if (!car) return;
+    const bool on = g_rear_steer_on.load(std::memory_order_relaxed);
+    if (!on && g_rear_straight.load(std::memory_order_relaxed)) return;
+    rear_steer_apply_seh(component, target_ecs, *car, on);
+}
+
 }  // namespace
 
 void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
@@ -695,7 +1002,7 @@ void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
                         ? 1
                         : 0;
     }
-    int ok_vol = 0;
+    int ok_vol = 0, ok_tyre = 0, ok_rear = 0;
     if (exhaust_vol_layout_ok()) {
         auto res = safetyhook::InlineHook::create(reinterpret_cast<void*>(g_base + game::ecs::kAudioVolumesRva),
                                                   reinterpret_cast<void*>(&on_audio_volumes));
@@ -704,6 +1011,26 @@ void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
             ok_vol = 1;
         } else {
             MT_WARN("mid_hooks: inline hook exhaust_vol failed");
+        }
+    }
+    if (tyre_heat_layout_ok()) {
+        auto res = safetyhook::InlineHook::create(reinterpret_cast<void*>(g_base + game::ecs::kTyrePrepareRva),
+                                                  reinterpret_cast<void*>(&on_tyre_prepare));
+        if (res) {
+            g_tyre_heat_hook = std::move(*res);
+            ok_tyre = 1;
+        } else {
+            MT_WARN("mid_hooks: inline hook tyre_heat failed");
+        }
+    }
+    if (rear_steer_layout_ok()) {
+        auto res = safetyhook::InlineHook::create(reinterpret_cast<void*>(g_base + game::ecs::kSteerWheelsRva),
+                                                  reinterpret_cast<void*>(&on_steer_wheels));
+        if (res) {
+            g_rear_steer_hook = std::move(*res);
+            ok_rear = 1;
+        } else {
+            MT_WARN("mid_hooks: inline hook rear_steer failed");
         }
     }
     int ok_ctrl = 0, ok_list = 0;
@@ -747,8 +1074,9 @@ void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
             ok_list = 1;
         }
     }
-    MT_INFO("mid_hooks: wheel=%d brake=%d rpm=%d turbo=%d dash=%d mix=%d reverb=%d vol=%d ctrl=%d list=%d", ok_wheel,
-            ok_brake, ok_rpm, ok_turbo, ok_dash, ok_mix, ok_reverb, ok_vol, ok_ctrl, ok_list);
+    MT_INFO(
+        "mid_hooks: wheel=%d brake=%d rpm=%d turbo=%d dash=%d mix=%d reverb=%d vol=%d tyre=%d rear=%d ctrl=%d list=%d",
+        ok_wheel, ok_brake, ok_rpm, ok_turbo, ok_dash, ok_mix, ok_reverb, ok_vol, ok_tyre, ok_rear, ok_ctrl, ok_list);
 }
 
 void mid_hooks_remove() {
@@ -761,13 +1089,17 @@ void mid_hooks_remove() {
     g_target_audio_owner.store(0, std::memory_order_relaxed);
     g_player_enclosure.store(0.0f, std::memory_order_relaxed);
     g_exhaust_vol_db.store(0.0f, std::memory_order_relaxed);
+    g_tyre_heat_on.store(false, std::memory_order_relaxed);
+    g_rear_steer_on.store(false, std::memory_order_relaxed);
+    g_chassis_model_joaat.store(0u, std::memory_order_relaxed);
+    g_chassis_stamp_ms.store(0u, std::memory_order_relaxed);
     g_veh_accel_disabled_ms.store(0, std::memory_order_relaxed);
     g_list_menu_open.store(false, std::memory_order_relaxed);
     const std::uint64_t deadline = GetTickCount64() + 500u;
     while (g_inflight.load(std::memory_order_acquire) != 0u && GetTickCount64() < deadline) {
         Sleep(1);
     }
-    const std::uintptr_t targets[11] = {
+    const std::uintptr_t targets[13] = {
         g_wheel_hook ? g_wheel_hook.target_address() : 0u,
         g_brake_hook ? g_brake_hook.target_address() : 0u,
         g_rpm_hook ? g_rpm_hook.target_address() : 0u,
@@ -776,6 +1108,8 @@ void mid_hooks_remove() {
         g_mix_hook ? g_mix_hook.target_address() : 0u,
         g_exhaust_reverb_hook ? g_exhaust_reverb_hook.target_address() : 0u,
         g_exhaust_vol_hook ? g_exhaust_vol_hook.target_address() : 0u,
+        g_tyre_heat_hook ? g_tyre_heat_hook.target_address() : 0u,
+        g_rear_steer_hook ? g_rear_steer_hook.target_address() : 0u,
         g_disable_ctrl_hook ? g_disable_ctrl_hook.target_address() : 0u,
         g_open_list_hook ? g_open_list_hook.target_address() : 0u,
         g_close_list_hook ? g_close_list_hook.target_address() : 0u,
@@ -789,6 +1123,8 @@ void mid_hooks_remove() {
         g_mix_hook.reset();
         g_exhaust_reverb_hook.reset();
         g_exhaust_vol_hook.reset();
+        g_tyre_heat_hook.reset();
+        g_rear_steer_hook.reset();
         g_disable_ctrl_hook.reset();
         g_open_list_hook.reset();
         g_close_list_hook.reset();
@@ -828,6 +1164,17 @@ void mid_hooks_set_reverb_mode(std::uint8_t mode) {
 void mid_hooks_set_exhaust_volume_db(float db) {
     const float clamped = (std::isfinite(db) && db > 0.0f) ? std::clamp(db, 0.0f, 8.0f) : 0.0f;
     g_exhaust_vol_db.store(clamped, std::memory_order_relaxed);
+}
+
+void mid_hooks_set_chassis_physics(bool tyre_heat_on, bool rear_steer_on, std::uint32_t model_joaat,
+                                   float forward_speed_ms, float abs_slide_deg) {
+    g_tyre_heat_on.store(tyre_heat_on, std::memory_order_relaxed);
+    g_rear_steer_on.store(rear_steer_on, std::memory_order_relaxed);
+    g_chassis_model_joaat.store(model_joaat, std::memory_order_relaxed);
+    g_chassis_fwd_ms.store(std::isfinite(forward_speed_ms) ? forward_speed_ms : 0.0f, std::memory_order_relaxed);
+    g_chassis_slide_deg.store((std::isfinite(abs_slide_deg) && abs_slide_deg >= 0.0f) ? abs_slide_deg : 0.0f,
+                              std::memory_order_relaxed);
+    g_chassis_stamp_ms.store(model_joaat != 0u ? GetTickCount64() : 0u, std::memory_order_relaxed);
 }
 
 void mid_hooks_set_wheel_brake(const WheelBrakeCmd& cmd) {

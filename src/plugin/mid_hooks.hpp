@@ -50,6 +50,11 @@ void mid_hooks_set_reverb_mode(std::uint8_t mode);
 // Hooks the continuous mixer at 0x83cad0 (MIT DriveLab), completely separate from Exhaust Dynamics pops.
 void mid_hooks_set_exhaust_volume_db(float db);
 
+// Updates Tyre Heat (0x5191270) and Speed-Sensitive Rear-Wheel Steering (0x5135ca0)
+// physics hooks for the active player vehicle (MIT DriveLab).
+void mid_hooks_set_chassis_physics(bool tyre_heat_on, bool rear_steer_on, std::uint32_t model_joaat,
+                                   float forward_speed_ms, float abs_slide_deg);
+
 // Submits a per-wheel brake/line-lock command (pass wheel_mask=0 to cancel).
 void mid_hooks_set_wheel_brake(const WheelBrakeCmd& cmd);
 

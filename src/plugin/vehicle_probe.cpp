@@ -1096,6 +1096,13 @@ InVehicle probe(double dt) {
                 update_vehicle_tune(veh_lo, veh_hi, speed, s.live_real_world_tunes.load(std::memory_order_relaxed),
                                     service_menu, s.live_log.load(std::memory_order_relaxed), now_t);
             }
+            const bool chassis_ok = driver_seat && !service_menu;
+            const float chassis_slide_deg =
+                speed_vec_ok ? std::fabs(compute_body_slip_angle_deg(local_vx, local_vy)) : 0.0f;
+            mid_hooks_set_chassis_physics(chassis_ok && s.live_tyre_heat.load(std::memory_order_relaxed),
+                                          chassis_ok && s.live_rear_wheel_steering.load(std::memory_order_relaxed),
+                                          chassis_ok ? g_cached_veh_model_joaat : 0u, speed_vec_ok ? local_vy : 0.0f,
+                                          chassis_slide_deg);
 
             // 4. Burnout / Line-Lock, TCS / ESC / Power-Slide Protection & Engine/Jake Braking
             // (Manual & Real Auto drivers only; Native Auto / Stock stays 100% vanilla untouched).
@@ -1376,6 +1383,7 @@ InVehicle probe(double dt) {
         g_coast_rpm_cap = 0.0f;
         mid_hooks_set_target(0, 0, 0, 0, false, 0.0f, false, now_t);
         mid_hooks_set_exhaust_volume_db(0.0f);
+        mid_hooks_set_chassis_physics(false, false, 0u, 0.0f, 0.0f);
         mid_hooks_set_wheel_brake({});
     }
     const bool controlled_in_car =

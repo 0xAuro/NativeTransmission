@@ -126,6 +126,7 @@ endif()
 
 # ---- core: pure logic, no Windows / VISE / game memory -----------------------
 add_library(mt_core STATIC
+    src/core/chassis_physics.cpp
     src/core/config.cpp
     src/core/drivetrain_assist.cpp
     src/core/exhaust_logic.cpp
@@ -203,6 +204,7 @@ if(MT_BUILD_TESTS)
 
     add_executable(mt_tests
         tests/test_main.cpp
+        tests/test_chassis_physics.cpp
         tests/test_config.cpp
         tests/test_drivetrain_suite.cpp
         tests/test_feature_alert.cpp
