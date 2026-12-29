@@ -2492,7 +2492,7 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     u.emplace_back("burble_min_speed_mph", fmt_fixed1(c.burble_min_speed_mph));
     static constexpr std::array<const char*, 4> kReverbIni = {"off", "subtle", "realistic", "loud"};
     const auto rev_idx = static_cast<std::size_t>(c.exhaust_dynamics);
-    u.emplace_back("exhaust_dynamics", rev_idx < kReverbIni.size() ? kReverbIni[rev_idx] : "subtle");
+    u.emplace_back("exhaust_dynamics", rev_idx < kReverbIni.size() ? kReverbIni[rev_idx] : "realistic");
     u.emplace_back("exhaust_flames",
                    c.exhaust_flames == ExhaustFlameMode::Off
                        ? "off"
