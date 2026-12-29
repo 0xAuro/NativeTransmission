@@ -172,6 +172,7 @@ constexpr std::array<const char*, 4> kLaunchModeOpts = {"Off", "Classic", "Sport
 constexpr std::array<const char*, 3> kBurnoutModeOpts = {"Off", "Two-Pedal", "Line-Lock"};
 constexpr std::array<const char*, 3> kRevLimiterOpts = {"Stock", "Soft", "Hard"};
 constexpr std::array<const char*, 3> kExhaustFlameOpts = {"Off", "Quickshift", "Backfire"};
+constexpr std::array<const char*, 4> kExhaustDynamicsOpts = {"Off", "Subtle", "Realistic", "Loud"};
 constexpr std::array<const char*, 3> kExhaustSmokeOpts = {"Off", "Free Rev", "Under Load"};
 constexpr std::array<const char*, 3> kAssistLevelOpts = {"Off", "Sport", "Full"};
 constexpr std::array<const char*, 3> kTruckModeOpts = {"Off", "Auto", "Always"};
@@ -615,6 +616,8 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return pct_from_frac(c.burble_min_rpm_pct, 20, 85);
         case PauseRow::BurbleMinSpeedMph:
             return static_cast<std::int32_t>(std::lround(c.burble_min_speed_mph));
+        case PauseRow::ExhaustDynamics:
+            return static_cast<std::int32_t>(c.exhaust_dynamics);
         case PauseRow::ExhaustFlames:
             return static_cast<std::int32_t>(c.exhaust_flames);
         case PauseRow::ExhaustFlameScale:
@@ -903,6 +906,9 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             return false;
         case PauseRow::BurbleMinSpeedMph:
             c.burble_min_speed_mph = static_cast<float>(std::clamp(iv, 0, 80));
+            return false;
+        case PauseRow::ExhaustDynamics:
+            c.exhaust_dynamics = static_cast<ExhaustReverbMode>(std::clamp(iv, 0, 3));
             return false;
         case PauseRow::ExhaustFlames:
             c.exhaust_flames = static_cast<ExhaustFlameMode>(std::clamp(iv, 0, 2));
@@ -1233,7 +1239,7 @@ constexpr std::array<RowSpec, 19> kTabTransmission = {
     bool_spec(PauseRow::AutoBrakeLights),
 };
 
-constexpr std::array<RowSpec, 26> kTabPerformance = {
+constexpr std::array<RowSpec, 27> kTabPerformance = {
     list_spec(PauseRow::LaunchControl, kLaunchModeOpts),
     int_spec(PauseRow::LaunchRpmPct, 30, 90, 5),
     bool_spec(PauseRow::LaunchTurboSpool),
@@ -1241,6 +1247,7 @@ constexpr std::array<RowSpec, 26> kTabPerformance = {
     list_spec(PauseRow::RevLimiter, kRevLimiterOpts),
     bool_spec(PauseRow::FreeRevAudio),
     bool_spec(PauseRow::ExhaustOnStock),
+    list_spec(PauseRow::ExhaustDynamics, kExhaustDynamicsOpts),
     bool_spec(PauseRow::ExhaustPops),
     int_spec(PauseRow::ExhaustPopMin, 0, 6, 1),
     int_spec(PauseRow::ExhaustPopMax, 1, 6, 1),

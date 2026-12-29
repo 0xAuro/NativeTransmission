@@ -42,6 +42,9 @@ void mid_hooks_set_target(std::uint32_t ecs_id, std::uintptr_t gearbox, std::uin
 // Sets the player vehicle's real acoustic enclosure factor (0 = open air, 1 = tunnel/garage).
 void mid_hooks_set_enclosure(float enclosure);
 
+// Sets the tunnel reverb preset (0 = Off, 1 = Subtle, 2 = Realistic, 3 = Loud).
+void mid_hooks_set_reverb_mode(std::uint8_t mode);
+
 // Submits a per-wheel brake/line-lock command (pass wheel_mask=0 to cancel).
 void mid_hooks_set_wheel_brake(const WheelBrakeCmd& cmd);
 

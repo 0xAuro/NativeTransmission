@@ -407,6 +407,11 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Allow Exhaust FX on Stock", "ALLOW EXHAUST FX ON STOCK CARS",
       "Allow pops, burbles & flames on cars without at least a Stage 1 Engine upgrade.",
       "Off (default): requires at least Stage 1 Engine. On: enables on stock cars too.", "", false, true, false}},
+    {PauseRow::ExhaustDynamics,
+     {"Exhaust Dynamics", "EXHAUST ACOUSTIC DYNAMICS",
+      "Adds realistic tunnel, underpass, and wall acoustics to exhaust pops & bangs (Off / Subtle / Realistic / Loud).",
+      "Open air stays crisp; enclosed spaces boost echo and bass on pops & bangs without exaggerating overrun burble.",
+      "", false, false, true}},
     {PauseRow::ExhaustPops,
      {"Exhaust Pops & Bangs", "EXHAUST POPS & BANGS (SHIFTS, LIFT & LIMITER)",
       "Fires loud native bangs + your car's own/mod-shop flames on shifts, lift-offs & limiter.",
@@ -1112,7 +1117,7 @@ void append_performance_rows(const Config& cfg, std::vector<PauseRow>& rows) {
         rows.push_back(PauseRow::LaunchTurboSpool);
     }
     rows.insert(rows.end(), {PauseRow::BurnoutMode, PauseRow::RevLimiter, PauseRow::FreeRevAudio,
-                             PauseRow::ExhaustOnStock, PauseRow::ExhaustPops});
+                             PauseRow::ExhaustOnStock, PauseRow::ExhaustDynamics, PauseRow::ExhaustPops});
     if (cfg.exhaust_pops) {
         rows.push_back(PauseRow::ExhaustPopMin);
         rows.push_back(PauseRow::ExhaustPopMax);
@@ -1295,6 +1300,9 @@ bool reset_single_pause_row(Config& cfg, PauseRow row) {
             return true;
         case PauseRow::BurbleMaxPops:
             cfg.burble_max_pops = def.burble_max_pops;
+            return true;
+        case PauseRow::ExhaustDynamics:
+            cfg.exhaust_dynamics = def.exhaust_dynamics;
             return true;
         case PauseRow::ExhaustFlames:
             cfg.exhaust_flames = def.exhaust_flames;
@@ -1491,6 +1499,9 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
             return true;
         case PauseRow::RevLimiter:
             cfg.rev_limiter = cycle_enum(cfg.rev_limiter, dir, 3);
+            return true;
+        case PauseRow::ExhaustDynamics:
+            cfg.exhaust_dynamics = cycle_enum(cfg.exhaust_dynamics, dir, 4);
             return true;
         case PauseRow::ExhaustFlames:
             cfg.exhaust_flames = cycle_enum(cfg.exhaust_flames, dir, 3);
@@ -2031,6 +2042,8 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
             return {static_cast<std::size_t>(cfg.burnout_mode) + 1, 3};
         case PauseRow::RevLimiter:
             return {static_cast<std::size_t>(cfg.rev_limiter) + 1, 3};
+        case PauseRow::ExhaustDynamics:
+            return {static_cast<std::size_t>(cfg.exhaust_dynamics) + 1, 4};
         case PauseRow::ExhaustFlames:
             return {static_cast<std::size_t>(cfg.exhaust_flames) + 1, 3};
         case PauseRow::ExhaustSmoke:
@@ -2187,6 +2200,18 @@ std::optional<std::string> format_exhaust_label(const Config& cfg, PauseRow row)
             return fmt_pct(cfg.burble_min_rpm_pct);
         case PauseRow::BurbleMinSpeedMph:
             return std::to_string(static_cast<int>(std::lround(cfg.burble_min_speed_mph))) + " mph";
+        case PauseRow::ExhaustDynamics:
+            switch (cfg.exhaust_dynamics) {
+                case ExhaustReverbMode::Off:
+                    return "Off";
+                case ExhaustReverbMode::Subtle:
+                    return "Subtle";
+                case ExhaustReverbMode::Realistic:
+                    return "Realistic";
+                case ExhaustReverbMode::Loud:
+                    return "Loud";
+            }
+            return "Realistic";
         case PauseRow::ExhaustFlames:
             return cfg.exhaust_flames == ExhaustFlameMode::Off
                        ? "Off"
@@ -2450,6 +2475,9 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     u.emplace_back("burble_duration_ms", std::to_string(c.burble_duration_ms));
     u.emplace_back("burble_min_rpm_pct", fmt_fixed2(c.burble_min_rpm_pct));
     u.emplace_back("burble_min_speed_mph", fmt_fixed1(c.burble_min_speed_mph));
+    static constexpr std::array<const char*, 4> kReverbIni = {"off", "subtle", "realistic", "loud"};
+    const auto rev_idx = static_cast<std::size_t>(c.exhaust_dynamics);
+    u.emplace_back("exhaust_dynamics", rev_idx < kReverbIni.size() ? kReverbIni[rev_idx] : "realistic");
     u.emplace_back("exhaust_flames",
                    c.exhaust_flames == ExhaustFlameMode::Off
                        ? "off"
@@ -3019,6 +3047,9 @@ void apply_tuning_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDes
             break;
         case PauseRow::RevLimiter:
             out.desc2 = "Use {dpad_lr} to choose Stock, Soft, or Hard bouncing fuel cut.";
+            break;
+        case PauseRow::ExhaustDynamics:
+            out.desc2 = "Use {dpad_lr} to choose Off, Subtle, Realistic, or Loud exhaust dynamics.";
             break;
         case PauseRow::ExhaustFlames:
             out.desc2 = "Use {dpad_lr} to choose Off, Quickshift, or Backfire supplemental flames.";

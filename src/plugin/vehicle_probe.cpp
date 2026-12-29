@@ -982,7 +982,11 @@ InVehicle probe(double dt) {
                                       s.live_launch_turbo_spool.load(std::memory_order_relaxed);
             mid_hooks_set_target(ecs.ecs_id, ecs.gearbox, ecs.engine, ecs.audio_owner, free_rev_on,
                                  s.free_rev_norm.load(), launch_spool, now_t);
-            update_vehicle_enclosure(veh_lo, veh_hi, now_t);
+            if (s.live_exhaust_dynamics.load(std::memory_order_relaxed) != 0u) {
+                update_vehicle_enclosure(veh_lo, veh_hi, now_t);
+            } else {
+                mid_hooks_set_enclosure(0.0f);
+            }
 
             // 4. Burnout / Line-Lock, TCS / ESC / Power-Slide Protection & Engine/Jake Braking
             // (Manual & Real Auto drivers only; Native Auto / Stock stays 100% vanilla untouched).

@@ -455,6 +455,15 @@ KeyMatch apply_misc_enum_key(Config& cfg, std::string_view key, std::string_view
         };
         return parse_enum_table(cfg.input, v, kMap);
     }
+    if (key == "exhaust_dynamics") {
+        static constexpr std::pair<std::string_view, ExhaustReverbMode> kMap[] = {
+            {"off", ExhaustReverbMode::Off},
+            {"subtle", ExhaustReverbMode::Subtle},
+            {"realistic", ExhaustReverbMode::Realistic},
+            {"loud", ExhaustReverbMode::Loud},
+        };
+        return parse_enum_table(cfg.exhaust_dynamics, v, kMap);
+    }
     if (key == "exhaust_flames") {
         static constexpr std::pair<std::string_view, ExhaustFlameMode> kMap[] = {
             {"off", ExhaustFlameMode::Off},
@@ -720,6 +729,10 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"burble_min_speed_mph",
      "; Minimum road speed (mph) required for overrun burble (0 to 80).\n"
      "burble_min_speed_mph = 15.0"},
+    {"exhaust_dynamics",
+     "; Exhaust acoustic dynamics (tunnel, underpass, and wall echo/bass on pops & bangs): off, subtle, realistic, or "
+     "loud.\n"
+     "exhaust_dynamics = realistic"},
     {"exhaust_flames",
      "; Supplemental stock tailpipe flames (for cars without native flames): off, quickshift, or backfire.\n"
      "exhaust_flames = off"},

@@ -401,10 +401,13 @@ bool exhaust_reverb_layout_ok() {
 }
 
 std::atomic<float> g_player_enclosure{0.0f};
+std::atomic<std::uint8_t> g_reverb_mode{2u};  // 0=Off, 1=Subtle, 2=Realistic, 3=Loud
 
 void on_exhaust_reverb_seh(std::uintptr_t engine, std::uintptr_t init, std::uint32_t event_hash) {
     __try {
-        if (!ptr_ok(engine) || !ptr_ok(init)) return;
+        const std::uint8_t mode = g_reverb_mode.load(std::memory_order_relaxed);
+        if (mode == 0u || !ptr_ok(engine) || !ptr_ok(init)) return;
+        const float scale = (mode == 1u) ? 0.55f : (mode == 3u ? 1.35f : 1.0f);
         const std::uintptr_t veh_audio = rd<std::uintptr_t>(engine, 0x10);
         const std::uintptr_t owner = ptr_ok(veh_audio) ? rd<std::uintptr_t>(veh_audio, 0x40) : 0u;
         const std::uintptr_t want_owner = g_target_audio_owner.load(std::memory_order_relaxed);
@@ -434,29 +437,32 @@ void on_exhaust_reverb_seh(std::uintptr_t engine, std::uintptr_t init, std::uint
             }
         }
 
-        // Only apply the heavy tunnel bass/gain boost to big backfire bangs (0x5F6B9093);
-        // overrun burble crackles (0xD09AE492) keep natural, subtle tunnel reflections without bass boom.
-        const bool is_backfire_bang = (event_hash == game::ecs::kExhaustPopHash);
-        if (is_player_engine && is_backfire_bang) {
+        // Exclude only audio-only overrun burble crackles (0xD09AE492 / kExhaustLiftHash) so
+        // every real exhaust pop, shift backfire, and handbrake-rev flame bang gets the full
+        // enclosed-space echo & bass boost while overrun burble keeps natural subtle reflections.
+        const bool is_overrun_burble = (event_hash == game::ecs::kExhaustLiftHash);
+        if (is_player_engine && !is_overrun_burble) {
             // Scale punch, wet reverb send, and bassy pitch drop purely by real acoustic enclosure
-            // (0.0 = open air, ~0.35 = wall, ~0.65 = underpass, 1.0 = tunnel / parking garage).
+            // (0.0 = open air, ~0.35 = wall, ~0.65 = underpass, 1.0 = tunnel / parking garage)
+            // and the user's Tunnel Reverb preset (Subtle=0.55x, Realistic=1.0x, Loud=1.35x).
+            const float eff = enc * scale;
             auto* const vol_ptr = reinterpret_cast<float*>(init + 0x14c);
             const float orig_vol = std::isfinite(*vol_ptr) ? *vol_ptr : 0.0f;
-            *vol_ptr = std::min(orig_vol + enc * 4.0f, 24.0f);
+            *vol_ptr = std::min(orig_vol + eff * 4.0f, 24.0f);
 
             auto* const post_vol_ptr = reinterpret_cast<float*>(init + 0x150);
             const float orig_post_vol = std::isfinite(*post_vol_ptr) ? *post_vol_ptr : 0.0f;
-            *post_vol_ptr = std::min(orig_post_vol + 4.0f + enc * 14.0f, 24.0f);
+            *post_vol_ptr = std::min(orig_post_vol + (4.0f + enc * 14.0f) * scale, 24.0f);
 
-            const float wet_scale = 1.0f + enc * 7.0f;
+            const float wet_scale = std::min(1.0f + eff * 7.0f, 12.0f);
             auto* const wet_ptr = reinterpret_cast<float*>(init + 0x260);
             for (std::size_t i = 0; i < 4u; ++i) {
                 wet_ptr[i] = wet_scale;
             }
 
             auto* const pitch_ptr = reinterpret_cast<std::int16_t*>(init + 0x270);
-            const int new_pitch =
-                std::clamp(static_cast<int>(*pitch_ptr) - static_cast<int>(enc * 300.0f), -2400, 2400);
+            const int pitch_drop = std::min(static_cast<int>(eff * 300.0f), 380);
+            const int new_pitch = std::clamp(static_cast<int>(*pitch_ptr) - pitch_drop, -2400, 2400);
             *pitch_ptr = static_cast<std::int16_t>(new_pitch);
         }
 
@@ -679,6 +685,10 @@ void mid_hooks_set_target(std::uint32_t ecs_id, std::uintptr_t gearbox, std::uin
 
 void mid_hooks_set_enclosure(float enclosure) {
     g_player_enclosure.store(std::clamp(enclosure, 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
+void mid_hooks_set_reverb_mode(std::uint8_t mode) {
+    g_reverb_mode.store(mode <= 3u ? mode : 2u, std::memory_order_relaxed);
 }
 
 void mid_hooks_set_wheel_brake(const WheelBrakeCmd& cmd) {
