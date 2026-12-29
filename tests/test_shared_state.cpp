@@ -875,12 +875,12 @@ TEST_CASE("should_hold_auto_gear never traps gear while holding W/RT or braking 
 }
 
 TEST_CASE("should_auto_fast_shift avoids premature mid-RPM upshifts and deceleration hunting") {
-    // High-RPM upshift (>= 80% redline) fires when hold_gear is false.
-    CHECK(should_auto_fast_shift(true, false, 15.0f, 3, 4, 1, 6, 7000.0f, 8000.0f, 1.0f));
-    // Mid-RPM upshift (< 80% redline) is blocked so gunning it never short-shifts before pulling.
-    CHECK_FALSE(should_auto_fast_shift(true, false, 15.0f, 3, 4, 1, 6, 5500.0f, 8000.0f, 1.0f));
+    // High-RPM upshift (>= 95% redline) fires when hold_gear is false.
+    CHECK(should_auto_fast_shift(true, false, 15.0f, 3, 4, 1, 6, 7700.0f, 8000.0f, 1.0f));
+    // Sub-redline upshift (< 95% redline) is blocked so gunning it maximizes the current gear first.
+    CHECK_FALSE(should_auto_fast_shift(true, false, 15.0f, 3, 4, 1, 6, 7000.0f, 8000.0f, 1.0f));
     // Hold Gear on Coast always blocks fast upshifts.
-    CHECK_FALSE(should_auto_fast_shift(true, true, 15.0f, 3, 4, 1, 6, 7200.0f, 8000.0f, 1.0f));
+    CHECK_FALSE(should_auto_fast_shift(true, true, 15.0f, 3, 4, 1, 6, 7800.0f, 8000.0f, 1.0f));
     // Downshifts only fast-shift on genuine firm-throttle kickdowns (>= 70% gas), never while coasting.
     CHECK(should_auto_fast_shift(true, false, 15.0f, 5, 4, 1, 6, 4000.0f, 8000.0f, 0.90f));
     CHECK_FALSE(should_auto_fast_shift(true, true, 15.0f, 5, 4, 1, 6, 4000.0f, 8000.0f, 0.20f));
@@ -1138,11 +1138,11 @@ TEST_CASE("Real Auto Sport mode (PRNDS) steps cleanly between D and S and clamps
     CHECK(resolve_real_auto_shift_policy(true, true, false, false) == RealAutoShiftPolicy{true, true});
 
     // Hold Gear on Coast: holds off-gas, under light cruise throttle, AND while pulling through 2nd+
-    // until RPM reaches 88% redline (so gunning it in 4th/5th never accidentally upshifts first).
+    // until RPM reaches 97% redline (maximizing the current gear before upshifting).
     CHECK(should_hold_auto_gear(true, 0.0f, 0.0f, 0.0f, 15.0f, 3, 1, 6, 4000.0f, 8000.0f));
     CHECK(should_hold_auto_gear(true, 0.25f, 0.25f, 0.0f, 20.0f, 3, 1, 6, 5200.0f, 8000.0f));
-    CHECK(should_hold_auto_gear(true, 0.90f, 0.90f, 0.0f, 20.0f, 4, 1, 6, 5200.0f, 8000.0f));
-    CHECK_FALSE(should_hold_auto_gear(true, 0.90f, 0.90f, 0.0f, 20.0f, 4, 1, 6, 7200.0f, 8000.0f));
+    CHECK(should_hold_auto_gear(true, 0.90f, 0.90f, 0.0f, 20.0f, 4, 1, 6, 7200.0f, 8000.0f));
+    CHECK_FALSE(should_hold_auto_gear(true, 0.90f, 0.90f, 0.0f, 20.0f, 4, 1, 6, 7850.0f, 8000.0f));
     CHECK(should_hold_auto_gear(true, 0.25f, 0.25f, 0.0f, 10.0f, 1, 1, 6, 4000.0f, 8000.0f));
     CHECK_FALSE(should_hold_auto_gear(true, 0.25f, 0.25f, 0.0f, 10.0f, 1, 1, 6, 6200.0f, 8000.0f));
 }

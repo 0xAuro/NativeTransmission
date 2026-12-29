@@ -121,9 +121,9 @@ PadTriggerResult route_pad_triggers(const SharedState& s, std::uint64_t now_ms, 
     const bool clutch_held = s.clutch.load(kRelaxed);
     const bool neutral_held = s.neutral_gear.load(kRelaxed);
     const bool clutch_or_neutral = clutch_held || neutral_held;
-    // Inject the light free-roll coast trigger only when clutch is held in Manual or when
-    // genuinely rolling in Neutral (> 0.35 m/s) so stationary Neutral on flat ground stays calm.
-    const bool coast_nudge = clutch_held || (neutral_held && speed > 0.35f);
+    // Inject the light free-roll coast trigger only for Manual clutch-in (never in Real Auto
+    // Neutral, where a non-zero RT floor holds an unloaded engine at ~2150 RPM while coasting).
+    const bool coast_nudge = clutch_held;
     const float kb_cap = s.kb_soft_active.load(kRelaxed) ? std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f) : 1.0f;
     const float lc_cut = s.launch_throttle_cut.load();
     const float lc_cap = (lc_cut > 0.001f) ? std::clamp(1.0f - lc_cut, 0.0f, 1.0f) : 1.0f;

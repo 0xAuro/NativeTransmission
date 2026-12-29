@@ -301,14 +301,14 @@ inline bool should_hold_auto_gear(bool enabled, float driver_gas, float engine_t
         return false;
     }
     if (engaged > first) {
-        return rpm < top_rpm * 0.88f;
+        return rpm < top_rpm * 0.97f;
     }
-    const float first_thresh = (driver_gas >= 0.50f) ? 0.88f : 0.72f;
+    const float first_thresh = (driver_gas >= 0.50f) ? 0.96f : 0.72f;
     return rpm < top_rpm * first_thresh;
 }
 
 // Returns true when Real Auto fast-shift acceleration should step engaged toward wanted.
-// Never forces an upshift while hold_gear is active or while RPM is below 80% redline
+// Never forces an upshift while hold_gear is active or while RPM is below 95% redline
 // (eliminating premature upshift/downshift hunting when rolling back onto the throttle).
 inline bool should_auto_fast_shift(bool enabled, bool hold_gear, float road_speed_ms, std::int32_t engaged,
                                    std::int32_t wanted, std::int32_t first, std::int32_t count, float rpm = 0.0f,
@@ -319,7 +319,7 @@ inline bool should_auto_fast_shift(bool enabled, bool hold_gear, float road_spee
     }
     if (wanted > engaged) {
         if (hold_gear) return false;
-        if (top_rpm > 100.0f && rpm < top_rpm * 0.80f) return false;
+        if (top_rpm > 100.0f && rpm < top_rpm * 0.95f) return false;
         return true;
     }
     // Downshifts: only accelerate genuine firm-throttle kickdowns (>= 70% gas); let the game's
