@@ -73,6 +73,13 @@ auto_brake_lights = true
 ; Restores stock automatically in mod shops or when toggled false.
 real_world_tunes = false
 
+; Tyre heat simulation: sustained wheelspin & hard sliding warms tyres and reduces grip up to 15% (MIT DriveLab).
+tyre_heat = false
+
+; Speed-sensitive rear-wheel steering (4WS) on 10 supported performance vehicles (MIT DriveLab).
+; Counter-steers at low speed for tight turns and steers in-phase at highway speed for stability.
+rear_wheel_steering = false
+
 ; Launch control mode: off, classic, sport, or aggressive.
 launch_control = off
 ; Launch control staging trigger: brake_gas (LT+RT) or handbrake_gas (A+RT, frees LT+RT for burnouts).

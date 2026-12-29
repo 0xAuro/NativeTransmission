@@ -60,7 +60,9 @@ struct Config {
     bool auto_sport_mode = false;                           // Real Auto Sport mode (P R N D S)
 
     // Performance, launch, burnout & exhaust
-    bool real_world_tunes = false;                           // real-world 176-vehicle gearing & powerband tunes
+    bool real_world_tunes = false;     // real-world 176-vehicle gearing & powerband tunes
+    bool tyre_heat = false;            // per-wheel tyre scrub heat grip simulation (MIT DriveLab)
+    bool rear_wheel_steering = false;  // speed-sensitive rear-wheel steering (4WS) on supported cars (MIT DriveLab)
     LaunchMode launch_control = LaunchMode::Off;             // off, classic, sport, aggressive
     LaunchTrigger launch_trigger = LaunchTrigger::BrakeGas;  // brake_gas (LT+RT) or handbrake_gas (A+RT)
     float launch_rpm_pct = 0.55f;                            // 0.30..0.90 adaptive % of vehicle redline

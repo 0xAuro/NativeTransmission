@@ -389,6 +389,15 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Reshapes gear ratios & torque curves for 176 vehicles to match real-world 0-60 & top speeds.",
       "Stacks with mod-shop upgrades. Restores stock automatically in mod shops or when Off.", "VEHICLE TUNING", false,
       true, false}},
+    {PauseRow::TyreHeat,
+     {"Tyre Heat Simulation", "TYRE HEAT SIMULATION",
+      "Sustained wheelspin and hard sliding heat individual tyres, softening grip by up to 15%.",
+      "Tyres cool naturally as you roll cleanly; restores stock grip immediately when Off.", "", false, true, false}},
+    {PauseRow::RearWheelSteering,
+     {"Rear-Wheel Steering (4WS)", "SPEED-SENSITIVE REAR-WHEEL STEERING",
+      "Adds active 4-wheel steering to 10 modern performance vehicles (Tempesta, Comet7, Toros, etc.).",
+      "Opposite-phase at low speed for sharper turns; same-phase at high speed for stability.", "", false, true,
+      false}},
     {PauseRow::LaunchControl,
      {"Launch Control", "LAUNCH CONTROL", "Hold Brake/Handbrake (or Clutch) + Gas while stopped to stage launch RPM.",
       "Anti-bog RPM hold on release: Classic (smooth 85%) | Sport (brisk 94%) | Aggressive (full 100%).",
@@ -1031,6 +1040,8 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::AutoHoldGear, &Config::auto_hold_gear},
     {PauseRow::AutoSportMode, &Config::auto_sport_mode},
     {PauseRow::RealWorldTunes, &Config::real_world_tunes},
+    {PauseRow::TyreHeat, &Config::tyre_heat},
+    {PauseRow::RearWheelSteering, &Config::rear_wheel_steering},
     {PauseRow::IdleCreep, &Config::idle_creep},
     {PauseRow::ShiftThrottleCut, &Config::shift_throttle_cut},
     {PauseRow::AutoBrakeLights, &Config::auto_brake_lights},
@@ -1149,6 +1160,8 @@ void append_transmission_rows(const Config& cfg, std::vector<PauseRow>& rows) {
 
 void append_performance_rows(const Config& cfg, std::vector<PauseRow>& rows) {
     rows.push_back(PauseRow::RealWorldTunes);
+    rows.push_back(PauseRow::TyreHeat);
+    rows.push_back(PauseRow::RearWheelSteering);
     rows.push_back(PauseRow::LaunchControl);
     if (cfg.launch_control != LaunchMode::Off) {
         rows.push_back(PauseRow::LaunchTriggerRow);
@@ -2014,6 +2027,10 @@ bool PauseMenuState::toggle_value(PauseRow row) const {
             return cfg.auto_sport_mode;
         case PauseRow::RealWorldTunes:
             return cfg.real_world_tunes;
+        case PauseRow::TyreHeat:
+            return cfg.tyre_heat;
+        case PauseRow::RearWheelSteering:
+            return cfg.rear_wheel_steering;
         case PauseRow::IdleCreep:
             return cfg.idle_creep;
         case PauseRow::ShiftThrottleCut:
@@ -2528,6 +2545,8 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     u.emplace_back("auto_hold_gear", ini_bool(c.auto_hold_gear));
     u.emplace_back("auto_sport_mode", ini_bool(c.auto_sport_mode));
     u.emplace_back("real_world_tunes", ini_bool(c.real_world_tunes));
+    u.emplace_back("tyre_heat", ini_bool(c.tyre_heat));
+    u.emplace_back("rear_wheel_steering", ini_bool(c.rear_wheel_steering));
     u.emplace_back("launch_control", ini_launch(c.launch_control));
     u.emplace_back("launch_trigger", c.launch_trigger == LaunchTrigger::HandbrakeGas ? "handbrake_gas" : "brake_gas");
     u.emplace_back("launch_rpm_pct", fmt_fixed2(c.launch_rpm_pct));
