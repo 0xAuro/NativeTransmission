@@ -874,46 +874,42 @@ TEST_CASE("should_hold_auto_gear never traps gear while holding W/RT or braking 
     CHECK(should_hold_auto_gear(true, 0.0f, 0.0f, 0.0f, 12.0f, 3, 1, 6));
 }
 
-TEST_CASE("should_hold_auto_gear_low and should_auto_fast_shift hold gear cleanly on coast") {
-    // Above 28% redline holds kLowest; near idle (< 28%) releases so downshifts prevent lugging.
-    CHECK(should_hold_auto_gear_low(true, 3000.0f, 8000.0f));
-    CHECK(should_hold_auto_gear_low(true, 2240.0f, 8000.0f));
-    CHECK_FALSE(should_hold_auto_gear_low(true, 1800.0f, 8000.0f));
-    CHECK_FALSE(should_hold_auto_gear_low(false, 5000.0f, 8000.0f));
-
-    // Normal fast upshift & downshift when hold_gear is false.
-    CHECK(should_auto_fast_shift(true, false, false, 15.0f, 3, 4, 1, 6));
-    CHECK(should_auto_fast_shift(true, false, false, 15.0f, 3, 2, 1, 6));
-    // Hold Gear on Coast blocks fast upshifts always, and blocks fast downshifts while hold_low is true.
-    CHECK_FALSE(should_auto_fast_shift(true, true, false, 15.0f, 3, 4, 1, 6));
-    CHECK(should_auto_fast_shift(true, true, false, 15.0f, 3, 2, 1, 6));
-    CHECK_FALSE(should_auto_fast_shift(true, true, true, 15.0f, 6, 5, 1, 6));
+TEST_CASE("should_auto_fast_shift avoids premature mid-RPM upshifts and deceleration hunting") {
+    // High-RPM upshift (>= 80% redline) fires when hold_gear is false.
+    CHECK(should_auto_fast_shift(true, false, 15.0f, 3, 4, 1, 6, 7000.0f, 8000.0f, 1.0f));
+    // Mid-RPM upshift (< 80% redline) is blocked so gunning it never short-shifts before pulling.
+    CHECK_FALSE(should_auto_fast_shift(true, false, 15.0f, 3, 4, 1, 6, 5500.0f, 8000.0f, 1.0f));
+    // Hold Gear on Coast always blocks fast upshifts.
+    CHECK_FALSE(should_auto_fast_shift(true, true, 15.0f, 3, 4, 1, 6, 7200.0f, 8000.0f, 1.0f));
+    // Downshifts only fast-shift on genuine firm-throttle kickdowns (>= 70% gas), never while coasting.
+    CHECK(should_auto_fast_shift(true, false, 15.0f, 5, 4, 1, 6, 4000.0f, 8000.0f, 0.90f));
+    CHECK_FALSE(should_auto_fast_shift(true, true, 15.0f, 5, 4, 1, 6, 4000.0f, 8000.0f, 0.20f));
     // Disabled, low speed, or matching gear does not fire.
-    CHECK_FALSE(should_auto_fast_shift(false, false, false, 15.0f, 3, 4, 1, 6));
-    CHECK_FALSE(should_auto_fast_shift(true, false, false, 1.5f, 3, 4, 1, 6));
-    CHECK_FALSE(should_auto_fast_shift(true, false, false, 15.0f, 3, 3, 1, 6));
+    CHECK_FALSE(should_auto_fast_shift(false, false, 15.0f, 3, 4, 1, 6, 7500.0f, 8000.0f, 1.0f));
+    CHECK_FALSE(should_auto_fast_shift(true, false, 1.5f, 3, 4, 1, 6, 7500.0f, 8000.0f, 1.0f));
+    CHECK_FALSE(should_auto_fast_shift(true, false, 15.0f, 3, 3, 1, 6, 7500.0f, 8000.0f, 1.0f));
 }
 
-TEST_CASE("auto_hold_gear INI parsing supports 3-way enum and legacy booleans") {
+TEST_CASE("auto_hold_gear INI parsing supports booleans and legacy enum strings") {
     {
         const auto r = mt::parse_config("auto_hold_gear = false\n");
         CHECK(r.warnings.empty());
-        CHECK(r.config.auto_hold_gear == mt::AutoHoldGearMode::Off);
+        CHECK_FALSE(r.config.auto_hold_gear);
     }
     {
         const auto r = mt::parse_config("auto_hold_gear = true\n");
         CHECK(r.warnings.empty());
-        CHECK(r.config.auto_hold_gear == mt::AutoHoldGearMode::NoUpshift);
+        CHECK(r.config.auto_hold_gear);
     }
     {
         const auto r = mt::parse_config("auto_hold_gear = no_upshift\n");
         CHECK(r.warnings.empty());
-        CHECK(r.config.auto_hold_gear == mt::AutoHoldGearMode::NoUpshift);
+        CHECK(r.config.auto_hold_gear);
     }
     {
         const auto r = mt::parse_config("auto_hold_gear = lock_gear\n");
         CHECK(r.warnings.empty());
-        CHECK(r.config.auto_hold_gear == mt::AutoHoldGearMode::LockGear);
+        CHECK(r.config.auto_hold_gear);
     }
 }
 
@@ -1134,22 +1130,19 @@ TEST_CASE("Real Auto Sport mode (PRNDS) steps cleanly between D and S and clamps
 
     // Shift & coast-hold policy:
     // Sport Off -> Drive (D) uses user toggles directly.
-    CHECK(resolve_real_auto_shift_policy(false, false, true, 2u) == RealAutoShiftPolicy{true, 2u});
-    CHECK(resolve_real_auto_shift_policy(false, false, false, 1u) == RealAutoShiftPolicy{false, 1u});
+    CHECK(resolve_real_auto_shift_policy(false, false, true, true) == RealAutoShiftPolicy{true, true});
+    CHECK(resolve_real_auto_shift_policy(false, false, false, true) == RealAutoShiftPolicy{false, true});
     // Sport On + Drive (D) -> calm stock-like automatic (no fast shifts or coast hold).
-    CHECK(resolve_real_auto_shift_policy(true, false, true, 2u) == RealAutoShiftPolicy{false, 0u});
-    // Sport On + Sport (S) -> fast shifts + at least No Upshift (or Lock Gear if selected).
-    CHECK(resolve_real_auto_shift_policy(true, true, false, 0u) == RealAutoShiftPolicy{true, 1u});
-    CHECK(resolve_real_auto_shift_policy(true, true, false, 2u) == RealAutoShiftPolicy{true, 2u});
+    CHECK(resolve_real_auto_shift_policy(true, false, true, true) == RealAutoShiftPolicy{false, false});
+    // Sport On + Sport (S) -> fast shifts + powerband hold.
+    CHECK(resolve_real_auto_shift_policy(true, true, false, false) == RealAutoShiftPolicy{true, true});
 
-    // Hold Gear on Coast: holds both off-gas and under light cruise throttle (<= 45%) in 2nd+
-    // below 82% redline, while allowing upshifts at high RPM (>= 82%) or firm throttle (> 45%).
+    // Hold Gear on Coast: holds off-gas, under light cruise throttle, AND while pulling through 2nd+
+    // until RPM reaches 88% redline (so gunning it in 4th/5th never accidentally upshifts first).
     CHECK(should_hold_auto_gear(true, 0.0f, 0.0f, 0.0f, 15.0f, 3, 1, 6, 4000.0f, 8000.0f));
     CHECK(should_hold_auto_gear(true, 0.25f, 0.25f, 0.0f, 20.0f, 3, 1, 6, 5200.0f, 8000.0f));
-    CHECK_FALSE(should_hold_auto_gear(true, 0.25f, 0.25f, 0.0f, 20.0f, 3, 1, 6, 6800.0f, 8000.0f));
-    CHECK_FALSE(should_hold_auto_gear(true, 0.60f, 0.60f, 0.0f, 20.0f, 3, 1, 6, 5200.0f, 8000.0f));
-    CHECK_FALSE(should_hold_auto_gear(true, 0.25f, 0.25f, 0.0f, 10.0f, 1, 1, 6, 4000.0f, 8000.0f));
-    // Lock Gear holds kLowest while off-gas or lightly cruising (<= 35%), releases above 35% for kickdown.
-    CHECK(should_hold_auto_gear_low(true, 4000.0f, 8000.0f, 0.20f));
-    CHECK_FALSE(should_hold_auto_gear_low(true, 4000.0f, 8000.0f, 0.40f));
+    CHECK(should_hold_auto_gear(true, 0.90f, 0.90f, 0.0f, 20.0f, 4, 1, 6, 5200.0f, 8000.0f));
+    CHECK_FALSE(should_hold_auto_gear(true, 0.90f, 0.90f, 0.0f, 20.0f, 4, 1, 6, 7200.0f, 8000.0f));
+    CHECK(should_hold_auto_gear(true, 0.25f, 0.25f, 0.0f, 10.0f, 1, 1, 6, 4000.0f, 8000.0f));
+    CHECK_FALSE(should_hold_auto_gear(true, 0.25f, 0.25f, 0.0f, 10.0f, 1, 1, 6, 6200.0f, 8000.0f));
 }

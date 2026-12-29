@@ -282,10 +282,12 @@ inline StallStep step_stall_state(bool stalled, float stall_sec, bool engine_on,
 }
 
 // Returns true when Hold Gear on Coast (or Sport Mode S) should cap kHighest = engaged
-// to prevent early upshifts. Active both when coasting off-gas (< 5%) and while holding
-// light/steady cruise throttle (<= 45%) in 2nd+ gear below 82% of redline so the engine
-// stays in the powerband instead of short-shifting. Leaves 1st gear open under gas so
-// gentle starts still shift 1 -> 2 naturally.
+// to prevent early upshifts:
+// - Off-gas coasting (< 5%): holds current gear (never short-shifts up while decelerating/coasting).
+// - In 2nd+ gear under any throttle: holds current gear until RPM reaches 88% of redline so
+//   neither light cruising throttle nor squeezing/gunning the gas ever triggers an unwanted early
+//   upshift (e.g. 4 -> 5 or 5 -> 6 -> 5).
+// - In 1st gear under gas: holds until 72% redline (light gas) or 88% (firm gas) when RPM is known.
 inline bool should_hold_auto_gear(bool enabled, float driver_gas, float engine_throttle, float driver_brake,
                                   float road_speed_ms, std::int32_t engaged, std::int32_t first, std::int32_t count,
                                   float rpm = 0.0f, float top_rpm = 0.0f) {
@@ -295,58 +297,56 @@ inline bool should_hold_auto_gear(bool enabled, float driver_gas, float engine_t
     if (driver_gas < 0.05f && engine_throttle < 0.05f) {
         return true;
     }
-    if (engaged > first && driver_gas <= 0.45f) {
-        return top_rpm <= 100.0f || rpm < top_rpm * 0.82f;
+    if (top_rpm <= 100.0f) {
+        return false;
     }
-    return false;
-}
-
-// Returns true when Hold Gear on Coast (Lock Gear) should also hold kLowest (preventing
-// coasting downshifts like 6 -> 5 -> 4 at highway speed) while off-gas or lightly cruising
-// (<= 35% throttle) and RPM stays safely above idle (>= 28% of redline).
-inline bool should_hold_auto_gear_low(bool hold_gear, float rpm, float top_rpm, float driver_gas = 0.0f) {
-    return hold_gear && driver_gas <= 0.35f && top_rpm > 100.0f && rpm >= top_rpm * 0.28f;
+    if (engaged > first) {
+        return rpm < top_rpm * 0.88f;
+    }
+    const float first_thresh = (driver_gas >= 0.50f) ? 0.88f : 0.72f;
+    return rpm < top_rpm * first_thresh;
 }
 
 // Returns true when Real Auto fast-shift acceleration should step engaged toward wanted.
-// While hold_gear is active (Hold Gear on Coast), upshifts are blocked; while hold_low is
-// also active, coasting downshifts are blocked until RPM drops near idle.
-inline bool should_auto_fast_shift(bool enabled, bool hold_gear, bool hold_low, float road_speed_ms,
-                                   std::int32_t engaged, std::int32_t wanted, std::int32_t first, std::int32_t count) {
+// Never forces an upshift while hold_gear is active or while RPM is below 80% redline
+// (eliminating premature upshift/downshift hunting when rolling back onto the throttle).
+inline bool should_auto_fast_shift(bool enabled, bool hold_gear, float road_speed_ms, std::int32_t engaged,
+                                   std::int32_t wanted, std::int32_t first, std::int32_t count, float rpm = 0.0f,
+                                   float top_rpm = 0.0f, float driver_gas = 1.0f) {
     if (!enabled || road_speed_ms <= 2.0f || engaged < first || wanted < first || wanted >= count ||
         wanted == engaged) {
         return false;
     }
-    if (hold_gear && wanted > engaged) {
-        return false;
+    if (wanted > engaged) {
+        if (hold_gear) return false;
+        if (top_rpm > 100.0f && rpm < top_rpm * 0.80f) return false;
+        return true;
     }
-    if (hold_low && wanted < engaged) {
-        return false;
-    }
-    return true;
+    // Downshifts: only accelerate genuine firm-throttle kickdowns (>= 70% gas); let the game's
+    // native gearbox handle calm deceleration downshifts smoothly without gear hunting.
+    return driver_gas >= 0.70f;
 }
 
 struct RealAutoShiftPolicy {
     bool fast_shifts = false;
-    std::uint8_t hold_gear_mode = 0;  // 0=Off, 1=NoUpshift, 2=LockGear
+    bool hold_gear = false;
     bool operator==(const RealAutoShiftPolicy&) const = default;
 };
 
 // Resolves effective Real Auto shift & coast-hold policy for D vs S:
 // - When Sport Mode (PRNDS) is Off, Drive (D) uses the user's Auto Fast Shifts and
-//   Hold Gear on Coast settings directly.
+//   Hold Gear on Coast toggles directly.
 // - When Sport Mode (PRNDS) is On, Drive (D) cruises calmly like stock automatic
-//   (no fast shifts or coast hold), and Sport (S) engages fast shifts + coast hold
-//   (at least No Upshift, or Lock Gear if configured).
+//   (no fast shifts or coast hold), and Sport (S) engages both fast shifts and powerband hold.
 inline RealAutoShiftPolicy resolve_real_auto_shift_policy(bool sport_enabled, bool in_sport, bool user_fast_shifts,
-                                                          std::uint8_t user_hold_mode) {
+                                                          bool user_hold_gear) {
     if (!sport_enabled) {
-        return {user_fast_shifts, user_hold_mode};
+        return {user_fast_shifts, user_hold_gear};
     }
     if (!in_sport) {
-        return {false, 0u};
+        return {false, false};
     }
-    return {true, user_hold_mode >= 2u ? std::uint8_t{2u} : std::uint8_t{1u}};
+    return {true, true};
 }
 
 inline bool should_apply_gas_cap(float gas_cap, float driver_gas) {

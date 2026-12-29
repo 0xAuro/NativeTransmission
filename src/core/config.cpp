@@ -413,21 +413,10 @@ KeyMatch apply_drivetrain_enum_key(Config& cfg, std::string_view key, std::strin
         return parse_enum_table(cfg.engine_braking, v, kMap);
     }
     if (key == "auto_hold_gear") {
-        static constexpr std::pair<std::string_view, AutoHoldGearMode> kMap[] = {
-            {"off", AutoHoldGearMode::Off},
-            {"false", AutoHoldGearMode::Off},
-            {"0", AutoHoldGearMode::Off},
-            {"no", AutoHoldGearMode::Off},
-            {"no_upshift", AutoHoldGearMode::NoUpshift},
-            {"upshift", AutoHoldGearMode::NoUpshift},
-            {"true", AutoHoldGearMode::NoUpshift},
-            {"1", AutoHoldGearMode::NoUpshift},
-            {"yes", AutoHoldGearMode::NoUpshift},
-            {"lock_gear", AutoHoldGearMode::LockGear},
-            {"lock", AutoHoldGearMode::LockGear},
-            {"full_hold", AutoHoldGearMode::LockGear},
-            {"full", AutoHoldGearMode::LockGear},
-            {"2", AutoHoldGearMode::LockGear},
+        static constexpr std::pair<std::string_view, bool> kMap[] = {
+            {"off", false},      {"false", false}, {"0", false},        {"no", false},        {"on", true},
+            {"true", true},      {"1", true},      {"yes", true},       {"no_upshift", true}, {"upshift", true},
+            {"lock_gear", true}, {"lock", true},   {"full_hold", true}, {"full", true},       {"2", true},
         };
         return parse_enum_table(cfg.auto_hold_gear, v, kMap);
     }
@@ -670,8 +659,8 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Temporary manual paddle override in Native Auto (stock) only; does not apply to Real Auto (PRND).\n"
      "auto_temp_manual = false"},
     {"auto_hold_gear",
-     "; Coasting gear-hold behavior in Real Auto: off, no_upshift, or lock_gear.\n"
-     "auto_hold_gear = off"},
+     "; Hold gear in powerband in Real Auto (prevents early upshifts until near redline).\n"
+     "auto_hold_gear = false"},
     {"auto_sport_mode",
      "; Append Sport (S) mode after Drive in Real Auto (P R N D S).\n"
      "; S enables fast shifts, powerband hold on coast, and open exhaust valves.\n"

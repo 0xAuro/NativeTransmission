@@ -45,10 +45,10 @@ clutch_bite = 0.35
 rev_retention = true
 
 ; Automatic mode upgrades (all off by default).
-; auto_hold_gear: off, no_upshift (prevent early upshifts, still downshift), or lock_gear (hold gear until near idle).
+; auto_hold_gear: hold current gear in the powerband in Real Auto (no early upshifts until near redline).
 auto_fast_shifts = false
 auto_temp_manual = false
-auto_hold_gear = off
+auto_hold_gear = false
 ; Append Sport (S) position after Drive in Real Auto (P R N D S): fast shifts, powerband hold & open exhaust valves.
 auto_sport_mode = false
 

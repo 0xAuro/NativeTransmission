@@ -167,7 +167,6 @@ bool resolve_settings_pages_api(SettingsPagesApi& out) noexcept {
 constexpr std::array<const char*, 3> kStartModeOpts = {"Native Auto", "Real Auto (PRND)", "Manual"};
 constexpr std::array<const char*, 3> kStartGearOpts = {"1st Gear", "Neutral (N)", "Park (P)"};
 constexpr std::array<const char*, 3> kEngineBrakeOpts = {"Off", "Normal", "Strong"};
-constexpr std::array<const char*, 3> kAutoHoldGearOpts = {"Off", "No Upshift", "Lock Gear"};
 constexpr std::array<const char*, 4> kLaunchModeOpts = {"Off", "Classic", "Sport", "Aggressive"};
 constexpr std::array<const char*, 2> kLaunchTriggerOpts = {"Brake + Gas", "Handbrake + Gas"};
 constexpr std::array<const char*, 3> kRevLimiterOpts = {"Stock", "Soft", "Hard"};
@@ -579,7 +578,7 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
         case PauseRow::AutoTempManual:
             return c.auto_temp_manual ? 1 : 0;
         case PauseRow::AutoHoldGear:
-            return static_cast<std::int32_t>(c.auto_hold_gear);
+            return c.auto_hold_gear ? 1 : 0;
         case PauseRow::AutoSportMode:
             return c.auto_sport_mode ? 1 : 0;
         case PauseRow::IdleCreep:
@@ -825,7 +824,7 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             c.auto_temp_manual = (iv != 0);
             return false;
         case PauseRow::AutoHoldGear:
-            c.auto_hold_gear = static_cast<AutoHoldGearMode>(std::clamp(iv, 0, 2));
+            c.auto_hold_gear = (iv != 0);
             return false;
         case PauseRow::AutoSportMode:
             c.auto_sport_mode = (iv != 0);
@@ -1273,7 +1272,7 @@ constexpr std::array<RowSpec, 20> kTabTransmission = {
     list_spec(PauseRow::OverRevLimit, kOverRevOpts),
     bool_spec(PauseRow::AutoFastShifts),
     bool_spec(PauseRow::AutoTempManual),
-    list_spec(PauseRow::AutoHoldGear, kAutoHoldGearOpts),
+    bool_spec(PauseRow::AutoHoldGear),
     bool_spec(PauseRow::AutoSportMode),
     bool_spec(PauseRow::IdleCreep),
     float_spec(PauseRow::CreepStrength, 0.2f, 2.0f, 0.1f),

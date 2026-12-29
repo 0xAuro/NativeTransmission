@@ -111,7 +111,6 @@ void reset_vehicle_caches() {
     g_last_eng_probe_ms = 0;
     g_last_enclosure_ms = 0;
     g_last_tune_ms = 0;
-    g_cached_veh_model_joaat = 0;
     mid_hooks_set_enclosure(0.0f);
     g_gas_override_active = false;
     g_brake_override_active = false;
@@ -381,9 +380,7 @@ void update_vehicle_tune(std::uint64_t veh_lo, std::uint64_t veh_hi, std::uint32
             if (const auto* base = g_tune_cache.find(model_joaat)) {
                 if (ecs_write_tune_values(fresh, snap, base->stock_ratios.data(), base->count, base->stock_tq)) {
                     g_tune_cache.mark_restored(veh_lo, veh_hi);
-                    if (verbose_log) {
-                        MT_INFO("vehicle_tunes: restored stock spec for 0x%08X", model_joaat);
-                    }
+                    MT_INFO("vehicle_tunes: restored stock spec for 0x%08X (tq=%.0f)", model_joaat, base->stock_tq);
                 }
             }
         }
@@ -399,12 +396,14 @@ void update_vehicle_tune(std::uint64_t veh_lo, std::uint64_t veh_hi, std::uint32
     const float mph = speed_ms * 2.2369363f;
     const float mult = eval_tune_torque_mult(*spec, mph, base->stock_ratios.data(), base->count, snap.engaged == 0);
     const float target_tq = base->stock_tq * mult;
+    const bool first_time = !base->tuned_this_session;
     if (ecs_write_tune_values(fresh, snap, tuned_ratios.data(), static_cast<std::uint32_t>(n), target_tq)) {
-        const bool first_time = !base->tuned_this_session;
         g_tune_cache.mark_tuned(model_joaat);
-        if (first_time && verbose_log) {
-            MT_INFO("vehicle_tunes: applied real-world spec to 0x%08X (gear_scale=%.3f tq_scale=%.3f)", model_joaat,
-                    spec->gear_scale, spec->tq_scale);
+        if (first_time || verbose_log) {
+            if (first_time) {
+                MT_INFO("vehicle_tunes: applied 0x%08X (gears=%u tq %.0f -> %.0f gear_scale=%.3f)", model_joaat,
+                        base->count, base->stock_tq, target_tq, spec->gear_scale);
+            }
         }
     }
 }
@@ -633,6 +632,7 @@ InVehicle probe(double dt) {
         g_cached_veh_hi = 0;
         g_cached_veh_is_land = true;
         g_cached_veh_is_plane = false;
+        g_cached_veh_model_joaat = 0;
         g_cached_veh_factory_turbo = false;
         g_cached_veh_engine_modded = false;
         g_cached_veh_induction_modded = false;
@@ -1360,10 +1360,11 @@ InVehicle probe(double dt) {
         set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, true);
     } else {
         release_brake_hold();
-        if (has_veh && controlled_in_car && !service_menu && !lt_held && !user_hb_held &&
+        if (has_veh && controlled_in_car && !service_menu && !lt_held && !user_hb_held && speed > 0.35f &&
             (s.neutral_gear.load(std::memory_order_relaxed) || s.clutch.load(std::memory_order_relaxed))) {
-            // Explicitly clear RAGE's standstill wheel-brake / handbrake latch while free-rolling
-            // in Neutral or Clutch-in so wheels rotate cleanly down slopes instead of sliding locked.
+            // Only clear RAGE's wheel-brake latch while genuinely rolling (> 0.35 m/s) in
+            // Neutral or Clutch-in so wheels rotate down slopes without turning flat ground
+            // into zero-friction ice when stationary.
             set_vehicle_flag(native::kSetVehicleHandbrake, veh_lo, veh_hi, false);
             set_vehicle_brake_amount(veh_lo, veh_hi, 0.0f);
         }
