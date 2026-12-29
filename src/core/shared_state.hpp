@@ -343,6 +343,7 @@ struct SharedState {
     AtomicFloat limiter_throttle_cut;  // 0..1 active rev-limiter fuel cut (0 = none, 1 = full cut)
     AtomicFloat limiter_target_rpm;    // > 0: direct engine RPM cap/bounce target (no dead-pedal cut)
     AtomicFloat launch_throttle_cut;   // 0..1 active Launch Control staging/ramp throttle cut (0 = none, 1 = full cut)
+    AtomicFloat launch_target_rpm;     // > 0: direct engine RPM target for 2-step staging / post-launch anti-bog floor
     AtomicFloat rev_retention_floor;   // 0..0.38 Manual-mode rev-retention throttle floor during shifts/clutch catch
     AtomicFloat boost_psi;             // current turbo boost (PSI)
     AtomicFloat boost_peak_psi;        // session peak boost (PSI)
@@ -560,6 +561,7 @@ struct SharedState {
         limiter_throttle_cut.store(0.0f);
         limiter_target_rpm.store(0.0f);
         launch_throttle_cut.store(0.0f);
+        launch_target_rpm.store(0.0f);
         rev_retention_floor.store(0.0f);
         free_rev_norm.store(0.0f);
         launch_staged.store(false, std::memory_order_relaxed);

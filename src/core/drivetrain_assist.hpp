@@ -78,13 +78,18 @@ struct LaunchOutput {
     bool spool_audio = false;
     float throttle_cap = 1.0f;  // 0..1 cap during staging or controlled launch ramp
     float target_rpm = 0.0f;    // > 0 when holding staging RPM
-    float clutch_slip = 1.0f;   // 0..1 progressive clutch slip after launch release (prevents RPM bog)
+    float target_engine_rpm =
+        -1.0f;  // >= 0: write directly to engine angular velocity (2-step bounce / anti-bog floor)
 };
 
 struct LaunchController {
     bool staged = false;
+    bool release_active = false;
     std::uint64_t launch_started_ms = 0;
+    std::uint64_t release_started_ms = 0;
     std::uint64_t ramp_until_ms = 0;
+    float stage_seed_rpm = 0.0f;
+    float release_target_rpm = 0.0f;
 
     LaunchOutput step(LaunchMode mode, float rpm_pct, bool turbo_spool, bool in_first_or_auto, bool parked,
                       bool neutral, float road_speed_ms, float raw_rt, float raw_lt, bool clutch_held, float rpm,
@@ -93,8 +98,12 @@ struct LaunchController {
 
     void reset() {
         staged = false;
+        release_active = false;
         launch_started_ms = 0;
+        release_started_ms = 0;
         ramp_until_ms = 0;
+        stage_seed_rpm = 0.0f;
+        release_target_rpm = 0.0f;
     }
 };
 

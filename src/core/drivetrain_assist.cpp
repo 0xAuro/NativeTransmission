@@ -4,16 +4,19 @@ namespace mt {
 
 namespace {
 
-std::uint64_t launch_ramp_ms(LaunchMode mode) noexcept {
-    if (mode == LaunchMode::Sport) return 500u;
-    if (mode == LaunchMode::Aggressive) return 200u;
-    return 900u;
-}
+struct LaunchProfile {
+    std::uint64_t ramp_ms;
+    float throttle_floor;
+    float hold_ms;
+    float fade_ms;
+    float speed_limit_ms;
+    float peak_scale;
+};
 
-float launch_floor_cap(LaunchMode mode) noexcept {
-    if (mode == LaunchMode::Sport) return 0.85f;
-    if (mode == LaunchMode::Aggressive) return 1.00f;
-    return 0.65f;
+LaunchProfile launch_profile(LaunchMode mode) noexcept {
+    if (mode == LaunchMode::Sport) return {500u, 0.88f, 280.0f, 380.0f, 13.0f, 0.94f};
+    if (mode == LaunchMode::Aggressive) return {200u, 1.00f, 440.0f, 460.0f, 16.0f, 1.00f};
+    return {900u, 0.70f, 150.0f, 300.0f, 10.0f, 0.85f};
 }
 
 float launch_stage_throttle_cap(float rpm, float target) noexcept {
@@ -23,6 +26,31 @@ float launch_stage_throttle_cap(float rpm, float target) noexcept {
     if (rpm >= target * 0.96f) return 0.15f;
     if (rpm >= target * 0.88f) return 0.45f;
     return 1.0f;
+}
+
+float launch_stage_engine_rpm(float seed_rpm, float idle_rpm, float target, float top_rpm,
+                              std::uint64_t elapsed_ms) noexcept {
+    const float first = std::clamp(seed_rpm, idle_rpm, target);
+    const auto rise_ms = static_cast<std::uint64_t>(std::ceil(std::max(0.0f, target - first) / 8.0f));
+    if (elapsed_ms < rise_ms) {
+        return first + 8.0f * static_cast<float>(elapsed_ms);
+    }
+    constexpr std::uint64_t kCycleMs = 65u;
+    const float f = static_cast<float>((elapsed_ms - rise_ms) % kCycleMs) / static_cast<float>(kCycleMs);
+    const float dip = std::min(top_rpm * 0.03f, std::max(0.0f, target - idle_rpm));
+    const float wave = (f < 0.30f) ? (f / 0.30f) : ((1.0f - f) / 0.70f);
+    return std::max(idle_rpm, target - dip * wave);
+}
+
+float launch_release_rpm_floor(const LaunchProfile& prof, float target, float idle_rpm, float top_rpm,
+                               float road_speed_ms, std::uint64_t elapsed_ms) noexcept {
+    const float time_t = (static_cast<float>(elapsed_ms) - prof.hold_ms) / prof.fade_ms;
+    const float speed_t = (road_speed_ms - 0.65f * prof.speed_limit_ms) / (0.35f * prof.speed_limit_ms);
+    const float t = std::max(time_t, speed_t);
+    if (t >= 1.0f) return -1.0f;
+    const float u = std::max(0.0f, t);
+    const float peak = std::min(target * prof.peak_scale, top_rpm * 0.96f);
+    return peak - (peak - idle_rpm) * u * u * (3.0f - 2.0f * u);
 }
 
 void apply_tcs_assist(AssistLevel tcs, float road_speed_ms, float raw_rt, const WheelSpeeds& wheels,
@@ -53,6 +81,24 @@ void apply_esc_assist(AssistLevel esc, float road_speed_ms, float abs_angle, flo
     out.brake_wheel_strength = std::clamp(0.25f + 0.65f * sev, 0.0f, 0.90f);
 }
 
+void apply_launch_release_floor(bool& release_active, const LaunchProfile& prof, float release_target_rpm,
+                                float idle_rpm, float top_rpm, float rpm, float road_speed_ms, float raw_rt,
+                                float raw_lt, std::uint64_t release_started_ms, std::uint64_t now_ms,
+                                LaunchOutput& out) noexcept {
+    if (!release_active) return;
+    if (raw_rt < 0.35f || raw_lt >= 0.15f || now_ms < release_started_ms) {
+        release_active = false;
+        return;
+    }
+    const float floor = launch_release_rpm_floor(prof, release_target_rpm, idle_rpm, top_rpm, road_speed_ms,
+                                                 now_ms - release_started_ms);
+    if (floor < 0.0f) {
+        release_active = false;
+    } else if (rpm < floor) {
+        out.target_engine_rpm = floor;
+    }
+}
+
 }  // namespace
 
 LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_spool, bool in_first_or_auto,
@@ -62,12 +108,12 @@ LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_s
     LaunchOutput out{};
     if (mode == LaunchMode::Off || parked || neutral || !in_first_or_auto || top_rpm <= 100.0f) {
         staged = false;
+        release_active = false;
         return out;
     }
 
-    const float target = top_rpm * std::clamp(rpm_pct, 0.30f, 0.90f);
-    // Allow slight roll/wheel-twitch hysteresis (2.5 m/s to enter, 3.5 m/s once staged) and
-    // forgiving trigger thresholds (0.45 gas / 0.40 brake) so launch staging engages reliably.
+    const float idle_rpm = std::min(850.0f, top_rpm * 0.15f);
+    const float target = std::clamp(top_rpm * std::clamp(rpm_pct, 0.30f, 0.90f), idle_rpm, top_rpm);
     const float max_stage_speed = staged ? 3.5f : 2.5f;
     const bool hold_trigger =
         (trigger == LaunchTrigger::HandbrakeGas) ? (handbrake_held || clutch_held) : (raw_lt >= 0.40f || clutch_held);
@@ -75,27 +121,39 @@ LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_s
     if (holding_stage) {
         if (!staged) {
             staged = true;
+            release_active = false;
             launch_started_ms = now_ms;
+            stage_seed_rpm = rpm;
         }
+        const std::uint64_t elapsed = (now_ms >= launch_started_ms) ? (now_ms - launch_started_ms) : 0u;
         out.staged = true;
         out.target_rpm = target;
-        out.ready = rpm >= target * 0.88f;
+        out.target_engine_rpm = launch_stage_engine_rpm(stage_seed_rpm, idle_rpm, target, top_rpm, elapsed);
+        out.ready = std::max(rpm, out.target_engine_rpm) >= target * 0.88f;
         out.spool_audio = turbo_spool && out.ready;
         out.throttle_cap = launch_stage_throttle_cap(rpm, target);
         return out;
     }
 
+    const LaunchProfile prof = launch_profile(mode);
     if (staged) {
         staged = false;
-        if (raw_rt >= 0.35f) ramp_until_ms = now_ms + launch_ramp_ms(mode);
+        if (raw_rt >= 0.35f) {
+            release_active = true;
+            release_started_ms = now_ms;
+            release_target_rpm = target;
+            ramp_until_ms = now_ms + prof.ramp_ms;
+        }
     }
+
+    apply_launch_release_floor(release_active, prof, release_target_rpm, idle_rpm, top_rpm, rpm, road_speed_ms, raw_rt,
+                               raw_lt, release_started_ms, now_ms, out);
 
     if (now_ms < ramp_until_ms && raw_rt >= 0.25f) {
         const auto rem = static_cast<float>(ramp_until_ms - now_ms);
-        const auto total = static_cast<float>(launch_ramp_ms(mode));
+        const auto total = static_cast<float>(prof.ramp_ms);
         const float progress = 1.0f - std::clamp(rem / total, 0.0f, 1.0f);
-        const float floor_cap = launch_floor_cap(mode);
-        out.throttle_cap = floor_cap + (1.0f - floor_cap) * progress;
+        out.throttle_cap = prof.throttle_floor + (1.0f - prof.throttle_floor) * progress;
     }
     return out;
 }

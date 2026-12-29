@@ -1046,9 +1046,11 @@ InVehicle probe(double dt) {
                 }
                 mid_hooks_set_wheel_brake(wb);
 
+                const float launch_rpm = s.launch_target_rpm.load();
                 const float lim_target_rpm = s.limiter_target_rpm.load();
-                if (!ecs.is_electric && lim_target_rpm > 0.0f) {
-                    ecs_set_engine_rpm(ecs.engine, lim_target_rpm);
+                const float direct_rpm = (launch_rpm > 0.0f) ? launch_rpm : lim_target_rpm;
+                if (!ecs.is_electric && direct_rpm > 0.0f) {
+                    ecs_set_engine_rpm(ecs.engine, direct_rpm);
                 }
 
                 const float lim_cut = s.limiter_throttle_cut.load();

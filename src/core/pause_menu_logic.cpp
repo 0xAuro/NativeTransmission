@@ -382,7 +382,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     // ---- TAB 1: PERFORMANCE ----
     {PauseRow::LaunchControl,
      {"Launch Control", "LAUNCH CONTROL", "Hold Brake/Handbrake (or Clutch) + Gas while stopped to stage launch RPM.",
-      "Post-launch throttle ramp: Classic (55%->100%, 1.1s) | Sport (72%, 0.75s) | Aggressive (88%, 0.4s).",
+      "Anti-bog RPM hold on release: Classic (smooth 85%) | Sport (brisk 94%) | Aggressive (full 100%).",
       "LAUNCH & BURNOUTS", false, false, true}},
     {PauseRow::LaunchTriggerRow,
      {"Launch Trigger", "LAUNCH CONTROL TRIGGER",

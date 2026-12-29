@@ -455,6 +455,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             s.launch_staged.store(false, kRelaxed);
             s.launch_ready.store(false, kRelaxed);
             s.launch_throttle_cut.store(0.0f);
+            s.launch_target_rpm.store(0.0f);
             s.rev_retention_floor.store(0.0f);
             s.limiter_throttle_cut.store(0.0f);
             s.limiter_target_rpm.store(0.0f);
@@ -596,7 +597,6 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                 }
 
                 // Drive free-rev audio pitch, Launch Control, and Rev Limiter in Real Auto.
-                float ra_launch_slip = 1.0f;
                 if (!g_ctrl_busy.test_and_set(std::memory_order_acquire)) {
                     g_temp_manual.reset();
                     const float dt_s = step_dt_seconds();
@@ -610,8 +610,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                     s.launch_ready.store(lc.ready, kRelaxed);
                     s.launch_throttle_cut.store(lc.throttle_cap < 1.0f ? std::clamp(1.0f - lc.throttle_cap, 0.0f, 1.0f)
                                                                        : 0.0f);
-                    ra_launch_slip = lc.clutch_slip;
-                    g_last_clutch_slip.store(ra_launch_slip);
+                    s.launch_target_rpm.store(lc.target_engine_rpm > 0.0f ? lc.target_engine_rpm : 0.0f);
                     if (lc.throttle_cap < 1.0f) auto_throttle = std::min(auto_throttle, lc.throttle_cap);
                     g_clutch_bite.step(false, ra_neu || ra_park || lc.staged, s.live_clutch_bite.load(),
                                        s.live_rev_retention.load(kRelaxed), drv_gas, speed * kRadPerSecToRpm,
@@ -920,10 +919,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         s.launch_staged.store(lc.staged, kRelaxed);
         s.launch_ready.store(lc.ready, kRelaxed);
         s.launch_throttle_cut.store(lc.throttle_cap < 1.0f ? std::clamp(1.0f - lc.throttle_cap, 0.0f, 1.0f) : 0.0f);
-        if (lc.clutch_slip < clutch_slip) {
-            clutch_slip = lc.clutch_slip;
-            g_last_clutch_slip.store(clutch_slip);
-        }
+        s.launch_target_rpm.store(lc.target_engine_rpm > 0.0f ? lc.target_engine_rpm : 0.0f);
         if (lc.throttle_cap < 1.0f) {
             effective_throttle = std::min(effective_throttle, lc.throttle_cap);
         }
