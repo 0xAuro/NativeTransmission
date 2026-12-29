@@ -2450,7 +2450,6 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     const StartMode eff = (c.start_manual && c.start_mode == StartMode::NativeAuto) ? StartMode::Manual : c.start_mode;
     u.emplace_back("start_mode", eff == StartMode::NativeAuto ? "native_auto"
                                                               : (eff == StartMode::RealAuto ? "real_auto" : "manual"));
-    u.emplace_back("start_manual", ini_bool(eff == StartMode::Manual));
     u.emplace_back("real_auto_mode", ini_bool(c.real_auto_mode));
     u.emplace_back("auto_downshift_first", ini_bool(c.auto_downshift_first));
     u.emplace_back("reverse_lockout_moving", ini_bool(c.reverse_lockout_moving));

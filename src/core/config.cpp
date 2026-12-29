@@ -630,9 +630,6 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"start_mode",
      "; Startup transmission mode: native_auto, real_auto (PRND), or manual.\n"
      "start_mode = native_auto"},
-    {"start_manual",
-     "; Legacy boolean mirror of start_mode = manual.\n"
-     "start_manual = false"},
     {"real_auto_mode",
      "; 3-step transmission toggle: Native Auto -> Real Auto (PRND) -> Manual.\n"
      "real_auto_mode = true"},
@@ -1031,7 +1028,8 @@ constexpr IniTemplateEntry kIniTemplate[] = {
 // Explicitly retired keys pruned automatically from outdated NativeTransmission.ini files.
 // Unknown/custom user keys not listed here are never removed.
 constexpr std::string_view kDeprecatedIniKeys[] = {
-    "enabled", "prompt_x", "prompt_y", "hud_widgets_x", "hud_widgets_y", "hud_perf_x", "hud_perf_y", "burnout_mode",
+    "enabled",    "prompt_x",   "prompt_y",     "hud_widgets_x", "hud_widgets_y",
+    "hud_perf_x", "hud_perf_y", "burnout_mode", "start_manual",  "exhaust_pop_count",
 };
 
 bool is_section_divider_comment(std::string_view trimmed) {

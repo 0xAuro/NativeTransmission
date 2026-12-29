@@ -20,9 +20,6 @@
 ; Startup transmission mode: native_auto, real_auto (PRND), or manual.
 start_mode = native_auto
 
-; Legacy boolean mirror of start_mode = manual.
-start_manual = false
-
 ; 3-step transmission toggle: Native Auto -> Real Auto (PRND) -> Manual.
 real_auto_mode = true
 

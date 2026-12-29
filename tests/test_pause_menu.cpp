@@ -151,19 +151,21 @@ TEST_CASE("update_ini_from_pause_state preserves comments and round-trips throug
 TEST_CASE("update_ini_from_pause_state preserves leading UTF-8 BOM without duplicating line-1 keys") {
     const std::string_view bom_ini =
         "\xEF\xBB\xBF"
-        "start_manual = false\r\n"
+        "start_mode = native_auto\r\n"
         "speed_unit = mph\r\n";
     PauseMenuState st;
     st.open_with(Config{});
+    st.cfg.start_mode = StartMode::Manual;
     st.cfg.start_manual = true;
     st.cfg.speed_unit = SpeedUnit::Kmh;
 
     const std::string updated = update_ini_from_pause_state(bom_ini, st);
-    CHECK(updated.starts_with("\xEF\xBB\xBFstart_manual = true\r\n"));
-    CHECK(updated.find("start_manual = false") == std::string::npos);
+    CHECK(updated.starts_with("\xEF\xBB\xBFstart_mode = manual\r\n"));
+    CHECK(updated.find("start_mode = native_auto") == std::string::npos);
 
     const ConfigResult parsed = parse_config(updated);
     CHECK(parsed.warnings.empty());
+    CHECK(parsed.config.start_mode == StartMode::Manual);
     CHECK(parsed.config.start_manual);
     CHECK(parsed.config.speed_unit == SpeedUnit::Kmh);
 }
