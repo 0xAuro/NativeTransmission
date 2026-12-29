@@ -83,9 +83,9 @@ struct RedlineWearResult {
 
 // Car-by-car redline wear threshold derived from each vehicle's actual top_rpm:
 // low-revving diesels/trucks (<= 5500 RPM) sit at 97.0%, high-revving sports/supercars
-// (>= 8500 RPM) scale smoothly up to 98.5%. Hard rev-limiter mode bounces at 95.5%.
+// (>= 8500 RPM) scale smoothly up to 98.5%. Hard rev-limiter mode bounces at 100.0%.
 inline float redline_wear_threshold_for(float top_rpm, bool hard_limiter) {
-    if (hard_limiter) return 0.955f;
+    if (hard_limiter) return 0.995f;
     const float t = std::clamp((top_rpm - 5500.0f) / 3000.0f, 0.0f, 1.0f);
     return 0.970f + 0.015f * t;
 }
@@ -123,7 +123,7 @@ inline RedlineWearResult evaluate_redline_wear(const RedlineWearInput& in, float
     }
 
     const float threshold = redline_wear_threshold_for(in.top_rpm, in.hard_limiter);
-    const bool at_redline = share >= threshold || (in.hard_limiter && in.limiter_cutting && share >= 0.945f);
+    const bool at_redline = share >= threshold || (in.hard_limiter && in.limiter_cutting && share >= 0.985f);
     if (!at_redline) return cool_down();
 
     const float grace = in.unloaded ? kUnloadedRedlineGraceSec : kRedlineGraceSec;

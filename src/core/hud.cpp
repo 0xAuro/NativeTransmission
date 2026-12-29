@@ -10,7 +10,11 @@ namespace mt {
 DialScale dial_scale(float limiter_rpm) {
     DialScale d;
     if (!std::isfinite(limiter_rpm) || limiter_rpm <= 0.0f) return d;
-    const float k = std::clamp(std::ceil((limiter_rpm + 500.0f) / 1000.0f), 3.0f, 12.0f);
+    // Allow 12% headroom above nominal top_rpm (at least +500 RPM) so high-revving
+    // cars that overshoot nominal redline in stock/auto stay cleanly inside the dial
+    // (e.g. an 8500 RPM supercar gets a 10k dial matching its first-person dashboard).
+    const float ceiling = std::max(limiter_rpm + 500.0f, limiter_rpm * 1.12f);
+    const float k = std::clamp(std::ceil(ceiling / 1000.0f), 3.0f, 12.0f);
     d.top_k = static_cast<std::int32_t>(k);
     d.red_from = std::clamp(limiter_rpm * kRedZoneShare / 1000.0f / k, 0.3f, 1.0f);
     return d;

@@ -284,7 +284,7 @@ TEST_CASE("car-aware engine damage respects per-car redline, top-gear cruising, 
     CHECK(redline_wear_threshold_for(5000.0f, false) == doctest::Approx(0.970f));
     CHECK(redline_wear_threshold_for(7000.0f, false) == doctest::Approx(0.9775f));
     CHECK(redline_wear_threshold_for(9000.0f, false) == doctest::Approx(0.985f));
-    CHECK(redline_wear_threshold_for(9000.0f, true) == doctest::Approx(0.955f));
+    CHECK(redline_wear_threshold_for(9000.0f, true) == doctest::Approx(0.995f));
 
     // Thermal multiplier stays 1.0x at normal/unknown temps and scales smoothly up to 1.5x when overheating.
     CHECK(redline_thermal_multiplier(std::numeric_limits<float>::quiet_NaN()) == doctest::Approx(1.0f));
@@ -382,7 +382,7 @@ TEST_CASE("car-aware engine damage respects per-car redline, top-gear cruising, 
         rev_bomb.unloaded = true;
         rev_bomb.hard_limiter = true;
         rev_bomb.limiter_cutting = true;
-        rev_bomb.rpm = 8500.0f * 0.95f;
+        rev_bomb.rpm = 8500.0f * 0.99f;
         rev_bomb.dt_sec = kUnloadedRedlineGraceSec;
         CHECK(evaluate_redline_wear(rev_bomb, timer).damage_hp == 0.0f);
         rev_bomb.dt_sec = 1.0f;
