@@ -355,9 +355,9 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Returns to automatic shifting after 6 seconds of steady cruising or coming to a stop.", "", false, true, false}},
     {PauseRow::AutoHoldGear,
      {"Hold Gear on Coast", "HOLD GEAR ON COAST (REAL AUTO)",
-      "Prevents Real Auto (D) from upshifting early when you lift off the gas.",
-      "Keeps the car in the powerband through corners while still downshifting cleanly when slowing down.", "", false,
-      true, false}},
+      "Controls coasting gear behavior in Real Auto (Off / No Upshift / Lock Gear).",
+      "No Upshift prevents early upshifts while still downshifting; Lock Gear holds current gear until RPM nears idle.",
+      "", false, false, true}},
     {PauseRow::IdleCreep,
      {"Idle Creep", "IDLE CREEP", "Gentle automatic creep in 1st, 2nd, and Reverse when off brakes and clutch.",
       "Disabled automatically in Park (P) and 3rd+ gears.", "SHIFT & COAST FEEL", false, true, false}},
@@ -991,7 +991,6 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::RevRetention, &Config::rev_retention},
     {PauseRow::AutoFastShifts, &Config::auto_fast_shifts},
     {PauseRow::AutoTempManual, &Config::auto_temp_manual},
-    {PauseRow::AutoHoldGear, &Config::auto_hold_gear},
     {PauseRow::IdleCreep, &Config::idle_creep},
     {PauseRow::ShiftThrottleCut, &Config::shift_throttle_cut},
     {PauseRow::AutoBrakeLights, &Config::auto_brake_lights},
@@ -1217,8 +1216,7 @@ bool reset_binding_pause_row(Config& cfg, PauseRow row, const Config& def) {
     }
 }
 
-bool reset_single_pause_row(Config& cfg, PauseRow row) {
-    const Config def{};
+bool reset_table_pause_row(Config& cfg, PauseRow row, const Config& def) {
     for (const auto& t : kToggleRowBindings) {
         if (row == t.row) {
             cfg.*(t.member) = def.*(t.member);
@@ -1244,6 +1242,12 @@ bool reset_single_pause_row(Config& cfg, PauseRow row) {
             return true;
         }
     }
+    return false;
+}
+
+bool reset_single_pause_row(Config& cfg, PauseRow row) {
+    const Config def{};
+    if (reset_table_pause_row(cfg, row, def)) return true;
     if (reset_binding_pause_row(cfg, row, def)) return true;
     switch (row) {
         case PauseRow::StartManual:
@@ -1258,6 +1262,9 @@ bool reset_single_pause_row(Config& cfg, PauseRow row) {
             return true;
         case PauseRow::EngineBraking:
             cfg.engine_braking = def.engine_braking;
+            return true;
+        case PauseRow::AutoHoldGear:
+            cfg.auto_hold_gear = def.auto_hold_gear;
             return true;
         case PauseRow::LaunchControl:
             cfg.launch_control = def.launch_control;
@@ -1472,6 +1479,9 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
             return true;
         case PauseRow::EngineBraking:
             cfg.engine_braking = cycle_enum(cfg.engine_braking, dir, 3);
+            return true;
+        case PauseRow::AutoHoldGear:
+            cfg.auto_hold_gear = cycle_enum(cfg.auto_hold_gear, dir, 3);
             return true;
         case PauseRow::LaunchControl:
             cfg.launch_control = cycle_enum(cfg.launch_control, dir, 4);
@@ -1930,8 +1940,6 @@ bool PauseMenuState::toggle_value(PauseRow row) const {
             return cfg.auto_fast_shifts;
         case PauseRow::AutoTempManual:
             return cfg.auto_temp_manual;
-        case PauseRow::AutoHoldGear:
-            return cfg.auto_hold_gear;
         case PauseRow::IdleCreep:
             return cfg.idle_creep;
         case PauseRow::ShiftThrottleCut:
@@ -2015,6 +2023,8 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
             return {static_cast<std::size_t>(cfg.start_gear) + 1, 3};
         case PauseRow::EngineBraking:
             return {static_cast<std::size_t>(cfg.engine_braking) + 1, 3};
+        case PauseRow::AutoHoldGear:
+            return {static_cast<std::size_t>(cfg.auto_hold_gear) + 1, 3};
         case PauseRow::LaunchControl:
             return {static_cast<std::size_t>(cfg.launch_control) + 1, 4};
         case PauseRow::BurnoutMode:
@@ -2209,6 +2219,11 @@ const char* engine_brake_label(EngineBrakeMode m) {
     return m == EngineBrakeMode::Normal ? "Normal" : "Strong";
 }
 
+const char* auto_hold_gear_label(AutoHoldGearMode m) {
+    if (m == AutoHoldGearMode::Off) return "Off";
+    return m == AutoHoldGearMode::NoUpshift ? "No Upshift" : "Lock Gear";
+}
+
 const char* launch_mode_label(LaunchMode m) {
     switch (m) {
         case LaunchMode::Classic:
@@ -2265,6 +2280,8 @@ std::optional<std::string> format_drivetrain_label(const Config& cfg, PauseRow r
             return std::to_string(cfg.shift_throttle_cut_ms) + " ms";
         case PauseRow::EngineBraking:
             return engine_brake_label(cfg.engine_braking);
+        case PauseRow::AutoHoldGear:
+            return auto_hold_gear_label(cfg.auto_hold_gear);
         case PauseRow::LaunchControl:
             return launch_mode_label(cfg.launch_control);
         case PauseRow::LaunchRpmPct:
@@ -2374,6 +2391,18 @@ std::string ini_launch(LaunchMode m) {
     return "off";
 }
 
+std::string ini_auto_hold_gear(AutoHoldGearMode m) {
+    switch (m) {
+        case AutoHoldGearMode::Off:
+            return "off";
+        case AutoHoldGearMode::NoUpshift:
+            return "no_upshift";
+        case AutoHoldGearMode::LockGear:
+            return "lock_gear";
+    }
+    return "off";
+}
+
 void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_view, std::string>>& u) {
     const StartMode eff = (c.start_manual && c.start_mode == StartMode::NativeAuto) ? StartMode::Manual : c.start_mode;
     u.emplace_back("start_mode", eff == StartMode::NativeAuto ? "native_auto"
@@ -2397,7 +2426,7 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
                                          : (c.engine_braking == EngineBrakeMode::Normal ? "normal" : "strong"));
     u.emplace_back("auto_fast_shifts", ini_bool(c.auto_fast_shifts));
     u.emplace_back("auto_temp_manual", ini_bool(c.auto_temp_manual));
-    u.emplace_back("auto_hold_gear", ini_bool(c.auto_hold_gear));
+    u.emplace_back("auto_hold_gear", ini_auto_hold_gear(c.auto_hold_gear));
     u.emplace_back("launch_control", ini_launch(c.launch_control));
     u.emplace_back("launch_rpm_pct", fmt_fixed2(c.launch_rpm_pct));
     u.emplace_back("launch_turbo_spool", ini_bool(c.launch_turbo_spool));
@@ -2984,6 +3013,9 @@ void apply_tuning_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDes
             break;
         case PauseRow::EngineBraking:
             out.desc2 = "Use {dpad_lr} to choose Off, Normal, or Strong off-throttle braking.";
+            break;
+        case PauseRow::AutoHoldGear:
+            out.desc2 = "Use {dpad_lr} to choose Off, No Upshift, or Lock Gear coasting.";
             break;
         case PauseRow::RevLimiter:
             out.desc2 = "Use {dpad_lr} to choose Stock, Soft, or Hard bouncing fuel cut.";

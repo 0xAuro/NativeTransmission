@@ -83,7 +83,6 @@ KeyMatch apply_bool_key(Config& cfg, std::string_view key, std::string_view valu
         {"rev_retention", &Config::rev_retention},
         {"auto_fast_shifts", &Config::auto_fast_shifts},
         {"auto_temp_manual", &Config::auto_temp_manual},
-        {"auto_hold_gear", &Config::auto_hold_gear},
         {"launch_turbo_spool", &Config::launch_turbo_spool},
         {"free_rev_audio", &Config::free_rev_audio},
         {"exhaust_on_stock", &Config::exhaust_on_stock},
@@ -408,6 +407,25 @@ KeyMatch apply_drivetrain_enum_key(Config& cfg, std::string_view key, std::strin
         };
         return parse_enum_table(cfg.engine_braking, v, kMap);
     }
+    if (key == "auto_hold_gear") {
+        static constexpr std::pair<std::string_view, AutoHoldGearMode> kMap[] = {
+            {"off", AutoHoldGearMode::Off},
+            {"false", AutoHoldGearMode::Off},
+            {"0", AutoHoldGearMode::Off},
+            {"no", AutoHoldGearMode::Off},
+            {"no_upshift", AutoHoldGearMode::NoUpshift},
+            {"upshift", AutoHoldGearMode::NoUpshift},
+            {"true", AutoHoldGearMode::NoUpshift},
+            {"1", AutoHoldGearMode::NoUpshift},
+            {"yes", AutoHoldGearMode::NoUpshift},
+            {"lock_gear", AutoHoldGearMode::LockGear},
+            {"lock", AutoHoldGearMode::LockGear},
+            {"full_hold", AutoHoldGearMode::LockGear},
+            {"full", AutoHoldGearMode::LockGear},
+            {"2", AutoHoldGearMode::LockGear},
+        };
+        return parse_enum_table(cfg.auto_hold_gear, v, kMap);
+    }
     if (key == "launch_control") {
         static constexpr std::pair<std::string_view, LaunchMode> kMap[] = {
             {"off", LaunchMode::Off},
@@ -636,8 +654,8 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Temporary manual paddle override in Native Auto (stock) only; does not apply to Real Auto (PRND).\n"
      "auto_temp_manual = false"},
     {"auto_hold_gear",
-     "; Hold current gear while coasting in automatic mode.\n"
-     "auto_hold_gear = false"},
+     "; Coasting gear-hold behavior in Real Auto: off, no_upshift, or lock_gear.\n"
+     "auto_hold_gear = off"},
     {"launch_control",
      "; Launch control mode: off, classic, sport, or aggressive.\n"
      "launch_control = off"},

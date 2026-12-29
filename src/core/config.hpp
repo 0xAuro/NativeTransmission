@@ -23,6 +23,7 @@ enum class StartMode : std::uint8_t { NativeAuto = 0, RealAuto = 1, Manual = 2 }
 enum class StartGear : std::uint8_t { First = 0, Neutral = 1, Park = 2 };
 enum class RevLimiterMode : std::uint8_t { Stock = 0, Soft = 1, Hard = 2 };
 enum class EngineBrakeMode : std::uint8_t { Off = 0, Normal = 1, Strong = 2 };
+enum class AutoHoldGearMode : std::uint8_t { Off = 0, NoUpshift = 1, LockGear = 2 };
 enum class LaunchMode : std::uint8_t { Off = 0, Classic = 1, Sport = 2, Aggressive = 3 };
 enum class BurnoutMode : std::uint8_t { Off = 0, TwoPedal = 1, LineLock = 2 };
 enum class ExhaustFlameMode : std::uint8_t { Off = 0, Quickshift = 1, Backfire = 2 };
@@ -53,7 +54,7 @@ struct Config {
     EngineBrakeMode engine_braking = EngineBrakeMode::Off;  // off, normal, strong
     bool auto_fast_shifts = false;                          // quicker shift timing in automatic mode
     bool auto_temp_manual = false;                          // temporary manual paddle override while in automatic mode
-    bool auto_hold_gear = false;                            // hold current gear on coast in automatic mode
+    AutoHoldGearMode auto_hold_gear = AutoHoldGearMode::Off;  // coasting hold in Real Auto: off, no_upshift, lock_gear
 
     // Performance, launch, burnout & exhaust
     LaunchMode launch_control = LaunchMode::Off;      // off, classic, sport, aggressive

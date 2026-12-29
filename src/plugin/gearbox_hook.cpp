@@ -528,16 +528,30 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                         set_field<std::int32_t>(gearbox, gb::kWanted, b.first);
                     }
                     auto_limits_patched = true;
-                    // Hold Gear on Coast: cap kHighest only (never kLowest!) when genuinely
-                    // off both gamepad/keyboard gas and brakes, so it prevents early upshifts
-                    // without locking 1st on W or trapping a high gear while slowing down.
-                    if (should_hold_auto_gear(s.live_auto_hold_gear.load(kRelaxed), drv_gas, throttle, drv_brk, spd,
-                                              b.engaged, b.first, b.count)) {
+                    // Hold Gear on Coast:
+                    //   1 (No Upshift): cap kHighest while coasting off-gas so it stays in the
+                    //                   powerband without early upshifts, while still downshifting.
+                    //   2 (Lock Gear):  also cap kLowest while RPM stays safely above idle
+                    //                   (>= 28% redline) so highway coasting holds gear cleanly.
+                    const std::uint8_t hold_mode = s.live_auto_hold_gear.load(kRelaxed);
+                    const bool hold_enabled = hold_mode != 0u;
+                    const bool lock_gear_mode = hold_mode == 2u;
+                    bool hold_low = false;
+                    if (should_hold_auto_gear(hold_enabled, drv_gas, throttle, drv_brk, spd, b.engaged, b.first,
+                                              b.count)) {
                         hold_gear = true;
+                        hold_low = lock_gear_mode &&
+                                   should_hold_auto_gear_low(hold_gear, speed * kRadPerSecToRpm, top * kRadPerSecToRpm);
                         set_field<std::int32_t>(gearbox, gb::kHighest, b.engaged);
+                        if (hold_low) {
+                            set_field<std::int32_t>(gearbox, gb::kLowest, b.engaged);
+                            set_field<std::int32_t>(gearbox, gb::kWanted, b.engaged);
+                        } else if (b.wanted > b.engaged) {
+                            set_field<std::int32_t>(gearbox, gb::kWanted, b.engaged);
+                        }
                     }
-                    if (s.live_auto_fast_shifts.load(kRelaxed) && spd > 2.0f && b.engaged >= b.first &&
-                        b.wanted >= b.first && b.wanted < b.count && b.wanted != b.engaged &&
+                    if (should_auto_fast_shift(s.live_auto_fast_shifts.load(kRelaxed), hold_gear, hold_low, spd,
+                                               b.engaged, b.wanted, b.first, b.count) &&
                         now >= g_auto_fast_settle_ms.load(kRelaxed)) {
                         const std::int32_t next_g = (b.wanted > b.engaged) ? (b.engaged + 1) : (b.engaged - 1);
                         set_field<std::int32_t>(gearbox, gb::kEngaged, next_g);

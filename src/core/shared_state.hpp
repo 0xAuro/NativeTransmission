@@ -422,7 +422,7 @@ struct SharedState {
     std::atomic<std::uint8_t> live_engine_braking{0};
     std::atomic<bool> live_auto_fast_shifts{false};
     std::atomic<bool> live_auto_temp_manual{false};
-    std::atomic<bool> live_auto_hold_gear{false};
+    std::atomic<std::uint8_t> live_auto_hold_gear{0};
     std::atomic<std::uint8_t> live_launch_control{0};
     AtomicFloat live_launch_rpm_pct;
     std::atomic<bool> live_launch_turbo_spool{true};
