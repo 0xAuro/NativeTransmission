@@ -403,7 +403,7 @@ bool exhaust_reverb_layout_ok() {
 std::atomic<float> g_player_enclosure{0.0f};
 std::atomic<std::uint8_t> g_reverb_mode{2u};  // 0=Off, 1=Subtle, 2=Realistic, 3=Loud
 
-void on_exhaust_reverb_seh(std::uintptr_t engine, std::uintptr_t init, std::uint32_t event_hash) {
+void on_exhaust_reverb_seh(std::uintptr_t engine, std::uintptr_t init) {
     __try {
         const std::uint8_t mode = g_reverb_mode.load(std::memory_order_relaxed);
         if (mode == 0u || !ptr_ok(engine) || !ptr_ok(init)) return;
@@ -437,11 +437,12 @@ void on_exhaust_reverb_seh(std::uintptr_t engine, std::uintptr_t init, std::uint
             }
         }
 
-        // Exclude only audio-only overrun burble crackles (0xD09AE492 / kExhaustLiftHash) so
-        // every real exhaust pop, shift backfire, and handbrake-rev flame bang gets the full
-        // enclosed-space echo & bass boost while overrun burble keeps natural subtle reflections.
-        const bool is_overrun_burble = (event_hash == game::ecs::kExhaustLiftHash);
-        if (is_player_engine && !is_overrun_burble) {
+        // Exclude only NativeTransmission's own audio-only Overrun Burble on Lift
+        // (armed with g_mix_lift=true on this thread). Every real flame pop, shift bang,
+        // handbrake-rev pop, and vanilla backfire gets the full Exhaust Dynamics boost.
+        const bool is_nt_overrun_burble = g_mix_lift.load(std::memory_order_relaxed) &&
+                                          (g_mix_thread.load(std::memory_order_acquire) == GetCurrentThreadId());
+        if (is_player_engine && !is_nt_overrun_burble) {
             // Scale punch, wet reverb send, and bassy pitch drop purely by real acoustic enclosure
             // (0.0 = open air, ~0.35 = wall, ~0.65 = underpass, 1.0 = tunnel / parking garage)
             // and the user's Tunnel Reverb preset (Subtle=0.55x, Realistic=1.0x, Loud=1.35x).
@@ -488,7 +489,7 @@ void on_exhaust_reverb_seh(std::uintptr_t engine, std::uintptr_t init, std::uint
 void on_exhaust_reverb(SafetyHookContext& ctx) {
     InflightGuard guard;
     if (g_stopping.load(std::memory_order_acquire)) return;
-    on_exhaust_reverb_seh(ctx.rsi, ctx.r9, static_cast<std::uint32_t>(ctx.rbx));
+    on_exhaust_reverb_seh(ctx.rsi, ctx.r9);
 }
 
 bool bytes_eq(std::uint64_t rva, const void* expected, std::size_t len) {
