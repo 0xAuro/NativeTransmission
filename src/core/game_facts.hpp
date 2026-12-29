@@ -94,6 +94,7 @@ inline constexpr std::uint32_t kPedalGasKey = 0xEA0151DCu;
 inline constexpr std::uint32_t kPedalBrakeKey = 0x0E83633Cu;
 inline constexpr std::uint32_t kExhaustPopHash = 0x5F6B9093u;
 inline constexpr std::uint32_t kExhaustLiftHash = 0xD09AE492u;
+inline constexpr std::uint32_t kExhaustCrackleHash = 0x4F40F76Cu;
 inline constexpr std::uint32_t kTurboVoiceHash = 0x63CB9F3Eu;  // joaat("turbo")
 }  // namespace ecs
 

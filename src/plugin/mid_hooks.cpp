@@ -442,44 +442,58 @@ void on_exhaust_reverb_seh(std::uintptr_t engine, std::uintptr_t init, std::uint
         // intensity = 0.27 (0% below 0.27 so idle/overrun crackles stay natural, ramping
         // smoothly to 100% by 0.55 for big lift flame bangs). All other backfire/pop hashes
         // get full 100% weight.
+        // Exclude NativeTransmission's own audio-only Overrun Burble on Lift and the game's
+        // rapid-fire popcorn crackle hash (0x4F40F76C). For throttle-lift events (0xD09AE492),
+        // apply a soft-knee audio expander curve (<0.24 = 0%, 0.24..0.35 cubic toe to 15%,
+        // 0.35..0.52 steep punchy knee to 100%). Big backfire/flame hashes get 100%.
         const bool nt_overrun_burble = g_mix_lift.load(std::memory_order_relaxed) &&
                                        (g_mix_thread.load(std::memory_order_acquire) == GetCurrentThreadId());
-        float lift_weight = nt_overrun_burble ? 0.0f : 1.0f;
-        if (!nt_overrun_burble && event_hash == game::ecs::kExhaustLiftHash) {
+        float lift_weight = (nt_overrun_burble || event_hash == game::ecs::kExhaustCrackleHash) ? 0.0f : 1.0f;
+        if (is_player_engine && !nt_overrun_burble && event_hash == game::ecs::kExhaustLiftHash) {
+            float intensity = -1.0f;
             const std::uint32_t pcount = std::min(rd<std::uint32_t>(init, 0x44), 32u);
             for (std::uint32_t i = 0; i < pcount; ++i) {
                 if (rd<std::uint32_t>(init, 0x48u + i * 8u) == 0xefcd993du) {
-                    const float intensity = rd<float>(init, 0x4cu + i * 8u);
-                    if (std::isfinite(intensity)) {
-                        const float t = std::clamp((intensity - 0.27f) / 0.28f, 0.0f, 1.0f);
-                        lift_weight = t * t;
-                    }
+                    intensity = rd<float>(init, 0x4cu + i * 8u);
                     break;
+                }
+            }
+            if (std::isfinite(intensity) && intensity >= 0.0f) {
+                if (intensity <= 0.24f) {
+                    lift_weight = 0.0f;
+                } else if (intensity < 0.35f) {
+                    const float u = (intensity - 0.24f) / 0.11f;
+                    lift_weight = 0.15f * u * u * u;
+                } else {
+                    const float v = std::clamp((intensity - 0.35f) / 0.17f, 0.0f, 1.0f);
+                    const float inv = 1.0f - v;
+                    lift_weight = 0.15f + 0.85f * (1.0f - inv * inv);
                 }
             }
         }
         if (is_player_engine && lift_weight > 0.01f) {
-            // Scale punch, wet reverb send, and bassy pitch drop purely by real acoustic enclosure
-            // (0.0 = open air, ~0.35 = wall, ~0.65 = underpass, 1.0 = tunnel / parking garage),
-            // the user's Exhaust Dynamics preset (Subtle=0.55x, Realistic=1.0x, Loud=1.35x),
-            // and the smooth intensity weight.
-            const float eff = enc * scale * lift_weight;
+            // Scale punch, wet reverb send, and bassy pitch drop by real acoustic enclosure,
+            // Exhaust Dynamics preset, and the soft-knee intensity weight. Wet reverb enters
+            // earlier (sqrt(w)) so medium flame blips still echo naturally, while heavy gain
+            // and sub-bass pitch drop follow w directly so crackles never sound weirdly pitched.
+            const float eff_punch = enc * scale * lift_weight;
+            const float eff_wet = enc * scale * std::sqrt(lift_weight);
             auto* const vol_ptr = reinterpret_cast<float*>(init + 0x14c);
             const float orig_vol = std::isfinite(*vol_ptr) ? *vol_ptr : 0.0f;
-            *vol_ptr = std::min(orig_vol + eff * 4.0f, 24.0f);
+            *vol_ptr = std::min(orig_vol + eff_punch * 4.0f, 24.0f);
 
             auto* const post_vol_ptr = reinterpret_cast<float*>(init + 0x150);
             const float orig_post_vol = std::isfinite(*post_vol_ptr) ? *post_vol_ptr : 0.0f;
             *post_vol_ptr = std::min(orig_post_vol + (4.0f + enc * 14.0f) * scale * lift_weight, 24.0f);
 
-            const float wet_scale = std::min(1.0f + eff * 7.0f, 12.0f);
+            const float wet_scale = std::min(1.0f + eff_wet * 7.0f, 12.0f);
             auto* const wet_ptr = reinterpret_cast<float*>(init + 0x260);
             for (std::size_t i = 0; i < 4u; ++i) {
                 wet_ptr[i] = wet_scale;
             }
 
             auto* const pitch_ptr = reinterpret_cast<std::int16_t*>(init + 0x270);
-            const int pitch_drop = std::min(static_cast<int>(eff * 300.0f), 380);
+            const int pitch_drop = std::min(static_cast<int>(eff_punch * 300.0f), 380);
             const int new_pitch = std::clamp(static_cast<int>(*pitch_ptr) - pitch_drop, -2400, 2400);
             *pitch_ptr = static_cast<std::int16_t>(new_pitch);
         }
