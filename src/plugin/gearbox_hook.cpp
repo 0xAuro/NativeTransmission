@@ -535,9 +535,12 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                                               b.engaged, b.first, b.count)) {
                         hold_gear = true;
                         set_field<std::int32_t>(gearbox, gb::kHighest, b.engaged);
+                        if (b.wanted > b.engaged) {
+                            set_field<std::int32_t>(gearbox, gb::kWanted, b.engaged);
+                        }
                     }
-                    if (s.live_auto_fast_shifts.load(kRelaxed) && spd > 2.0f && b.engaged >= b.first &&
-                        b.wanted >= b.first && b.wanted < b.count && b.wanted != b.engaged &&
+                    if (should_auto_fast_shift(s.live_auto_fast_shifts.load(kRelaxed), hold_gear, spd, b.engaged,
+                                               b.wanted, b.first, b.count) &&
                         now >= g_auto_fast_settle_ms.load(kRelaxed)) {
                         const std::int32_t next_g = (b.wanted > b.engaged) ? (b.engaged + 1) : (b.engaged - 1);
                         set_field<std::int32_t>(gearbox, gb::kEngaged, next_g);

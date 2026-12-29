@@ -284,6 +284,21 @@ inline bool should_hold_auto_gear(bool enabled, float driver_gas, float engine_t
            road_speed_ms > 4.0f && engaged >= first && engaged < count;
 }
 
+// Returns true when Real Auto fast-shift acceleration should step engaged toward wanted.
+// While hold_gear is active (Hold Gear on Coast), upshifts are blocked so Auto Fast Shifts
+// cannot override the coast gear cap; downshifts remain allowed.
+inline bool should_auto_fast_shift(bool enabled, bool hold_gear, float road_speed_ms, std::int32_t engaged,
+                                   std::int32_t wanted, std::int32_t first, std::int32_t count) {
+    if (!enabled || road_speed_ms <= 2.0f || engaged < first || wanted < first || wanted >= count ||
+        wanted == engaged) {
+        return false;
+    }
+    if (hold_gear && wanted > engaged) {
+        return false;
+    }
+    return true;
+}
+
 inline bool should_apply_gas_cap(float gas_cap, float driver_gas) {
     return gas_cap < 0.99f && driver_gas > gas_cap;
 }
