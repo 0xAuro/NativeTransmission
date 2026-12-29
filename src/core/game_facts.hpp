@@ -70,6 +70,7 @@ inline constexpr std::uint64_t kVoltageOffRva = 0x06178C0C;      // f32 battery 
 
 // Mid-function hook sites (verified against byte signatures before patching).
 inline constexpr std::uint64_t kAudioRpmMidRva = 0x0083EA47;        // free-rev neutral audio RPM pitch
+inline constexpr std::uint64_t kAudioVolumesRva = 0x0083CAD0;       // continuous engine/exhaust dB mixer (MIT DriveLab)
 inline constexpr std::uint64_t kExhaustReverbMidRva = 0x008409E6;   // exhaust event CreateAndPlaySound site
 inline constexpr std::uint64_t kAudioMixMidRva = 0x0500604C;        // vehicle audio mix / turbo / lift
 inline constexpr std::uint64_t kAudioInitAddEnvIdRva = 0x052B3020;  // void (audSoundInitParams*, u32 id)

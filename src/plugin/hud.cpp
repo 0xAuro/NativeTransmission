@@ -93,6 +93,7 @@ constexpr Rgba kYellow{1.0f, 0.80f, 0.16f, 1.0f};
 constexpr Rgba kBlue{0.25f, 0.62f, 1.0f, 1.0f};
 constexpr Rgba kPink{0.933f, 0.467f, 0.659f, 1.0f};
 constexpr Rgba kCyan{0.25f, 0.82f, 0.96f, 1.0f};
+constexpr Rgba kSportAmber{1.0f, 0.56f, 0.14f, 1.0f};
 constexpr Rgba kBlack{0.0f, 0.0f, 0.0f, 1.0f};
 
 // Drawing in dial units: (0, 0) is the dial box's top-left, 1 is the dial's
@@ -641,15 +642,30 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     const std::int32_t display_gear =
         resolve_display_gear(dmode, s.driving(now_t), s.parked.load(kRelaxed), s.in_reverse.load(kRelaxed),
                              s.neutral_gear.load(kRelaxed), raw_g);
-    const Rgba ring = real_auto ? (s.parked.load(kRelaxed) ? kRed : (s.neutral_gear.load(kRelaxed) ? kYellow : kCyan))
-                      : !manual ? kWhite
-                      : (s.parked.load(kRelaxed) || s.stalled.load(kRelaxed))      ? kRed
-                      : (s.clutch.load(kRelaxed) || s.neutral_gear.load(kRelaxed)) ? kYellow
-                                                                                   : kGreen;
+    const bool ra_sport = real_auto && s.sport_active.load(kRelaxed);
+    Rgba ring = kWhite;
+    if (real_auto) {
+        if (s.parked.load(kRelaxed)) {
+            ring = kRed;
+        } else if (s.neutral_gear.load(kRelaxed)) {
+            ring = kYellow;
+        } else {
+            ring = ra_sport ? kSportAmber : kCyan;
+        }
+    } else if (manual) {
+        if (s.parked.load(kRelaxed) || s.stalled.load(kRelaxed)) {
+            ring = kRed;
+        } else if (s.clutch.load(kRelaxed) || s.neutral_gear.load(kRelaxed)) {
+            ring = kYellow;
+        } else {
+            ring = kGreen;
+        }
+    }
     char gear_buf[16]{};
     std::string_view gear_sv = gear_label(display_gear);
     if (real_auto && display_gear > 0) {
-        const int gn = std::snprintf(gear_buf, sizeof(gear_buf), "D%d", static_cast<int>(display_gear));
+        const char prefix = ra_sport ? 'S' : 'D';
+        const int gn = std::snprintf(gear_buf, sizeof(gear_buf), "%c%d", prefix, static_cast<int>(display_gear));
         if (gn > 0) gear_sv = std::string_view(gear_buf, static_cast<std::size_t>(gn));
     }
     const std::string_view units = unit_of_speed == SpeedUnit::Mph ? "MPH" : "KM/H";

@@ -83,6 +83,7 @@ KeyMatch apply_bool_key(Config& cfg, std::string_view key, std::string_view valu
         {"rev_retention", &Config::rev_retention},
         {"auto_fast_shifts", &Config::auto_fast_shifts},
         {"auto_temp_manual", &Config::auto_temp_manual},
+        {"auto_sport_mode", &Config::auto_sport_mode},
         {"launch_turbo_spool", &Config::launch_turbo_spool},
         {"free_rev_audio", &Config::free_rev_audio},
         {"exhaust_on_stock", &Config::exhaust_on_stock},
@@ -158,6 +159,7 @@ KeyMatch apply_float_key(Config& cfg, std::string_view key, std::string_view val
         {"creep_strength", &Config::creep_strength, 0.2f, 2.0f},
         {"engine_damage_scale", &Config::engine_damage_scale, 0.1f, 5.0f},
         {"kb_soft_throttle_cap", &Config::kb_soft_throttle_cap, 0.20f, 0.85f},
+        {"exhaust_volume_boost", &Config::exhaust_volume_boost, 0.0f, 8.0f},
         {"plane_throttle_preset", &Config::plane_throttle_preset, 0.20f, 0.90f},
         {"hud_size", &Config::hud_size, 75.0f, 400.0f},
         {"hud_x", &Config::hud_x, 0.0f, 100.0f},
@@ -669,6 +671,10 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"auto_hold_gear",
      "; Coasting gear-hold behavior in Real Auto: off, no_upshift, or lock_gear.\n"
      "auto_hold_gear = off"},
+    {"auto_sport_mode",
+     "; Append Sport (S) mode after Drive in Real Auto (P R N D S).\n"
+     "; S enables fast shifts, powerband hold on coast, and open exhaust valves.\n"
+     "auto_sport_mode = false"},
     {"launch_control",
      "; Launch control mode: off, classic, sport, or aggressive.\n"
      "launch_control = off"},
@@ -684,6 +690,9 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"free_rev_audio",
      "; Smooth free-rev engine audio pitch in Neutral or with clutch held.\n"
      "free_rev_audio = false"},
+    {"exhaust_volume_boost",
+     "; Boost the car's native continuous exhaust & engine volume in dB (0.0 to 8.0).\n"
+     "exhaust_volume_boost = 0.0"},
     {"exhaust_on_stock",
      "; Allow exhaust pops, overrun burbles, and exhaust flames on stock cars.\n"
      "; When false (default), cars need at least a Stage 1 Engine upgrade to trigger them.\n"

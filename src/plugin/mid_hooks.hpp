@@ -44,6 +44,10 @@ void mid_hooks_set_enclosure(float enclosure);
 // Sets the tunnel reverb preset (0 = Off, 1 = Subtle, 2 = Realistic, 3 = Loud).
 void mid_hooks_set_reverb_mode(std::uint8_t mode);
 
+// Sets continuous native exhaust & engine volume boost in dB (0.0 = stock, up to 8.0 dB).
+// Hooks the continuous mixer at 0x83cad0 (MIT DriveLab), completely separate from Exhaust Dynamics pops.
+void mid_hooks_set_exhaust_volume_db(float db);
+
 // Submits a per-wheel brake/line-lock command (pass wheel_mask=0 to cancel).
 void mid_hooks_set_wheel_brake(const WheelBrakeCmd& cmd);
 

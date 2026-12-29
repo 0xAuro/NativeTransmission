@@ -999,6 +999,14 @@ InVehicle probe(double dt) {
                                       s.live_launch_turbo_spool.load(std::memory_order_relaxed);
             mid_hooks_set_target(ecs.ecs_id, ecs.gearbox, ecs.engine, ecs.audio_owner, free_rev_on,
                                  s.free_rev_norm.load(), launch_spool, now_t);
+            const float user_vol_db =
+                (driver_seat && !ecs.is_electric && !service_menu) ? s.live_exhaust_volume_boost.load() : 0.0f;
+            const float sport_vol_db =
+                (driver_seat && !ecs.is_electric && !service_menu && s.current_drive_mode() == DriveMode::RealAuto &&
+                 s.sport_active.load(std::memory_order_relaxed))
+                    ? 3.5f
+                    : 0.0f;
+            mid_hooks_set_exhaust_volume_db(std::clamp(user_vol_db + sport_vol_db, 0.0f, 8.0f));
             if (s.live_exhaust_dynamics.load(std::memory_order_relaxed) != 0u) {
                 update_vehicle_enclosure(veh_lo, veh_hi, now_t);
             } else {
@@ -1186,6 +1194,7 @@ InVehicle probe(double dt) {
         s.forward_speed_valid.store(false, std::memory_order_relaxed);
         s.yield_gear_lock.store(false, std::memory_order_relaxed);
         mid_hooks_set_target(0, 0, 0, 0, false, 0.0f, false, now_t);
+        mid_hooks_set_exhaust_volume_db(0.0f);
         mid_hooks_set_wheel_brake({});
     }
     const bool controlled_in_car =

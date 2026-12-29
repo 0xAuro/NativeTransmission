@@ -56,6 +56,7 @@ struct Config {
     bool auto_fast_shifts = false;                          // quicker shift timing in automatic mode
     bool auto_temp_manual = false;                          // temporary manual paddle override while in automatic mode
     AutoHoldGearMode auto_hold_gear = AutoHoldGearMode::Off;  // coasting hold in Real Auto: off, no_upshift, lock_gear
+    bool auto_sport_mode = false;                             // Real Auto Sport mode (P R N D S)
 
     // Performance, launch, burnout & exhaust
     LaunchMode launch_control = LaunchMode::Off;             // off, classic, sport, aggressive
@@ -63,6 +64,7 @@ struct Config {
     float launch_rpm_pct = 0.55f;                            // 0.30..0.90 adaptive % of vehicle redline
     bool launch_turbo_spool = true;                          // build turbo spool audio during launch staging
     bool free_rev_audio = false;                             // smooth free-rev audio pitch in Neutral / clutch-in
+    float exhaust_volume_boost = 0.0f;                       // 0.0..8.0 dB continuous native exhaust/engine volume gain
     bool exhaust_on_stock = false;  // allow exhaust pops/burbles/flames on stock (unmodded) cars
     ExhaustReverbMode exhaust_dynamics =
         ExhaustReverbMode::Realistic;                 // exhaust acoustic dynamics: off, subtle, realistic, loud

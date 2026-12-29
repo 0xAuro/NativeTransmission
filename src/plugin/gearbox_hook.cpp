@@ -496,22 +496,25 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             const std::int32_t cur_drv = driver_gear(b);
 
             if (is_real_auto) {
-                // Real Automatic (R / N / D tap + Hold Shift Down for Park) selector!
+                // Real Automatic (R / N / D [/ S] tap + Hold Shift Down for Park) selector!
                 const float spd = s.road_speed.load();
                 const float fwd_spd = s.effective_forward_speed();
                 const bool use_rev = s.uses_reverse_gear();
                 const bool rev_lock = !use_rev || (s.live_reverse_lockout_moving.load(kRelaxed) && fwd_spd > 1.35f);
-                const std::int8_t sel =
-                    SharedState::step_real_auto_prnd(s.prnd_sel.load(kRelaxed), shift_delta, req_park, spd, rev_lock);
+                const bool sport_enabled = s.live_auto_sport_mode.load(kRelaxed);
+                const std::int8_t sel = SharedState::step_real_auto_prnd(s.prnd_sel.load(kRelaxed), shift_delta,
+                                                                         req_park, spd, rev_lock, sport_enabled);
                 s.prnd_sel.store(sel, kRelaxed);
                 const bool ra_park = (sel == static_cast<std::int8_t>(PrndPos::Park));
                 const bool ra_rev = use_rev && (sel == static_cast<std::int8_t>(PrndPos::Reverse)) && b.reverse >= 0;
                 const bool ra_neu = (sel == static_cast<std::int8_t>(PrndPos::Neutral));
+                const bool ra_sport = sport_enabled && (sel == static_cast<std::int8_t>(PrndPos::Sport));
                 const bool bike_walk_reverse =
                     !use_rev && !ra_park && !ra_neu && raw_brake_only && (spd <= 2.5f || fwd_spd < -kStoppedSpeedMs);
                 s.parked.store(ra_park, kRelaxed);
                 s.in_reverse.store(ra_rev, kRelaxed);
                 s.neutral_gear.store(ra_neu, kRelaxed);
+                s.sport_active.store(ra_sport, kRelaxed);
                 s.temp_manual_gear.store(0, kRelaxed);
 
                 bool hold_gear = false;
@@ -523,8 +526,8 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                     set_field<std::int32_t>(gearbox, gb::kWanted, b.reverse);
                     auto_limits_patched = true;
                 } else if (!ra_park && !ra_neu && !bike_walk_reverse) {
-                    // In Real Auto Drive (D), always lock out Reverse so switching from Native Auto
-                    // reverse or rolling backward on a hill can never keep/re-engage reverse gear.
+                    // In Real Auto Drive (D) or Sport (S), always lock out Reverse so switching from
+                    // Native Auto reverse or rolling backward on a hill can never keep/re-engage reverse gear.
                     const std::int32_t fwd_lo = std::max(b.lowest, b.first);
                     set_field<std::int32_t>(gearbox, gb::kLowest, fwd_lo);
                     if (b.engaged < b.first) {
@@ -532,14 +535,15 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                         set_field<std::int32_t>(gearbox, gb::kWanted, b.first);
                     }
                     auto_limits_patched = true;
-                    // Hold Gear on Coast:
-                    //   1 (No Upshift): cap kHighest while coasting off-gas so it stays in the
-                    //                   powerband without early upshifts, while still downshifting.
-                    //   2 (Lock Gear):  also cap kLowest while RPM stays safely above idle
-                    //                   (>= 28% redline) so highway coasting holds gear cleanly.
-                    const std::uint8_t hold_mode = s.live_auto_hold_gear.load(kRelaxed);
-                    const bool hold_enabled = hold_mode != 0u;
-                    const bool lock_gear_mode = hold_mode == 2u;
+                    // Hold Gear on Coast & Auto Fast Shifts policy:
+                    // When Sport Mode (PRNDS) is On, Drive (D) cruises calmly like stock auto and
+                    // Sport (S) exclusively engages fast shifts + coast hold (No Upshift, or Lock Gear
+                    // if configured). When Sport Mode is Off, Drive (D) uses the toggles directly.
+                    const RealAutoShiftPolicy ra_policy =
+                        resolve_real_auto_shift_policy(sport_enabled, ra_sport, s.live_auto_fast_shifts.load(kRelaxed),
+                                                       s.live_auto_hold_gear.load(kRelaxed));
+                    const bool hold_enabled = ra_policy.hold_gear_mode != 0u;
+                    const bool lock_gear_mode = ra_policy.hold_gear_mode == 2u;
                     bool hold_low = false;
                     if (should_hold_auto_gear(hold_enabled, drv_gas, throttle, drv_brk, spd, b.engaged, b.first,
                                               b.count)) {
@@ -554,8 +558,8 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                             set_field<std::int32_t>(gearbox, gb::kWanted, b.engaged);
                         }
                     }
-                    if (should_auto_fast_shift(s.live_auto_fast_shifts.load(kRelaxed), hold_gear, hold_low, spd,
-                                               b.engaged, b.wanted, b.first, b.count) &&
+                    if (should_auto_fast_shift(ra_policy.fast_shifts, hold_gear, hold_low, spd, b.engaged, b.wanted,
+                                               b.first, b.count) &&
                         now >= g_auto_fast_settle_ms.load(kRelaxed)) {
                         const std::int32_t next_g = (b.wanted > b.engaged) ? (b.engaged + 1) : (b.engaged - 1);
                         set_field<std::int32_t>(gearbox, gb::kEngaged, next_g);
