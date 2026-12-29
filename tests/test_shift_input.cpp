@@ -359,3 +359,31 @@ TEST_CASE("ShiftInput temp_manual allows Stock-mode shift taps without capturing
     (void)s.update(kKeys.down, 2000, stock_tm);
     CHECK_FALSE(s.update(kKeys.down, 2000 + shift_timing::kParkHoldMs + 100, stock_tm).park);
 }
+
+TEST_CASE("hands_off + RB mode switch toggles transmission mode and suppresses RB while held") {
+    ShiftKeys keys = kGaugeKeys;
+    keys.mode_switch = button::kRB;
+    ShiftInput s(keys);
+
+    // RB alone passes through to the game without toggling mode.
+    const auto rb_alone = s.update(button::kRB, 100, kManual);
+    CHECK_FALSE(rb_alone.toggled);
+    CHECK(rb_alone.buttons == button::kRB);
+    (void)s.update(0, 150, kManual);
+
+    // Holding hands_off + pressing RB in a car fires toggled once and hides RB until released.
+    CHECK_FALSE(s.update(kDown, 200, kManual).toggled);
+    const auto press = s.update(kDown | button::kRB, 220, kManual);
+    CHECK(press.toggled);
+    CHECK((press.buttons & button::kRB) == 0u);
+    const auto held = s.update(kDown | button::kRB, 260, kManual);
+    CHECK_FALSE(held.toggled);
+    CHECK((held.buttons & button::kRB) == 0u);
+    (void)s.update(kDown, 300, kManual);
+
+    // Pressing RB while on foot or with phone open does not toggle and passes through.
+    const ShiftContext phone{true, true, true, false, false, true};
+    const auto in_phone = s.update(kDown | button::kRB, 350, phone);
+    CHECK_FALSE(in_phone.toggled);
+    CHECK((in_phone.buttons & button::kRB) == button::kRB);
+}

@@ -239,6 +239,7 @@ shift_down = B
 clutch = LB
 hands_off = DOWN
 gauge_toggle = B
+hands_off_mode_switch = false
 
 ; Keyboard & mouse bindings: A-Z, 0-9, F1-F24, Mouse3/Mouse4/Mouse5, PgUp/PgDn, Num+/-, or - = [ ] \ ' , . / `
 key_up = [

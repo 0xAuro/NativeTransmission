@@ -111,6 +111,7 @@ KeyMatch apply_bool_key(Config& cfg, std::string_view key, std::string_view valu
         {"auto_switch_weapon_manual", &Config::auto_switch_weapon_manual},
         {"stall_engine", &Config::stall_engine},
         {"engine_damage", &Config::engine_damage},
+        {"hands_off_mode_switch", &Config::hands_off_mode_switch},
         {"kb_soft_throttle", &Config::kb_soft_throttle},
         {"plane_throttle_hold", &Config::plane_throttle_hold},
         {"check_updates", &Config::check_updates},
@@ -990,6 +991,9 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"gauge_toggle",
      "; Gamepad gauge cycle button (hold hands_off + press this to cycle HUD, or \"off\").\n"
      "gauge_toggle = B"},
+    {"hands_off_mode_switch",
+     "; Opt-in: hold hands_off + press RB in a car to cycle transmission modes (Native Auto / Real Auto / Manual).\n"
+     "hands_off_mode_switch = false"},
     {"key_up",
      "; Keyboard or mouse shift-up binding (supports Mouse3/Mouse4/Mouse5, PgUp/PgDn, Num+/-).\n"
      "key_up = ["},

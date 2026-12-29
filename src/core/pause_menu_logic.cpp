@@ -817,6 +817,11 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Gauge Cycle (Pad)", "GAMEPAD GAUGE CYCLE",
       "Hold Hands-Off and press this button in a car to cycle Full -> Gear -> Off.",
       "Set to Off to disable controller gauge cycling.", "", false, false, true}},
+    {PauseRow::PadHandsOffModeSwitch,
+     {"Hands-Off + RB Mode Switch", "HANDS-OFF + RB MODE SWITCH",
+      "Hold Hands-Off and press RB in a car to cycle transmission modes.",
+      "Useful alongside or instead of X + B; remap Hands-Off if D-Pad Down opens the HUD menu.", "", false, false,
+      true}},
     {PauseRow::KeyShiftUp,
      {"Shift Up (Key)", "KEYBOARD / MOUSE SHIFT UP",
       "Keyboard or mouse button (including Mouse4 / Mouse5) to shift up a gear.",
@@ -1174,7 +1179,7 @@ void append_hud_and_system_rows(PauseTab tab, const Config& cfg, std::vector<Pau
     rows.push_back(PauseRow::InputModeRow);
     if (cfg.input != InputMode::Keyboard) {
         rows.insert(rows.end(), {PauseRow::PadShiftUp, PauseRow::PadShiftDown, PauseRow::PadClutch,
-                                 PauseRow::PadHandsOff, PauseRow::PadGaugeToggle});
+                                 PauseRow::PadHandsOff, PauseRow::PadGaugeToggle, PauseRow::PadHandsOffModeSwitch});
     }
     if (cfg.input != InputMode::Gamepad) {
         rows.insert(rows.end(), {PauseRow::KeyShiftUp, PauseRow::KeyShiftDown, PauseRow::KeyPark, PauseRow::KeyClutch,
@@ -1210,6 +1215,9 @@ bool reset_binding_pause_row(Config& cfg, PauseRow row, const Config& def) {
             return true;
         case PauseRow::PadGaugeToggle:
             cfg.gauge_toggle = def.gauge_toggle;
+            return true;
+        case PauseRow::PadHandsOffModeSwitch:
+            cfg.hands_off_mode_switch = def.hands_off_mode_switch;
             return true;
         case PauseRow::KeyShiftUp:
             cfg.keys.up = def.keys.up;
@@ -1454,6 +1462,9 @@ bool apply_binding_action(Config& cfg, PauseRow row, int dir, bool lr, bool acce
             return true;
         case PauseRow::PadGaugeToggle:
             cfg.gauge_toggle = cycle_pad_button(cfg.gauge_toggle, dir, true, cfg.hands_off);
+            return true;
+        case PauseRow::PadHandsOffModeSwitch:
+            cfg.hands_off_mode_switch = !cfg.hands_off_mode_switch;
             return true;
         case PauseRow::KeyShiftUp:
             cfg.keys.up =
@@ -2359,6 +2370,8 @@ std::optional<std::string> format_binding_label(const Config& cfg, PauseRow row,
             return format_pad_button_for_kind(cfg.hands_off, gamepad_kind);
         case PauseRow::PadGaugeToggle:
             return format_pad_button_for_kind(cfg.gauge_toggle, gamepad_kind);
+        case PauseRow::PadHandsOffModeSwitch:
+            return cfg.hands_off_mode_switch ? "On" : "Off";
         case PauseRow::KeyShiftUp:
             return cfg.keys.up ? key_name(cfg.keys.up) : "Off";
         case PauseRow::KeyShiftDown:
@@ -2592,6 +2605,7 @@ void append_pos_and_binding_ini_updates(const Config& c, std::vector<std::pair<s
     u.emplace_back("clutch", c.clutch ? std::string(button_name(c.clutch)) : "off");
     u.emplace_back("hands_off", c.hands_off ? std::string(button_name(c.hands_off)) : "off");
     u.emplace_back("gauge_toggle", c.gauge_toggle ? std::string(button_name(c.gauge_toggle)) : "off");
+    u.emplace_back("hands_off_mode_switch", ini_bool(c.hands_off_mode_switch));
     u.emplace_back("key_up", key_name(c.keys.up));
     u.emplace_back("key_down", key_name(c.keys.down));
     u.emplace_back("key_park", c.keys.park ? key_name(c.keys.park) : "off");
@@ -2760,7 +2774,7 @@ bool is_known_inline_token(std::string_view tok) noexcept {
         "key_gauge", "key_w",     "key_n",   "key_l",     "key_k",      "active_shift_up", "active_shift_down",
         "clutch",    "throttle",  "brake",   "handbrake", "dpad_lr",
     };
-    if (tok == "fast_step") return true;
+    if (tok == "fast_step" || tok == "rb") return true;
     return std::ranges::find(kTokens, tok) != kTokens.end();
 }
 
@@ -2803,6 +2817,7 @@ InlineToken resolve_inline_token(std::string_view tok, bool is_pad, std::uint8_t
     if (tok == "pad_clutch") return pad_badge_for_button(cfg.clutch, gk);
     if (tok == "hands_off") return pad_badge_for_button(cfg.hands_off, gk);
     if (tok == "gauge_pad") return pad_badge_for_button(cfg.gauge_toggle, gk);
+    if (tok == "rb") return pad_badge_for_button(button::kRB, gk);
     if (tok == "dpad_down") return {"DPAD_DOWN", false, false, true};
     if (tok == "dpad_lr") return {"DPAD_LR", false, false, is_pad};
     if (tok == "key_up") return key_badge_for_vk(cfg.keys.up);
@@ -2953,6 +2968,10 @@ bool apply_binding_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDe
                             ? "Hold {hands_off} + press {gauge_pad} in a car to cycle the HUD gauge."
                             : "Use {dpad_lr} to choose a gamepad gauge cycle button (or Off).";
             out.desc2 = "Applies immediately and saves to NativeTransmission.ini.";
+            return true;
+        case PauseRow::PadHandsOffModeSwitch:
+            out.desc1 = "Hold {hands_off} + press {rb} in a car to cycle transmission modes.";
+            out.desc2 = "Applies live and saves to NativeTransmission.ini (requires Hands-Off assigned).";
             return true;
         case PauseRow::KeyShiftUp:
             out.desc1 = "Press {key_up} to shift up a gear (supports keyboard & Mouse3/4/5).";
