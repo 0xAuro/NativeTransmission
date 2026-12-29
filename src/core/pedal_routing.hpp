@@ -214,7 +214,7 @@ inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt
         return {std::int16_t{0}, eff_rt};
     }
     const std::int16_t fwd_rt = eff_rt > floor_rt ? eff_rt : floor_rt;
-    return {std::int16_t{0}, fwd_rt};
+    return {std::int16_t{0}, (throttle_cap < 0.999f) ? std::min(fwd_rt, cap_rt) : fwd_rt};
 }
 
 struct ParkStep {

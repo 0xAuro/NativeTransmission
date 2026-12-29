@@ -1304,6 +1304,13 @@ InVehicle probe(double dt) {
         set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, true);
     } else {
         release_brake_hold();
+        if (has_veh && controlled_in_car && !service_menu && !lt_held && !user_hb_held &&
+            (s.neutral_gear.load(std::memory_order_relaxed) || s.clutch.load(std::memory_order_relaxed))) {
+            // Explicitly clear RAGE's standstill wheel-brake / handbrake latch while free-rolling
+            // in Neutral or Clutch-in so wheels rotate cleanly down slopes instead of sliding locked.
+            set_vehicle_flag(native::kSetVehicleHandbrake, veh_lo, veh_hi, false);
+            set_vehicle_brake_amount(veh_lo, veh_hi, 0.0f);
+        }
     }
     s.brake_hold_active.store(g_brake_hold_active, std::memory_order_relaxed);
 

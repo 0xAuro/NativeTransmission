@@ -123,18 +123,18 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
     }
     const float share = rpm / top_rpm;
     if (mode == RevLimiterMode::Soft) {
-        // Progressive smooth taper right at redline (98.5%..101.0% of top_rpm) so every gear
-        // reaches its full stock rev band before holding steadily without harsh bouncing.
-        if (share >= 0.985f) {
+        // Progressive smooth taper above nominal redline (101.5%..104.5% of top_rpm) so every gear
+        // reaches its full stock powerband before holding steadily without harsh bouncing.
+        if (share >= 1.015f) {
             out.cutting = true;
-            const float over = std::clamp((share - 0.985f) / 0.025f, 0.0f, 1.0f);
+            const float over = std::clamp((share - 1.015f) / 0.03f, 0.0f, 1.0f);
             out.throttle_mult = 1.0f - 0.92f * over;
         }
         return out;
     }
-    // Hard cut: crisp rhythmic fuel/ignition bounce at >= 100% of top_rpm (75 ms cut / 65 ms power)
-    // so you can use the full stock powerband without forced early shifts.
-    if (share >= 1.00f) {
+    // Hard cut: crisp rhythmic fuel/ignition bounce at >= 104% of top_rpm (75 ms cut / 65 ms power)
+    // so high-revving cars use their full stock peak RPM without forced early shifts.
+    if (share >= 1.04f) {
         if (now_ms >= next_bounce_ms) {
             cut_phase = !cut_phase;
             next_bounce_ms = now_ms + (cut_phase ? 75u : 65u);
@@ -142,7 +142,7 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
         }
         out.cutting = cut_phase;
         out.throttle_mult = cut_phase ? 0.0f : 1.0f;
-    } else if (share < 0.965f) {
+    } else if (share < 1.00f) {
         cut_phase = false;
     }
     return out;
