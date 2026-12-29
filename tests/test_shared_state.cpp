@@ -1105,3 +1105,30 @@ TEST_CASE("resolve_display_gear DriveMode overload matches HUD and NativeTransmi
     CHECK(resolve_display_gear(DriveMode::Manual, false, false, false, false, 3) == 3);
     CHECK(resolve_display_gear(DriveMode::Manual, false, false, false, false, 0) == 1);
 }
+
+TEST_CASE("Real Auto Sport mode (PRNDS) steps cleanly between D and S and clamps when disabled") {
+    const auto d = static_cast<std::int8_t>(PrndPos::Drive);
+    const auto s_pos = static_cast<std::int8_t>(PrndPos::Sport);
+    const auto p = static_cast<std::int8_t>(PrndPos::Park);
+
+    // Sport disabled: Shift Up from D stays in D.
+    CHECK(SharedState::step_real_auto_prnd(d, +1, false, 5.0f, false, false) == d);
+    // Sport enabled: Shift Up from D enters S; another Shift Up clamps at S; Shift Down returns to D.
+    CHECK(SharedState::step_real_auto_prnd(d, +1, false, 5.0f, false, true) == s_pos);
+    CHECK(SharedState::step_real_auto_prnd(s_pos, +1, false, 5.0f, false, true) == s_pos);
+    CHECK(SharedState::step_real_auto_prnd(s_pos, -1, false, 5.0f, false, true) == d);
+    // From Park, Shift Up goes to D first (not jumping straight to S).
+    CHECK(SharedState::step_real_auto_prnd(p, +1, false, 0.0f, false, true) == d);
+    // Disabling Sport while currently in S immediately clamps back to D.
+    CHECK(SharedState::step_real_auto_prnd(s_pos, 0, false, 5.0f, false, false) == d);
+
+    // Toggling out of Real Auto into Stock clears sport_active.
+    SharedState st;
+    st.live_real_auto_mode.store(true);
+    st.live_auto_sport_mode.store(true);
+    st.drive_mode.store(static_cast<std::uint8_t>(DriveMode::RealAuto));
+    st.sport_active.store(true);
+    st.toggle();  // RealAuto -> Manual
+    st.toggle();  // Manual -> Stock
+    CHECK_FALSE(st.sport_active.load());
+}

@@ -49,6 +49,8 @@ rev_retention = true
 auto_fast_shifts = false
 auto_temp_manual = false
 auto_hold_gear = off
+; Append Sport (S) position after Drive in Real Auto (P R N D S): fast shifts, powerband hold & open exhaust valves.
+auto_sport_mode = false
 
 ; Gentle idle creep in 1st, 2nd (weaker), and Reverse when off brakes/clutch.
 ; Tune creep pull with creep_strength (0.2 to 2.0).
@@ -79,6 +81,9 @@ rev_limiter = stock
 
 ; Smooth free-rev engine audio pitch in Neutral or with clutch held.
 free_rev_audio = false
+
+; Boost the car's native continuous exhaust & engine volume in dB (0.0 to 8.0).
+exhaust_volume_boost = 0.0
 
 ; Allow exhaust pops, overrun burbles, and exhaust flames on stock cars.
 ; When false (default), cars need at least a Stage 1 Engine upgrade to trigger them.

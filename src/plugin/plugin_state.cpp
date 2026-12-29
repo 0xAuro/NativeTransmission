@@ -102,11 +102,13 @@ void set_config(const Config& c) {
     g_shared.live_auto_fast_shifts.store(c.auto_fast_shifts, std::memory_order_relaxed);
     g_shared.live_auto_temp_manual.store(c.auto_temp_manual, std::memory_order_relaxed);
     g_shared.live_auto_hold_gear.store(static_cast<std::uint8_t>(c.auto_hold_gear), std::memory_order_relaxed);
+    g_shared.live_auto_sport_mode.store(c.auto_sport_mode, std::memory_order_relaxed);
     g_shared.live_launch_control.store(static_cast<std::uint8_t>(c.launch_control), std::memory_order_relaxed);
     g_shared.live_launch_trigger.store(static_cast<std::uint8_t>(c.launch_trigger), std::memory_order_relaxed);
     g_shared.live_launch_rpm_pct.store(c.launch_rpm_pct);
     g_shared.live_launch_turbo_spool.store(c.launch_turbo_spool, std::memory_order_relaxed);
     g_shared.live_free_rev_audio.store(c.free_rev_audio, std::memory_order_relaxed);
+    g_shared.live_exhaust_volume_boost.store(c.exhaust_volume_boost);
     g_shared.live_exhaust_on_stock.store(c.exhaust_on_stock, std::memory_order_relaxed);
     g_shared.live_exhaust_pops.store(c.exhaust_pops, std::memory_order_relaxed);
     g_shared.live_exhaust_pop_min.store(c.exhaust_pop_min, std::memory_order_relaxed);

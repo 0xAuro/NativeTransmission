@@ -235,7 +235,7 @@ inline std::int32_t resolve_display_gear(DriveMode mode, bool driving, bool park
 }
 
 // Real Automatic PRND selector positions.
-enum class PrndPos : std::int8_t { Park = 0, Reverse = 1, Neutral = 2, Drive = 3 };
+enum class PrndPos : std::int8_t { Park = 0, Reverse = 1, Neutral = 2, Drive = 3, Sport = 4 };
 
 #if defined(_MSC_VER)
 #pragma warning(push)
@@ -326,6 +326,7 @@ struct SharedState {
     std::atomic<std::uint32_t> veh_ecs_id{0};
     std::atomic<std::uintptr_t> veh_ecs_gearbox{0};  // exact ECS gearbox pointer (trans + 0x10) for instant player lock
     std::atomic<bool> neutral_gear{false};           // explicit Neutral gear selected (StartGear::Neutral or N)
+    std::atomic<bool> sport_active{false};           // Real Auto Sport (S) mode active
     std::atomic<bool> launch_staged{false};          // Launch Control actively holding staging RPM
     std::atomic<bool> launch_ready{false};           // Launch Control ready for release
     std::atomic<bool> burnout_active{false};
@@ -426,11 +427,13 @@ struct SharedState {
     std::atomic<bool> live_auto_fast_shifts{false};
     std::atomic<bool> live_auto_temp_manual{false};
     std::atomic<std::uint8_t> live_auto_hold_gear{0};
+    std::atomic<bool> live_auto_sport_mode{false};
     std::atomic<std::uint8_t> live_launch_control{0};
     std::atomic<std::uint8_t> live_launch_trigger{0};
     AtomicFloat live_launch_rpm_pct;
     std::atomic<bool> live_launch_turbo_spool{true};
     std::atomic<bool> live_free_rev_audio{false};
+    AtomicFloat live_exhaust_volume_boost;  // 0.0..8.0 dB continuous exhaust volume gain
     std::atomic<bool> live_exhaust_on_stock{false};
     std::atomic<bool> live_exhaust_pops{false};
     std::atomic<std::uint32_t> live_exhaust_pop_min{1};
@@ -564,6 +567,7 @@ struct SharedState {
         launch_staged.store(false, std::memory_order_relaxed);
         launch_ready.store(false, std::memory_order_relaxed);
         burnout_active.store(false, std::memory_order_relaxed);
+        sport_active.store(false, std::memory_order_relaxed);
         tcs_active.store(false, std::memory_order_relaxed);
         esc_active.store(false, std::memory_order_relaxed);
         yield_gear_lock.store(false, std::memory_order_relaxed);
@@ -689,12 +693,14 @@ struct SharedState {
         players_found.fetch_add(1, std::memory_order_relaxed);
     }
 
-    // Real Auto (PRND) selector step:
-    // - Normal tap shifts move strictly between R (1) <-> N (2) <-> D (3) (never dropping into Park).
+    // Real Auto (PRND / PRNDS) selector step:
+    // - Normal tap shifts move strictly between R (1) <-> N (2) <-> D (3) [ <-> S (4) when sport_enabled ].
     // - Holding Shift Down while stopped (req_park) is the only way to enter Park (P).
     // - From Park, tapping Shift Up enters Drive (D) and tapping Shift Down enters Reverse (R).
     static std::int8_t step_real_auto_prnd(std::int8_t sel, std::int32_t shift_delta, bool req_park,
-                                           float road_speed_ms, bool rev_lock) {
+                                           float road_speed_ms, bool rev_lock, bool sport_enabled = false) {
+        const int max_sel = static_cast<int>(sport_enabled ? PrndPos::Sport : PrndPos::Drive);
+        if (sel > max_sel) sel = static_cast<std::int8_t>(max_sel);
         if (req_park && road_speed_ms <= kStoppedSpeedMs) {
             return static_cast<std::int8_t>(PrndPos::Park);
         }
@@ -709,7 +715,7 @@ struct SharedState {
             }
             int next_sel = static_cast<int>(sel) + dir;
             if (next_sel < static_cast<int>(PrndPos::Reverse)) next_sel = static_cast<int>(PrndPos::Reverse);
-            if (next_sel > static_cast<int>(PrndPos::Drive)) next_sel = static_cast<int>(PrndPos::Drive);
+            if (next_sel > max_sel) next_sel = max_sel;
             if (next_sel == static_cast<int>(PrndPos::Reverse) && rev_lock) {
                 next_sel = static_cast<int>(PrndPos::Neutral);
             }
@@ -734,15 +740,18 @@ struct SharedState {
                 forward_speed_valid.load(std::memory_order_relaxed) ? forward_speed.load() : road_speed_ms;
             const bool rev_lock =
                 !can_rev || (live_reverse_lockout_moving.load(std::memory_order_relaxed) && fwd_spd > 1.35f);
-            const std::int8_t sel =
-                step_real_auto_prnd(prnd_sel.load(std::memory_order_relaxed), p, req_park, road_speed_ms, rev_lock);
+            const bool sport_enabled = live_auto_sport_mode.load(std::memory_order_relaxed);
+            const std::int8_t sel = step_real_auto_prnd(prnd_sel.load(std::memory_order_relaxed), p, req_park,
+                                                        road_speed_ms, rev_lock, sport_enabled);
             prnd_sel.store(sel, std::memory_order_relaxed);
             const bool ra_park = (sel == static_cast<std::int8_t>(PrndPos::Park));
             const bool ra_rev = (sel == static_cast<std::int8_t>(PrndPos::Reverse));
             const bool ra_neu = (sel == static_cast<std::int8_t>(PrndPos::Neutral));
+            const bool ra_sport = sport_enabled && (sel == static_cast<std::int8_t>(PrndPos::Sport));
             parked.store(ra_park, std::memory_order_relaxed);
             in_reverse.store(ra_rev, std::memory_order_relaxed);
             neutral_gear.store(ra_neu, std::memory_order_relaxed);
+            sport_active.store(ra_sport, std::memory_order_relaxed);
             gear.store(ra_park ? -2 : (ra_neu ? 0 : (ra_rev ? -1 : 1)), std::memory_order_relaxed);
             if (ra_park || ra_neu || stalled.load(std::memory_order_relaxed) ||
                 !engine_running.load(std::memory_order_relaxed) || driver_brake() > kBrakeCancelNorm) {

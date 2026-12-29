@@ -16,6 +16,8 @@
   Drivetrain, ECS component accessors, mid-function telemetry/audio/per-wheel brake hooks, launch control,
   overrun burble, exhaust flame/smoke research, turbo boost & sensor probing, and heavy truck drivetrain ideas
   (which in turn credits **VIper Manual Transmission** (GPL-3.0-or-later) for upstream drivetrain research).
+- **DriveLab** by **DriveLab contributors**: https://codefloe.com/eswrg1243124srg/DriveLab (MIT).
+  Native continuous exhaust & engine volume mixer hook (`0x83cad0`).
 - **SafetyHook** by **cursey**: https://github.com/cursey/safetyhook (BSL-1.0) with **Zydis** (MIT).
   Mid-function hooking for per-wheel telemetry, line-lock/ESC intervention, free-rev audio pitch, and dashboard sensors.
 - **MinHook** by **Tsuda Kageyu**: https://github.com/TsudaKageyu/minhook (BSD-2-Clause). Inline hooks on

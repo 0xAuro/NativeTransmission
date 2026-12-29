@@ -39,6 +39,7 @@ SafetyHookMid g_turbo_hook;
 SafetyHookMid g_dash_hook;
 SafetyHookMid g_mix_hook;
 SafetyHookMid g_exhaust_reverb_hook;
+SafetyHookInline g_exhaust_vol_hook;
 SafetyHookMid g_disable_ctrl_hook;
 SafetyHookMid g_open_list_hook;
 SafetyHookMid g_close_list_hook;
@@ -396,6 +397,43 @@ bool exhaust_reverb_layout_ok() {
 
 std::atomic<float> g_player_enclosure{0.0f};
 std::atomic<std::uint8_t> g_reverb_mode{1u};  // 0=Off, 1=Subtle, 2=Realistic, 3=Loud
+std::atomic<float> g_exhaust_vol_db{0.0f};    // 0.0..8.0 dB continuous native exhaust/engine volume gain
+
+// ---- 7b. Continuous Native Exhaust & Engine Volume Gain (0x83cad0, MIT DriveLab) ----
+bool exhaust_vol_layout_ok() {
+    if (!mid_code_ok(game::ecs::kAudioVolumesRva, 25u)) return false;
+    __try {
+        return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kAudioVolumesRva),
+                           "\x41\x57\x41\x56\x41\x55\x41\x54\x56\x57\x55\x53\x48\x81\xec\xf8"
+                           "\x00\x00\x00\xc5\x78\x29\xbc\x24\xe0",
+                           25) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void apply_exhaust_vol_seh(std::uintptr_t sound, float* engine_db, float* exhaust_db, float gain_db) {
+    __try {
+        if (!ptr_ok(sound) || !engine_db || !exhaust_db) return;
+        const std::uintptr_t veh_audio = rd<std::uintptr_t>(sound, 0x10);
+        if (!ptr_ok(veh_audio)) return;
+        const std::uintptr_t owner = rd<std::uintptr_t>(veh_audio, 0x40);
+        const std::uintptr_t want_owner = g_target_audio_owner.load(std::memory_order_relaxed);
+        if (want_owner == 0u || owner != want_owner) return;
+        *exhaust_db += gain_db;
+        *engine_db += gain_db * 0.35f;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+void on_audio_volumes(std::uintptr_t sound, float* engine_db, float* exhaust_db) {
+    InflightGuard guard;
+    g_exhaust_vol_hook.call<void>(sound, engine_db, exhaust_db);
+    if (g_stopping.load(std::memory_order_acquire) || !heartbeat_fresh()) return;
+    const float gain_db = g_exhaust_vol_db.load(std::memory_order_relaxed);
+    if (!(gain_db > 0.01f)) return;
+    apply_exhaust_vol_seh(sound, engine_db, exhaust_db, std::clamp(gain_db, 0.0f, 8.0f));
+}
 
 void on_exhaust_reverb_seh(std::uintptr_t engine, std::uintptr_t init, std::uint32_t event_hash) {
     __try {
@@ -611,6 +649,17 @@ void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
                         ? 1
                         : 0;
     }
+    int ok_vol = 0;
+    if (exhaust_vol_layout_ok()) {
+        auto res = safetyhook::InlineHook::create(reinterpret_cast<void*>(g_base + game::ecs::kAudioVolumesRva),
+                                                  reinterpret_cast<void*>(&on_audio_volumes));
+        if (res) {
+            g_exhaust_vol_hook = std::move(*res);
+            ok_vol = 1;
+        } else {
+            MT_WARN("mid_hooks: inline hook exhaust_vol failed");
+        }
+    }
     int ok_ctrl = 0, ok_list = 0;
     auto hash_matches = [](std::uint64_t rva, std::uint64_t expected) -> bool {
         if (!mid_code_ok(rva, 16u)) return false;
@@ -652,8 +701,8 @@ void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
             ok_list = 1;
         }
     }
-    MT_INFO("mid_hooks: wheel=%d brake=%d rpm=%d turbo=%d dash=%d mix=%d reverb=%d ctrl=%d list=%d", ok_wheel, ok_brake,
-            ok_rpm, ok_turbo, ok_dash, ok_mix, ok_reverb, ok_ctrl, ok_list);
+    MT_INFO("mid_hooks: wheel=%d brake=%d rpm=%d turbo=%d dash=%d mix=%d reverb=%d vol=%d ctrl=%d list=%d", ok_wheel,
+            ok_brake, ok_rpm, ok_turbo, ok_dash, ok_mix, ok_reverb, ok_vol, ok_ctrl, ok_list);
 }
 
 void mid_hooks_remove() {
@@ -665,13 +714,14 @@ void mid_hooks_remove() {
     g_launch_spool.store(false, std::memory_order_relaxed);
     g_target_audio_owner.store(0, std::memory_order_relaxed);
     g_player_enclosure.store(0.0f, std::memory_order_relaxed);
+    g_exhaust_vol_db.store(0.0f, std::memory_order_relaxed);
     g_veh_accel_disabled_ms.store(0, std::memory_order_relaxed);
     g_list_menu_open.store(false, std::memory_order_relaxed);
     const std::uint64_t deadline = GetTickCount64() + 500u;
     while (g_inflight.load(std::memory_order_acquire) != 0u && GetTickCount64() < deadline) {
         Sleep(1);
     }
-    const std::uintptr_t targets[10] = {
+    const std::uintptr_t targets[11] = {
         g_wheel_hook ? g_wheel_hook.target_address() : 0u,
         g_brake_hook ? g_brake_hook.target_address() : 0u,
         g_rpm_hook ? g_rpm_hook.target_address() : 0u,
@@ -679,6 +729,7 @@ void mid_hooks_remove() {
         g_dash_hook ? g_dash_hook.target_address() : 0u,
         g_mix_hook ? g_mix_hook.target_address() : 0u,
         g_exhaust_reverb_hook ? g_exhaust_reverb_hook.target_address() : 0u,
+        g_exhaust_vol_hook ? g_exhaust_vol_hook.target_address() : 0u,
         g_disable_ctrl_hook ? g_disable_ctrl_hook.target_address() : 0u,
         g_open_list_hook ? g_open_list_hook.target_address() : 0u,
         g_close_list_hook ? g_close_list_hook.target_address() : 0u,
@@ -691,6 +742,7 @@ void mid_hooks_remove() {
         g_dash_hook.reset();
         g_mix_hook.reset();
         g_exhaust_reverb_hook.reset();
+        g_exhaust_vol_hook.reset();
         g_disable_ctrl_hook.reset();
         g_open_list_hook.reset();
         g_close_list_hook.reset();
@@ -725,6 +777,11 @@ void mid_hooks_set_enclosure(float enclosure) {
 
 void mid_hooks_set_reverb_mode(std::uint8_t mode) {
     g_reverb_mode.store(mode <= 3u ? mode : 1u, std::memory_order_relaxed);
+}
+
+void mid_hooks_set_exhaust_volume_db(float db) {
+    const float clamped = (std::isfinite(db) && db > 0.0f) ? std::clamp(db, 0.0f, 8.0f) : 0.0f;
+    g_exhaust_vol_db.store(clamped, std::memory_order_relaxed);
 }
 
 void mid_hooks_set_wheel_brake(const WheelBrakeCmd& cmd) {

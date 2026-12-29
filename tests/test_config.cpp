@@ -345,3 +345,17 @@ TEST_CASE("exhaust pop interval random range parses and clamps min <= max") {
     const auto bad = parse_config("exhaust_pop_interval_min_ms = 10\nexhaust_pop_interval_max_ms = 999\n");
     CHECK(bad.warnings.size() == 2u);
 }
+
+TEST_CASE("auto_sport_mode and exhaust_volume_boost parse and validate cleanly") {
+    const auto def = parse_config("");
+    CHECK_FALSE(def.config.auto_sport_mode);
+    CHECK(def.config.exhaust_volume_boost == doctest::Approx(0.0f));
+
+    const auto r = parse_config("auto_sport_mode = true\nexhaust_volume_boost = 4.5\n");
+    CHECK(r.warnings.empty());
+    CHECK(r.config.auto_sport_mode);
+    CHECK(r.config.exhaust_volume_boost == doctest::Approx(4.5f));
+
+    const auto bad = parse_config("exhaust_volume_boost = 12.0\n");
+    CHECK(bad.warnings.size() == 1u);
+}

@@ -580,6 +580,8 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return c.auto_temp_manual ? 1 : 0;
         case PauseRow::AutoHoldGear:
             return static_cast<std::int32_t>(c.auto_hold_gear);
+        case PauseRow::AutoSportMode:
+            return c.auto_sport_mode ? 1 : 0;
         case PauseRow::IdleCreep:
             return c.idle_creep ? 1 : 0;
         case PauseRow::ShiftThrottleCut:
@@ -749,6 +751,8 @@ float read_float_from_config(PauseRow row, const Config& c, float vw = 1920.0f, 
     switch (row) {
         case PauseRow::CreepStrength:
             return c.creep_strength;
+        case PauseRow::ExhaustVolumeBoost:
+            return c.exhaust_volume_boost;
         case PauseRow::EngineDamageScale:
             return c.engine_damage_scale;
         case PauseRow::HudWidgetScale:
@@ -821,6 +825,9 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
         case PauseRow::AutoHoldGear:
             c.auto_hold_gear = static_cast<AutoHoldGearMode>(std::clamp(iv, 0, 2));
             return false;
+        case PauseRow::AutoSportMode:
+            c.auto_sport_mode = (iv != 0);
+            return false;
         case PauseRow::IdleCreep:
             c.idle_creep = (iv != 0);
             return false;
@@ -856,6 +863,9 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             return false;
         case PauseRow::FreeRevAudio:
             c.free_rev_audio = (iv != 0);
+            return false;
+        case PauseRow::ExhaustVolumeBoost:
+            c.exhaust_volume_boost = std::clamp(fv, 0.0f, 8.0f);
             return false;
         case PauseRow::ExhaustOnStock:
             c.exhaust_on_stock = (iv != 0);
@@ -1245,7 +1255,7 @@ constexpr RowSpec list_spec(PauseRow r, const std::array<const char*, N>& opts, 
     return s;
 }
 
-constexpr std::array<RowSpec, 19> kTabTransmission = {
+constexpr std::array<RowSpec, 20> kTabTransmission = {
     list_spec(PauseRow::StartManual, kStartModeOpts),
     bool_spec(PauseRow::RealAutoMode),
     list_spec(PauseRow::StartGear, kStartGearOpts),
@@ -1259,6 +1269,7 @@ constexpr std::array<RowSpec, 19> kTabTransmission = {
     bool_spec(PauseRow::AutoFastShifts),
     bool_spec(PauseRow::AutoTempManual),
     list_spec(PauseRow::AutoHoldGear, kAutoHoldGearOpts),
+    bool_spec(PauseRow::AutoSportMode),
     bool_spec(PauseRow::IdleCreep),
     float_spec(PauseRow::CreepStrength, 0.2f, 2.0f, 0.1f),
     bool_spec(PauseRow::ShiftThrottleCut),
@@ -1267,13 +1278,14 @@ constexpr std::array<RowSpec, 19> kTabTransmission = {
     bool_spec(PauseRow::AutoBrakeLights),
 };
 
-constexpr std::array<RowSpec, 27> kTabPerformance = {
+constexpr std::array<RowSpec, 28> kTabPerformance = {
     list_spec(PauseRow::LaunchControl, kLaunchModeOpts),
     list_spec(PauseRow::LaunchTriggerRow, kLaunchTriggerOpts),
     int_spec(PauseRow::LaunchRpmPct, 30, 90, 5),
     bool_spec(PauseRow::LaunchTurboSpool),
     list_spec(PauseRow::RevLimiter, kRevLimiterOpts),
     bool_spec(PauseRow::FreeRevAudio),
+    float_spec(PauseRow::ExhaustVolumeBoost, 0.0f, 8.0f, 0.5f),
     bool_spec(PauseRow::ExhaustOnStock),
     list_spec(PauseRow::ExhaustDynamics, kExhaustDynamicsOpts),
     bool_spec(PauseRow::ExhaustPops),

@@ -358,6 +358,11 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Controls coasting gear behavior in Real Auto (Off / No Upshift / Lock Gear).",
       "No Upshift prevents early upshifts while still downshifting; Lock Gear holds current gear until RPM nears idle.",
       "", false, false, true}},
+    {PauseRow::AutoSportMode,
+     {"Sport Mode (PRNDS)", "REAL AUTO SPORT MODE (P R N D S)",
+      "Appends a Sport (S) position after Drive (D) in Real Auto.",
+      "S automatically activates Fast Shifts, powerband hold on coast, and open exhaust valves (+3.5 dB).", "", false,
+      true, false}},
     {PauseRow::IdleCreep,
      {"Idle Creep", "IDLE CREEP", "Gentle automatic creep in 1st, 2nd, and Reverse when off brakes and clutch.",
       "Disabled automatically in Park (P) and 3rd+ gears.", "SHIFT & COAST FEEL", false, true, false}},
@@ -404,6 +409,11 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Free-Rev Audio Pitch", "FREE-REV NEUTRAL AUDIO",
       "Drives smooth engine audio pitch when revving in Neutral, Park, or clutch-in.",
       "No lugging or silent revs when the drivetrain is decoupled.", "", false, true, false}},
+    {PauseRow::ExhaustVolumeBoost,
+     {"Exhaust Volume Boost", "NATIVE EXHAUST VOLUME BOOST",
+      "Boosts the car's native continuous exhaust & engine volume (0.0 to 8.0 dB).",
+      "Sport (S) mode also opens exhaust valves (+3.5 dB). Leaves Exhaust Dynamics pops untouched.", "", true, false,
+      false}},
     {PauseRow::ExhaustOnStock,
      {"Allow Exhaust FX on Stock", "ALLOW EXHAUST FX ON STOCK CARS",
       "Allow pops, burbles & flames on cars without at least a Stage 1 Engine upgrade.",
@@ -1007,6 +1017,7 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::RevRetention, &Config::rev_retention},
     {PauseRow::AutoFastShifts, &Config::auto_fast_shifts},
     {PauseRow::AutoTempManual, &Config::auto_temp_manual},
+    {PauseRow::AutoSportMode, &Config::auto_sport_mode},
     {PauseRow::IdleCreep, &Config::idle_creep},
     {PauseRow::ShiftThrottleCut, &Config::shift_throttle_cut},
     {PauseRow::AutoBrakeLights, &Config::auto_brake_lights},
@@ -1053,6 +1064,7 @@ constexpr FloatSliderRowBinding kFloatSliderRows[] = {
     {PauseRow::ClutchBite, &Config::clutch_bite, 0.05f, 0.10f, 0.90f},
     {PauseRow::CreepStrength, &Config::creep_strength, 0.1f, 0.2f, 2.0f},
     {PauseRow::LaunchRpmPct, &Config::launch_rpm_pct, 0.05f, 0.30f, 0.90f},
+    {PauseRow::ExhaustVolumeBoost, &Config::exhaust_volume_boost, 0.5f, 0.0f, 8.0f},
     {PauseRow::ExhaustPopMinRpm, &Config::exhaust_pop_min_rpm_pct, 0.05f, 0.30f, 0.95f},
     {PauseRow::ExhaustPopChance, &Config::exhaust_pop_chance, 0.05f, 0.10f, 1.00f},
     {PauseRow::BurbleIntensity, &Config::burble_intensity, 0.05f, 0.10f, 1.00f},
@@ -1114,7 +1126,7 @@ void append_transmission_rows(const Config& cfg, std::vector<PauseRow>& rows) {
                 {PauseRow::StartManual, PauseRow::RealAutoMode, PauseRow::StartGear, PauseRow::RequireClutchToShift,
                  PauseRow::AutoDownshiftFirst, PauseRow::ReverseLockoutMoving, PauseRow::AutoParkServiceMenu,
                  PauseRow::ClutchBite, PauseRow::RevRetention, PauseRow::OverRevLimit, PauseRow::AutoFastShifts,
-                 PauseRow::AutoTempManual, PauseRow::AutoHoldGear, PauseRow::IdleCreep});
+                 PauseRow::AutoTempManual, PauseRow::AutoHoldGear, PauseRow::AutoSportMode, PauseRow::IdleCreep});
     if (cfg.idle_creep) rows.push_back(PauseRow::CreepStrength);
     rows.push_back(PauseRow::ShiftThrottleCut);
     if (cfg.shift_throttle_cut) rows.push_back(PauseRow::ShiftThrottleCutMs);
@@ -1129,8 +1141,8 @@ void append_performance_rows(const Config& cfg, std::vector<PauseRow>& rows) {
         rows.push_back(PauseRow::LaunchRpmPct);
         rows.push_back(PauseRow::LaunchTurboSpool);
     }
-    rows.insert(rows.end(), {PauseRow::RevLimiter, PauseRow::FreeRevAudio, PauseRow::ExhaustOnStock,
-                             PauseRow::ExhaustDynamics, PauseRow::ExhaustPops});
+    rows.insert(rows.end(), {PauseRow::RevLimiter, PauseRow::FreeRevAudio, PauseRow::ExhaustVolumeBoost,
+                             PauseRow::ExhaustOnStock, PauseRow::ExhaustDynamics, PauseRow::ExhaustPops});
     if (cfg.exhaust_pops) {
         rows.push_back(PauseRow::ExhaustPopMin);
         rows.push_back(PauseRow::ExhaustPopMax);
@@ -1822,6 +1834,9 @@ bool set_exhaust_slider_fraction(Config& cfg, PauseRow row, float f) {
             cfg.exhaust_flame_interval_ms =
                 static_cast<std::uint32_t>(std::lround((100.0f + f * 1100.0f) / 20.0f) * 20);
             return true;
+        case PauseRow::ExhaustVolumeBoost:
+            cfg.exhaust_volume_boost = round_step(f * 8.0f, 0.5f);
+            return true;
         default:
             return false;
     }
@@ -1902,6 +1917,8 @@ float PauseMenuState::slider_fraction(PauseRow row) const {
             return clampf((static_cast<float>(cfg.shift_throttle_cut_ms) - 20.0f) / 480.0f, 0.0f, 1.0f);
         case PauseRow::LaunchRpmPct:
             return clampf((cfg.launch_rpm_pct - 0.30f) / 0.60f, 0.0f, 1.0f);
+        case PauseRow::ExhaustVolumeBoost:
+            return clampf(cfg.exhaust_volume_boost / 8.0f, 0.0f, 1.0f);
         case PauseRow::ExhaustPopMin:
             return clampf(static_cast<float>(cfg.exhaust_pop_min) / 6.0f, 0.0f, 1.0f);
         case PauseRow::ExhaustPopMax:
@@ -1970,6 +1987,8 @@ bool PauseMenuState::toggle_value(PauseRow row) const {
             return cfg.auto_fast_shifts;
         case PauseRow::AutoTempManual:
             return cfg.auto_temp_manual;
+        case PauseRow::AutoSportMode:
+            return cfg.auto_sport_mode;
         case PauseRow::IdleCreep:
             return cfg.idle_creep;
         case PauseRow::ShiftThrottleCut:
@@ -2329,6 +2348,8 @@ std::optional<std::string> format_drivetrain_label(const Config& cfg, PauseRow r
             return cfg.launch_trigger == LaunchTrigger::HandbrakeGas ? "A + RT" : "LT + RT";
         case PauseRow::LaunchRpmPct:
             return fmt_pct(cfg.launch_rpm_pct);
+        case PauseRow::ExhaustVolumeBoost:
+            return cfg.exhaust_volume_boost <= 0.05f ? "Off" : ("+" + fmt_fixed1(cfg.exhaust_volume_boost) + " dB");
         case PauseRow::RevLimiter:
             return rev_limiter_label(cfg.rev_limiter);
         default:
@@ -2469,11 +2490,13 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     u.emplace_back("auto_fast_shifts", ini_bool(c.auto_fast_shifts));
     u.emplace_back("auto_temp_manual", ini_bool(c.auto_temp_manual));
     u.emplace_back("auto_hold_gear", ini_auto_hold_gear(c.auto_hold_gear));
+    u.emplace_back("auto_sport_mode", ini_bool(c.auto_sport_mode));
     u.emplace_back("launch_control", ini_launch(c.launch_control));
     u.emplace_back("launch_trigger", c.launch_trigger == LaunchTrigger::HandbrakeGas ? "handbrake_gas" : "brake_gas");
     u.emplace_back("launch_rpm_pct", fmt_fixed2(c.launch_rpm_pct));
     u.emplace_back("launch_turbo_spool", ini_bool(c.launch_turbo_spool));
     u.emplace_back("free_rev_audio", ini_bool(c.free_rev_audio));
+    u.emplace_back("exhaust_volume_boost", fmt_fixed1(c.exhaust_volume_boost));
     u.emplace_back("exhaust_on_stock", ini_bool(c.exhaust_on_stock));
     u.emplace_back("exhaust_pops", ini_bool(c.exhaust_pops));
     u.emplace_back("exhaust_pop_min", std::to_string(c.exhaust_pop_min));
@@ -3039,6 +3062,9 @@ bool apply_exhaust_slider_desc(PauseRow row, PauseRowDesc& out) {
             return true;
         case PauseRow::ExhaustFlameIntervalMs:
             out.desc2 = "Default 320 ms (100-1200 ms). Hold {fast_step} + {dpad_lr} for fast step.";
+            return true;
+        case PauseRow::ExhaustVolumeBoost:
+            out.desc2 = "0.0-8.0 dB (Sport S adds +3.5 dB). Hold {fast_step} + {dpad_lr} for fast step.";
             return true;
         default:
             return false;
