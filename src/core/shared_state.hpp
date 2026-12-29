@@ -446,6 +446,7 @@ struct SharedState {
     AtomicFloat live_burble_min_rpm_pct;
     AtomicFloat live_burble_min_speed_mph;
     std::atomic<std::uint8_t> live_exhaust_flames{0};
+    std::atomic<std::uint8_t> live_exhaust_dynamics{2};  // 0=Off, 1=Subtle, 2=Realistic, 3=Loud
     AtomicFloat live_exhaust_flame_scale;
     std::atomic<std::uint32_t> live_exhaust_flame_interval_ms{320};
     std::atomic<std::uint8_t> live_exhaust_smoke{0};

@@ -38,6 +38,7 @@ SafetyHookMid g_rpm_hook;
 SafetyHookMid g_turbo_hook;
 SafetyHookMid g_dash_hook;
 SafetyHookMid g_mix_hook;
+SafetyHookMid g_exhaust_reverb_hook;
 SafetyHookMid g_disable_ctrl_hook;
 SafetyHookMid g_open_list_hook;
 SafetyHookMid g_close_list_hook;
@@ -381,6 +382,157 @@ void on_audio_mix(SafetyHookContext& ctx) {
     }
 }
 
+// ---- 7. Global Exhaust Pop / Backfire Submix & Reverb Routing (0x8409e6) ----
+bool exhaust_reverb_layout_ok() {
+    if (!mid_code_ok(game::ecs::kExhaustReverbMidRva - 22u, 30u) ||
+        !mid_code_ok(game::ecs::kAudioInitAddEnvIdRva, 7u)) {
+        return false;
+    }
+    __try {
+        return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kExhaustReverbMidRva - 22u),
+                           "\xc4\xc1\x7a\x11\x84\x24\x8c\x03\x00\x00", 10) == 0 &&
+               std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kExhaustReverbMidRva),
+                           "\xe8\xd5\x68\xc6\xff\x48\x89\xf9", 8) == 0 &&
+               std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kAudioInitAddEnvIdRva),
+                           "\x48\x63\x81\x6c\x03\x00\x00", 7) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+std::atomic<float> g_player_enclosure{0.0f};
+std::atomic<std::uint8_t> g_reverb_mode{2u};  // 0=Off, 1=Subtle, 2=Realistic, 3=Loud
+
+void on_exhaust_reverb_seh(std::uintptr_t engine, std::uintptr_t init, std::uint32_t event_hash) {
+    __try {
+        const std::uint8_t mode = g_reverb_mode.load(std::memory_order_relaxed);
+        if (mode == 0u || !ptr_ok(engine) || !ptr_ok(init)) return;
+        const float scale = (mode == 1u) ? 0.55f : (mode == 3u ? 1.35f : 1.0f);
+        const std::uintptr_t veh_audio = rd<std::uintptr_t>(engine, 0x10);
+        const std::uintptr_t owner = ptr_ok(veh_audio) ? rd<std::uintptr_t>(veh_audio, 0x40) : 0u;
+        const std::uintptr_t want_owner = g_target_audio_owner.load(std::memory_order_relaxed);
+        const bool is_player_engine = (want_owner != 0u) && (owner == want_owner);
+        const float enc =
+            is_player_engine ? std::clamp(g_player_enclosure.load(std::memory_order_relaxed), 0.0f, 1.0f) : 0.0f;
+
+        // Pure open air on the player's car: leave pops 100% crisp and dry (vanilla routing).
+        if (is_player_engine && enc < 0.05f) return;
+
+        // Route exhaust pop/backfire/lift one-shots through the vehicle's active exhaust DSP
+        // submix (same path as continuous exhaust audio at 0x8430ae) and clear the conflicting
+        // 0x392/0x393/0x397:0x10 route flags so tunnel/roof/wall reflections apply cleanly.
+        const std::uintptr_t combined = rd<std::uintptr_t>(engine, 0x118);
+        const std::uintptr_t exhaust_wrap = combined ? combined : rd<std::uintptr_t>(engine, 0xe8);
+        if (ptr_ok(exhaust_wrap)) {
+            const std::uintptr_t submix = rd<std::uintptr_t>(exhaust_wrap, 0x00);
+            if (ptr_ok(submix)) {
+                const std::uint16_t submix_idx = rd<std::uint16_t>(submix, 0x7d4);
+                if (submix_idx != 0xffffu) {
+                    *reinterpret_cast<std::uint16_t*>(init + 0x382) = submix_idx;
+                    *reinterpret_cast<std::uint64_t*>(init + 0x370) = combined ? 2ull : 0ull;
+                    *reinterpret_cast<std::uint8_t*>(init + 0x392) = 0xffu;
+                    *reinterpret_cast<std::uint8_t*>(init + 0x393) = 0xffu;
+                    *reinterpret_cast<std::uint8_t*>(init + 0x397) &= static_cast<std::uint8_t>(~0x10u);
+                }
+            }
+        }
+
+        // Exclude NativeTransmission's own audio-only Overrun Burble on Lift. For vanilla
+        // throttle-lift events (0xD09AE492), apply a smooth quadratic ramp starting at
+        // intensity = 0.27 (0% below 0.27 so idle/overrun crackles stay natural, ramping
+        // smoothly to 100% by 0.55 for big lift flame bangs). All other backfire/pop hashes
+        // get full 100% weight.
+        // Exclude NativeTransmission's own audio-only Overrun Burble on Lift.
+        // For vanilla throttle-lift (0xD09AE492), burbles sit at 0.10..0.43 while real
+        // flame blips sit at 0.64..0.98 -> soft-knee expander 0.50 -> 0.60 -> 0.85.
+        // For upshift (0xF57E41C7), gentle shifts sit at 0.07..0.19 while hard shifts sit
+        // at 0.41..1.00 -> soft-knee expander 0.24 -> 0.35 -> 0.52.
+        const bool nt_overrun_burble = g_mix_lift.load(std::memory_order_relaxed) &&
+                                       (g_mix_thread.load(std::memory_order_acquire) == GetCurrentThreadId());
+        float lift_weight = nt_overrun_burble ? 0.0f : 1.0f;
+        if (is_player_engine && lift_weight > 0.0f) {
+            float intensity = -1.0f;
+            const std::uint32_t pcount = std::min(rd<std::uint32_t>(init, 0x44), 32u);
+            for (std::uint32_t i = 0; i < pcount; ++i) {
+                if (rd<std::uint32_t>(init, 0x48u + i * 8u) == 0xefcd993du) {
+                    intensity = rd<float>(init, 0x4cu + i * 8u);
+                    break;
+                }
+            }
+            if (std::isfinite(intensity) && intensity >= 0.0f) {
+                const bool is_lift = (event_hash == game::ecs::kExhaustLiftHash);
+                const float lo = is_lift ? 0.44f : 0.24f;
+                const float knee = is_lift ? 0.48f : 0.35f;
+                const float hi = is_lift ? 0.72f : 0.52f;
+                if (intensity <= lo) {
+                    lift_weight = 0.0f;
+                } else if (intensity < knee) {
+                    const float u = (intensity - lo) / (knee - lo);
+                    lift_weight = 0.15f * u * u * u;
+                } else {
+                    const float v = std::clamp((intensity - knee) / (hi - knee), 0.0f, 1.0f);
+                    const float inv = 1.0f - v;
+                    lift_weight = 0.15f + 0.85f * (1.0f - inv * inv);
+                }
+            }
+        }
+        if (is_player_engine && lift_weight > 0.01f) {
+            // Scale punch, wet reverb send, and bassy pitch drop by real acoustic enclosure,
+            // Exhaust Dynamics preset, and the soft-knee intensity weight. Because 0xD09AE492
+            // randomly mixes burble clips and flame blips at high intensity, cap its gain at 50%
+            // with zero pitch drop so burbles echo naturally while flame blips still ring cleanly.
+            const bool is_lift = (event_hash == game::ecs::kExhaustLiftHash);
+            const float gain_mul = is_lift ? 0.68f : 1.0f;
+            const float wet_mul = 1.0f;
+            const float eff_punch = enc * scale * lift_weight * gain_mul;
+            const float eff_wet = enc * scale * std::sqrt(lift_weight) * wet_mul;
+            auto* const vol_ptr = reinterpret_cast<float*>(init + 0x14c);
+            const float orig_vol = std::isfinite(*vol_ptr) ? *vol_ptr : 0.0f;
+            *vol_ptr = std::min(orig_vol + eff_punch * 4.0f, 24.0f);
+
+            auto* const post_vol_ptr = reinterpret_cast<float*>(init + 0x150);
+            const float orig_post_vol = std::isfinite(*post_vol_ptr) ? *post_vol_ptr : 0.0f;
+            *post_vol_ptr = std::min(orig_post_vol + (4.0f + enc * 14.0f) * scale * lift_weight * gain_mul, 24.0f);
+
+            const float wet_scale = std::min(1.0f + eff_wet * 7.0f, 12.0f);
+            auto* const wet_ptr = reinterpret_cast<float*>(init + 0x260);
+            for (std::size_t i = 0; i < 4u; ++i) {
+                wet_ptr[i] = wet_scale;
+            }
+
+            if (!is_lift) {
+                auto* const pitch_ptr = reinterpret_cast<std::int16_t*>(init + 0x270);
+                const int pitch_drop = std::min(static_cast<int>(eff_punch * 300.0f), 380);
+                const int new_pitch = std::clamp(static_cast<int>(*pitch_ptr) - pitch_drop, -2400, 2400);
+                *pitch_ptr = static_cast<std::int16_t>(new_pitch);
+            }
+        }
+
+        if (ptr_ok(owner)) {
+            const std::uintptr_t vtbl = rd<std::uintptr_t>(owner, 0x00);
+            if (ptr_ok(vtbl)) {
+                const std::uintptr_t getter = rd<std::uintptr_t>(vtbl, 0x1e8);
+                if (getter >= g_text.start && getter < g_text.end) {
+                    using GetEnvFn = std::uintptr_t(__fastcall*)(std::uintptr_t);
+                    const std::uintptr_t env_obj = reinterpret_cast<GetEnvFn>(getter)(owner);
+                    if (ptr_ok(env_obj)) {
+                        using AddIdFn = void(__fastcall*)(std::uintptr_t, std::uint32_t);
+                        reinterpret_cast<AddIdFn>(g_base + game::ecs::kAudioInitAddEnvIdRva)(
+                            init, rd<std::uint32_t>(env_obj, 8));
+                    }
+                }
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+void on_exhaust_reverb(SafetyHookContext& ctx) {
+    InflightGuard guard;
+    if (g_stopping.load(std::memory_order_acquire)) return;
+    on_exhaust_reverb_seh(ctx.rsi, ctx.r9, static_cast<std::uint32_t>(ctx.rbx));
+}
+
 bool bytes_eq(std::uint64_t rva, const void* expected, std::size_t len) {
     if (!mid_code_ok(rva, len)) return false;
     __try {
@@ -439,7 +591,7 @@ void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
     if (!g_base || !g_text.valid()) return;
     pin_self_module();
 
-    int ok_wheel = 0, ok_brake = 0, ok_rpm = 0, ok_turbo = 0, ok_dash = 0, ok_mix = 0;
+    int ok_wheel = 0, ok_brake = 0, ok_rpm = 0, ok_turbo = 0, ok_dash = 0, ok_mix = 0, ok_reverb = 0;
     if (wheel_layout_ok()) {
         ok_wheel = install_mid_checked("wheel", game::ecs::kWheelReadMidRva, g_wheel_hook, on_wheel_read) ? 1 : 0;
     }
@@ -458,6 +610,12 @@ void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
     if (mix_layout_ok()) {
         ok_mix = install_mid_checked("mix", game::ecs::kAudioMixMidRva, g_mix_hook, on_audio_mix) ? 1 : 0;
         g_mix_ready.store(ok_mix != 0, std::memory_order_release);
+    }
+    if (exhaust_reverb_layout_ok()) {
+        ok_reverb = install_mid_checked("exhaust_reverb", game::ecs::kExhaustReverbMidRva, g_exhaust_reverb_hook,
+                                        on_exhaust_reverb)
+                        ? 1
+                        : 0;
     }
     int ok_ctrl = 0, ok_list = 0;
     auto hash_matches = [](std::uint64_t rva, std::uint64_t expected) -> bool {
@@ -500,8 +658,8 @@ void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
             ok_list = 1;
         }
     }
-    MT_INFO("mid_hooks: wheel=%d brake=%d rpm=%d turbo=%d dash=%d mix=%d ctrl=%d list=%d", ok_wheel, ok_brake, ok_rpm,
-            ok_turbo, ok_dash, ok_mix, ok_ctrl, ok_list);
+    MT_INFO("mid_hooks: wheel=%d brake=%d rpm=%d turbo=%d dash=%d mix=%d reverb=%d ctrl=%d list=%d", ok_wheel, ok_brake,
+            ok_rpm, ok_turbo, ok_dash, ok_mix, ok_reverb, ok_ctrl, ok_list);
 }
 
 void mid_hooks_remove() {
@@ -512,19 +670,21 @@ void mid_hooks_remove() {
     g_free_rev_packed.store(0, std::memory_order_relaxed);
     g_launch_spool.store(false, std::memory_order_relaxed);
     g_target_audio_owner.store(0, std::memory_order_relaxed);
+    g_player_enclosure.store(0.0f, std::memory_order_relaxed);
     g_veh_accel_disabled_ms.store(0, std::memory_order_relaxed);
     g_list_menu_open.store(false, std::memory_order_relaxed);
     const std::uint64_t deadline = GetTickCount64() + 500u;
     while (g_inflight.load(std::memory_order_acquire) != 0u && GetTickCount64() < deadline) {
         Sleep(1);
     }
-    const std::uintptr_t targets[9] = {
+    const std::uintptr_t targets[10] = {
         g_wheel_hook ? g_wheel_hook.target_address() : 0u,
         g_brake_hook ? g_brake_hook.target_address() : 0u,
         g_rpm_hook ? g_rpm_hook.target_address() : 0u,
         g_turbo_hook ? g_turbo_hook.target_address() : 0u,
         g_dash_hook ? g_dash_hook.target_address() : 0u,
         g_mix_hook ? g_mix_hook.target_address() : 0u,
+        g_exhaust_reverb_hook ? g_exhaust_reverb_hook.target_address() : 0u,
         g_disable_ctrl_hook ? g_disable_ctrl_hook.target_address() : 0u,
         g_open_list_hook ? g_open_list_hook.target_address() : 0u,
         g_close_list_hook ? g_close_list_hook.target_address() : 0u,
@@ -536,6 +696,7 @@ void mid_hooks_remove() {
         g_turbo_hook.reset();
         g_dash_hook.reset();
         g_mix_hook.reset();
+        g_exhaust_reverb_hook.reset();
         g_disable_ctrl_hook.reset();
         g_open_list_hook.reset();
         g_close_list_hook.reset();
@@ -562,6 +723,14 @@ void mid_hooks_set_target(std::uint32_t ecs_id, std::uintptr_t gearbox, std::uin
     } else {
         g_free_rev_packed.store(0, std::memory_order_relaxed);
     }
+}
+
+void mid_hooks_set_enclosure(float enclosure) {
+    g_player_enclosure.store(std::clamp(enclosure, 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
+void mid_hooks_set_reverb_mode(std::uint8_t mode) {
+    g_reverb_mode.store(mode <= 3u ? mode : 2u, std::memory_order_relaxed);
 }
 
 void mid_hooks_set_wheel_brake(const WheelBrakeCmd& cmd) {

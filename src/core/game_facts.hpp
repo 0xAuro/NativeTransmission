@@ -70,7 +70,9 @@ inline constexpr std::uint64_t kVoltageOffRva = 0x06178C0C;      // f32 battery 
 
 // Mid-function hook sites (verified against byte signatures before patching).
 inline constexpr std::uint64_t kAudioRpmMidRva = 0x0083EA47;        // free-rev neutral audio RPM pitch
+inline constexpr std::uint64_t kExhaustReverbMidRva = 0x008409E6;   // exhaust event CreateAndPlaySound site
 inline constexpr std::uint64_t kAudioMixMidRva = 0x0500604C;        // vehicle audio mix / turbo / lift
+inline constexpr std::uint64_t kAudioInitAddEnvIdRva = 0x052B3020;  // void (audSoundInitParams*, u32 id)
 inline constexpr std::uint64_t kWheelReadMidRva = 0x05198ABF;       // per-wheel speed telemetry
 inline constexpr std::uint64_t kWheelBrakeMidRva = 0x051911F8;      // per-wheel brake / line-lock / ESC
 inline constexpr std::uint64_t kDashboardMidRva = 0x03D3D80E;       // 51-float dashboard publish
@@ -92,6 +94,8 @@ inline constexpr std::uint32_t kPedalGasKey = 0xEA0151DCu;
 inline constexpr std::uint32_t kPedalBrakeKey = 0x0E83633Cu;
 inline constexpr std::uint32_t kExhaustPopHash = 0x5F6B9093u;
 inline constexpr std::uint32_t kExhaustLiftHash = 0xD09AE492u;
+inline constexpr std::uint32_t kExhaustCrackleHash = 0x4F40F76Cu;
+inline constexpr std::uint32_t kExhaustDownshiftHash = 0x5BBB19E3u;
 inline constexpr std::uint32_t kTurboVoiceHash = 0x63CB9F3Eu;  // joaat("turbo")
 }  // namespace ecs
 
@@ -135,9 +139,13 @@ inline constexpr std::uint64_t kGetEntitySpeedVector = 0x95BE623A0D24F67Eull;   
 inline constexpr std::uint64_t kGetEntityBoneIndexByName = 0x3893EDB145357016ull;       // (ent, hash) -> int
 inline constexpr std::uint64_t kGetWorldPosOfEntityBone = 0xCB97E35A7D305AF1ull;        // (ent, bone) -> vec3
 inline constexpr std::uint64_t kGetOffsetFromEntityGivenWorld = 0xD3651963B68394E5ull;  // (ent, x, y, z) -> vec3
-inline constexpr std::uint64_t kHasNamedPtfxAssetLoaded = 0x6EC70A299A448D0Dull;        // (hash) -> bool
-inline constexpr std::uint64_t kRequestNamedPtfxAsset = 0x43F2B1700D4DCAC4ull;          // (hash) -> void
-inline constexpr std::uint64_t kUseParticleFxAsset = 0x3DCB22ED5EF24F80ull;             // (hash) -> void
+inline constexpr std::uint64_t kGetOffsetFromEntityInWorld = 0x4F1ED7B7E7660CD7ull;     // (ent, ox, oy, oz) -> vec3
+inline constexpr std::uint64_t kGetInteriorFromEntity = 0xA89B909E4BE89767ull;          // (ent) -> int interior
+inline constexpr std::uint64_t kStartSyncLosProbe = 0x5CE1AA79C886F927ull;   // (from, to, flags, ign, opt) -> int
+inline constexpr std::uint64_t kGetShapeTestResult = 0xAEF704E212175383ull;  // (h, hit*, end*, nrm*, ent*, b) -> int
+inline constexpr std::uint64_t kHasNamedPtfxAssetLoaded = 0x6EC70A299A448D0Dull;  // (hash) -> bool
+inline constexpr std::uint64_t kRequestNamedPtfxAsset = 0x43F2B1700D4DCAC4ull;    // (hash) -> void
+inline constexpr std::uint64_t kUseParticleFxAsset = 0x3DCB22ED5EF24F80ull;       // (hash) -> void
 inline constexpr std::uint64_t kStartPtfxNonLoopedOnEntity =
     0xECCBF9DEA3198DF7ull;  // (fx, ent, off, rot, scale, ...) -> int
 inline constexpr std::uint64_t kGetEntitySpeed = 0x5ACC207E04945AEFull;

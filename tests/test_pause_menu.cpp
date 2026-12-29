@@ -122,6 +122,7 @@ TEST_CASE("update_ini_from_pause_state preserves comments and round-trips throug
     st.cfg.launch_control = LaunchMode::Sport;
     st.cfg.burnout_mode = BurnoutMode::LineLock;
     st.cfg.overrun_burble = true;
+    st.cfg.exhaust_dynamics = ExhaustReverbMode::Loud;
     st.cfg.exhaust_flames = ExhaustFlameMode::Backfire;
     st.cfg.tcs_mode = AssistLevel::Sport;
     st.cfg.hud_boost_gauge = true;
@@ -143,6 +144,7 @@ TEST_CASE("update_ini_from_pause_state preserves comments and round-trips throug
     CHECK(parsed.config.launch_control == LaunchMode::Sport);
     CHECK(parsed.config.burnout_mode == BurnoutMode::LineLock);
     CHECK(parsed.config.overrun_burble);
+    CHECK(parsed.config.exhaust_dynamics == ExhaustReverbMode::Loud);
     CHECK(parsed.config.exhaust_flames == ExhaustFlameMode::Backfire);
     CHECK(parsed.config.tcs_mode == AssistLevel::Sport);
     CHECK(parsed.config.hud_boost_gauge);

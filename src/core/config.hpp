@@ -28,6 +28,7 @@ enum class LaunchMode : std::uint8_t { Off = 0, Classic = 1, Sport = 2, Aggressi
 enum class BurnoutMode : std::uint8_t { Off = 0, TwoPedal = 1, LineLock = 2 };
 enum class ExhaustFlameMode : std::uint8_t { Off = 0, Quickshift = 1, Backfire = 2 };
 enum class ExhaustSmokeMode : std::uint8_t { Off = 0, FreeRev = 1, UnderLoad = 2 };
+enum class ExhaustReverbMode : std::uint8_t { Off = 0, Subtle = 1, Realistic = 2, Loud = 3 };
 enum class AssistLevel : std::uint8_t { Off = 0, Sport = 1, Full = 2 };
 enum class TruckMode : std::uint8_t { Off = 0, Auto = 1, Always = 2 };
 
@@ -57,12 +58,14 @@ struct Config {
     AutoHoldGearMode auto_hold_gear = AutoHoldGearMode::Off;  // coasting hold in Real Auto: off, no_upshift, lock_gear
 
     // Performance, launch, burnout & exhaust
-    LaunchMode launch_control = LaunchMode::Off;      // off, classic, sport, aggressive
-    float launch_rpm_pct = 0.55f;                     // 0.30..0.90 adaptive % of vehicle redline
-    bool launch_turbo_spool = true;                   // build turbo spool audio during launch staging
-    BurnoutMode burnout_mode = BurnoutMode::Off;      // off, two_pedal, line_lock
-    bool free_rev_audio = false;                      // smooth free-rev audio pitch in Neutral / clutch-in
-    bool exhaust_on_stock = false;                    // allow exhaust pops/burbles/flames on stock (unmodded) cars
+    LaunchMode launch_control = LaunchMode::Off;  // off, classic, sport, aggressive
+    float launch_rpm_pct = 0.55f;                 // 0.30..0.90 adaptive % of vehicle redline
+    bool launch_turbo_spool = true;               // build turbo spool audio during launch staging
+    BurnoutMode burnout_mode = BurnoutMode::Off;  // off, two_pedal, line_lock
+    bool free_rev_audio = false;                  // smooth free-rev audio pitch in Neutral / clutch-in
+    bool exhaust_on_stock = false;                // allow exhaust pops/burbles/flames on stock (unmodded) cars
+    ExhaustReverbMode exhaust_dynamics =
+        ExhaustReverbMode::Realistic;                 // exhaust acoustic dynamics: off, subtle, realistic, loud
     bool exhaust_pops = false;                        // native exhaust pop/bang audio event on high-RPM shifts
     std::uint32_t exhaust_pop_min = 1;                // 0..6 minimum pops per shift/lift burst
     std::uint32_t exhaust_pop_max = 2;                // 1..6 maximum pops per shift burst (random range [min..max])
