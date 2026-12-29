@@ -290,29 +290,21 @@ TEST_CASE("Telemetry trackers reject NaN and Infinity inputs without poisoning s
     CHECK(std::isfinite(b.psi));
     CHECK(std::isfinite(b.peak_psi));
 
-    // resolve_turbo_fitted latches per-vehicle turbo presence across transient audio-voice dropouts
-    // and detects aftermarket induction/turbo upgrades immediately at idle.
-    bool seen = false;
-    CHECK(!resolve_turbo_fitted(false, false, seen, false, 0.0f));
-    CHECK(!resolve_turbo_fitted(false, false, seen, true, 0.01f));
-    CHECK(!seen);
-    CHECK(resolve_turbo_fitted(false, false, seen, true, 0.25f));
-    CHECK(seen);
-    CHECK(resolve_turbo_fitted(false, false, seen, false, 0.0f));  // stays latched on transient probe miss
-    CHECK(resolve_turbo_fitted(false, false, seen, true, -0.5f));  // stays latched on vacuum/negative signal
-    bool factory_seen = false;
-    CHECK(resolve_turbo_fitted(true, false, factory_seen, false, 0.0f));  // factory turbo stays visible immediately
-    bool ind_seen = false;
-    CHECK(resolve_turbo_fitted(false, true, ind_seen, false, 0.0f));  // aftermarket turbo visible at idle
+    // resolve_turbo_fitted only reports fitted on factory-turbo models or vehicles with
+    // an installed Induction/Turbo mod (no false positives on stock NA street cars).
+    CHECK(!resolve_turbo_fitted(false, false));
+    CHECK(resolve_turbo_fitted(true, false));  // factory turbo visible immediately at idle
+    CHECK(resolve_turbo_fitted(false, true));  // aftermarket turbo visible immediately at idle
+    CHECK(resolve_turbo_fitted(true, true));
 
     // Mod slot & stock-car exhaust gating helpers.
     CHECK(!is_mod_slot_upgraded(0u));
     CHECK(!is_mod_slot_upgraded(0xFFFFFFFFu));
     CHECK(is_mod_slot_upgraded(0xAD4B8624u));
     CHECK(!exhaust_fx_allowed(false, false));  // default: stock car blocked
-    CHECK(exhaust_fx_allowed(false, true));    // default: modded car allowed
+    CHECK(exhaust_fx_allowed(false, true));    // default: Stage 1+ Engine allowed
     CHECK(exhaust_fx_allowed(true, false));    // allow_on_stock=true: stock car allowed
-    CHECK(exhaust_fx_allowed(true, true));     // allow_on_stock=true: modded car allowed
+    CHECK(exhaust_fx_allowed(true, true));     // allow_on_stock=true: Stage 1+ Engine allowed
 
     DragTimerState d;
     d.update(0.0f, 0.0f, 0.0f, 0.016f);

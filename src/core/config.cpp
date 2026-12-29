@@ -655,7 +655,7 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "free_rev_audio = false"},
     {"exhaust_on_stock",
      "; Allow exhaust pops, overrun burbles, and exhaust flames on stock cars.\n"
-     "; When false (default), only vehicles with Engine, Transmission, or Turbo/Induction upgrades trigger them.\n"
+     "; When false (default), cars need at least a Stage 1 Engine upgrade to trigger them.\n"
      "exhaust_on_stock = false"},
     {"exhaust_pops",
      "; Native exhaust pop/bang audio event on high-RPM shifts and redline.\n"

@@ -84,7 +84,7 @@ rev_limiter = stock
 free_rev_audio = false
 
 ; Allow exhaust pops, overrun burbles, and exhaust flames on stock cars.
-; When false (default), only vehicles with Engine, Transmission, or Turbo/Induction upgrades trigger them.
+; When false (default), cars need at least a Stage 1 Engine upgrade to trigger them.
 exhaust_on_stock = false
 
 ; Native exhaust pop/bang audio event on high-RPM shifts and redline.

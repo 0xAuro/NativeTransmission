@@ -34,20 +34,16 @@ struct KinematicsTracker {
 }
 
 // Returns true when exhaust pops, overrun burbles, and exhaust flames are allowed.
-// By default (allow_on_stock == false), only drivetrain-modded vehicles trigger exhaust FX.
-[[nodiscard]] inline bool exhaust_fx_allowed(bool allow_on_stock, bool drivetrain_modded) noexcept {
-    return allow_on_stock || drivetrain_modded;
+// By default (allow_on_stock == false), requires at least a Stage 1 Engine upgrade.
+[[nodiscard]] inline bool exhaust_fx_allowed(bool allow_on_stock, bool engine_modded) noexcept {
+    return allow_on_stock || engine_modded;
 }
 
-// Latches turbo presence per vehicle so transient audio-voice dropouts or
-// negative vacuum dips never hide the boost gauge mid-drive, and detects
-// aftermarket turbo installs (induction_modded) immediately at idle.
-[[nodiscard]] inline bool resolve_turbo_fitted(bool factory_turbo, bool induction_modded, bool& seen_turbo,
-                                               bool probe_fitted, float probe_signal) noexcept {
-    if (probe_fitted && std::isfinite(probe_signal) && probe_signal > 0.02f) {
-        seen_turbo = true;
-    }
-    return factory_turbo || induction_modded || seen_turbo;
+// Authoritative turbocharger presence for Boost Gauge visibility: true only on
+// factory-turbocharged models or vehicles with an installed Induction/Turbo mod
+// (avoids false positives from NA induction audio voices on street cars).
+[[nodiscard]] inline bool resolve_turbo_fitted(bool factory_turbo, bool induction_modded) noexcept {
+    return factory_turbo || induction_modded;
 }
 
 struct BoostTracker {
