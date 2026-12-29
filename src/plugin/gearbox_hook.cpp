@@ -526,15 +526,15 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                     set_field<std::int32_t>(gearbox, gb::kWanted, b.reverse);
                     auto_limits_patched = true;
                 } else if (ra_park || ra_neu) {
-                    // Decouple drive state BEFORE g_original and keep reverse locked out so
-                    // shifting R -> N never leaves a reverse gear engaged or nudges backwards.
+                    // Keep reverse locked out when in Park/Neutral so shifting R -> N never leaves
+                    // reverse engaged; clutch_after handles gb::kDriveState decoupling safely after
+                    // g_original so DriveStateTable always captures the real drive state.
                     const std::int32_t fwd_lo = std::max(b.lowest, b.first);
                     set_field<std::int32_t>(gearbox, gb::kLowest, fwd_lo);
                     if (b.engaged < b.first) {
                         set_field<std::int32_t>(gearbox, gb::kEngaged, b.first);
                         set_field<std::int32_t>(gearbox, gb::kWanted, b.first);
                     }
-                    set_field<std::int32_t>(gearbox, gb::kDriveState, gb::kDriveStateNone);
                     auto_limits_patched = true;
                 } else if (!bike_walk_reverse) {
                     // In Real Auto Drive (D) or Sport (S), always lock out Reverse so switching from

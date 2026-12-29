@@ -11,6 +11,7 @@ namespace mt::plugin {
 
 struct EcsVehicleInfo {
     std::uint32_t ecs_id = 0;
+    std::uint32_t model_joaat = 0;  // 32-bit JOAAT model name hash from CVehicle+0x20 -> CModelInfo+0x68
     std::uintptr_t trans_comp = 0;
     std::uintptr_t engine_comp = 0;
     std::uintptr_t gearbox = 0;

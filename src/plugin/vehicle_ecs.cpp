@@ -35,6 +35,10 @@ bool ptr_ok(std::uintptr_t p) {
     return p >= 0x10000ull && (p >> 47) == 0 && (p & 7) == 0;
 }
 
+bool ptr_ok_4(std::uintptr_t p) {
+    return p >= 0x10000ull && (p >> 47) == 0 && (p & 3) == 0;
+}
+
 template <typename T>
 T read_mem(std::uintptr_t addr, std::size_t off = 0) {
     return *reinterpret_cast<const T*>(addr + off);
@@ -174,13 +178,19 @@ void set_audio_param(unsigned char* init, std::uint32_t name, float value) {
     reinterpret_cast<ParamFn>(g_base + 0x3e1f30)(init, name, bits);
 }
 
-std::uint32_t resolve_ecs_id(std::uint64_t veh_lo, std::uint64_t veh_hi) {
+std::uint32_t resolve_ecs_id(std::uint64_t veh_lo, std::uint64_t veh_hi, std::uint32_t* out_model_joaat = nullptr) {
     if (!g_base || (veh_lo == 0 && veh_hi == 0)) return 0;
     alignas(16) std::uint64_t guid[2] = {veh_lo, veh_hi};
     __try {
         using ResolveFn = std::uintptr_t(__fastcall*)(const void*);
         const std::uintptr_t veh = reinterpret_cast<ResolveFn>(g_base + game::ecs::kVehicleResolveRva)(guid);
         if (!ptr_ok(veh)) return 0;
+        if (out_model_joaat) {
+            const std::uintptr_t mi = read_mem<std::uintptr_t>(veh, 0x20u);
+            if (ptr_ok(mi)) {
+                *out_model_joaat = read_mem<std::uint32_t>(mi, 0x68u);
+            }
+        }
         const std::uint32_t ecs = read_mem<std::uint32_t>(veh, 0x9c);
         return ecs;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -218,10 +228,12 @@ bool ecs_layout_ok() {
 EcsVehicleInfo ecs_inspect_vehicle(std::uint64_t veh_lo, std::uint64_t veh_hi) {
     EcsVehicleInfo out{};
     if (!g_layout_ok) return out;
-    const std::uint32_t ecs = resolve_ecs_id(veh_lo, veh_hi);
+    std::uint32_t model_joaat = 0;
+    const std::uint32_t ecs = resolve_ecs_id(veh_lo, veh_hi, &model_joaat);
     if (ecs == 0) return out;
     __try {
         out.ecs_id = ecs;
+        out.model_joaat = model_joaat;
         out.is_electric = call_comp(game::ecs::kElectricCheckRva, ecs) != 0;
         const std::uintptr_t trans = call_comp(game::ecs::kTransCompRva, ecs);
         const std::uintptr_t eng = call_comp(game::ecs::kEngineCompRva, ecs);
@@ -274,7 +286,7 @@ EcsTuneSnapshot ecs_read_tune_snapshot(const EcsVehicleInfo& info) {
         const std::uint32_t count = read_mem<std::uint32_t>(info.trans_comp, 0x30u);
         const std::uintptr_t arr = read_mem<std::uintptr_t>(info.trans_comp, 0x38u);
         const std::uintptr_t defp = read_mem<std::uintptr_t>(info.engine, 0x10u);
-        if (count == 0u || count > 10u || !ptr_ok(arr) || !ptr_ok(defp)) return out;
+        if (count == 0u || count > 10u || !ptr_ok_4(arr) || !ptr_ok(defp)) return out;
         for (std::uint32_t i = 0; i < count; ++i) {
             out.ratios[i] = read_mem<float>(arr, static_cast<std::size_t>(i) * 4u);
         }

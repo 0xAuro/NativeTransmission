@@ -360,18 +360,21 @@ bool is_land_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t v
     return res.eligible;
 }
 
-void update_vehicle_tune(std::uint64_t veh_lo, std::uint64_t veh_hi, std::uint32_t model_joaat, float speed_ms,
-                         bool enabled, bool service_menu, bool verbose_log, std::uint64_t now_t) {
-    if (model_joaat == 0u || (veh_lo == 0u && veh_hi == 0u)) return;
+void update_vehicle_tune(std::uint64_t veh_lo, std::uint64_t veh_hi, float speed_ms, bool enabled, bool service_menu,
+                         bool verbose_log, std::uint64_t now_t) {
+    if (veh_lo == 0u && veh_hi == 0u) return;
     if (g_last_tune_ms != 0u && now_t < g_last_tune_ms + 100u) return;
     g_last_tune_ms = now_t;
 
+    // Always resolve fresh ECS pointers + CModelInfo 32-bit JOAAT hash before writing so
+    // shop/component rebuilds never alias stale memory (ENTITY::GET_ENTITY_MODEL returns 64-bit
+    // MurmurHash3, whereas CModelInfo+0x68 holds the exact 32-bit JOAAT key).
+    const EcsVehicleInfo fresh = ecs_inspect_vehicle(veh_lo, veh_hi);
+    if (!fresh.valid || fresh.model_joaat == 0u) return;
+    const std::uint32_t model_joaat = fresh.model_joaat;
     const auto* spec = find_vehicle_tune(model_joaat);
     if (!spec) return;
 
-    // Always resolve fresh ECS pointers before writing so shop/component rebuilds never alias stale memory.
-    const EcsVehicleInfo fresh = ecs_inspect_vehicle(veh_lo, veh_hi);
-    if (!fresh.valid) return;
     const EcsTuneSnapshot snap = ecs_read_tune_snapshot(fresh);
     if (!snap.valid) return;
 
@@ -1068,9 +1071,8 @@ InVehicle probe(double dt) {
                 mid_hooks_set_enclosure(0.0f);
             }
             if (driver_seat) {
-                update_vehicle_tune(veh_lo, veh_hi, g_cached_veh_model_joaat, speed,
-                                    s.live_real_world_tunes.load(std::memory_order_relaxed), service_menu,
-                                    s.live_log.load(std::memory_order_relaxed), now_t);
+                update_vehicle_tune(veh_lo, veh_hi, speed, s.live_real_world_tunes.load(std::memory_order_relaxed),
+                                    service_menu, s.live_log.load(std::memory_order_relaxed), now_t);
             }
 
             // 4. Burnout / Line-Lock, TCS / ESC / Power-Slide Protection & Engine/Jake Braking
