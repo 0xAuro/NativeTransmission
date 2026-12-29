@@ -69,6 +69,10 @@ auto_brake_lights = true
 
 ; --- Performance, Exhaust & Sound ---------------------------------------------
 
+; Real-world powerband & gearing tunes for 176 vehicles (MIT DriveLab).
+; Restores stock automatically in mod shops or when toggled false.
+real_world_tunes = false
+
 ; Launch control mode: off, classic, sport, or aggressive.
 launch_control = off
 ; Launch control staging trigger: brake_gas (LT+RT) or handbrake_gas (A+RT, frees LT+RT for burnouts).

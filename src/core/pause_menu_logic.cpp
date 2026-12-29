@@ -384,6 +384,11 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Turns off automatically as you accelerate, reverse, or shut off the engine.", "", false, true, false}},
 
     // ---- TAB 1: PERFORMANCE ----
+    {PauseRow::RealWorldTunes,
+     {"Real-World Vehicle Tunes", "REAL-WORLD VEHICLE TUNES (176 CARS)",
+      "Reshapes gear ratios & torque curves for 176 vehicles to match real-world 0-60 & top speeds.",
+      "Stacks with mod-shop upgrades. Restores stock automatically in mod shops or when Off.", "VEHICLE TUNING", false,
+      true, false}},
     {PauseRow::LaunchControl,
      {"Launch Control", "LAUNCH CONTROL", "Hold Brake/Handbrake (or Clutch) + Gas while stopped to stage launch RPM.",
       "Anti-bog RPM hold on release: Classic (smooth 85%) | Sport (brisk 94%) | Aggressive (full 100%).",
@@ -1017,6 +1022,7 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::AutoFastShifts, &Config::auto_fast_shifts},
     {PauseRow::AutoTempManual, &Config::auto_temp_manual},
     {PauseRow::AutoSportMode, &Config::auto_sport_mode},
+    {PauseRow::RealWorldTunes, &Config::real_world_tunes},
     {PauseRow::IdleCreep, &Config::idle_creep},
     {PauseRow::ShiftThrottleCut, &Config::shift_throttle_cut},
     {PauseRow::AutoBrakeLights, &Config::auto_brake_lights},
@@ -1134,6 +1140,7 @@ void append_transmission_rows(const Config& cfg, std::vector<PauseRow>& rows) {
 }
 
 void append_performance_rows(const Config& cfg, std::vector<PauseRow>& rows) {
+    rows.push_back(PauseRow::RealWorldTunes);
     rows.push_back(PauseRow::LaunchControl);
     if (cfg.launch_control != LaunchMode::Off) {
         rows.push_back(PauseRow::LaunchTriggerRow);
@@ -1988,6 +1995,8 @@ bool PauseMenuState::toggle_value(PauseRow row) const {
             return cfg.auto_temp_manual;
         case PauseRow::AutoSportMode:
             return cfg.auto_sport_mode;
+        case PauseRow::RealWorldTunes:
+            return cfg.real_world_tunes;
         case PauseRow::IdleCreep:
             return cfg.idle_creep;
         case PauseRow::ShiftThrottleCut:
@@ -2490,6 +2499,7 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     u.emplace_back("auto_temp_manual", ini_bool(c.auto_temp_manual));
     u.emplace_back("auto_hold_gear", ini_auto_hold_gear(c.auto_hold_gear));
     u.emplace_back("auto_sport_mode", ini_bool(c.auto_sport_mode));
+    u.emplace_back("real_world_tunes", ini_bool(c.real_world_tunes));
     u.emplace_back("launch_control", ini_launch(c.launch_control));
     u.emplace_back("launch_trigger", c.launch_trigger == LaunchTrigger::HandbrakeGas ? "handbrake_gas" : "brake_gas");
     u.emplace_back("launch_rpm_pct", fmt_fixed2(c.launch_rpm_pct));

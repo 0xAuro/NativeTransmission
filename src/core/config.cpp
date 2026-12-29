@@ -84,6 +84,7 @@ KeyMatch apply_bool_key(Config& cfg, std::string_view key, std::string_view valu
         {"auto_fast_shifts", &Config::auto_fast_shifts},
         {"auto_temp_manual", &Config::auto_temp_manual},
         {"auto_sport_mode", &Config::auto_sport_mode},
+        {"real_world_tunes", &Config::real_world_tunes},
         {"launch_turbo_spool", &Config::launch_turbo_spool},
         {"free_rev_audio", &Config::free_rev_audio},
         {"exhaust_on_stock", &Config::exhaust_on_stock},
@@ -675,6 +676,10 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Append Sport (S) mode after Drive in Real Auto (P R N D S).\n"
      "; S enables fast shifts, powerband hold on coast, and open exhaust valves.\n"
      "auto_sport_mode = false"},
+    {"real_world_tunes",
+     "; Real-world powerband & gearing tunes for 176 vehicles (MIT DriveLab).\n"
+     "; Restores stock automatically in mod shops or when toggled false.\n"
+     "real_world_tunes = false"},
     {"launch_control",
      "; Launch control mode: off, classic, sport, or aggressive.\n"
      "launch_control = off"},

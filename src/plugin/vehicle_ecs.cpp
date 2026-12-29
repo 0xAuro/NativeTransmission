@@ -226,8 +226,14 @@ EcsVehicleInfo ecs_inspect_vehicle(std::uint64_t veh_lo, std::uint64_t veh_hi) {
         const std::uintptr_t trans = call_comp(game::ecs::kTransCompRva, ecs);
         const std::uintptr_t eng = call_comp(game::ecs::kEngineCompRva, ecs);
         const std::uintptr_t ctrl = call_comp(game::ecs::kControlCompRva, ecs);
-        if (ptr_ok(trans)) out.gearbox = trans + 0x10;
-        if (ptr_ok(eng)) out.engine = read_mem<std::uintptr_t>(eng, 0xf0);
+        if (ptr_ok(trans)) {
+            out.trans_comp = trans;
+            out.gearbox = trans + 0x10;
+        }
+        if (ptr_ok(eng)) {
+            out.engine_comp = eng;
+            out.engine = read_mem<std::uintptr_t>(eng, 0xf0);
+        }
         if (ptr_ok(ctrl)) out.control = ctrl;
         if (g_boost_ok || g_audio_ok) {
             const std::uintptr_t owner = call_comp(game::ecs::kAudioCompRva, ecs);
@@ -256,6 +262,65 @@ void ecs_set_engine_rpm(std::uintptr_t engine, float rpm) {
     __try {
         *reinterpret_cast<float*>(engine + 0x34u) = rpm / kRpmPerRad;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+EcsTuneSnapshot ecs_read_tune_snapshot(const EcsVehicleInfo& info) {
+    EcsTuneSnapshot out{};
+    if (!g_layout_ok || !info.valid || !ptr_ok(info.trans_comp) || !ptr_ok(info.engine_comp) || !ptr_ok(info.engine)) {
+        return out;
+    }
+    __try {
+        const std::uint32_t count = read_mem<std::uint32_t>(info.trans_comp, 0x30u);
+        const std::uintptr_t arr = read_mem<std::uintptr_t>(info.trans_comp, 0x38u);
+        const std::uintptr_t defp = read_mem<std::uintptr_t>(info.engine, 0x10u);
+        if (count == 0u || count > 10u || !ptr_ok(arr) || !ptr_ok(defp)) return out;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            out.ratios[i] = read_mem<float>(arr, static_cast<std::size_t>(i) * 4u);
+        }
+        out.torque = read_mem<float>(defp, 0x20u);
+        out.engaged = read_mem<std::int32_t>(info.trans_comp, 0xd4u);
+        out.ratio_arr = arr;
+        out.defp = defp;
+        out.count = count;
+        out.valid = true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out = {};
+    }
+    return out;
+}
+
+bool ecs_write_tune_values(const EcsVehicleInfo& info, const EcsTuneSnapshot& snap, const float* ratios,
+                           std::uint32_t count, float target_tq) {
+    if (!g_layout_ok || !info.valid || !snap.valid || !ratios || count == 0u || count > snap.count ||
+        !std::isfinite(target_tq) || target_tq <= 1.0f || target_tq >= 50000.0f) {
+        return false;
+    }
+    __try {
+        for (std::uint32_t i = 0; i < count; ++i) {
+            if (!std::isfinite(ratios[i])) continue;
+            auto* slot = reinterpret_cast<float*>(snap.ratio_arr + static_cast<std::size_t>(i) * 4u);
+            if (std::fabs(*slot - ratios[i]) > 0.005f) {
+                *slot = ratios[i];
+            }
+        }
+        auto* def_tq = reinterpret_cast<float*>(snap.defp + 0x20u);
+        if (std::fabs(*def_tq - target_tq) > 5.0f) {
+            *def_tq = target_tq;
+        }
+        // Maintain static torque-capacity gates (MIT DriveLab) so crashes, shop visits, or
+        // component rebuilds never silently mute the tuned torque output.
+        auto* eng_cap = reinterpret_cast<float*>(info.engine + 0x78u);
+        if (std::fabs(*eng_cap - target_tq) > 5.0f) {
+            *eng_cap = target_tq;
+        }
+        auto* dyn_cap = reinterpret_cast<float*>(info.engine_comp + 0x170u);
+        if (std::fabs(*dyn_cap - target_tq) > 5.0f) {
+            *dyn_cap = target_tq;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
     }
 }
 

@@ -281,17 +281,31 @@ inline StallStep step_stall_state(bool stalled, float stall_sec, bool engine_on,
     return {false, 0.0f, EngineCmd::None};
 }
 
+// Returns true when Hold Gear on Coast (or Sport Mode S) should cap kHighest = engaged
+// to prevent early upshifts. Active both when coasting off-gas (< 5%) and while holding
+// light/steady cruise throttle (<= 45%) in 2nd+ gear below 82% of redline so the engine
+// stays in the powerband instead of short-shifting. Leaves 1st gear open under gas so
+// gentle starts still shift 1 -> 2 naturally.
 inline bool should_hold_auto_gear(bool enabled, float driver_gas, float engine_throttle, float driver_brake,
-                                  float road_speed_ms, std::int32_t engaged, std::int32_t first, std::int32_t count) {
-    return enabled && driver_gas < 0.05f && engine_throttle < 0.05f && driver_brake <= kBrakeCancelNorm &&
-           road_speed_ms > 4.0f && engaged >= first && engaged < count;
+                                  float road_speed_ms, std::int32_t engaged, std::int32_t first, std::int32_t count,
+                                  float rpm = 0.0f, float top_rpm = 0.0f) {
+    if (!enabled || driver_brake > kBrakeCancelNorm || road_speed_ms <= 4.0f || engaged < first || engaged >= count) {
+        return false;
+    }
+    if (driver_gas < 0.05f && engine_throttle < 0.05f) {
+        return true;
+    }
+    if (engaged > first && driver_gas <= 0.45f) {
+        return top_rpm <= 100.0f || rpm < top_rpm * 0.82f;
+    }
+    return false;
 }
 
-// Returns true when Hold Gear on Coast should also hold kLowest (preventing
-// coasting downshifts like 6 -> 5 -> 4 at highway speed) while RPM stays safely
-// above idle (>= 28% of redline) so the engine never bogs down as speed drops.
-inline bool should_hold_auto_gear_low(bool hold_gear, float rpm, float top_rpm) {
-    return hold_gear && top_rpm > 100.0f && rpm >= top_rpm * 0.28f;
+// Returns true when Hold Gear on Coast (Lock Gear) should also hold kLowest (preventing
+// coasting downshifts like 6 -> 5 -> 4 at highway speed) while off-gas or lightly cruising
+// (<= 35% throttle) and RPM stays safely above idle (>= 28% of redline).
+inline bool should_hold_auto_gear_low(bool hold_gear, float rpm, float top_rpm, float driver_gas = 0.0f) {
+    return hold_gear && driver_gas <= 0.35f && top_rpm > 100.0f && rpm >= top_rpm * 0.28f;
 }
 
 // Returns true when Real Auto fast-shift acceleration should step engaged toward wanted.

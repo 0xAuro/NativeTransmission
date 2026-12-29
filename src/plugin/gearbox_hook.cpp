@@ -545,11 +545,13 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                     const bool hold_enabled = ra_policy.hold_gear_mode != 0u;
                     const bool lock_gear_mode = ra_policy.hold_gear_mode == 2u;
                     bool hold_low = false;
+                    const float cur_rpm = speed * kRadPerSecToRpm;
+                    const float cur_top_rpm = top * kRadPerSecToRpm;
                     if (should_hold_auto_gear(hold_enabled, drv_gas, throttle, drv_brk, spd, b.engaged, b.first,
-                                              b.count)) {
+                                              b.count, cur_rpm, cur_top_rpm)) {
                         hold_gear = true;
-                        hold_low = lock_gear_mode &&
-                                   should_hold_auto_gear_low(hold_gear, speed * kRadPerSecToRpm, top * kRadPerSecToRpm);
+                        hold_low =
+                            lock_gear_mode && should_hold_auto_gear_low(hold_gear, cur_rpm, cur_top_rpm, drv_gas);
                         set_field<std::int32_t>(gearbox, gb::kHighest, b.engaged);
                         if (hold_low) {
                             set_field<std::int32_t>(gearbox, gb::kLowest, b.engaged);

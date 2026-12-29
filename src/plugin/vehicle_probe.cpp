@@ -14,6 +14,7 @@
 #include "core/game_facts.hpp"
 #include "core/telemetry_logic.hpp"
 #include "core/vehicle_filter.hpp"
+#include "core/vehicle_tunes.hpp"
 #include "plugin/exhaust_fx.hpp"
 #include "plugin/game_prompt.hpp"
 #include "plugin/host_log.hpp"
@@ -54,6 +55,7 @@ bool g_cached_veh_is_plane = false;
 bool g_cached_veh_is_heavy_truck = false;
 bool g_cached_veh_is_motorcycle = false;
 bool g_cached_veh_factory_turbo = false;
+std::uint32_t g_cached_veh_model_joaat = 0;
 bool g_cached_veh_engine_modded = false;
 bool g_cached_veh_induction_modded = false;
 std::uint64_t g_last_mod_probe_ms = 0;
@@ -68,6 +70,8 @@ KinematicsTracker g_kinematics;
 BoostTracker g_boost;
 DragTimerState g_drag;
 ExhaustController g_exhaust;
+VehicleTuneCache g_tune_cache;
+std::uint64_t g_last_tune_ms = 0;
 std::uint64_t g_last_fuel_ms = 0;
 std::uint32_t g_seen_pop_seq = 0;
 bool g_last_jake_pulse = false;
@@ -106,6 +110,8 @@ void reset_vehicle_caches() {
     g_cached_ecs_info = {};
     g_last_eng_probe_ms = 0;
     g_last_enclosure_ms = 0;
+    g_last_tune_ms = 0;
+    g_cached_veh_model_joaat = 0;
     mid_hooks_set_enclosure(0.0f);
     g_gas_override_active = false;
     g_brake_override_active = false;
@@ -347,11 +353,60 @@ bool is_land_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t v
     g_cached_veh_lo = veh_lo;
     g_cached_veh_hi = veh_hi;
     g_cached_veh_is_land = res.eligible;
+    g_cached_veh_model_joaat = static_cast<std::uint32_t>(in.model_hash & 0xFFFFFFFFull);
     g_cached_veh_factory_turbo = is_factory_turbo_model(in.model_hash);
     g_cached_veh_engine_modded = false;
     g_cached_veh_induction_modded = false;
     g_last_mod_probe_ms = 0;
     return res.eligible;
+}
+
+void update_vehicle_tune(std::uint64_t veh_lo, std::uint64_t veh_hi, std::uint32_t model_joaat, float speed_ms,
+                         bool enabled, bool service_menu, bool verbose_log, std::uint64_t now_t) {
+    if (model_joaat == 0u || (veh_lo == 0u && veh_hi == 0u)) return;
+    if (g_last_tune_ms != 0u && now_t < g_last_tune_ms + 100u) return;
+    g_last_tune_ms = now_t;
+
+    const auto* spec = find_vehicle_tune(model_joaat);
+    if (!spec) return;
+
+    // Always resolve fresh ECS pointers before writing so shop/component rebuilds never alias stale memory.
+    const EcsVehicleInfo fresh = ecs_inspect_vehicle(veh_lo, veh_hi);
+    if (!fresh.valid) return;
+    const EcsTuneSnapshot snap = ecs_read_tune_snapshot(fresh);
+    if (!snap.valid) return;
+
+    if (!enabled || service_menu) {
+        if (g_tune_cache.needs_restore(model_joaat, veh_lo, veh_hi)) {
+            if (const auto* base = g_tune_cache.find(model_joaat)) {
+                if (ecs_write_tune_values(fresh, snap, base->stock_ratios.data(), base->count, base->stock_tq)) {
+                    g_tune_cache.mark_restored(veh_lo, veh_hi);
+                    if (verbose_log) {
+                        MT_INFO("vehicle_tunes: restored stock spec for 0x%08X", model_joaat);
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    const auto* base = g_tune_cache.record_or_get(model_joaat, snap.ratios, snap.count, snap.torque);
+    if (!base || base->count == 0u) return;
+
+    std::array<float, kMaxTuneGears> tuned_ratios{};
+    const std::size_t n = compute_tuned_ratios(base->stock_ratios.data(), base->count, *spec, tuned_ratios.data());
+    if (n == 0u) return;
+    const float mph = speed_ms * 2.2369363f;
+    const float mult = eval_tune_torque_mult(*spec, mph, base->stock_ratios.data(), base->count, snap.engaged == 0);
+    const float target_tq = base->stock_tq * mult;
+    if (ecs_write_tune_values(fresh, snap, tuned_ratios.data(), static_cast<std::uint32_t>(n), target_tq)) {
+        const bool first_time = !base->tuned_this_session;
+        g_tune_cache.mark_tuned(model_joaat);
+        if (first_time && verbose_log) {
+            MT_INFO("vehicle_tunes: applied real-world spec to 0x%08X (gear_scale=%.3f tq_scale=%.3f)", model_joaat,
+                    spec->gear_scale, spec->tq_scale);
+        }
+    }
 }
 
 void set_vehicle_flag(std::uint64_t hash, std::uint64_t veh_lo, std::uint64_t veh_hi, bool on) {
@@ -1011,6 +1066,11 @@ InVehicle probe(double dt) {
                 update_vehicle_enclosure(veh_lo, veh_hi, now_t);
             } else {
                 mid_hooks_set_enclosure(0.0f);
+            }
+            if (driver_seat) {
+                update_vehicle_tune(veh_lo, veh_hi, g_cached_veh_model_joaat, speed,
+                                    s.live_real_world_tunes.load(std::memory_order_relaxed), service_menu,
+                                    s.live_log.load(std::memory_order_relaxed), now_t);
             }
 
             // 4. Burnout / Line-Lock, TCS / ESC / Power-Slide Protection & Engine/Jake Braking

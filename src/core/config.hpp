@@ -59,6 +59,7 @@ struct Config {
     bool auto_sport_mode = false;                             // Real Auto Sport mode (P R N D S)
 
     // Performance, launch, burnout & exhaust
+    bool real_world_tunes = false;                           // real-world 176-vehicle gearing & powerband tunes
     LaunchMode launch_control = LaunchMode::Off;             // off, classic, sport, aggressive
     LaunchTrigger launch_trigger = LaunchTrigger::BrakeGas;  // brake_gas (LT+RT) or handbrake_gas (A+RT)
     float launch_rpm_pct = 0.55f;                            // 0.30..0.90 adaptive % of vehicle redline

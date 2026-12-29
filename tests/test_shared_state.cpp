@@ -1141,4 +1141,15 @@ TEST_CASE("Real Auto Sport mode (PRNDS) steps cleanly between D and S and clamps
     // Sport On + Sport (S) -> fast shifts + at least No Upshift (or Lock Gear if selected).
     CHECK(resolve_real_auto_shift_policy(true, true, false, 0u) == RealAutoShiftPolicy{true, 1u});
     CHECK(resolve_real_auto_shift_policy(true, true, false, 2u) == RealAutoShiftPolicy{true, 2u});
+
+    // Hold Gear on Coast: holds both off-gas and under light cruise throttle (<= 45%) in 2nd+
+    // below 82% redline, while allowing upshifts at high RPM (>= 82%) or firm throttle (> 45%).
+    CHECK(should_hold_auto_gear(true, 0.0f, 0.0f, 0.0f, 15.0f, 3, 1, 6, 4000.0f, 8000.0f));
+    CHECK(should_hold_auto_gear(true, 0.25f, 0.25f, 0.0f, 20.0f, 3, 1, 6, 5200.0f, 8000.0f));
+    CHECK_FALSE(should_hold_auto_gear(true, 0.25f, 0.25f, 0.0f, 20.0f, 3, 1, 6, 6800.0f, 8000.0f));
+    CHECK_FALSE(should_hold_auto_gear(true, 0.60f, 0.60f, 0.0f, 20.0f, 3, 1, 6, 5200.0f, 8000.0f));
+    CHECK_FALSE(should_hold_auto_gear(true, 0.25f, 0.25f, 0.0f, 10.0f, 1, 1, 6, 4000.0f, 8000.0f));
+    // Lock Gear holds kLowest while off-gas or lightly cruising (<= 35%), releases above 35% for kickdown.
+    CHECK(should_hold_auto_gear_low(true, 4000.0f, 8000.0f, 0.20f));
+    CHECK_FALSE(should_hold_auto_gear_low(true, 4000.0f, 8000.0f, 0.40f));
 }
