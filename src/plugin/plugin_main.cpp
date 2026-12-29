@@ -15,6 +15,7 @@
 
 #include "core/config.hpp"
 #include "core/game_facts.hpp"
+#include "core/pause_menu_logic.hpp"
 #include "plugin/game_prompt.hpp"
 #include "plugin/gearbox_hook.hpp"
 #include "plugin/host_log.hpp"
@@ -132,6 +133,14 @@ void load_config() {
     auto result = parse_config(*text);
     for (const auto& w : result.warnings) MT_WARN("ini: %s", w.c_str());
     g_config = result.config;
+    if (result.bindings_reset) {
+        PauseMenuState st;
+        st.load_from(g_config);
+        const auto updated = update_ini_from_pause_state(*text, st);
+        if (updated != *text && mt::plugin::write_text_file_atomic(path, updated)) {
+            MT_INFO("rewrote NativeTransmission.ini with valid default controller bindings");
+        }
+    }
     auto name_or_off = [](std::uint32_t b) { return b ? button_name(b) : std::string_view("off"); };
     const auto up = button_name(g_config.shift_up), down = button_name(g_config.shift_down);
     const auto clutch = name_or_off(g_config.clutch), hands_off = name_or_off(g_config.hands_off);

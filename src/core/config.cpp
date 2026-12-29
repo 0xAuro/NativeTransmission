@@ -557,10 +557,34 @@ KeyMatch apply_config_key(Config& cfg, std::string_view key, std::string_view va
 }
 
 void validate_config_bindings(ConfigResult& r) {
+    constexpr std::uint32_t kAllowedPadMask = button::kA | button::kB | button::kX | button::kY | button::kLB |
+                                              button::kRB | button::kUp | button::kDown | button::kLeft |
+                                              button::kRight | button::kLS | button::kRS;
+    constexpr std::uint32_t kAllowedGaugeMask = button::kA | button::kB | button::kY;
+
+    auto enforce_pad = [&](std::uint32_t& field, std::uint32_t allowed, std::uint32_t fallback, bool allow_off,
+                           std::string_view key_name, std::string_view desc) {
+        const bool ok = (allow_off && field == 0u) || ((field & allowed) != 0u && (field & ~allowed) == 0u);
+        if (!ok) {
+            r.warnings.push_back(std::string(key_name) + " is not an allowed controller button (" + std::string(desc) +
+                                 "); resetting to default");
+            field = fallback;
+            r.bindings_reset = true;
+        }
+    };
+
+    enforce_pad(r.config.shift_up, kAllowedPadMask, button::kX, false, "shift_up", "disallowed button");
+    enforce_pad(r.config.shift_down, kAllowedPadMask, button::kB, false, "shift_down", "disallowed button");
+    enforce_pad(r.config.clutch, kAllowedPadMask, button::kLB, true, "clutch", "disallowed button");
+    enforce_pad(r.config.hands_off, kAllowedPadMask, button::kDown, true, "hands_off", "disallowed button");
+    enforce_pad(r.config.gauge_toggle, kAllowedGaugeMask, button::kB, true, "gauge_toggle",
+                "only off, A, B, or Y are allowed");
+
     if (r.config.shift_up == r.config.shift_down) {
         r.warnings.emplace_back("shift_up and shift_down are the same button; using X up and B down");
         r.config.shift_up = button::kX;
         r.config.shift_down = button::kB;
+        r.bindings_reset = true;
     }
     {
         const auto& k = r.config.keys;
@@ -578,10 +602,12 @@ void validate_config_bindings(ConfigResult& r) {
     if (c.hands_off != 0 && (c.hands_off == c.shift_up || c.hands_off == c.shift_down || c.hands_off == c.clutch)) {
         r.warnings.emplace_back("hands_off is also a shift or clutch button; hands_off is off");
         r.config.hands_off = 0;
+        r.bindings_reset = true;
     }
     if (c.gauge_toggle != 0 && c.gauge_toggle == c.hands_off) {
         r.warnings.emplace_back("gauge_toggle is the hands_off button; gauge_toggle is off");
         r.config.gauge_toggle = 0;
+        r.bindings_reset = true;
     }
 }
 
