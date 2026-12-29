@@ -535,15 +535,15 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                         set_field<std::int32_t>(gearbox, gb::kWanted, b.first);
                     }
                     auto_limits_patched = true;
-                    // Hold Gear on Coast (automatically at least No Upshift in Sport mode S):
-                    //   1 (No Upshift): cap kHighest while coasting off-gas so it stays in the
-                    //                   powerband without early upshifts, while still downshifting.
-                    //   2 (Lock Gear):  also cap kLowest while RPM stays safely above idle
-                    //                   (>= 28% redline) so highway coasting holds gear cleanly.
-                    const std::uint8_t base_hold = s.live_auto_hold_gear.load(kRelaxed);
-                    const std::uint8_t hold_mode = ra_sport ? std::max<std::uint8_t>(base_hold, 1u) : base_hold;
-                    const bool hold_enabled = hold_mode != 0u;
-                    const bool lock_gear_mode = hold_mode == 2u;
+                    // Hold Gear on Coast & Auto Fast Shifts policy:
+                    // When Sport Mode (PRNDS) is On, Drive (D) cruises calmly like stock auto and
+                    // Sport (S) exclusively engages fast shifts + coast hold (No Upshift, or Lock Gear
+                    // if configured). When Sport Mode is Off, Drive (D) uses the toggles directly.
+                    const RealAutoShiftPolicy ra_policy =
+                        resolve_real_auto_shift_policy(sport_enabled, ra_sport, s.live_auto_fast_shifts.load(kRelaxed),
+                                                       s.live_auto_hold_gear.load(kRelaxed));
+                    const bool hold_enabled = ra_policy.hold_gear_mode != 0u;
+                    const bool lock_gear_mode = ra_policy.hold_gear_mode == 2u;
                     bool hold_low = false;
                     if (should_hold_auto_gear(hold_enabled, drv_gas, throttle, drv_brk, spd, b.engaged, b.first,
                                               b.count)) {
@@ -558,9 +558,8 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                             set_field<std::int32_t>(gearbox, gb::kWanted, b.engaged);
                         }
                     }
-                    const bool fast_shifts = s.live_auto_fast_shifts.load(kRelaxed) || ra_sport;
-                    if (should_auto_fast_shift(fast_shifts, hold_gear, hold_low, spd, b.engaged, b.wanted, b.first,
-                                               b.count) &&
+                    if (should_auto_fast_shift(ra_policy.fast_shifts, hold_gear, hold_low, spd, b.engaged, b.wanted,
+                                               b.first, b.count) &&
                         now >= g_auto_fast_settle_ms.load(kRelaxed)) {
                         const std::int32_t next_g = (b.wanted > b.engaged) ? (b.engaged + 1) : (b.engaged - 1);
                         set_field<std::int32_t>(gearbox, gb::kEngaged, next_g);

@@ -643,13 +643,24 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         resolve_display_gear(dmode, s.driving(now_t), s.parked.load(kRelaxed), s.in_reverse.load(kRelaxed),
                              s.neutral_gear.load(kRelaxed), raw_g);
     const bool ra_sport = real_auto && s.sport_active.load(kRelaxed);
-    const Rgba ring = real_auto ? (s.parked.load(kRelaxed)
-                                       ? kRed
-                                       : (s.neutral_gear.load(kRelaxed) ? kYellow : (ra_sport ? kSportAmber : kCyan)))
-                      : !manual ? kWhite
-                      : (s.parked.load(kRelaxed) || s.stalled.load(kRelaxed))      ? kRed
-                      : (s.clutch.load(kRelaxed) || s.neutral_gear.load(kRelaxed)) ? kYellow
-                                                                                   : kGreen;
+    Rgba ring = kWhite;
+    if (real_auto) {
+        if (s.parked.load(kRelaxed)) {
+            ring = kRed;
+        } else if (s.neutral_gear.load(kRelaxed)) {
+            ring = kYellow;
+        } else {
+            ring = ra_sport ? kSportAmber : kCyan;
+        }
+    } else if (manual) {
+        if (s.parked.load(kRelaxed) || s.stalled.load(kRelaxed)) {
+            ring = kRed;
+        } else if (s.clutch.load(kRelaxed) || s.neutral_gear.load(kRelaxed)) {
+            ring = kYellow;
+        } else {
+            ring = kGreen;
+        }
+    }
     char gear_buf[16]{};
     std::string_view gear_sv = gear_label(display_gear);
     if (real_auto && display_gear > 0) {

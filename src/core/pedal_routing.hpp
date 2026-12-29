@@ -312,6 +312,29 @@ inline bool should_auto_fast_shift(bool enabled, bool hold_gear, bool hold_low, 
     return true;
 }
 
+struct RealAutoShiftPolicy {
+    bool fast_shifts = false;
+    std::uint8_t hold_gear_mode = 0;  // 0=Off, 1=NoUpshift, 2=LockGear
+    bool operator==(const RealAutoShiftPolicy&) const = default;
+};
+
+// Resolves effective Real Auto shift & coast-hold policy for D vs S:
+// - When Sport Mode (PRNDS) is Off, Drive (D) uses the user's Auto Fast Shifts and
+//   Hold Gear on Coast settings directly.
+// - When Sport Mode (PRNDS) is On, Drive (D) cruises calmly like stock automatic
+//   (no fast shifts or coast hold), and Sport (S) engages fast shifts + coast hold
+//   (at least No Upshift, or Lock Gear if configured).
+inline RealAutoShiftPolicy resolve_real_auto_shift_policy(bool sport_enabled, bool in_sport, bool user_fast_shifts,
+                                                          std::uint8_t user_hold_mode) {
+    if (!sport_enabled) {
+        return {user_fast_shifts, user_hold_mode};
+    }
+    if (!in_sport) {
+        return {false, 0u};
+    }
+    return {true, user_hold_mode >= 2u ? std::uint8_t{2u} : std::uint8_t{1u}};
+}
+
 inline bool should_apply_gas_cap(float gas_cap, float driver_gas) {
     return gas_cap < 0.99f && driver_gas > gas_cap;
 }

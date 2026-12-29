@@ -1131,4 +1131,14 @@ TEST_CASE("Real Auto Sport mode (PRNDS) steps cleanly between D and S and clamps
     st.toggle();  // RealAuto -> Manual
     st.toggle();  // Manual -> Stock
     CHECK_FALSE(st.sport_active.load());
+
+    // Shift & coast-hold policy:
+    // Sport Off -> Drive (D) uses user toggles directly.
+    CHECK(resolve_real_auto_shift_policy(false, false, true, 2u) == RealAutoShiftPolicy{true, 2u});
+    CHECK(resolve_real_auto_shift_policy(false, false, false, 1u) == RealAutoShiftPolicy{false, 1u});
+    // Sport On + Drive (D) -> calm stock-like automatic (no fast shifts or coast hold).
+    CHECK(resolve_real_auto_shift_policy(true, false, true, 2u) == RealAutoShiftPolicy{false, 0u});
+    // Sport On + Sport (S) -> fast shifts + at least No Upshift (or Lock Gear if selected).
+    CHECK(resolve_real_auto_shift_policy(true, true, false, 0u) == RealAutoShiftPolicy{true, 1u});
+    CHECK(resolve_real_auto_shift_policy(true, true, false, 2u) == RealAutoShiftPolicy{true, 2u});
 }
