@@ -383,6 +383,10 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::LaunchControl,
      {"Launch Control", "LAUNCH CONTROL", "Hold Brake (or Clutch) + Gas while stopped to stage 2-step launch RPM.",
       "Classic: smooth ramp | Sport: brisk | Aggressive: maximum bite.", "LAUNCH & BURNOUTS", false, false, true}},
+    {PauseRow::LaunchTriggerRow,
+     {"Launch Trigger", "LAUNCH CONTROL TRIGGER",
+      "Choose how to stage Launch Control: LT + RT (Brake+Gas) or A + RT (Handbrake+Gas).",
+      "A + RT leaves LT + RT completely free for standing two-pedal burnouts.", "", false, false, true, true}},
     {PauseRow::LaunchRpmPct,
      {"Launch Target RPM", "LAUNCH TARGET RPM", "Adaptive launch staging target as a percentage of each car's redline.",
       "Range 30% to 90% (default 55%). Adapts automatically to every vehicle.", "", true, false, false, true}},
@@ -503,6 +507,10 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Auto-Clutch When Armed", "AUTO-CLUTCH WHEN ARMED",
       "Returns the clutch button (LB) to the game for drive-by aiming when armed.",
       "Phone use, carjacking, and grapples are also automatically protected.", "REALISM & SAFETY", false, true, false}},
+    {PauseRow::AutoSwitchWeaponManual,
+     {"Auto-Switch on Weapon", "AUTO-SWITCH TO AUTO WHEN ARMED",
+      "Temporarily switches Manual -> Native Auto while a weapon is equipped in a vehicle.",
+      "Restores Manual automatically when you holster (frees RB/LB for drive-by shooting).", "", false, true, false}},
     {PauseRow::StallEngine,
      {"Stall Engine", "STALL ENGINE", "Stalls the engine if lugged to a stop in 2nd+ gear without clutch.",
       "Hold clutch + RT, or shift to Park/1st and tap RT to restart.", "", false, true, false}},
@@ -1007,6 +1015,7 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::OverrunBurble, &Config::overrun_burble},
     {PauseRow::PowerSlideProtection, &Config::power_slide_protection},
     {PauseRow::AutoClutchArmed, &Config::auto_clutch_when_armed},
+    {PauseRow::AutoSwitchWeaponManual, &Config::auto_switch_weapon_manual},
     {PauseRow::StallEngine, &Config::stall_engine},
     {PauseRow::EngineDamage, &Config::engine_damage},
     {PauseRow::JakeBrake, &Config::jake_brake},
@@ -1113,6 +1122,7 @@ void append_transmission_rows(const Config& cfg, std::vector<PauseRow>& rows) {
 void append_performance_rows(const Config& cfg, std::vector<PauseRow>& rows) {
     rows.push_back(PauseRow::LaunchControl);
     if (cfg.launch_control != LaunchMode::Off) {
+        rows.push_back(PauseRow::LaunchTriggerRow);
         rows.push_back(PauseRow::LaunchRpmPct);
         rows.push_back(PauseRow::LaunchTurboSpool);
     }
@@ -1247,13 +1257,12 @@ bool reset_table_pause_row(Config& cfg, PauseRow row, const Config& def) {
             return true;
         }
     }
-    return false;
+    return reset_binding_pause_row(cfg, row, def);
 }
 
 bool reset_single_pause_row(Config& cfg, PauseRow row) {
     const Config def{};
     if (reset_table_pause_row(cfg, row, def)) return true;
-    if (reset_binding_pause_row(cfg, row, def)) return true;
     switch (row) {
         case PauseRow::StartManual:
             cfg.start_mode = def.start_mode;
@@ -1273,6 +1282,9 @@ bool reset_single_pause_row(Config& cfg, PauseRow row) {
             return true;
         case PauseRow::LaunchControl:
             cfg.launch_control = def.launch_control;
+            return true;
+        case PauseRow::LaunchTriggerRow:
+            cfg.launch_trigger = def.launch_trigger;
             return true;
         case PauseRow::BurnoutMode:
             cfg.burnout_mode = def.burnout_mode;
@@ -1494,6 +1506,9 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
         case PauseRow::LaunchControl:
             cfg.launch_control = cycle_enum(cfg.launch_control, dir, 4);
             return true;
+        case PauseRow::LaunchTriggerRow:
+            cfg.launch_trigger = cycle_enum(cfg.launch_trigger, dir, 2);
+            return true;
         case PauseRow::BurnoutMode:
             cfg.burnout_mode = cycle_enum(cfg.burnout_mode, dir, 3);
             return true;
@@ -1699,7 +1714,8 @@ std::vector<PauseRow> PauseMenuState::visible_rows() const {
             break;
         case PauseTab::Assists:
             rows.insert(rows.end(), {PauseRow::TcsMode, PauseRow::EscMode, PauseRow::PowerSlideProtection,
-                                     PauseRow::AutoClutchArmed, PauseRow::StallEngine, PauseRow::EngineDamage});
+                                     PauseRow::AutoClutchArmed, PauseRow::AutoSwitchWeaponManual, PauseRow::StallEngine,
+                                     PauseRow::EngineDamage});
             if (cfg.engine_damage) rows.push_back(PauseRow::EngineDamageScale);
             rows.push_back(PauseRow::TruckRangeSplitter);
             rows.push_back(PauseRow::JakeBrake);
@@ -1973,6 +1989,8 @@ bool PauseMenuState::toggle_value(PauseRow row) const {
             return cfg.power_slide_protection;
         case PauseRow::AutoClutchArmed:
             return cfg.auto_clutch_when_armed;
+        case PauseRow::AutoSwitchWeaponManual:
+            return cfg.auto_switch_weapon_manual;
         case PauseRow::StallEngine:
             return cfg.stall_engine;
         case PauseRow::EngineDamage:
@@ -2038,6 +2056,8 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
             return {static_cast<std::size_t>(cfg.auto_hold_gear) + 1, 3};
         case PauseRow::LaunchControl:
             return {static_cast<std::size_t>(cfg.launch_control) + 1, 4};
+        case PauseRow::LaunchTriggerRow:
+            return {static_cast<std::size_t>(cfg.launch_trigger) + 1, 2};
         case PauseRow::BurnoutMode:
             return {static_cast<std::size_t>(cfg.burnout_mode) + 1, 3};
         case PauseRow::RevLimiter:
@@ -2309,6 +2329,8 @@ std::optional<std::string> format_drivetrain_label(const Config& cfg, PauseRow r
             return auto_hold_gear_label(cfg.auto_hold_gear);
         case PauseRow::LaunchControl:
             return launch_mode_label(cfg.launch_control);
+        case PauseRow::LaunchTriggerRow:
+            return cfg.launch_trigger == LaunchTrigger::HandbrakeGas ? "A + RT" : "LT + RT";
         case PauseRow::LaunchRpmPct:
             return fmt_pct(cfg.launch_rpm_pct);
         case PauseRow::BurnoutMode:
@@ -2453,6 +2475,7 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     u.emplace_back("auto_temp_manual", ini_bool(c.auto_temp_manual));
     u.emplace_back("auto_hold_gear", ini_auto_hold_gear(c.auto_hold_gear));
     u.emplace_back("launch_control", ini_launch(c.launch_control));
+    u.emplace_back("launch_trigger", c.launch_trigger == LaunchTrigger::HandbrakeGas ? "handbrake_gas" : "brake_gas");
     u.emplace_back("launch_rpm_pct", fmt_fixed2(c.launch_rpm_pct));
     u.emplace_back("launch_turbo_spool", ini_bool(c.launch_turbo_spool));
     u.emplace_back("burnout_mode", c.burnout_mode == BurnoutMode::Off
@@ -2518,6 +2541,7 @@ void append_hud_and_system_ini_updates(const Config& c, std::vector<std::pair<st
     u.emplace_back("shift_throttle_cut", ini_bool(c.shift_throttle_cut));
     u.emplace_back("shift_throttle_cut_ms", std::to_string(c.shift_throttle_cut_ms));
     u.emplace_back("auto_clutch_when_armed", ini_bool(c.auto_clutch_when_armed));
+    u.emplace_back("auto_switch_weapon_manual", ini_bool(c.auto_switch_weapon_manual));
     u.emplace_back("stall_engine", ini_bool(c.stall_engine));
     u.emplace_back("engine_damage", ini_bool(c.engine_damage));
     u.emplace_back("engine_damage_scale", fmt_fixed1(c.engine_damage_scale));

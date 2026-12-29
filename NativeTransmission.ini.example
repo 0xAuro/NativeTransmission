@@ -72,6 +72,8 @@ auto_brake_lights = true
 
 ; Launch control mode: off, classic, sport, or aggressive.
 launch_control = off
+; Launch control staging trigger: brake_gas (LT+RT) or handbrake_gas (A+RT, frees LT+RT for burnouts).
+launch_trigger = brake_gas
 launch_rpm_pct = 0.55
 launch_turbo_spool = true
 
@@ -129,6 +131,9 @@ power_slide_protection = false
 
 ; Automatically return the clutch button (LB) to the game when armed in a vehicle.
 auto_clutch_when_armed = true
+; Automatically switch Manual -> Native Auto while a weapon is equipped in a vehicle,
+; and restore Manual when holstered (frees RB/LB for drive-by shooting).
+auto_switch_weapon_manual = false
 
 ; Opt-in: stall the engine when lugging to a stop in 2nd+ gear without clutch.
 stall_engine = false

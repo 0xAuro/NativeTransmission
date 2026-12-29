@@ -78,6 +78,7 @@ std::uint64_t g_last_seat_ms = 0;
 bool g_cached_driver_seat = true;
 std::uint64_t g_last_armed_ms = 0;
 bool g_cached_ped_armed = false;
+bool g_weapon_auto_switched = false;
 std::uint64_t g_last_phone_ms = 0;
 bool g_cached_phone_open = false;
 std::uint64_t g_last_struggle_ms = 0;
@@ -94,6 +95,7 @@ void reset_vehicle_caches() {
     g_cached_driver_seat = true;
     g_last_armed_ms = 0;
     g_cached_ped_armed = false;
+    g_weapon_auto_switched = false;
     g_last_phone_ms = 0;
     g_cached_phone_open = false;
     g_last_struggle_ms = 0;
@@ -737,7 +739,9 @@ InVehicle probe(double dt) {
     if (shift_mode_in_car && !driving_now && (engine_on || s.stalled.load(std::memory_order_relaxed))) {
         s.step_pre_drive_shift(speed);
     }
-    if (in_veh == InVehicle::Yes && s.live_auto_clutch_when_armed.load(std::memory_order_relaxed)) {
+    const bool need_armed_probe = s.live_auto_clutch_when_armed.load(std::memory_order_relaxed) ||
+                                  s.live_auto_switch_weapon_manual.load(std::memory_order_relaxed);
+    if (in_veh == InVehicle::Yes && need_armed_probe) {
         if (g_last_armed_ms == 0 || now_t >= g_last_armed_ms + 100u) {
             g_last_armed_ms = now_t;
             g_cached_ped_armed = is_ped_armed(lo, hi);
@@ -747,6 +751,19 @@ InVehicle probe(double dt) {
         g_cached_ped_armed = false;
         g_last_armed_ms = 0;
         s.ped_armed.store(false, std::memory_order_relaxed);
+    }
+
+    if (const auto target_mode = step_weapon_auto_switch(
+            s.live_auto_switch_weapon_manual.load(std::memory_order_relaxed), in_veh == InVehicle::Yes && driver_seat,
+            g_cached_ped_armed, s.current_drive_mode(), g_weapon_auto_switched)) {
+        const bool to_manual = (*target_mode == DriveMode::Manual);
+        s.drive_mode.store(static_cast<std::uint8_t>(*target_mode), std::memory_order_relaxed);
+        s.manual.store(to_manual, std::memory_order_relaxed);
+        s.held.store(-1, std::memory_order_relaxed);
+        s.pending.store(0, std::memory_order_relaxed);
+        s.parked.store(false, std::memory_order_relaxed);
+        s.neutral_gear.store(false, std::memory_order_relaxed);
+        s.in_reverse.store(false, std::memory_order_relaxed);
     }
 
     bool phone_open = false;

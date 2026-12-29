@@ -424,6 +424,7 @@ struct SharedState {
     std::atomic<bool> live_auto_temp_manual{false};
     std::atomic<std::uint8_t> live_auto_hold_gear{0};
     std::atomic<std::uint8_t> live_launch_control{0};
+    std::atomic<std::uint8_t> live_launch_trigger{0};
     AtomicFloat live_launch_rpm_pct;
     std::atomic<bool> live_launch_turbo_spool{true};
     std::atomic<std::uint8_t> live_burnout_mode{0};
@@ -473,6 +474,7 @@ struct SharedState {
     std::atomic<bool> live_shift_throttle_cut{true};
     std::atomic<std::uint32_t> live_shift_throttle_cut_ms{static_cast<std::uint32_t>(kShiftThrottleCutMs)};
     std::atomic<bool> live_auto_clutch_when_armed{true};
+    std::atomic<bool> live_auto_switch_weapon_manual{false};
     std::atomic<bool> live_stall_engine{false};
     std::atomic<bool> live_engine_damage{true};
     AtomicFloat live_engine_damage_scale;

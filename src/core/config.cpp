@@ -108,6 +108,7 @@ KeyMatch apply_bool_key(Config& cfg, std::string_view key, std::string_view valu
         {"idle_creep", &Config::idle_creep},
         {"shift_throttle_cut", &Config::shift_throttle_cut},
         {"auto_clutch_when_armed", &Config::auto_clutch_when_armed},
+        {"auto_switch_weapon_manual", &Config::auto_switch_weapon_manual},
         {"stall_engine", &Config::stall_engine},
         {"engine_damage", &Config::engine_damage},
         {"kb_soft_throttle", &Config::kb_soft_throttle},
@@ -435,6 +436,15 @@ KeyMatch apply_drivetrain_enum_key(Config& cfg, std::string_view key, std::strin
         };
         return parse_enum_table(cfg.launch_control, v, kMap);
     }
+    if (key == "launch_trigger") {
+        static constexpr std::pair<std::string_view, LaunchTrigger> kMap[] = {
+            {"brake_gas", LaunchTrigger::BrakeGas},
+            {"lt_rt", LaunchTrigger::BrakeGas},
+            {"handbrake_gas", LaunchTrigger::HandbrakeGas},
+            {"a_rt", LaunchTrigger::HandbrakeGas},
+        };
+        return parse_enum_table(cfg.launch_trigger, v, kMap);
+    }
     if (key == "burnout_mode") {
         static constexpr std::pair<std::string_view, BurnoutMode> kMap[] = {
             {"off", BurnoutMode::Off},           {"two_pedal", BurnoutMode::TwoPedal},
@@ -668,6 +678,9 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"launch_control",
      "; Launch control mode: off, classic, sport, or aggressive.\n"
      "launch_control = off"},
+    {"launch_trigger",
+     "; Launch control staging trigger: brake_gas (LT+RT) or handbrake_gas (A+RT, frees LT+RT for burnouts).\n"
+     "launch_trigger = brake_gas"},
     {"launch_rpm_pct",
      "; Adaptive launch control target as a share of redline (0.30 to 0.90).\n"
      "launch_rpm_pct = 0.55"},
@@ -925,6 +938,10 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"auto_clutch_when_armed",
      "; Automatically return the clutch button (LB) to the game when armed in a vehicle.\n"
      "auto_clutch_when_armed = true"},
+    {"auto_switch_weapon_manual",
+     "; Automatically switch Manual -> Native Auto while a weapon is equipped in a vehicle,\n"
+     "; and restore Manual when holstered (frees RB/LB for drive-by shooting).\n"
+     "auto_switch_weapon_manual = false"},
     {"stall_engine",
      "; Opt-in: stall the engine when lugging to a stop in 2nd+ gear without clutch.\n"
      "stall_engine = false"},

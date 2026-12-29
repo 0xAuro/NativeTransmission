@@ -12,6 +12,35 @@
 
 namespace mt {
 
+// ---- Drive-by Weapon Auto-Switch (Manual -> Native Auto while armed) --------
+// Returns a target DriveMode when the mode should switch, or std::nullopt when unchanged.
+[[nodiscard]] inline std::optional<DriveMode> step_weapon_auto_switch(bool enabled, bool in_driver_seat, bool ped_armed,
+                                                                      DriveMode current_mode,
+                                                                      bool& switched_for_weapon) noexcept {
+    if (!in_driver_seat) {
+        switched_for_weapon = false;
+        return std::nullopt;
+    }
+    if (enabled && ped_armed) {
+        if (current_mode == DriveMode::Manual) {
+            switched_for_weapon = true;
+            return DriveMode::Stock;
+        }
+        if (switched_for_weapon && current_mode != DriveMode::Stock) {
+            // User manually changed mode while armed; don't fight them on holster.
+            switched_for_weapon = false;
+        }
+        return std::nullopt;
+    }
+    if (switched_for_weapon) {
+        switched_for_weapon = false;
+        if (current_mode == DriveMode::Stock) {
+            return DriveMode::Manual;
+        }
+    }
+    return std::nullopt;
+}
+
 // ---- Full-duration suppression with post-release grace (carjack / grapple / phone) ----
 struct HoldWithGrace {
     bool active = false;
@@ -52,7 +81,8 @@ struct LaunchController {
 
     LaunchOutput step(LaunchMode mode, float rpm_pct, bool turbo_spool, bool in_first_or_auto, bool parked,
                       bool neutral, float road_speed_ms, float raw_rt, float raw_lt, bool clutch_held, float rpm,
-                      float top_rpm, std::uint64_t now_ms);
+                      float top_rpm, std::uint64_t now_ms, LaunchTrigger trigger = LaunchTrigger::BrakeGas,
+                      bool handbrake_held = false);
 
     void reset() {
         staged = false;

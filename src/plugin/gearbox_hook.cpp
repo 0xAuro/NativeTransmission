@@ -598,7 +598,9 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                     const LaunchOutput lc = g_launch.step(
                         static_cast<LaunchMode>(s.live_launch_control.load(kRelaxed)), s.live_launch_rpm_pct.load(),
                         s.live_launch_turbo_spool.load(kRelaxed), !ra_park && !ra_neu && !ra_rev, ra_park, ra_neu, spd,
-                        drv_gas, drv_brk, false, speed * kRadPerSecToRpm, top * kRadPerSecToRpm, now);
+                        drv_gas, drv_brk, false, speed * kRadPerSecToRpm, top * kRadPerSecToRpm, now,
+                        static_cast<LaunchTrigger>(s.live_launch_trigger.load(kRelaxed)),
+                        s.user_handbrake.load(kRelaxed));
                     s.launch_staged.store(lc.staged, kRelaxed);
                     s.launch_ready.store(lc.ready, kRelaxed);
                     if (lc.throttle_cap < 1.0f) auto_throttle = std::min(auto_throttle, lc.throttle_cap);
@@ -895,10 +897,11 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         }
 
         const bool in_first = !is_parked && !is_neutral && !in_rev && (c.gear == b.first);
-        const LaunchOutput lc =
-            g_launch.step(static_cast<LaunchMode>(s.live_launch_control.load(kRelaxed)), s.live_launch_rpm_pct.load(),
-                          s.live_launch_turbo_spool.load(kRelaxed), in_first, is_parked, is_neutral,
-                          s.road_speed.load(), drv_gas, drv_brk, clutch_held, engine_rpm, max_rpm, now);
+        const LaunchOutput lc = g_launch.step(
+            static_cast<LaunchMode>(s.live_launch_control.load(kRelaxed)), s.live_launch_rpm_pct.load(),
+            s.live_launch_turbo_spool.load(kRelaxed), in_first, is_parked, is_neutral, s.road_speed.load(), drv_gas,
+            drv_brk, clutch_held, engine_rpm, max_rpm, now,
+            static_cast<LaunchTrigger>(s.live_launch_trigger.load(kRelaxed)), s.user_handbrake.load(kRelaxed));
         s.launch_staged.store(lc.staged, kRelaxed);
         s.launch_ready.store(lc.ready, kRelaxed);
         if (lc.throttle_cap < 1.0f) {

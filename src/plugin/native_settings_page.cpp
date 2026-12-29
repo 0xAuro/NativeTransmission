@@ -169,6 +169,7 @@ constexpr std::array<const char*, 3> kStartGearOpts = {"1st Gear", "Neutral (N)"
 constexpr std::array<const char*, 3> kEngineBrakeOpts = {"Off", "Normal", "Strong"};
 constexpr std::array<const char*, 3> kAutoHoldGearOpts = {"Off", "No Upshift", "Lock Gear"};
 constexpr std::array<const char*, 4> kLaunchModeOpts = {"Off", "Classic", "Sport", "Aggressive"};
+constexpr std::array<const char*, 2> kLaunchTriggerOpts = {"LT + RT", "A + RT"};
 constexpr std::array<const char*, 3> kBurnoutModeOpts = {"Off", "Two-Pedal", "Line-Lock"};
 constexpr std::array<const char*, 3> kRevLimiterOpts = {"Stock", "Soft", "Hard"};
 constexpr std::array<const char*, 3> kExhaustFlameOpts = {"Off", "Quickshift", "Backfire"};
@@ -574,6 +575,8 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return c.auto_brake_lights ? 1 : 0;
         case PauseRow::LaunchControl:
             return static_cast<std::int32_t>(c.launch_control);
+        case PauseRow::LaunchTriggerRow:
+            return static_cast<std::int32_t>(c.launch_trigger);
         case PauseRow::LaunchRpmPct:
             return pct_from_frac(c.launch_rpm_pct, 30, 90);
         case PauseRow::LaunchTurboSpool:
@@ -634,6 +637,8 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return c.power_slide_protection ? 1 : 0;
         case PauseRow::AutoClutchArmed:
             return c.auto_clutch_when_armed ? 1 : 0;
+        case PauseRow::AutoSwitchWeaponManual:
+            return c.auto_switch_weapon_manual ? 1 : 0;
         case PauseRow::StallEngine:
             return c.stall_engine ? 1 : 0;
         case PauseRow::EngineDamage:
@@ -820,6 +825,9 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
         case PauseRow::LaunchControl:
             c.launch_control = static_cast<LaunchMode>(std::clamp(iv, 0, 3));
             return false;
+        case PauseRow::LaunchTriggerRow:
+            c.launch_trigger = static_cast<LaunchTrigger>(std::clamp(iv, 0, 1));
+            return false;
         case PauseRow::LaunchRpmPct:
             c.launch_rpm_pct = static_cast<float>(std::clamp(iv, 30, 90)) / 100.0f;
             return false;
@@ -933,6 +941,9 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             return false;
         case PauseRow::AutoClutchArmed:
             c.auto_clutch_when_armed = (iv != 0);
+            return false;
+        case PauseRow::AutoSwitchWeaponManual:
+            c.auto_switch_weapon_manual = (iv != 0);
             return false;
         case PauseRow::StallEngine:
             c.stall_engine = (iv != 0);
@@ -1241,6 +1252,7 @@ constexpr std::array<RowSpec, 19> kTabTransmission = {
 
 constexpr std::array<RowSpec, 27> kTabPerformance = {
     list_spec(PauseRow::LaunchControl, kLaunchModeOpts),
+    list_spec(PauseRow::LaunchTriggerRow, kLaunchTriggerOpts),
     int_spec(PauseRow::LaunchRpmPct, 30, 90, 5),
     bool_spec(PauseRow::LaunchTurboSpool),
     list_spec(PauseRow::BurnoutMode, kBurnoutModeOpts),
@@ -1269,11 +1281,12 @@ constexpr std::array<RowSpec, 27> kTabPerformance = {
     list_spec(PauseRow::ExhaustSmoke, kExhaustSmokeOpts),
 };
 
-constexpr std::array<RowSpec, 11> kTabAssists = {
+constexpr std::array<RowSpec, 12> kTabAssists = {
     list_spec(PauseRow::TcsMode, kAssistLevelOpts),
     list_spec(PauseRow::EscMode, kAssistLevelOpts),
     bool_spec(PauseRow::PowerSlideProtection),
     bool_spec(PauseRow::AutoClutchArmed),
+    bool_spec(PauseRow::AutoSwitchWeaponManual),
     bool_spec(PauseRow::StallEngine),
     bool_spec(PauseRow::EngineDamage),
     float_spec(PauseRow::EngineDamageScale, 0.1f, 5.0f, 0.1f),

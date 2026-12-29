@@ -54,7 +54,8 @@ void apply_esc_assist(AssistLevel esc, float road_speed_ms, float abs_angle, flo
 
 LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_spool, bool in_first_or_auto,
                                     bool parked, bool neutral, float road_speed_ms, float raw_rt, float raw_lt,
-                                    bool clutch_held, float rpm, float top_rpm, std::uint64_t now_ms) {
+                                    bool clutch_held, float rpm, float top_rpm, std::uint64_t now_ms,
+                                    LaunchTrigger trigger, bool handbrake_held) {
     LaunchOutput out{};
     if (mode == LaunchMode::Off || parked || neutral || !in_first_or_auto || top_rpm <= 100.0f) {
         staged = false;
@@ -62,7 +63,12 @@ LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_s
     }
 
     const float target = top_rpm * std::clamp(rpm_pct, 0.30f, 0.90f);
-    const bool holding_stage = road_speed_ms <= 1.2f && raw_rt >= 0.60f && (raw_lt >= 0.50f || clutch_held);
+    // Allow slight roll/wheel-twitch hysteresis (2.5 m/s to enter, 3.5 m/s once staged) and
+    // forgiving trigger thresholds (0.45 gas / 0.40 brake) so launch staging engages reliably.
+    const float max_stage_speed = staged ? 3.5f : 2.5f;
+    const bool hold_trigger =
+        (trigger == LaunchTrigger::HandbrakeGas) ? (handbrake_held || clutch_held) : (raw_lt >= 0.40f || clutch_held);
+    const bool holding_stage = road_speed_ms <= max_stage_speed && raw_rt >= 0.45f && hold_trigger;
     if (holding_stage) {
         if (!staged) {
             staged = true;
