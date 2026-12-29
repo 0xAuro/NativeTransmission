@@ -1285,26 +1285,26 @@ constexpr std::array<RowSpec, 20> kTabTransmission = {
     list_spec(PauseRow::StartManual, kStartModeOpts),
     bool_spec(PauseRow::RealAutoMode),
     list_spec(PauseRow::StartGear, kStartGearOpts),
-    bool_spec(PauseRow::RequireClutchToShift),
-    bool_spec(PauseRow::AutoDownshiftFirst),
-    bool_spec(PauseRow::ReverseLockoutMoving),
     bool_spec(PauseRow::AutoParkServiceMenu),
+    bool_spec(PauseRow::RequireClutchToShift),
     int_spec(PauseRow::ClutchBite, 10, 90, 5),
     bool_spec(PauseRow::RevRetention),
     list_spec(PauseRow::OverRevLimit, kOverRevOpts),
-    bool_spec(PauseRow::AutoFastShifts),
-    bool_spec(PauseRow::AutoTempManual),
-    bool_spec(PauseRow::AutoHoldGear),
+    bool_spec(PauseRow::AutoDownshiftFirst),
+    bool_spec(PauseRow::ReverseLockoutMoving),
     bool_spec(PauseRow::AutoSportMode),
-    bool_spec(PauseRow::IdleCreep),
-    float_spec(PauseRow::CreepStrength, 0.2f, 2.0f, 0.1f),
+    bool_spec(PauseRow::AutoFastShifts),
+    bool_spec(PauseRow::AutoHoldGear),
+    bool_spec(PauseRow::AutoTempManual),
     bool_spec(PauseRow::ShiftThrottleCut),
     int_spec(PauseRow::ShiftThrottleCutMs, 20, 500, 10),
+    bool_spec(PauseRow::IdleCreep),
+    float_spec(PauseRow::CreepStrength, 0.2f, 2.0f, 0.1f),
     list_spec(PauseRow::EngineBraking, kEngineBrakeOpts),
     bool_spec(PauseRow::AutoBrakeLights),
 };
 
-constexpr std::array<RowSpec, 31> kTabPerformance = {
+constexpr std::array<RowSpec, 9> kTabPerformance = {
     bool_spec(PauseRow::RealWorldTunes),
     bool_spec(PauseRow::TyreHeat),
     bool_spec(PauseRow::RearWheelSteering),
@@ -1314,9 +1314,12 @@ constexpr std::array<RowSpec, 31> kTabPerformance = {
     bool_spec(PauseRow::LaunchTurboSpool),
     list_spec(PauseRow::RevLimiter, kRevLimiterOpts),
     bool_spec(PauseRow::FreeRevAudio),
+};
+
+constexpr std::array<RowSpec, 22> kTabExhaust = {
     float_spec(PauseRow::ExhaustVolumeBoost, 0.0f, 8.0f, 0.5f),
-    bool_spec(PauseRow::ExhaustOnStock),
     list_spec(PauseRow::ExhaustDynamics, kExhaustDynamicsOpts),
+    bool_spec(PauseRow::ExhaustOnStock),
     bool_spec(PauseRow::ExhaustPops),
     int_spec(PauseRow::ExhaustPopMin, 0, 6, 1),
     int_spec(PauseRow::ExhaustPopMax, 1, 6, 1),
@@ -1464,9 +1467,10 @@ constexpr std::array<RowSpec, 19> kTabControls = {
     bool_spec(PauseRow::DiagnosticLog),
 };
 
-constexpr std::array<TabSpec, 6> kTabs = {{
+constexpr std::array<TabSpec, 7> kTabs = {{
     {"Transmission", kTabTransmission.data(), kTabTransmission.size()},
     {"Performance", kTabPerformance.data(), kTabPerformance.size()},
+    {"Exhaust", kTabExhaust.data(), kTabExhaust.size()},
     {"Assists", kTabAssists.data(), kTabAssists.size()},
     {"HUD & Gauges", kTabHud.data(), kTabHud.size()},
     {"HUD Layout", kTabHudLayout.data(), kTabHudLayout.size()},

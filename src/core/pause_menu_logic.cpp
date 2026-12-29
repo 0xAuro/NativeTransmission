@@ -284,6 +284,8 @@ std::string_view pause_tab_label(PauseTab tab) {
             return "TRANSMISSION";
         case PauseTab::Performance:
             return "PERFORMANCE";
+        case PauseTab::Exhaust:
+            return "EXHAUST";
         case PauseTab::Assists:
             return "ASSISTS";
         case PauseTab::HudGauges:
@@ -306,7 +308,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::StartManual,
      {"Start Mode", "STARTUP TRANSMISSION MODE",
       "Choose the mode active when you start a session: Native Auto, Real Auto (PRND), or Manual.",
-      "Switch modes anytime with Shift Up + Shift Down (or keyboard toggle).", "GEARBOX & CLUTCH", false, false, true}},
+      "Switch modes anytime with Shift Up + Shift Down (or keyboard toggle).", "MODE & STARTUP", false, false, true}},
     {PauseRow::RealAutoMode,
      {"3-Mode Cycle (Real Auto)", "3-MODE CYCLE (PRND REAL AUTO)",
       "Cycles through 3 modes: Native Auto -> Real Auto (PRND) -> Manual.",
@@ -321,7 +323,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::RequireClutchToShift,
      {"Require Clutch to Shift", "REQUIRE CLUTCH TO SHIFT",
       "Refuses manual gear changes unless the clutch button is held down.",
-      "Great for realistic stick-shift driving with LB or keyboard Shift.", "", false, true, false}},
+      "Great for realistic stick-shift driving with LB or keyboard Shift.", "MANUAL & CLUTCH", false, true, false}},
     {PauseRow::AutoDownshiftFirst,
      {"Auto-Downshift to 1st", "AUTO-DOWNSHIFT TO 1ST ON STOP",
       "In manual mode, braking to a sudden stop automatically drops back into 1st gear.",
@@ -347,10 +349,9 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Slide all the way left to turn Off and allow money-shifts.", "", true, false, false}},
     {PauseRow::AutoFastShifts,
      {"Auto Fast Shifts", "REAL AUTO FAST SHIFTS", "Snappier shift timing when driving in Real Auto (D) mode.",
-      "Eliminates sluggish stock upshift pauses without altering Native Auto.", "REAL AUTO UPGRADES", false, true,
-      false}},
+      "Eliminates sluggish stock upshift pauses without altering Native Auto.", "", false, true, false}},
     {PauseRow::AutoTempManual,
-     {"Temp Manual in Auto", "TEMPORARY MANUAL OVERRIDE (STOCK AUTO)",
+     {"Temp Manual in Stock Auto", "TEMPORARY MANUAL OVERRIDE (STOCK AUTO)",
       "Tap Shift Up or Shift Down while in Native Auto to temporarily hold a chosen gear (D-MAN).",
       "Returns to automatic shifting after 6 seconds of steady cruising or coming to a stop.", "", false, true, false}},
     {PauseRow::AutoHoldGear,
@@ -361,17 +362,18 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::AutoSportMode,
      {"Sport Mode (PRNDS)", "REAL AUTO SPORT MODE (P R N D S)",
       "Appends Sport (S) after Drive (D). D cruises calmly like stock auto while S gets the upgrades.",
-      "S activates Fast Shifts, Hold Gear on Coast, and open exhaust valves (+3.5 dB).", "", false, true, false}},
+      "S activates Fast Shifts, Hold Gear on Coast, and open exhaust valves (+3.5 dB).", "AUTOMATIC & SPORT", false,
+      true, false}},
     {PauseRow::IdleCreep,
      {"Idle Creep", "IDLE CREEP", "Gentle automatic creep in 1st, 2nd, and Reverse when off brakes and clutch.",
-      "Disabled automatically in Park (P) and 3rd+ gears.", "SHIFT & COAST FEEL", false, true, false}},
+      "Disabled automatically in Park (P) and 3rd+ gears.", "", false, true, false}},
     {PauseRow::CreepStrength,
      {"Creep Strength", "CREEP STRENGTH", "Scales how strongly the car pulls forward or backward during idle creep.",
       "Range 0.2x to 2.0x (default 1.0x).", "", true, false, false, true}},
     {PauseRow::ShiftThrottleCut,
      {"Shift Throttle Cut", "SHIFT THROTTLE CUT",
       "Briefly cuts engine throttle during manual upshifts for a crisp rev drop.",
-      "Toggle Off for full flat-foot shifting.", "", false, true, false}},
+      "Toggle Off for full flat-foot shifting.", "SHIFT & COAST FEEL", false, true, false}},
     {PauseRow::ShiftThrottleCutMs,
      {"Shift Cut Duration", "SHIFT CUT DURATION", "How long throttle is cut on each manual upshift (20 ms to 500 ms).",
       "Default 120 ms. Shorter feels snappier; longer drops revs further.", "", true, false, false, true}},
@@ -387,8 +389,8 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::RealWorldTunes,
      {"Real-World Vehicle Tunes", "REAL-WORLD VEHICLE TUNES (176 CARS)",
       "Reshapes gear ratios & torque curves for 176 vehicles to match real-world 0-60 & top speeds.",
-      "Stacks with mod-shop upgrades. Restores stock automatically in mod shops or when Off.", "VEHICLE TUNING", false,
-      true, false}},
+      "Stacks with mod-shop upgrades. Restores stock automatically in mod shops or when Off.", "TUNING & CHASSIS",
+      false, true, false}},
     {PauseRow::TyreHeat,
      {"Tyre Heat Simulation", "TYRE HEAT SIMULATION",
       "Sustained wheelspin and hard sliding heat individual tyres, softening grip by up to 15%.",
@@ -417,16 +419,18 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::RevLimiter,
      {"Rev Limiter Style", "REV LIMITER STYLE",
       "Stock: game default | Soft: smooth ceiling | Hard: crisp bouncing fuel cut.",
-      "Hard cut pairs with Exhaust Pops & Backfire Flames at redline.", "REVVING & EXHAUST", false, false, true}},
+      "Hard cut pairs with Exhaust Pops & Backfire Flames at redline.", "REV LIMITER & ENGINE", false, false, true}},
     {PauseRow::FreeRevAudio,
      {"Free-Rev Audio Pitch", "FREE-REV NEUTRAL AUDIO",
       "Drives smooth engine audio pitch when revving in Neutral, Park, or clutch-in.",
       "No lugging or silent revs when the drivetrain is decoupled.", "", false, true, false}},
+
+    // ---- TAB 2: EXHAUST ----
     {PauseRow::ExhaustVolumeBoost,
      {"Exhaust Volume Boost", "NATIVE EXHAUST VOLUME BOOST",
       "Boosts the car's native continuous exhaust & engine volume (0.0 to 8.0 dB).",
-      "Sport (S) mode also opens exhaust valves (+3.5 dB). Leaves Exhaust Dynamics pops untouched.", "", true, false,
-      false}},
+      "Sport (S) mode also opens exhaust valves (+3.5 dB). Leaves Exhaust Dynamics pops untouched.",
+      "VOLUME & ACOUSTICS", true, false, false}},
     {PauseRow::ExhaustOnStock,
      {"Allow Exhaust FX on Stock", "ALLOW EXHAUST FX ON STOCK CARS",
       "Allow pops, burbles & flames on cars without at least a Stage 1 Engine upgrade.",
@@ -439,7 +443,8 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::ExhaustPops,
      {"Exhaust Pops & Bangs", "EXHAUST POPS & BANGS (SHIFTS, LIFT & LIMITER)",
       "Fires loud native bangs + your car's own/mod-shop flames on shifts, lift-offs & limiter.",
-      "Uses the game's native exhaust event so mod-shop flame colors stay untouched.", "", false, true, false}},
+      "Uses the game's native exhaust event so mod-shop flame colors stay untouched.", "POPS & BANGS", false, true,
+      false}},
     {PauseRow::ExhaustPopMin,
      {"Pops Min (Shift)", "MINIMUM POPS PER BURST", "Minimum pops fired per qualifying shift or lift-off (0 to 6).",
       "Set 0..Max so some shifts/lifts stay quiet while others fire up to Max pops.", "", true, false, false, true}},
@@ -473,7 +478,8 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::OverrunBurble,
      {"Overrun Burble on Lift", "OVERRUN BURBLE ON LIFT (OFF-THROTTLE)",
       "Plays audio-only off-throttle exhaust crackles & burbles when you lift off the gas.",
-      "Zero flames; pair with Exhaust Pops & Bangs or Exhaust Flames if you want visuals.", "", false, true, false}},
+      "Zero flames; pair with Exhaust Pops & Bangs or Exhaust Flames if you want visuals.", "OVERRUN BURBLE", false,
+      true, false}},
     {PauseRow::BurbleMaxPops,
      {"Burble Max Pops", "MAX BURBLE POPS PER LIFT",
       "Maximum number of crackle pops fired during a single throttle lift-off (1 to 12).",
@@ -496,8 +502,8 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::ExhaustFlames,
      {"Exhaust Flames", "SUPPLEMENTAL TAILPIPE FLAMES",
       "Adds stock exhaust flames for cars that don't spit flames natively (Off / Quickshift / Backfire).",
-      "Leave Off if your car already has mod-shop colored flames (use Exhaust Pops & Bangs instead).", "", false, false,
-      true}},
+      "Leave Off if your car already has mod-shop colored flames (use Exhaust Pops & Bangs instead).", "FLAMES & SMOKE",
+      false, false, true}},
     {PauseRow::ExhaustFlameScale,
      {"Flame Size", "EXHAUST FLAME SCALE", "Scales the native exhaust flame particle size (25% to 200%).",
       "Default 100%. Applies live to every exhaust outlet on the vehicle.", "", true, false, false, true}},
@@ -509,11 +515,12 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Exhaust Smoke", "EXHAUST SMOKE", "Emits exhaust smoke puffs on Free Rev or Under Heavy Load.",
       "Extra-thick plumes on heavy diesel trucks and commercial vehicles.", "", false, false, true}},
 
-    // ---- TAB 2: ASSISTS ----
+    // ---- TAB 3: ASSISTS ----
     {PauseRow::TcsMode,
      {"Traction Control (TCS)", "TRACTION CONTROL (TCS)",
       "Monitors grounded driven-wheel slip (FWD/RWD/AWD) with 20 MPH launch exemption.",
-      "Sport: playful slip | Full: tight grip. Auto-pauses during burnouts.", "DRIVING ASSISTS", false, false, true}},
+      "Sport: playful slip | Full: tight grip. Auto-pauses during burnouts.", "TRACTION & STABILITY", false, false,
+      true}},
     {PauseRow::EscMode,
      {"Stability Control (ESC)", "ELECTRONIC STABILITY CONTROL",
       "Detects oversteer slides and brakes the outer front wheel to stabilize.",
@@ -533,7 +540,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::AutoClutchArmed,
      {"Auto-Clutch When Armed", "AUTO-CLUTCH WHEN ARMED",
       "Returns the clutch button (LB) to the game for drive-by aiming when armed.",
-      "Phone use, carjacking, and grapples are also automatically protected.", "REALISM & SAFETY", false, true, false}},
+      "Phone use, carjacking, and grapples are also automatically protected.", "COMBAT & REALISM", false, true, false}},
     {PauseRow::AutoSwitchWeaponManual,
      {"Auto-Switch on Weapon", "AUTO-SWITCH TO AUTO WHEN ARMED",
       "Temporarily switches Manual -> Native Auto while a weapon is equipped in a vehicle.",
@@ -1146,14 +1153,14 @@ void append_hud_layout_rows(const Config& cfg, std::vector<PauseRow>& rows) {
 }
 
 void append_transmission_rows(const Config& cfg, std::vector<PauseRow>& rows) {
-    rows.insert(rows.end(),
-                {PauseRow::StartManual, PauseRow::RealAutoMode, PauseRow::StartGear, PauseRow::RequireClutchToShift,
-                 PauseRow::AutoDownshiftFirst, PauseRow::ReverseLockoutMoving, PauseRow::AutoParkServiceMenu,
-                 PauseRow::ClutchBite, PauseRow::RevRetention, PauseRow::OverRevLimit, PauseRow::AutoFastShifts,
-                 PauseRow::AutoTempManual, PauseRow::AutoHoldGear, PauseRow::AutoSportMode, PauseRow::IdleCreep});
-    if (cfg.idle_creep) rows.push_back(PauseRow::CreepStrength);
-    rows.push_back(PauseRow::ShiftThrottleCut);
+    rows.insert(rows.end(), {PauseRow::StartManual, PauseRow::RealAutoMode, PauseRow::StartGear,
+                             PauseRow::AutoParkServiceMenu, PauseRow::RequireClutchToShift, PauseRow::ClutchBite,
+                             PauseRow::RevRetention, PauseRow::OverRevLimit, PauseRow::AutoDownshiftFirst,
+                             PauseRow::ReverseLockoutMoving, PauseRow::AutoSportMode, PauseRow::AutoFastShifts,
+                             PauseRow::AutoHoldGear, PauseRow::AutoTempManual, PauseRow::ShiftThrottleCut});
     if (cfg.shift_throttle_cut) rows.push_back(PauseRow::ShiftThrottleCutMs);
+    rows.push_back(PauseRow::IdleCreep);
+    if (cfg.idle_creep) rows.push_back(PauseRow::CreepStrength);
     rows.push_back(PauseRow::EngineBraking);
     rows.push_back(PauseRow::AutoBrakeLights);
 }
@@ -1168,8 +1175,13 @@ void append_performance_rows(const Config& cfg, std::vector<PauseRow>& rows) {
         rows.push_back(PauseRow::LaunchRpmPct);
         rows.push_back(PauseRow::LaunchTurboSpool);
     }
-    rows.insert(rows.end(), {PauseRow::RevLimiter, PauseRow::FreeRevAudio, PauseRow::ExhaustVolumeBoost,
-                             PauseRow::ExhaustOnStock, PauseRow::ExhaustDynamics, PauseRow::ExhaustPops});
+    rows.push_back(PauseRow::RevLimiter);
+    rows.push_back(PauseRow::FreeRevAudio);
+}
+
+void append_exhaust_rows(const Config& cfg, std::vector<PauseRow>& rows) {
+    rows.insert(rows.end(), {PauseRow::ExhaustVolumeBoost, PauseRow::ExhaustDynamics, PauseRow::ExhaustOnStock,
+                             PauseRow::ExhaustPops});
     if (cfg.exhaust_pops) {
         rows.push_back(PauseRow::ExhaustPopMin);
         rows.push_back(PauseRow::ExhaustPopMax);
@@ -1759,6 +1771,9 @@ std::vector<PauseRow> PauseMenuState::visible_rows() const {
             break;
         case PauseTab::Performance:
             append_performance_rows(cfg, rows);
+            break;
+        case PauseTab::Exhaust:
+            append_exhaust_rows(cfg, rows);
             break;
         case PauseTab::Assists:
             rows.insert(rows.end(),

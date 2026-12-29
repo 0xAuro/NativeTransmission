@@ -205,10 +205,10 @@ TEST_CASE("Speedometer toggle and live Controls rebinding round-trip cleanly") {
 TEST_CASE("ExhaustPops reveals nested tunables and 3-mode Real Auto cycles cleanly") {
     PauseMenuState st;
     st.open_with(Config{});
-    st.select_tab(static_cast<std::size_t>(PauseTab::Performance));
+    st.select_tab(static_cast<std::size_t>(PauseTab::Exhaust));
     auto rows = st.visible_rows();
     CHECK(std::find(rows.begin(), rows.end(), PauseRow::ExhaustPopMinRpm) == rows.end());
-    REQUIRE(select_row_in_tab(st, PauseTab::Performance, PauseRow::ExhaustPops));
+    REQUIRE(select_row_in_tab(st, PauseTab::Exhaust, PauseRow::ExhaustPops));
     st.apply(PauseAction{PauseActionKind::Accept, false});
     rows = st.visible_rows();
     CHECK(std::find(rows.begin(), rows.end(), PauseRow::ExhaustPopMinRpm) != rows.end());
@@ -426,7 +426,7 @@ TEST_CASE("BurbleMaxPops is exposed under OverrunBurble and every PauseRow enum 
     fixed_gap.exhaust_pop_interval_random = false;
     PauseMenuState st_fixed;
     st_fixed.open_with(fixed_gap);
-    st_fixed.select_tab(1);
+    st_fixed.select_tab(static_cast<std::size_t>(PauseTab::Exhaust));
     const auto fixed_rows = st_fixed.visible_rows();
     CHECK(std::find(fixed_rows.begin(), fixed_rows.end(), PauseRow::ExhaustPopIntervalMs) != fixed_rows.end());
     CHECK(std::find(fixed_rows.begin(), fixed_rows.end(), PauseRow::ExhaustPopIntervalRandom) != fixed_rows.end());
