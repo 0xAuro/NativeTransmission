@@ -1,0 +1,98 @@
+#include <doctest/doctest.h>
+
+#include "core/trigger_haptics.hpp"
+
+using namespace mt;
+
+namespace {
+
+WheelSpeeds make_rwd_wheels(float road_mps, float rear_rolling_mps, float front_rolling_mps, bool grounded = true) {
+    WheelSpeeds w{};
+    w.valid = true;
+    w.sample_count = 4;
+    w.samples[0] = {front_rolling_mps, road_mps, 0.0f, grounded, false, true};
+    w.samples[1] = {front_rolling_mps, road_mps, 0.0f, grounded, false, true};
+    w.samples[2] = {rear_rolling_mps, road_mps, 0.0f, grounded, true, true};
+    w.samples[3] = {rear_rolling_mps, road_mps, 0.0f, grounded, true, true};
+    return w;
+}
+
+}  // namespace
+
+TEST_CASE("RightSlipFeedbackState stays silent below onset, hums near peak grip, and steps up on spin") {
+    RightSlipFeedbackState rf;
+    // Zero slip -> silent.
+    CHECK(rf.step(make_rwd_wheels(10.0f, 10.0f, 10.0f), 0.9f, 0.016f) == 0.0f);
+
+    // Off throttle -> always silent (never vibrate a trigger nobody is pulling).
+    CHECK(rf.step(make_rwd_wheels(10.0f, 20.0f, 10.0f), 0.05f, 0.016f) == 0.0f);
+
+    // Peak-grip hum (~12% slip: rolling=11.4, road=10.0 -> slip ~ 0.123).
+    float hum = 0.0f;
+    for (int i = 0; i < 15; ++i) {
+        hum = rf.step(make_rwd_wheels(10.0f, 11.4f, 10.0f), 0.9f, 0.016f);
+    }
+    CHECK(hum > 0.03f);
+    CHECK(hum < 0.08f);
+
+    // Heavy wheelspin (~50% slip: rolling=20.0, road=10.0) steps clearly above the hum.
+    float spin = 0.0f;
+    for (int i = 0; i < 15; ++i) {
+        spin = rf.step(make_rwd_wheels(10.0f, 20.0f, 10.0f), 0.9f, 0.016f);
+    }
+    CHECK(spin > hum * 2.0f);
+    CHECK(spin <= 0.25f);
+}
+
+TEST_CASE("tcs_intervention_beat pulses smoothly at 7.5 Hz and deepens with stronger throttle cut") {
+    const float peak_light = tcs_intervention_beat(0.05f, 0.80f, 0.0);
+    const float peak_heavy = tcs_intervention_beat(0.05f, 0.30f, 0.0);
+    const float trough_heavy = tcs_intervention_beat(0.05f, 0.30f, 1.0 / 15.0);  // half period of 7.5 Hz
+    CHECK(peak_heavy > peak_light);
+    CHECK(trough_heavy < peak_heavy * 0.4f);
+}
+
+TEST_CASE("LeftBrakeFeedbackState pulses on brake lockup and stays silent off-brake") {
+    LeftBrakeFeedbackState lf;
+    // Off-brake -> silent.
+    CHECK(lf.step(make_rwd_wheels(15.0f, 5.0f, 5.0f), 0.05f, 0.016f) == 0.0f);
+
+    // Firm braking with front/rear lockup (road=15, rolling=8 -> ~47% braking slip).
+    float max_pulse = 0.0f;
+    float min_pulse = 1.0f;
+    for (int i = 0; i < 20; ++i) {
+        const float v = lf.step(make_rwd_wheels(15.0f, 8.0f, 8.0f), 0.9f, 0.016f);
+        if (i >= 5) {
+            max_pulse = std::max(max_pulse, v);
+            min_pulse = std::min(min_pulse, v);
+        }
+    }
+    CHECK(max_pulse > 0.01f);
+    CHECK(min_pulse < max_pulse);
+}
+
+TEST_CASE("TriggerHapticsController respects Off/Subtle/Realistic/Strong scaling and menu suppression") {
+    TriggerHapticsController ctrl;
+    const auto wheels = make_rwd_wheels(10.0f, 20.0f, 10.0f);
+
+    // Off or not permitted -> zero demand.
+    const auto off = ctrl.step(TriggerFeedbackMode::Off, true, wheels, 1.0f, 0.0f, false, 1.0f, 0.016f);
+    CHECK(off.right_trigger == 0.0f);
+    CHECK(off.left_trigger == 0.0f);
+
+    TriggerHapticsController subtle, realistic, strong;
+    TriggerHapticsOut s_out{}, r_out{}, st_out{};
+    for (int i = 0; i < 15; ++i) {
+        s_out = subtle.step(TriggerFeedbackMode::Subtle, true, wheels, 1.0f, 0.0f, false, 1.0f, 0.016f);
+        r_out = realistic.step(TriggerFeedbackMode::Realistic, true, wheels, 1.0f, 0.0f, false, 1.0f, 0.016f);
+        st_out = strong.step(TriggerFeedbackMode::Strong, true, wheels, 1.0f, 0.0f, false, 1.0f, 0.016f);
+    }
+    CHECK(s_out.right_trigger > 0.0f);
+    CHECK(r_out.right_trigger > s_out.right_trigger);
+    CHECK(st_out.right_trigger > r_out.right_trigger);
+
+    // Menu/unfocused suppression immediately drops demand to 0.
+    const auto paused = realistic.step(TriggerFeedbackMode::Realistic, false, wheels, 1.0f, 0.0f, false, 1.0f, 0.016f);
+    CHECK(paused.right_trigger == 0.0f);
+    CHECK(paused.left_trigger == 0.0f);
+}

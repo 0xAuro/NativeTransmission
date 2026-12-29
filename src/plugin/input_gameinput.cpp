@@ -32,16 +32,26 @@ struct GameInputGamepadState {
 };
 static_assert(sizeof(GameInputGamepadState) == 28);
 
+// Official GameInputRumbleParams ABI (16 bytes, matching GameInput.h).
+struct GameInputRumbleParams {
+    float low_frequency;
+    float high_frequency;
+    float left_trigger;
+    float right_trigger;
+};
+static_assert(sizeof(GameInputRumbleParams) == 16);
+
 constexpr std::uint32_t kGameInputKindKeyboard = 0x00000010u;
 constexpr std::uint32_t kGameInputKindGamepad = 0x00040000u;
 constexpr HRESULT kGameInputReadingNotFound = static_cast<HRESULT>(0x838A0003u);
 constexpr std::size_t kVtblRelease = 2;
-constexpr std::size_t kVtblGetCurrentReading = 4;  // IGameInput::GetCurrentReading (0x20)
-constexpr std::size_t kVtblGetDevice = 6;          // IGameInputReading::GetDevice (0x30)
-constexpr std::size_t kVtblNothingStub = 7;        // IGameInputReading::GetRawReport (0x38)
-constexpr std::size_t kVtblGetKeyCount = 14;       // IGameInputReading::GetKeyCount (0x70)
-constexpr std::size_t kVtblGetKeyState = 15;       // IGameInputReading::GetKeyState (0x78)
-constexpr std::size_t kVtblGetGamepadState = 22;   // IGameInputReading::GetGamepadState (0xB0)
+constexpr std::size_t kVtblGetCurrentReading = 4;      // IGameInput::GetCurrentReading (0x20)
+constexpr std::size_t kVtblGetDevice = 6;              // IGameInputReading::GetDevice (0x30)
+constexpr std::size_t kVtblNothingStub = 7;            // IGameInputReading::GetRawReport (0x38)
+constexpr std::size_t kVtblDeviceSetRumbleState = 10;  // IGameInputDevice::SetRumbleState (GameInput.h v0)
+constexpr std::size_t kVtblGetKeyCount = 14;           // IGameInputReading::GetKeyCount (0x70)
+constexpr std::size_t kVtblGetKeyState = 15;           // IGameInputReading::GetKeyState (0x78)
+constexpr std::size_t kVtblGetGamepadState = 22;       // IGameInputReading::GetGamepadState (0xB0)
 constexpr std::uint64_t kProbeIntervalMs = 250;
 constexpr std::uint64_t kLogWaitMs = 5000;
 constexpr std::uint64_t kFallbackGiveUpMs = 3000;
@@ -56,9 +66,18 @@ using GetDeviceFn = void(WINAPI*)(void* reading, void** out_device);
 using GetKeyCountFn = std::uint32_t(WINAPI*)(void* reading);
 using GetKeyStateFn = std::uint32_t(WINAPI*)(void* reading, std::uint32_t count, GameInputKeyEntry* out_state);
 using GetGamepadStateFn = bool(WINAPI*)(void* reading, GameInputGamepadState* out_state);
+using SetRumbleStateFn = void(WINAPI*)(void* device, const GameInputRumbleParams* params);
 
 GetGamepadStateFn g_original = nullptr;
 void* g_target = nullptr;
+SetRumbleStateFn g_orig_set_rumble = nullptr;
+void* g_set_rumble_target = nullptr;
+std::atomic<bool> g_rumble_hooked{false};
+std::atomic<bool> g_haptic_active{false};
+AtomicFloat g_game_low, g_game_high, g_game_lt, g_game_rt;
+AtomicFloat g_want_lt, g_want_rt;
+std::atomic<std::uint64_t> g_last_rumble_ms{0};
+thread_local bool g_in_our_rumble = false;
 GetKeyCountFn g_orig_key_count = nullptr;
 void* g_key_count_target = nullptr;
 GetKeyStateFn g_orig_key_state = nullptr;
@@ -466,6 +485,84 @@ bool install_key_hooks(void* key_count_fn, void* key_state_fn) {
     return false;
 }
 
+void WINAPI set_rumble_detour(void* dev, const GameInputRumbleParams* params) {
+    InflightGuard guard;
+    if (g_orig_set_rumble == nullptr) return;
+    if (g_stopping.load(std::memory_order_acquire) || g_in_our_rumble || params == nullptr) {
+        g_orig_set_rumble(dev, params);
+        return;
+    }
+    g_game_low.store(std::clamp(params->low_frequency, 0.0f, 1.0f));
+    g_game_high.store(std::clamp(params->high_frequency, 0.0f, 1.0f));
+    g_game_lt.store(std::clamp(params->left_trigger, 0.0f, 1.0f));
+    g_game_rt.store(std::clamp(params->right_trigger, 0.0f, 1.0f));
+    if (g_haptic_active.load(std::memory_order_relaxed)) {
+        GameInputRumbleParams merged = *params;
+        merged.left_trigger = std::max(merged.left_trigger, g_want_lt.load());
+        merged.right_trigger = std::max(merged.right_trigger, g_want_rt.load());
+        g_orig_set_rumble(dev, &merged);
+        return;
+    }
+    g_orig_set_rumble(dev, params);
+}
+
+void apply_gi_trigger_haptics(void* reading, const SharedState& s, std::uint64_t now, float raw_lt_f,
+                              float raw_rt_f) noexcept {
+    if (reading == nullptr) return;
+    const bool allow = s.live_trigger_grip_feedback.load(std::memory_order_relaxed) != 0u &&
+                       !s.pause_menu_open.load(std::memory_order_relaxed) && !s.is_paused(now) &&
+                       !s.in_service_menu.load(std::memory_order_relaxed) &&
+                       s.is_driver.load(std::memory_order_relaxed) && game_input_focus_allowed();
+    const float hl = (allow && raw_lt_f > 0.1f) ? std::clamp(s.haptic_left_trigger.load(), 0.0f, 0.6f) : 0.0f;
+    const float hr = (allow && raw_rt_f > 0.1f) ? std::clamp(s.haptic_right_trigger.load(), 0.0f, 0.6f) : 0.0f;
+    const bool want_now = hl > 0.001f || hr > 0.001f;
+    const bool was_active = g_haptic_active.load(std::memory_order_relaxed);
+    if (!want_now && !was_active) return;
+
+    const std::uint64_t last = g_last_rumble_ms.load(std::memory_order_relaxed);
+    if (want_now && was_active && now >= last && (now - last) < 20u) return;
+
+    __try {
+        auto** vtbl = *reinterpret_cast<void***>(reading);
+        if (vtbl == nullptr || vtbl[kVtblGetDevice] == nullptr) return;
+        void* dev = nullptr;
+        reinterpret_cast<GetDeviceFn>(vtbl[kVtblGetDevice])(reading, &dev);
+        if (dev == nullptr) return;
+        auto** dev_vtbl = *reinterpret_cast<void***>(dev);
+        if (dev_vtbl != nullptr && dev_vtbl[kVtblDeviceSetRumbleState] != nullptr) {
+            if (!g_rumble_hooked.load(std::memory_order_acquire)) {
+                void* slot_fn = dev_vtbl[kVtblDeviceSetRumbleState];
+                if (MH_CreateHook(slot_fn, reinterpret_cast<void*>(&set_rumble_detour),
+                                  reinterpret_cast<void**>(&g_orig_set_rumble)) == MH_OK &&
+                    MH_EnableHook(slot_fn) == MH_OK) {
+                    g_set_rumble_target = slot_fn;
+                    g_rumble_hooked.store(true, std::memory_order_release);
+                }
+            }
+            SetRumbleStateFn fn = g_orig_set_rumble != nullptr
+                                      ? g_orig_set_rumble
+                                      : reinterpret_cast<SetRumbleStateFn>(dev_vtbl[kVtblDeviceSetRumbleState]);
+            g_want_lt.store(hl);
+            g_want_rt.store(hr);
+            g_haptic_active.store(want_now, std::memory_order_relaxed);
+            g_last_rumble_ms.store(now, std::memory_order_relaxed);
+            GameInputRumbleParams p{};
+            p.low_frequency = g_game_low.load();
+            p.high_frequency = g_game_high.load();
+            p.left_trigger = want_now ? std::max(g_game_lt.load(), hl) : g_game_lt.load();
+            p.right_trigger = want_now ? std::max(g_game_rt.load(), hr) : g_game_rt.load();
+            g_in_our_rumble = true;
+            fn(dev, &p);
+            g_in_our_rumble = false;
+        }
+        if (dev_vtbl != nullptr && dev_vtbl[kVtblRelease] != nullptr) {
+            reinterpret_cast<ReleaseFn>(dev_vtbl[kVtblRelease])(dev);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_in_our_rumble = false;
+    }
+}
+
 void* reading_device_key(void* reading) {
     if (reading == nullptr) return nullptr;
     __try {
@@ -584,6 +681,7 @@ bool WINAPI gamepad_state_detour(void* reading, GameInputGamepadState* out) {
     } else {
         out->right_trigger = apply_plane_throttle_floor(s, now, out->right_trigger);
     }
+    apply_gi_trigger_haptics(reading, s, now, raw_lt_f, raw_rt_f);
 
     return true;
 }
@@ -739,6 +837,7 @@ void GameInputInputSource::uninstall() {
     if (g_key_count_target != nullptr) MH_DisableHook(g_key_count_target);
     if (g_key_state_target != nullptr) MH_DisableHook(g_key_state_target);
     if (g_target != nullptr) MH_DisableHook(g_target);
+    if (g_set_rumble_target != nullptr) MH_DisableHook(g_set_rumble_target);
     drain_inflight();
     if (g_inflight.load(std::memory_order_acquire) == 0u) {
         if (g_key_count_target != nullptr) {
@@ -753,6 +852,10 @@ void GameInputInputSource::uninstall() {
             MH_RemoveHook(g_target);
             g_target = nullptr;
         }
+        if (g_set_rumble_target != nullptr) {
+            MH_RemoveHook(g_set_rumble_target);
+            g_set_rumble_target = nullptr;
+        }
     } else {
         minhook_hooks_retained().store(true, std::memory_order_release);
         MT_WARN("input: GameInput hooks left pinned as pass-through during teardown");
@@ -760,6 +863,8 @@ void GameInputInputSource::uninstall() {
     // Never null g_original / g_orig_* pointers so any late in-flight caller stays safe.
     g_hooked = false;
     g_kb_hooked = false;
+    g_rumble_hooked.store(false, std::memory_order_release);
+    g_haptic_active.store(false, std::memory_order_relaxed);
     g_device_owner.reset();
     shared().set_pad_clutch(false);
 }

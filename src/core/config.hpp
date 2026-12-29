@@ -30,6 +30,7 @@ enum class ExhaustSmokeMode : std::uint8_t { Off = 0, FreeRev = 1, UnderLoad = 2
 enum class ExhaustReverbMode : std::uint8_t { Off = 0, Subtle = 1, Realistic = 2, Loud = 3 };
 enum class AssistLevel : std::uint8_t { Off = 0, Sport = 1, Full = 2 };
 enum class DriftAssistLevel : std::uint8_t { Off = 0, Light = 1, Balanced = 2, Strong = 3 };
+enum class TriggerFeedbackMode : std::uint8_t { Off = 0, Subtle = 1, Realistic = 2, Strong = 3 };
 enum class TruckMode : std::uint8_t { Off = 0, Auto = 1, Always = 2 };
 
 inline float speed_in(SpeedUnit u, float metres_per_second) {
@@ -93,9 +94,11 @@ struct Config {
     AssistLevel tcs_mode = AssistLevel::Off;                // traction control: off, sport, full
     AssistLevel esc_mode = AssistLevel::Off;                // electronic stability control: off, sport, full
     DriftAssistLevel drift_assist = DriftAssistLevel::Off;  // look-ahead drift assist: off, light, balanced, strong
-    bool power_slide_protection = false;                    // yield gear lock & trim torque during high-angle slides
-    TruckMode truck_range_splitter = TruckMode::Off;        // heavy truck range & splitter: off, auto, always
-    bool jake_brake = false;                                // heavy truck engine retarder braking
+    TriggerFeedbackMode trigger_grip_feedback =
+        TriggerFeedbackMode::Off;  // controller trigger tire-slip / TCS / ABS haptics: off, subtle, realistic, strong
+    bool power_slide_protection = false;              // yield gear lock & trim torque during high-angle slides
+    TruckMode truck_range_splitter = TruckMode::Off;  // heavy truck range & splitter: off, auto, always
+    bool jake_brake = false;                          // heavy truck engine retarder braking
 
     // HUD telemetry & widgets (all opt-in toggles)
     bool hud_speedometer = true;             // show road speed & unit on the dial (false = RPM & gear only)
