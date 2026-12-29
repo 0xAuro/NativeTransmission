@@ -437,36 +437,40 @@ void on_exhaust_reverb_seh(std::uintptr_t engine, std::uintptr_t init, std::uint
             }
         }
 
-        // Exclude NativeTransmission's own audio-only Overrun Burble on Lift AND quiet vanilla
-        // overrun burble crackles (0xD09AE492 with intensity < 0.22). Every real flame pop,
-        // handbrake-rev flame blip, shift bang, and high-intensity lift pop gets the full boost.
+        // Exclude NativeTransmission's own audio-only Overrun Burble on Lift. For vanilla
+        // throttle-lift events (0xD09AE492), apply a smooth quadratic ramp starting at
+        // intensity = 0.27 (0% below 0.27 so idle/overrun crackles stay natural, ramping
+        // smoothly to 100% by 0.55 for big lift flame bangs). All other backfire/pop hashes
+        // get full 100% weight.
         const bool nt_overrun_burble = g_mix_lift.load(std::memory_order_relaxed) &&
                                        (g_mix_thread.load(std::memory_order_acquire) == GetCurrentThreadId());
-        bool quiet_vanilla_burble = false;
+        float lift_weight = nt_overrun_burble ? 0.0f : 1.0f;
         if (!nt_overrun_burble && event_hash == game::ecs::kExhaustLiftHash) {
             const std::uint32_t pcount = std::min(rd<std::uint32_t>(init, 0x44), 32u);
             for (std::uint32_t i = 0; i < pcount; ++i) {
                 if (rd<std::uint32_t>(init, 0x48u + i * 8u) == 0xefcd993du) {
                     const float intensity = rd<float>(init, 0x4cu + i * 8u);
-                    if (std::isfinite(intensity) && intensity < 0.22f) {
-                        quiet_vanilla_burble = true;
+                    if (std::isfinite(intensity)) {
+                        const float t = std::clamp((intensity - 0.27f) / 0.28f, 0.0f, 1.0f);
+                        lift_weight = t * t;
                     }
                     break;
                 }
             }
         }
-        if (is_player_engine && !nt_overrun_burble && !quiet_vanilla_burble) {
+        if (is_player_engine && lift_weight > 0.01f) {
             // Scale punch, wet reverb send, and bassy pitch drop purely by real acoustic enclosure
-            // (0.0 = open air, ~0.35 = wall, ~0.65 = underpass, 1.0 = tunnel / parking garage)
-            // and the user's Tunnel Reverb preset (Subtle=0.55x, Realistic=1.0x, Loud=1.35x).
-            const float eff = enc * scale;
+            // (0.0 = open air, ~0.35 = wall, ~0.65 = underpass, 1.0 = tunnel / parking garage),
+            // the user's Exhaust Dynamics preset (Subtle=0.55x, Realistic=1.0x, Loud=1.35x),
+            // and the smooth intensity weight.
+            const float eff = enc * scale * lift_weight;
             auto* const vol_ptr = reinterpret_cast<float*>(init + 0x14c);
             const float orig_vol = std::isfinite(*vol_ptr) ? *vol_ptr : 0.0f;
             *vol_ptr = std::min(orig_vol + eff * 4.0f, 24.0f);
 
             auto* const post_vol_ptr = reinterpret_cast<float*>(init + 0x150);
             const float orig_post_vol = std::isfinite(*post_vol_ptr) ? *post_vol_ptr : 0.0f;
-            *post_vol_ptr = std::min(orig_post_vol + (4.0f + enc * 14.0f) * scale, 24.0f);
+            *post_vol_ptr = std::min(orig_post_vol + (4.0f + enc * 14.0f) * scale * lift_weight, 24.0f);
 
             const float wet_scale = std::min(1.0f + eff * 7.0f, 12.0f);
             auto* const wet_ptr = reinterpret_cast<float*>(init + 0x260);
