@@ -1147,20 +1147,23 @@ TEST_CASE("Real Auto Sport mode (PRNDS) steps cleanly between D and S and clamps
     CHECK_FALSE(should_hold_auto_gear(true, 0.25f, 0.25f, 0.0f, 10.0f, 1, 1, 6, 6200.0f, 8000.0f));
 }
 
-TEST_CASE("compute_slope_roll_impulse stays zero on flat ground and pushes downhill on hills") {
-    // Flat ground (< 2.5 deg) produces zero impulse.
-    CHECK(compute_slope_roll_impulse(0.0f, 0.0f, 0.016f) == 0.0f);
-    CHECK(compute_slope_roll_impulse(0.03f, 0.0f, 0.016f) == 0.0f);
-    CHECK(compute_slope_roll_impulse(-0.04f, 0.0f, 0.016f) == 0.0f);
+TEST_CASE("step_coast_idle_rpm_cap pins standstill idle and glides higher RPM smoothly down to idle") {
+    float cap = 0.0f;
+    // Inactive clears cap.
+    CHECK(step_coast_idle_rpm_cap(false, 2000.0f, 850.0f, 0.016f, cap) == 0.0f);
+    CHECK(cap == 0.0f);
 
-    // Nose uphill (+fwd_z) rolls backward (-Y); nose downhill (-fwd_z) rolls forward (+Y).
-    const float uphill_dv = compute_slope_roll_impulse(0.12f, 0.0f, 0.016f);
-    const float downhill_dv = compute_slope_roll_impulse(-0.12f, 0.0f, 0.016f);
-    CHECK(uphill_dv < -0.005f);
-    CHECK(downhill_dv == doctest::Approx(-uphill_dv));
+    // At idle already: stays pinned right at factory idle RPM (never revs up to 2k).
+    CHECK(step_coast_idle_rpm_cap(true, 820.0f, 850.0f, 0.016f, cap) == doctest::Approx(850.0f));
+    CHECK(step_coast_idle_rpm_cap(true, 1800.0f, 850.0f, 0.016f, cap) == doctest::Approx(850.0f));
 
-    // Fades smoothly between 0.7 m/s and 1.5 m/s, then yields completely to native gravity.
-    CHECK(std::fabs(compute_slope_roll_impulse(0.12f, 1.1f, 0.016f)) < std::fabs(uphill_dv));
-    CHECK(compute_slope_roll_impulse(0.12f, 1.5f, 0.016f) == 0.0f);
-    CHECK(compute_slope_roll_impulse(0.12f, 5.0f, 0.016f) == 0.0f);
+    // Entering from higher RPM (e.g. D -> N on a slope at 3500 RPM): glides smoothly at 4000 RPM/s to idle.
+    cap = 0.0f;
+    CHECK(step_coast_idle_rpm_cap(true, 3500.0f, 850.0f, 0.016f, cap) == doctest::Approx(3500.0f));
+    CHECK(step_coast_idle_rpm_cap(true, 3400.0f, 850.0f, 0.1f, cap) == doctest::Approx(3100.0f));
+    for (int i = 0; i < 10; ++i) {
+        (void)step_coast_idle_rpm_cap(true, 3000.0f, 850.0f, 0.1f, cap);
+    }
+    CHECK(cap == doctest::Approx(850.0f));
+    CHECK(step_coast_idle_rpm_cap(false, 850.0f, 850.0f, 0.016f, cap) == 0.0f);
 }

@@ -361,6 +361,7 @@ struct SharedState {
     AtomicFloat drift_angle_deg;                  // current drift slip angle (degrees)
     AtomicFloat drift_timer_sec;                  // active drift chain duration (seconds)
     AtomicFloat next_gear_rpm;                    // projected RPM in next upshift gear
+    AtomicFloat idle_rpm;                         // vehicle factory idle RPM from gearbox update
     std::atomic<std::uint32_t> last_shift_ms{0};  // measured shift latency in milliseconds
     AtomicFloat drag_0_60_sec;                    // best/last 0-60 mph (or 0-100 km/h) time
     AtomicFloat drag_0_100_sec;                   // best/last 0-100 mph time

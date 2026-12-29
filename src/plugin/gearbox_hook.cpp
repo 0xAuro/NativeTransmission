@@ -439,6 +439,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                 s.has_reverse_gear.store(b.reverse >= 0 && b.reverse < b.first, kRelaxed);
             }
             s.rpm.store(speed * kRadPerSecToRpm);
+            s.idle_rpm.store(idle * kRadPerSecToRpm);
             s.top_rpm.store(top * kRadPerSecToRpm);
             s.engine_throttle.store(throttle);
         }

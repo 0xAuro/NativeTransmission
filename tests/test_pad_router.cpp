@@ -116,22 +116,29 @@ TEST_CASE("route_pad_triggers yields to keyboard pedals, applies rev-limiter cut
     CHECK(apply_plane_throttle_floor(s, 1050u, 0.2f) == doctest::Approx(0.6f));
     CHECK(apply_plane_throttle_floor(s, 1050u, 0.8f) == doctest::Approx(0.8f));
 
-    // Neutral and Clutch-In never inject fake throttle (engine stays at pure idle RPM even on hills).
+    // Flat ground: Neutral and Clutch-In stay at 0% RT (zero sliding, pure idle RPM).
     s.in_plane.store(false);
     s.limiter_throttle_cut.store(0.0f);
-    s.on_slope.store(true);
+    s.on_slope.store(false);
     s.road_speed.store(0.1f);
     s.clutch.store(true);
-    const PadTriggerResult cl = route_pad_triggers(s, 1050u, 0, 0);
-    CHECK(cl.remapped);
-    CHECK(cl.rt == 0);
-    CHECK(cl.lt == 0);
+    const PadTriggerResult flat_cl = route_pad_triggers(s, 1050u, 0, 0);
+    CHECK(flat_cl.remapped);
+    CHECK(flat_cl.rt == 0);
     s.clutch.store(false);
     s.neutral_gear.store(true);
-    const PadTriggerResult neu = route_pad_triggers(s, 1050u, 0, 0);
-    CHECK(neu.remapped);
-    CHECK(neu.rt == 0);
-    CHECK(neu.lt == 0);
+    const PadTriggerResult flat_neu = route_pad_triggers(s, 1050u, 0, 0);
+    CHECK(flat_neu.remapped);
+    CHECK(flat_neu.rt == 0);
+
+    // Genuine slope at standstill (<= 0.85 m/s): sends standstill-release nudge identically for
+    // Neutral and Clutch-In, then drops straight back to 0% RT once rolling (> 0.85 m/s).
+    s.on_slope.store(true);
+    const PadTriggerResult hill_neu = route_pad_triggers(s, 1050u, 0, 0);
+    CHECK(hill_neu.rt == kClutchCoastRt);
+    s.road_speed.store(1.0f);
+    const PadTriggerResult hill_roll = route_pad_triggers(s, 1050u, 0, 0);
+    CHECK(hill_roll.rt == 0);
 }
 
 TEST_CASE("GameProfile table locates build 1.0.2.1 and rejects unknown builds") {

@@ -129,11 +129,14 @@ PadTriggerResult route_pad_triggers(const SharedState& s, std::uint64_t now_ms, 
         s.live_idle_creep.load(kRelaxed) && !stalled && !kb_pedal_active && !launch_staged && !user_hb,
         clutch_or_neutral, raw_lt, speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked,
         s.live_creep_strength.load());
-    // Never inject fake accelerator (kClutchCoastRt) in Neutral or Clutch-In: doing so revs a
-    // decoupled engine to ~2k RPM. Slope roll & wheel rotation are handled directly via physics.
-    const TriggerOut routed =
-        route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, false, s.signed_forward_speed(),
-                              s.burnout_active.load(kRelaxed) && !launch_staged, s.uses_reverse_gear(), throttle_cap);
+    // Release RAGE's standstill auto-brake on genuine hills (|fwd_z| >= 0.044) while stopped or
+    // starting to roll (<= 0.85 m/s) in Neutral or Clutch-In. vehicle_probe pins engine RPM at
+    // true idle while off-gas so this never revs the engine, and mid_hooks syncs wheel spin to
+    // real chassis velocity once moving. Flat ground stays at 0% RT with zero ice-sliding.
+    const bool coast_nudge = clutch_or_neutral && s.on_slope.load(kRelaxed) && speed <= 0.85f;
+    const TriggerOut routed = route_manual_triggers(
+        raw_lt, raw_rt, in_rev, speed, creep, parked, coast_nudge && !launch_staged, s.signed_forward_speed(),
+        s.burnout_active.load(kRelaxed) && !launch_staged, s.uses_reverse_gear(), throttle_cap);
     res.lt = routed.lt;
     res.rt = routed.rt;
     if (s.manual.load(kRelaxed) && !parked && !stalled && !in_rev && raw_lt <= kBrakeCancelRawLt &&

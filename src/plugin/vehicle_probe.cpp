@@ -64,6 +64,7 @@ std::uint64_t g_last_veh_hi = 0;
 float g_redline_sec = 0.0f;
 float g_accum_damage_hp = 0.0f;
 float g_stall_sec = 0.0f;
+float g_coast_rpm_cap = 0.0f;
 
 HoldWithGrace g_struggle_grace;
 KinematicsTracker g_kinematics;
@@ -114,6 +115,7 @@ void reset_vehicle_caches() {
     mid_hooks_set_enclosure(0.0f);
     g_gas_override_active = false;
     g_brake_override_active = false;
+    g_coast_rpm_cap = 0.0f;
     exhaust_fx_invalidate_cache();
 }
 
@@ -562,30 +564,6 @@ bool read_vehicle_forward_z(std::uint64_t veh_lo, std::uint64_t veh_hi, float& o
     if (!std::isfinite(fwd_z)) return false;
     out_fwd_z = fwd_z;
     return true;
-}
-
-void activate_vehicle_physics(std::uint64_t veh_lo, std::uint64_t veh_hi) {
-    vise_native_ctx_v1 c{};
-    c.arg_count = 2;
-    c.args[0] = veh_lo;
-    c.args[1] = veh_hi;
-    call(native::kActivatePhysics, c);
-}
-
-// Applies a local forward-axis velocity impulse (m/s) via ENTITY::APPLY_FORCE_TO_ENTITY_CENTER_OF_MASS.
-void apply_vehicle_local_impulse_y(std::uint64_t veh_lo, std::uint64_t veh_hi, float dv_y) {
-    vise_native_ctx_v1 c{};
-    c.arg_count = 9;
-    c.args[0] = veh_lo;
-    c.args[1] = veh_hi;
-    c.args[2] = 1u;  // forceType = 1 (impulse)
-    c.args[3] = static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(dv_y)) << 32u;
-    c.args[4] = 0u;
-    c.args[5] = 0u;
-    c.args[6] = 1u;  // isDirectionRel = true (local +Y forward / -Y backward)
-    c.args[7] = 1u;  // isForceRel = true (mass-relative -> m/s delta)
-    c.args[8] = 0u;
-    call(native::kApplyForceToEntityCenterOfMass, c);
 }
 
 bool read_vehicle_fuel(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_cap, float& out_level) {
@@ -1143,17 +1121,11 @@ InVehicle probe(double dt) {
                 const bool free_roll_eligible = decoupled_now && !s.parked.load(std::memory_order_relaxed) &&
                                                 !staged_lc && eff_brake <= kBrakeCancelNorm &&
                                                 !s.user_handbrake.load(std::memory_order_relaxed) && !kb_space_hb;
-                float slope_dv_y = 0.0f;
                 bool slope_now = false;
                 if (free_roll_eligible) {
                     float fwd_z = 0.0f;
                     if (read_vehicle_forward_z(veh_lo, veh_hi, fwd_z)) {
                         slope_now = std::fabs(fwd_z) >= kSlopeGradeMinSin;
-                        slope_dv_y = compute_slope_roll_impulse(fwd_z, speed, dt_f);
-                        if (std::fabs(slope_dv_y) > 0.0001f) {
-                            activate_vehicle_physics(veh_lo, veh_hi);
-                            apply_vehicle_local_impulse_y(veh_lo, veh_hi, slope_dv_y);
-                        }
                     }
                 }
                 s.on_slope.store(slope_now, std::memory_order_relaxed);
@@ -1165,16 +1137,23 @@ InVehicle probe(double dt) {
                 if (assist.brake_wheel_mask != 0) {
                     wb.wheel_mask = assist.brake_wheel_mask;
                     wb.esc_strength = assist.brake_wheel_strength;
-                } else if (free_roll_eligible && speed_vec_ok &&
-                           (std::fabs(local_vy) > 0.02f || std::fabs(slope_dv_y) > 0.0001f)) {
+                } else if (free_roll_eligible && speed_vec_ok && std::fabs(local_vy) > 0.04f) {
+                    // Sync grounded wheel spin strictly to real measured chassis velocity so tires
+                    // never rotate in place when stationary, yet spin 1:1 immediately once rolling.
                     wb.free_roll = true;
-                    wb.forward_speed_ms = local_vy + slope_dv_y;
+                    wb.forward_speed_ms = local_vy;
                 }
                 mid_hooks_set_wheel_brake(wb);
 
+                const bool coast_idle_pin = free_roll_eligible && slope_now && speed <= 0.85f && eff_gas < 0.05f &&
+                                            !ecs.is_electric && engine_on;
+                const float coast_cap =
+                    step_coast_idle_rpm_cap(coast_idle_pin, s.rpm.load(), s.idle_rpm.load(), dt_f, g_coast_rpm_cap);
                 const float launch_rpm = s.launch_target_rpm.load();
                 const float lim_target_rpm = s.limiter_target_rpm.load();
-                const float direct_rpm = (launch_rpm > 0.0f) ? launch_rpm : lim_target_rpm;
+                const float idle_clamp_rpm = (coast_cap > 0.0f && s.rpm.load() > coast_cap) ? coast_cap : 0.0f;
+                const float direct_rpm =
+                    (launch_rpm > 0.0f) ? launch_rpm : ((lim_target_rpm > 0.0f) ? lim_target_rpm : idle_clamp_rpm);
                 if (!ecs.is_electric && direct_rpm > 0.0f) {
                     ecs_set_engine_rpm(ecs.engine, direct_rpm);
                 }
@@ -1240,6 +1219,7 @@ InVehicle probe(double dt) {
                 g_last_jake_pulse = false;
                 s.yield_gear_lock.store(false, std::memory_order_relaxed);
                 s.on_slope.store(false, std::memory_order_relaxed);
+                g_coast_rpm_cap = 0.0f;
                 mid_hooks_set_wheel_brake({});
                 if (g_gas_override_active) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey, eff_gas, 1);
@@ -1320,6 +1300,7 @@ InVehicle probe(double dt) {
         s.forward_speed_valid.store(false, std::memory_order_relaxed);
         s.yield_gear_lock.store(false, std::memory_order_relaxed);
         s.on_slope.store(false, std::memory_order_relaxed);
+        g_coast_rpm_cap = 0.0f;
         mid_hooks_set_target(0, 0, 0, 0, false, 0.0f, false, now_t);
         mid_hooks_set_exhaust_volume_db(0.0f);
         mid_hooks_set_wheel_brake({});
