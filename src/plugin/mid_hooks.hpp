@@ -39,6 +39,9 @@ void mid_hooks_set_target(std::uint32_t ecs_id, std::uintptr_t gearbox, std::uin
                           std::uintptr_t audio_owner, bool free_rev_active, float free_rev_pitch,
                           bool launch_spool_active, std::uint64_t now_ms);
 
+// Sets the player vehicle's real acoustic enclosure factor (0 = open air, 1 = tunnel/garage).
+void mid_hooks_set_enclosure(float enclosure);
+
 // Submits a per-wheel brake/line-lock command (pass wheel_mask=0 to cancel).
 void mid_hooks_set_wheel_brake(const WheelBrakeCmd& cmd);
 

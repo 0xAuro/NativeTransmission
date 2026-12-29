@@ -87,6 +87,7 @@ std::uint64_t g_cached_ecs_lo = 0;
 std::uint64_t g_cached_ecs_hi = 0;
 EcsVehicleInfo g_cached_ecs_info{};
 std::uint64_t g_last_eng_probe_ms = 0;
+std::uint64_t g_last_enclosure_ms = 0;
 
 void reset_vehicle_caches() {
     g_last_seat_ms = 0;
@@ -102,6 +103,8 @@ void reset_vehicle_caches() {
     g_cached_ecs_hi = 0;
     g_cached_ecs_info = {};
     g_last_eng_probe_ms = 0;
+    g_last_enclosure_ms = 0;
+    mid_hooks_set_enclosure(0.0f);
     g_gas_override_active = false;
     g_brake_override_active = false;
     exhaust_fx_invalidate_cache();
@@ -109,6 +112,105 @@ void reset_vehicle_caches() {
 
 bool call(std::uint64_t hash, vise_native_ctx_v1& c) {
     return call_native(g_host, hash, c);
+}
+
+struct WorldPos {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+bool get_entity_world_offset(std::uint64_t veh_lo, std::uint64_t veh_hi, float ox, float oy, float oz, WorldPos& out) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 4;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    c.args[2] = static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(ox)) |
+                (static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(oy)) << 32u);
+    c.args[3] = static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(oz));
+    if (!call(game::native::kGetOffsetFromEntityInWorld, c) || c.return_count < 2) return false;
+    out.x = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[0] & 0xffffffffu));
+    out.y = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[0] >> 32u));
+    out.z = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[1] & 0xffffffffu));
+    return std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z);
+}
+
+bool world_ray_hit(const WorldPos& from, const WorldPos& to, std::uint64_t veh_lo, std::uint64_t veh_hi,
+                   float& out_dist) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 8;
+    c.args[0] = static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(from.x)) |
+                (static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(from.y)) << 32u);
+    c.args[1] = static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(from.z));
+    c.args[2] = static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(to.x)) |
+                (static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(to.y)) << 32u);
+    c.args[3] = static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(to.z));
+    c.args[4] = 1u;  // static world/map geometry only
+    c.args[5] = veh_lo;
+    c.args[6] = veh_hi;
+    c.args[7] = 4u;  // ignore glass
+    if (!call(game::native::kStartSyncLosProbe, c) || c.return_count < 1) return false;
+    const auto handle = static_cast<std::int32_t>(c.returns[0]);
+    if (handle == 0) return false;
+
+    std::int32_t hit = 0;
+    alignas(16) float end_pos[4]{};
+    alignas(16) float surf_nrm[4]{};
+    std::uint64_t hit_ent[2]{};
+    vise_native_ctx_v1 res{};
+    res.arg_count = 6;
+    res.args[0] = static_cast<std::uint64_t>(static_cast<std::uint32_t>(handle));
+    res.args[1] = reinterpret_cast<std::uintptr_t>(&hit);
+    res.args[2] = reinterpret_cast<std::uintptr_t>(end_pos);
+    res.args[3] = reinterpret_cast<std::uintptr_t>(surf_nrm);
+    res.args[4] = reinterpret_cast<std::uintptr_t>(hit_ent);
+    res.args[5] = 0u;
+    if (!call(game::native::kGetShapeTestResult, res) || res.return_count < 1) return false;
+    if (static_cast<std::int32_t>(res.returns[0]) != 2 || hit == 0) return false;
+    const float dx = end_pos[0] - from.x;
+    const float dy = end_pos[1] - from.y;
+    const float dz = end_pos[2] - from.z;
+    out_dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+    return std::isfinite(out_dist);
+}
+
+void update_vehicle_enclosure(std::uint64_t veh_lo, std::uint64_t veh_hi, std::uint64_t now_ms) {
+    if (now_ms < g_last_enclosure_ms + 100u) return;
+    g_last_enclosure_ms = now_ms;
+
+    float enclosure = 0.0f;
+    vise_native_ctx_v1 ic{};
+    ic.arg_count = 2;
+    ic.args[0] = veh_lo;
+    ic.args[1] = veh_hi;
+    if (call(game::native::kGetInteriorFromEntity, ic) && ic.return_count >= 1 &&
+        static_cast<std::int32_t>(ic.returns[0]) != 0) {
+        enclosure = 0.90f;
+    }
+
+    WorldPos origin{}, up{}, left{}, right{};
+    if (get_entity_world_offset(veh_lo, veh_hi, 0.0f, 0.0f, 1.2f, origin) &&
+        get_entity_world_offset(veh_lo, veh_hi, 0.0f, 0.0f, 19.2f, up) &&
+        get_entity_world_offset(veh_lo, veh_hi, -10.0f, 0.0f, 1.2f, left) &&
+        get_entity_world_offset(veh_lo, veh_hi, 10.0f, 0.0f, 1.2f, right)) {
+        float d_roof = 18.0f, d_left = 10.0f, d_right = 10.0f;
+        const bool hit_roof = world_ray_hit(origin, up, veh_lo, veh_hi, d_roof);
+        const bool hit_left = world_ray_hit(origin, left, veh_lo, veh_hi, d_left);
+        const bool hit_right = world_ray_hit(origin, right, veh_lo, veh_hi, d_right);
+
+        float score = 0.0f;
+        if (hit_roof) {
+            score += 0.55f + 0.15f * (1.0f - std::clamp(d_roof / 18.0f, 0.0f, 1.0f));
+        }
+        if (hit_left) {
+            score += 0.20f * (1.0f - 0.5f * std::clamp(d_left / 10.0f, 0.0f, 1.0f));
+        }
+        if (hit_right) {
+            score += 0.20f * (1.0f - 0.5f * std::clamp(d_right / 10.0f, 0.0f, 1.0f));
+        }
+        enclosure = std::max(enclosure, std::clamp(score, 0.0f, 1.0f));
+    }
+    mid_hooks_set_enclosure(enclosure);
 }
 
 // A ped is two 64-bit cells (lo, hi). False when the call failed.
@@ -880,6 +982,7 @@ InVehicle probe(double dt) {
                                       s.live_launch_turbo_spool.load(std::memory_order_relaxed);
             mid_hooks_set_target(ecs.ecs_id, ecs.gearbox, ecs.engine, ecs.audio_owner, free_rev_on,
                                  s.free_rev_norm.load(), launch_spool, now_t);
+            update_vehicle_enclosure(veh_lo, veh_hi, now_t);
 
             // 4. Burnout / Line-Lock, TCS / ESC / Power-Slide Protection & Engine/Jake Braking
             // (Manual & Real Auto drivers only; Native Auto / Stock stays 100% vanilla untouched).
