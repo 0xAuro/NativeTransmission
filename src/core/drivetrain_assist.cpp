@@ -17,9 +17,12 @@ float launch_floor_cap(LaunchMode mode) noexcept {
 }
 
 float launch_stage_throttle_cap(float rpm, float target) noexcept {
-    if (rpm > target * 1.03f) return 0.05f;
-    if (rpm > target * 0.97f) return 0.35f;
-    return 0.85f;
+    // Clutch is decoupled during staging (zero load): cut throttle to 0% once at target
+    // so rev-happy engines hold the configured Launch Target RPM instead of hitting redline.
+    if (rpm >= target * 1.01f) return 0.0f;
+    if (rpm >= target * 0.96f) return 0.08f;
+    if (rpm >= target * 0.88f) return 0.25f;
+    return 0.65f;
 }
 
 void apply_tcs_assist(AssistLevel tcs, float road_speed_ms, float raw_rt, const WheelSpeeds& wheels,

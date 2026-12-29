@@ -353,7 +353,21 @@ std::string build_live_help_text(PauseRow row, const Config& cfg) {
             out.append(second);
         }
     }
-    if (out.size() > 250u) out.resize(250u);
+    // Allow room for expanded ~INPUT_...~ control icon tags (which can be ~22 chars each)
+    // and never truncate in the middle of a ~TOKEN~ tag (which would display raw tag text).
+    constexpr std::size_t kMaxHelpBytes = 380u;
+    if (out.size() > kMaxHelpBytes) {
+        std::size_t cut = kMaxHelpBytes;
+        const std::size_t last_tilde = out.rfind('~', cut - 1u);
+        if (last_tilde != std::string::npos) {
+            std::size_t tilde_count = 0u;
+            for (std::size_t i = 0u; i < cut; ++i) {
+                if (out[i] == '~') ++tilde_count;
+            }
+            if ((tilde_count & 1u) != 0u) cut = last_tilde;
+        }
+        out.resize(cut);
+    }
     return out;
 }
 
