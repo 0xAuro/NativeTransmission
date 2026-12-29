@@ -123,19 +123,19 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
     }
     const float share = rpm / top_rpm;
     if (mode == RevLimiterMode::Soft) {
-        // Manual mode unlocks g_original to 1.12x nominal top_rpm (matching Native Auto's true
-        // stock peak ceiling, e.g. ~9.5k on an 8.5k-nominal Tempesta). Taper smoothly right below
-        // 1.12x (108.0%..111.5% down to 5% throttle) so revs hold steady without bouncing.
-        if (share >= 1.08f) {
+        // RAGE's steady-state engine ceiling sits right at 99%-100% of top_rpm (verified via live
+        // telemetry: Stock holds ~8400-8500 on an 8500-top supercar once tires hook). Taper smoothly
+        // just below 100% (96.5%..99.5% down to 5% throttle) so revs hold steadily without bouncing.
+        if (share >= 0.965f) {
             out.cutting = true;
-            const float over = std::clamp((share - 1.08f) / 0.035f, 0.0f, 1.0f);
+            const float over = std::clamp((share - 0.965f) / 0.03f, 0.0f, 1.0f);
             out.throttle_mult = 1.0f - 0.95f * over;
         }
         return out;
     }
-    // Hard cut: crisp rhythmic fuel/ignition bounce at 110.5% of nominal top_rpm (75 ms cut / 65 ms power)
-    // right at the unlocked 1.12x stock peak ceiling (e.g. ~9.4k–9.5k on the Tempesta).
-    if (share >= 1.105f) {
+    // Hard cut: crisp rhythmic fuel/ignition bounce right at 98.5% of top_rpm (75 ms cut / 65 ms power)
+    // so it fires reliably right at RAGE's real 99%-100% steady-state ceiling on every vehicle.
+    if (share >= 0.985f) {
         if (now_ms >= next_bounce_ms) {
             cut_phase = !cut_phase;
             next_bounce_ms = now_ms + (cut_phase ? 75u : 65u);
@@ -143,7 +143,7 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
         }
         out.cutting = cut_phase;
         out.throttle_mult = cut_phase ? 0.0f : 1.0f;
-    } else if (share < 1.07f) {
+    } else if (share < 0.95f) {
         cut_phase = false;
     }
     return out;
