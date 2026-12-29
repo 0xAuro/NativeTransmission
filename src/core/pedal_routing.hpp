@@ -353,6 +353,29 @@ inline bool should_apply_gas_cap(float gas_cap, float driver_gas) {
     return gas_cap < 0.99f && driver_gas > gas_cap;
 }
 
+// Minimum vehicle pitch |sin(theta)| to treat terrain as a genuine hill/slope (~2.5 deg).
+inline constexpr float kSlopeGradeMinSin = 0.044f;
+
+// Computes a gravity-proportional local forward-axis velocity impulse (m/s) to break RAGE's
+// standstill auto-brake on hills while Neutral or Clutch-In is active with 0% throttle.
+// Returns 0 on flat ground (|fwd_z| < 0.044) and fades smoothly to 0 by 1.5 m/s so native
+// gravity and spinning wheels take over completely once rolling.
+inline float compute_slope_roll_impulse(float fwd_z, float road_speed_ms, float dt_sec) {
+    if (!std::isfinite(fwd_z) || !std::isfinite(road_speed_ms) || !std::isfinite(dt_sec) || dt_sec <= 0.0f) {
+        return 0.0f;
+    }
+    const float abs_grade = std::fabs(fwd_z);
+    if (abs_grade < kSlopeGradeMinSin || road_speed_ms >= 1.5f) {
+        return 0.0f;
+    }
+    const float fade = (road_speed_ms <= 0.7f) ? 1.0f : std::clamp((1.5f - road_speed_ms) / 0.8f, 0.0f, 1.0f);
+    const float eff_grade = std::max(0.0f, abs_grade - 0.025f);
+    // Nose uphill (fwd_z > 0) rolls backward (-Y); nose downhill (fwd_z < 0) rolls forward (+Y).
+    const float sign = (fwd_z > 0.0f) ? -1.0f : 1.0f;
+    const float accel = sign * 9.81f * eff_grade * fade;
+    return std::clamp(accel * std::min(dt_sec, 0.05f), -0.15f, 0.15f);
+}
+
 // GameInput keyboard reading entry (official GameInputKeyState ABI, 12 bytes).
 struct GameInputKeyEntry {
     std::uint32_t scan_code = 0;

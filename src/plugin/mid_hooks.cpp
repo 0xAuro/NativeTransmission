@@ -209,7 +209,33 @@ void on_wheel_brake_seh(std::uintptr_t rsi, const WheelBrakeCmd& cmd) {
         const std::uintptr_t fixed = rd<std::uintptr_t>(rsi, 8);
         if (!ptr_ok(body) || !ptr_ok(fixed)) return;
         if (rd<std::uintptr_t>(body, 0x2a8) != cmd.gearbox || rd<std::uintptr_t>(body, 0x2a0) != cmd.engine) return;
-        if (rd<int>(fixed, 0x64) < 4) return;
+        const int count = rd<int>(fixed, 0x64);
+        if (cmd.free_roll) {
+            if (count < 2 || count > 16) return;
+            const int limit = std::min(count, 8);
+            const float abs_fwd = std::fabs(cmd.forward_speed_ms);
+            for (int i = 0; i < limit; ++i) {
+                const std::uintptr_t info = rd<std::uintptr_t>(fixed, 0x2e8 + 8 * static_cast<std::size_t>(i));
+                const std::uintptr_t wheel = rd<std::uintptr_t>(body, 0x1270 + 8 * static_cast<std::size_t>(i));
+                if (!ptr_ok(info) || !ptr_ok(wheel)) continue;
+                const float radius = rd<float>(info, 0x1290);
+                if (!(radius > 0.05f && radius < 4.0f)) continue;
+                if (rd<std::uint32_t>(info, 0xa0) == 0u) continue;
+                const float cur_omega = rd<float>(wheel, 0x14);
+                const bool locked_or_wrong =
+                    std::fabs(cur_omega * radius) < abs_fwd * 0.75f || (cur_omega * cmd.forward_speed_ms) < 0.0f;
+                if (abs_fwd <= 3.5f || locked_or_wrong) {
+                    const float target_omega = cmd.forward_speed_ms / radius;
+                    *reinterpret_cast<float*>(wheel + 0x0c) = 0.0f;
+                    *reinterpret_cast<float*>(wheel + 0x14) = target_omega;
+                    if (info != wheel) {
+                        *reinterpret_cast<float*>(info + 0x14) = target_omega;
+                    }
+                }
+            }
+            return;
+        }
+        if (count < 4) return;
         for (unsigned i = 0; i < 4; ++i) {
             if ((cmd.wheel_mask & (1u << i)) == 0) continue;
             const std::uintptr_t info = rd<std::uintptr_t>(fixed, 0x2e8 + 8 * i);
@@ -240,7 +266,7 @@ void on_wheel_brake(SafetyHookContext& ctx) {
     g_brake_lock.clear(std::memory_order_release);
 
     const std::uint64_t now = GetTickCount64();
-    if (cmd.wheel_mask == 0 || cmd.gearbox == 0 || cmd.engine == 0 || now < cmd.stamp_ms ||
+    if ((!cmd.free_roll && cmd.wheel_mask == 0) || cmd.gearbox == 0 || cmd.engine == 0 || now < cmd.stamp_ms ||
         (now - cmd.stamp_ms) > 120u) {
         return;
     }
@@ -785,7 +811,7 @@ void mid_hooks_set_exhaust_volume_db(float db) {
 }
 
 void mid_hooks_set_wheel_brake(const WheelBrakeCmd& cmd) {
-    if (cmd.wheel_mask == 0 || cmd.gearbox == 0 || cmd.engine == 0) {
+    if ((!cmd.free_roll && cmd.wheel_mask == 0) || cmd.gearbox == 0 || cmd.engine == 0) {
         g_brake_active.store(false, std::memory_order_relaxed);
         return;
     }

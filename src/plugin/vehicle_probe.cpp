@@ -551,15 +551,41 @@ bool read_vehicle_speed_vector(std::uint64_t veh_lo, std::uint64_t veh_hi, float
     return std::isfinite(out_vx) && std::isfinite(out_vy);
 }
 
-// Returns true when the vehicle sits on a genuine grade (|sin(pitch)| >= 0.044, ~2.5 deg).
-bool is_vehicle_on_slope(std::uint64_t veh_lo, std::uint64_t veh_hi) {
+// Reads the vehicle forward vector's Z component (sin(pitch); > 0 = nose uphill, < 0 = downhill).
+bool read_vehicle_forward_z(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_fwd_z) {
     vise_native_ctx_v1 c{};
     c.arg_count = 2;
     c.args[0] = veh_lo;
     c.args[1] = veh_hi;
     if (!call(native::kGetEntityForwardVector, c) || c.return_count < 2) return false;
     const float fwd_z = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[1] & 0xFFFFFFFFull));
-    return std::isfinite(fwd_z) && std::fabs(fwd_z) >= 0.044f;
+    if (!std::isfinite(fwd_z)) return false;
+    out_fwd_z = fwd_z;
+    return true;
+}
+
+void activate_vehicle_physics(std::uint64_t veh_lo, std::uint64_t veh_hi) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 2;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    call(native::kActivatePhysics, c);
+}
+
+// Applies a local forward-axis velocity impulse (m/s) via ENTITY::APPLY_FORCE_TO_ENTITY_CENTER_OF_MASS.
+void apply_vehicle_local_impulse_y(std::uint64_t veh_lo, std::uint64_t veh_hi, float dv_y) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 9;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    c.args[2] = 1u;  // forceType = 1 (impulse)
+    c.args[3] = static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(dv_y)) << 32u;
+    c.args[4] = 0u;
+    c.args[5] = 0u;
+    c.args[6] = 1u;  // isDirectionRel = true (local +Y forward / -Y backward)
+    c.args[7] = 1u;  // isForceRel = true (mass-relative -> m/s delta)
+    c.args[8] = 0u;
+    call(native::kApplyForceToEntityCenterOfMass, c);
 }
 
 bool read_vehicle_fuel(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_cap, float& out_level) {
@@ -1110,6 +1136,28 @@ InVehicle probe(double dt) {
                 s.esc_active.store(assist.esc_active, std::memory_order_relaxed);
                 s.yield_gear_lock.store(assist.yield_gear_lock, std::memory_order_relaxed);
 
+                const bool kb_space_hb = !host_is_menu_open(g_host) && game_input_focus_allowed() &&
+                                         (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0;
+                const bool decoupled_now =
+                    s.neutral_gear.load(std::memory_order_relaxed) || s.clutch.load(std::memory_order_relaxed);
+                const bool free_roll_eligible = decoupled_now && !s.parked.load(std::memory_order_relaxed) &&
+                                                !staged_lc && eff_brake <= kBrakeCancelNorm &&
+                                                !s.user_handbrake.load(std::memory_order_relaxed) && !kb_space_hb;
+                float slope_dv_y = 0.0f;
+                bool slope_now = false;
+                if (free_roll_eligible) {
+                    float fwd_z = 0.0f;
+                    if (read_vehicle_forward_z(veh_lo, veh_hi, fwd_z)) {
+                        slope_now = std::fabs(fwd_z) >= kSlopeGradeMinSin;
+                        slope_dv_y = compute_slope_roll_impulse(fwd_z, speed, dt_f);
+                        if (std::fabs(slope_dv_y) > 0.0001f) {
+                            activate_vehicle_physics(veh_lo, veh_hi);
+                            apply_vehicle_local_impulse_y(veh_lo, veh_hi, slope_dv_y);
+                        }
+                    }
+                }
+                s.on_slope.store(slope_now, std::memory_order_relaxed);
+
                 WheelBrakeCmd wb{};
                 wb.gearbox = ecs.gearbox;
                 wb.engine = ecs.engine;
@@ -1117,6 +1165,10 @@ InVehicle probe(double dt) {
                 if (assist.brake_wheel_mask != 0) {
                     wb.wheel_mask = assist.brake_wheel_mask;
                     wb.esc_strength = assist.brake_wheel_strength;
+                } else if (free_roll_eligible && speed_vec_ok &&
+                           (std::fabs(local_vy) > 0.02f || std::fabs(slope_dv_y) > 0.0001f)) {
+                    wb.free_roll = true;
+                    wb.forward_speed_ms = local_vy + slope_dv_y;
                 }
                 mid_hooks_set_wheel_brake(wb);
 
@@ -1187,6 +1239,7 @@ InVehicle probe(double dt) {
                 s.jake_active.store(false, std::memory_order_relaxed);
                 g_last_jake_pulse = false;
                 s.yield_gear_lock.store(false, std::memory_order_relaxed);
+                s.on_slope.store(false, std::memory_order_relaxed);
                 mid_hooks_set_wheel_brake({});
                 if (g_gas_override_active) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey, eff_gas, 1);
@@ -1266,6 +1319,7 @@ InVehicle probe(double dt) {
         s.forward_speed.store(0.0f);
         s.forward_speed_valid.store(false, std::memory_order_relaxed);
         s.yield_gear_lock.store(false, std::memory_order_relaxed);
+        s.on_slope.store(false, std::memory_order_relaxed);
         mid_hooks_set_target(0, 0, 0, 0, false, 0.0f, false, now_t);
         mid_hooks_set_exhaust_volume_db(0.0f);
         mid_hooks_set_wheel_brake({});
@@ -1295,7 +1349,8 @@ InVehicle probe(double dt) {
     const bool launch_staged_hold =
         controlled_in_car && has_veh && !service_menu && s.launch_staged.load(std::memory_order_relaxed);
     const bool want_rev_kb_brake = kb_braking && has_rev_gear && cur_in_rev;
-    const bool neutral_stopped_rev = controlled_in_car && !service_menu &&
+    const bool on_slope_now = s.on_slope.load(std::memory_order_relaxed);
+    const bool neutral_stopped_rev = controlled_in_car && !service_menu && !on_slope_now &&
                                      s.neutral_gear.load(std::memory_order_relaxed) && speed <= 0.35f && rt_held;
     auto game_window_focused = []() -> bool {
         if (host_is_menu_open(g_host)) return false;
@@ -1375,11 +1430,8 @@ InVehicle probe(double dt) {
         release_brake_hold();
         const bool decoupled =
             s.neutral_gear.load(std::memory_order_relaxed) || s.clutch.load(std::memory_order_relaxed);
-        const bool on_slope =
-            (has_veh && controlled_in_car && !service_menu && decoupled) ? is_vehicle_on_slope(veh_lo, veh_hi) : false;
-        s.on_slope.store(on_slope, std::memory_order_relaxed);
         if (has_veh && controlled_in_car && !service_menu && !lt_held && !user_hb_held && decoupled &&
-            (on_slope || speed > 0.35f)) {
+            (on_slope_now || speed > 0.35f)) {
             // Clear RAGE's standstill wheel-brake latch on real slopes or while genuinely rolling
             // in Neutral / Clutch-in so wheels rotate freely down hills without turning flat
             // ground into zero-friction ice when stationary.

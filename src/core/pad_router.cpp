@@ -121,10 +121,6 @@ PadTriggerResult route_pad_triggers(const SharedState& s, std::uint64_t now_ms, 
     const bool clutch_held = s.clutch.load(kRelaxed);
     const bool neutral_held = s.neutral_gear.load(kRelaxed);
     const bool clutch_or_neutral = clutch_held || neutral_held;
-    // Inject the standstill-release nudge identically for both Manual clutch-in and Real Auto
-    // Neutral ONLY when stopped/starting on a real slope (pitch >= ~2.5 deg, speed <= 0.60 m/s):
-    // flat ground stays calmly at rest with zero ice-sliding, while hills roll cleanly with idle RPM.
-    const bool coast_nudge = clutch_or_neutral && s.on_slope.load(kRelaxed) && speed <= 0.60f;
     const float kb_cap = s.kb_soft_active.load(kRelaxed) ? std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f) : 1.0f;
     const float lc_cut = s.launch_throttle_cut.load();
     const float lc_cap = (lc_cut > 0.001f) ? std::clamp(1.0f - lc_cut, 0.0f, 1.0f) : 1.0f;
@@ -133,9 +129,11 @@ PadTriggerResult route_pad_triggers(const SharedState& s, std::uint64_t now_ms, 
         s.live_idle_creep.load(kRelaxed) && !stalled && !kb_pedal_active && !launch_staged && !user_hb,
         clutch_or_neutral, raw_lt, speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked,
         s.live_creep_strength.load());
-    const TriggerOut routed = route_manual_triggers(
-        raw_lt, raw_rt, in_rev, speed, creep, parked, coast_nudge && !launch_staged, s.signed_forward_speed(),
-        s.burnout_active.load(kRelaxed) && !launch_staged, s.uses_reverse_gear(), throttle_cap);
+    // Never inject fake accelerator (kClutchCoastRt) in Neutral or Clutch-In: doing so revs a
+    // decoupled engine to ~2k RPM. Slope roll & wheel rotation are handled directly via physics.
+    const TriggerOut routed =
+        route_manual_triggers(raw_lt, raw_rt, in_rev, speed, creep, parked, false, s.signed_forward_speed(),
+                              s.burnout_active.load(kRelaxed) && !launch_staged, s.uses_reverse_gear(), throttle_cap);
     res.lt = routed.lt;
     res.rt = routed.rt;
     if (s.manual.load(kRelaxed) && !parked && !stalled && !in_rev && raw_lt <= kBrakeCancelRawLt &&

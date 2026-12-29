@@ -1146,3 +1146,21 @@ TEST_CASE("Real Auto Sport mode (PRNDS) steps cleanly between D and S and clamps
     CHECK(should_hold_auto_gear(true, 0.25f, 0.25f, 0.0f, 10.0f, 1, 1, 6, 4000.0f, 8000.0f));
     CHECK_FALSE(should_hold_auto_gear(true, 0.25f, 0.25f, 0.0f, 10.0f, 1, 1, 6, 6200.0f, 8000.0f));
 }
+
+TEST_CASE("compute_slope_roll_impulse stays zero on flat ground and pushes downhill on hills") {
+    // Flat ground (< 2.5 deg) produces zero impulse.
+    CHECK(compute_slope_roll_impulse(0.0f, 0.0f, 0.016f) == 0.0f);
+    CHECK(compute_slope_roll_impulse(0.03f, 0.0f, 0.016f) == 0.0f);
+    CHECK(compute_slope_roll_impulse(-0.04f, 0.0f, 0.016f) == 0.0f);
+
+    // Nose uphill (+fwd_z) rolls backward (-Y); nose downhill (-fwd_z) rolls forward (+Y).
+    const float uphill_dv = compute_slope_roll_impulse(0.12f, 0.0f, 0.016f);
+    const float downhill_dv = compute_slope_roll_impulse(-0.12f, 0.0f, 0.016f);
+    CHECK(uphill_dv < -0.005f);
+    CHECK(downhill_dv == doctest::Approx(-uphill_dv));
+
+    // Fades smoothly between 0.7 m/s and 1.5 m/s, then yields completely to native gravity.
+    CHECK(std::fabs(compute_slope_roll_impulse(0.12f, 1.1f, 0.016f)) < std::fabs(uphill_dv));
+    CHECK(compute_slope_roll_impulse(0.12f, 1.5f, 0.016f) == 0.0f);
+    CHECK(compute_slope_roll_impulse(0.12f, 5.0f, 0.016f) == 0.0f);
+}
