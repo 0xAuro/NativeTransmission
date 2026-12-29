@@ -153,7 +153,7 @@ TEST_CASE("gauge_toggle setting") {
 }
 
 TEST_CASE("gauge_toggle on the hands_off button turns it off") {
-    const auto r = parse_config("gauge_toggle = DOWN\n");
+    const auto r = parse_config("hands_off = Y\ngauge_toggle = Y\n");
     CHECK(r.warnings.size() == 1);
     CHECK(r.config.gauge_toggle == 0u);
 }
@@ -358,4 +358,27 @@ TEST_CASE("auto_sport_mode and exhaust_volume_boost parse and validate cleanly")
 
     const auto bad = parse_config("exhaust_volume_boost = 12.0\n");
     CHECK(bad.warnings.size() == 1u);
+}
+
+TEST_CASE("disallowed controller bindings automatically reset to defaults") {
+    const auto dpad_gauge = parse_config("gauge_toggle = up\n");
+    CHECK(dpad_gauge.bindings_reset);
+    CHECK(dpad_gauge.config.gauge_toggle == button::kB);
+    CHECK_FALSE(dpad_gauge.warnings.empty());
+
+    const auto lb_gauge = parse_config("gauge_toggle = lb\n");
+    CHECK(lb_gauge.bindings_reset);
+    CHECK(lb_gauge.config.gauge_toggle == button::kB);
+
+    const auto ok_y = parse_config("gauge_toggle = y\n");
+    CHECK_FALSE(ok_y.bindings_reset);
+    CHECK(ok_y.config.gauge_toggle == button::kY);
+
+    const auto ok_off = parse_config("gauge_toggle = off\n");
+    CHECK_FALSE(ok_off.bindings_reset);
+    CHECK(ok_off.config.gauge_toggle == 0u);
+
+    const auto menu_shift = parse_config("shift_up = menu\n");
+    CHECK(menu_shift.bindings_reset);
+    CHECK(menu_shift.config.shift_up == button::kX);
 }

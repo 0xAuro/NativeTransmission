@@ -1439,8 +1439,9 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
     const float tab_h = 30.0f * s;
     const float tab_pad_x = 34.0f * s;  // space for LB / Q badge on left
     const float tab_gap = 8.0f * s;
-    const float tab_w = std::clamp((left_w - tab_pad_x * 2.0f - tab_gap * 4.0f) / static_cast<float>(kPauseTabCount),
-                                   90.0f * s, 170.0f * s);
+    const float tab_w = std::clamp((left_w - tab_pad_x * 2.0f - tab_gap * static_cast<float>(kPauseTabCount - 1)) /
+                                       static_cast<float>(kPauseTabCount),
+                                   84.0f * s, 170.0f * s);
     const float tabs_start_x = left_x + tab_pad_x;
 
     static std::vector<PauseRow> rows;

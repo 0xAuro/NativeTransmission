@@ -18,12 +18,13 @@ namespace mt {
 enum class PauseTab : std::size_t {
     Transmission = 0,
     Performance = 1,
-    Assists = 2,
-    HudGauges = 3,
-    System = 4,
+    Exhaust = 2,
+    Assists = 3,
+    HudGauges = 4,
+    System = 5,
 };
 
-inline constexpr std::size_t kPauseTabCount = 5;
+inline constexpr std::size_t kPauseTabCount = 6;
 
 std::string_view pause_tab_label(PauseTab tab);
 

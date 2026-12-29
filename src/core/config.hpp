@@ -194,6 +194,7 @@ struct Config {
 struct ConfigResult {
     Config config;
     std::vector<std::string> warnings;  // one line per ignored key or bad value
+    bool bindings_reset = false;        // true when any disallowed/conflicting pad binding was reset to default
 };
 
 // Parses ini text: `key = value`, `;`/`#` comments, [sections] ignored,

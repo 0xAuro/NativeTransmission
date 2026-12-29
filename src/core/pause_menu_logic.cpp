@@ -78,6 +78,13 @@ constexpr std::array<std::uint32_t, 12> kBindablePadButtons = {
     button::kUp, button::kDown, button::kLeft, button::kRight, button::kLS, button::kRS,
 };
 
+// Compact face-button choices for the Hands-Off + Gauge Cycle prompt (keeps the prompt cleanly stacked).
+constexpr std::array<std::uint32_t, 3> kBindableGaugePadButtons = {
+    button::kA,
+    button::kB,
+    button::kY,
+};
+
 // Popular keyboard & mouse VK codes available for in-game rebinding (in addition to whatever the user set in INI).
 constexpr std::array<std::uint8_t, 24> kBindableKeys = {
     key::kLBracket /* [ */,
@@ -106,11 +113,13 @@ constexpr std::array<std::uint8_t, 24> kBindableKeys = {
     key::kUp /* Up */,
 };
 
-std::uint32_t cycle_pad_button(std::uint32_t cur, int dir, bool allow_off, std::uint32_t forbidden_mask) {
+template <std::size_t N>
+std::uint32_t cycle_pad_from(const std::array<std::uint32_t, N>& choices, std::uint32_t cur, int dir, bool allow_off,
+                             std::uint32_t forbidden_mask) {
     std::vector<std::uint32_t> pool;
-    pool.reserve(kBindablePadButtons.size() + 1);
+    pool.reserve(choices.size() + 1);
     if (allow_off) pool.push_back(0u);
-    for (std::uint32_t b : kBindablePadButtons) {
+    for (std::uint32_t b : choices) {
         if ((forbidden_mask & b) == 0 || b == cur) pool.push_back(b);
     }
     if (pool.empty()) return cur;
@@ -125,20 +134,30 @@ std::uint32_t cycle_pad_button(std::uint32_t cur, int dir, bool allow_off, std::
     return pool[next];
 }
 
-std::pair<std::size_t, std::size_t> pad_button_pos(std::uint32_t cur, bool allow_off, std::uint32_t forbidden_mask) {
+template <std::size_t N>
+std::pair<std::size_t, std::size_t> pad_pos_from(const std::array<std::uint32_t, N>& choices, std::uint32_t cur,
+                                                 bool allow_off, std::uint32_t forbidden_mask) {
     std::size_t total = 0;
     std::size_t pos = 1;
     if (allow_off) {
         ++total;
         if (cur == 0u) pos = total;
     }
-    for (std::uint32_t b : kBindablePadButtons) {
+    for (std::uint32_t b : choices) {
         if ((forbidden_mask & b) == 0 || b == cur) {
             ++total;
             if (b == cur) pos = total;
         }
     }
     return {pos, total};
+}
+
+std::uint32_t cycle_pad_button(std::uint32_t cur, int dir, bool allow_off, std::uint32_t forbidden_mask) {
+    return cycle_pad_from(kBindablePadButtons, cur, dir, allow_off, forbidden_mask);
+}
+
+std::pair<std::size_t, std::size_t> pad_button_pos(std::uint32_t cur, bool allow_off, std::uint32_t forbidden_mask) {
+    return pad_pos_from(kBindablePadButtons, cur, allow_off, forbidden_mask);
 }
 
 std::uint8_t cycle_key_binding(std::uint8_t cur, int dir, bool allow_off, const std::array<std::uint8_t, 5>& used) {
@@ -284,6 +303,8 @@ std::string_view pause_tab_label(PauseTab tab) {
             return "TRANSMISSION";
         case PauseTab::Performance:
             return "PERFORMANCE";
+        case PauseTab::Exhaust:
+            return "EXHAUST";
         case PauseTab::Assists:
             return "ASSISTS";
         case PauseTab::HudGauges:
@@ -306,7 +327,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::StartManual,
      {"Start Mode", "STARTUP TRANSMISSION MODE",
       "Choose the mode active when you start a session: Native Auto, Real Auto (PRND), or Manual.",
-      "Switch modes anytime with Shift Up + Shift Down (or keyboard toggle).", "GEARBOX & CLUTCH", false, false, true}},
+      "Switch modes anytime with Shift Up + Shift Down (or keyboard toggle).", "MODE & STARTUP", false, false, true}},
     {PauseRow::RealAutoMode,
      {"3-Mode Cycle (Real Auto)", "3-MODE CYCLE (PRND REAL AUTO)",
       "Cycles through 3 modes: Native Auto -> Real Auto (PRND) -> Manual.",
@@ -321,7 +342,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::RequireClutchToShift,
      {"Require Clutch to Shift", "REQUIRE CLUTCH TO SHIFT",
       "Refuses manual gear changes unless the clutch button is held down.",
-      "Great for realistic stick-shift driving with LB or keyboard Shift.", "", false, true, false}},
+      "Great for realistic stick-shift driving with LB or keyboard Shift.", "MANUAL & CLUTCH", false, true, false}},
     {PauseRow::AutoDownshiftFirst,
      {"Auto-Downshift to 1st", "AUTO-DOWNSHIFT TO 1ST ON STOP",
       "In manual mode, braking to a sudden stop automatically drops back into 1st gear.",
@@ -347,10 +368,9 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Slide all the way left to turn Off and allow money-shifts.", "", true, false, false}},
     {PauseRow::AutoFastShifts,
      {"Auto Fast Shifts", "REAL AUTO FAST SHIFTS", "Snappier shift timing when driving in Real Auto (D) mode.",
-      "Eliminates sluggish stock upshift pauses without altering Native Auto.", "REAL AUTO UPGRADES", false, true,
-      false}},
+      "Eliminates sluggish stock upshift pauses without altering Native Auto.", "", false, true, false}},
     {PauseRow::AutoTempManual,
-     {"Temp Manual in Auto", "TEMPORARY MANUAL OVERRIDE (STOCK AUTO)",
+     {"Temp Manual in Stock Auto", "TEMPORARY MANUAL OVERRIDE (STOCK AUTO)",
       "Tap Shift Up or Shift Down while in Native Auto to temporarily hold a chosen gear (D-MAN).",
       "Returns to automatic shifting after 6 seconds of steady cruising or coming to a stop.", "", false, true, false}},
     {PauseRow::AutoHoldGear,
@@ -361,17 +381,18 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::AutoSportMode,
      {"Sport Mode (PRNDS)", "REAL AUTO SPORT MODE (P R N D S)",
       "Appends Sport (S) after Drive (D). D cruises calmly like stock auto while S gets the upgrades.",
-      "S activates Fast Shifts, Hold Gear on Coast, and open exhaust valves (+3.5 dB).", "", false, true, false}},
+      "S activates Fast Shifts, Hold Gear on Coast, and open exhaust valves (+3.5 dB).", "AUTOMATIC & SPORT", false,
+      true, false}},
     {PauseRow::IdleCreep,
      {"Idle Creep", "IDLE CREEP", "Gentle automatic creep in 1st, 2nd, and Reverse when off brakes and clutch.",
-      "Disabled automatically in Park (P) and 3rd+ gears.", "SHIFT & COAST FEEL", false, true, false}},
+      "Disabled automatically in Park (P) and 3rd+ gears.", "", false, true, false}},
     {PauseRow::CreepStrength,
      {"Creep Strength", "CREEP STRENGTH", "Scales how strongly the car pulls forward or backward during idle creep.",
       "Range 0.2x to 2.0x (default 1.0x).", "", true, false, false, true}},
     {PauseRow::ShiftThrottleCut,
      {"Shift Throttle Cut", "SHIFT THROTTLE CUT",
       "Briefly cuts engine throttle during manual upshifts for a crisp rev drop.",
-      "Toggle Off for full flat-foot shifting.", "", false, true, false}},
+      "Toggle Off for full flat-foot shifting.", "SHIFT & COAST FEEL", false, true, false}},
     {PauseRow::ShiftThrottleCutMs,
      {"Shift Cut Duration", "SHIFT CUT DURATION", "How long throttle is cut on each manual upshift (20 ms to 500 ms).",
       "Default 120 ms. Shorter feels snappier; longer drops revs further.", "", true, false, false, true}},
@@ -387,8 +408,8 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::RealWorldTunes,
      {"Real-World Vehicle Tunes", "REAL-WORLD VEHICLE TUNES (176 CARS)",
       "Reshapes gear ratios & torque curves for 176 vehicles to match real-world 0-60 & top speeds.",
-      "Stacks with mod-shop upgrades. Restores stock automatically in mod shops or when Off.", "VEHICLE TUNING", false,
-      true, false}},
+      "Stacks with mod-shop upgrades. Restores stock automatically in mod shops or when Off.", "TUNING & CHASSIS",
+      false, true, false}},
     {PauseRow::TyreHeat,
      {"Tyre Heat Simulation", "TYRE HEAT SIMULATION",
       "Sustained wheelspin and hard sliding heat individual tyres, softening grip by up to 15%.",
@@ -417,16 +438,18 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::RevLimiter,
      {"Rev Limiter Style", "REV LIMITER STYLE",
       "Stock: game default | Soft: smooth ceiling | Hard: crisp bouncing fuel cut.",
-      "Hard cut pairs with Exhaust Pops & Backfire Flames at redline.", "REVVING & EXHAUST", false, false, true}},
+      "Hard cut pairs with Exhaust Pops & Backfire Flames at redline.", "REV LIMITER & ENGINE", false, false, true}},
     {PauseRow::FreeRevAudio,
      {"Free-Rev Audio Pitch", "FREE-REV NEUTRAL AUDIO",
       "Drives smooth engine audio pitch when revving in Neutral, Park, or clutch-in.",
       "No lugging or silent revs when the drivetrain is decoupled.", "", false, true, false}},
+
+    // ---- TAB 2: EXHAUST ----
     {PauseRow::ExhaustVolumeBoost,
      {"Exhaust Volume Boost", "NATIVE EXHAUST VOLUME BOOST",
       "Boosts the car's native continuous exhaust & engine volume (0.0 to 8.0 dB).",
-      "Sport (S) mode also opens exhaust valves (+3.5 dB). Leaves Exhaust Dynamics pops untouched.", "", true, false,
-      false}},
+      "Sport (S) mode also opens exhaust valves (+3.5 dB). Leaves Exhaust Dynamics pops untouched.",
+      "VOLUME & ACOUSTICS", true, false, false}},
     {PauseRow::ExhaustOnStock,
      {"Allow Exhaust FX on Stock", "ALLOW EXHAUST FX ON STOCK CARS",
       "Allow pops, burbles & flames on cars without at least a Stage 1 Engine upgrade.",
@@ -439,7 +462,8 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::ExhaustPops,
      {"Exhaust Pops & Bangs", "EXHAUST POPS & BANGS (SHIFTS, LIFT & LIMITER)",
       "Fires loud native bangs + your car's own/mod-shop flames on shifts, lift-offs & limiter.",
-      "Uses the game's native exhaust event so mod-shop flame colors stay untouched.", "", false, true, false}},
+      "Uses the game's native exhaust event so mod-shop flame colors stay untouched.", "POPS & BANGS", false, true,
+      false}},
     {PauseRow::ExhaustPopMin,
      {"Pops Min (Shift)", "MINIMUM POPS PER BURST", "Minimum pops fired per qualifying shift or lift-off (0 to 6).",
       "Set 0..Max so some shifts/lifts stay quiet while others fire up to Max pops.", "", true, false, false, true}},
@@ -473,7 +497,8 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::OverrunBurble,
      {"Overrun Burble on Lift", "OVERRUN BURBLE ON LIFT (OFF-THROTTLE)",
       "Plays audio-only off-throttle exhaust crackles & burbles when you lift off the gas.",
-      "Zero flames; pair with Exhaust Pops & Bangs or Exhaust Flames if you want visuals.", "", false, true, false}},
+      "Zero flames; pair with Exhaust Pops & Bangs or Exhaust Flames if you want visuals.", "OVERRUN BURBLE", false,
+      true, false}},
     {PauseRow::BurbleMaxPops,
      {"Burble Max Pops", "MAX BURBLE POPS PER LIFT",
       "Maximum number of crackle pops fired during a single throttle lift-off (1 to 12).",
@@ -496,8 +521,8 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::ExhaustFlames,
      {"Exhaust Flames", "SUPPLEMENTAL TAILPIPE FLAMES",
       "Adds stock exhaust flames for cars that don't spit flames natively (Off / Quickshift / Backfire).",
-      "Leave Off if your car already has mod-shop colored flames (use Exhaust Pops & Bangs instead).", "", false, false,
-      true}},
+      "Leave Off if your car already has mod-shop colored flames (use Exhaust Pops & Bangs instead).", "FLAMES & SMOKE",
+      false, false, true}},
     {PauseRow::ExhaustFlameScale,
      {"Flame Size", "EXHAUST FLAME SCALE", "Scales the native exhaust flame particle size (25% to 200%).",
       "Default 100%. Applies live to every exhaust outlet on the vehicle.", "", true, false, false, true}},
@@ -509,11 +534,12 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Exhaust Smoke", "EXHAUST SMOKE", "Emits exhaust smoke puffs on Free Rev or Under Heavy Load.",
       "Extra-thick plumes on heavy diesel trucks and commercial vehicles.", "", false, false, true}},
 
-    // ---- TAB 2: ASSISTS ----
+    // ---- TAB 3: ASSISTS ----
     {PauseRow::TcsMode,
      {"Traction Control (TCS)", "TRACTION CONTROL (TCS)",
       "Monitors grounded driven-wheel slip (FWD/RWD/AWD) with 20 MPH launch exemption.",
-      "Sport: playful slip | Full: tight grip. Auto-pauses during burnouts.", "DRIVING ASSISTS", false, false, true}},
+      "Sport: playful slip | Full: tight grip. Auto-pauses during burnouts.", "TRACTION & STABILITY", false, false,
+      true}},
     {PauseRow::EscMode,
      {"Stability Control (ESC)", "ELECTRONIC STABILITY CONTROL",
       "Detects oversteer slides and brakes the outer front wheel to stabilize.",
@@ -533,7 +559,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::AutoClutchArmed,
      {"Auto-Clutch When Armed", "AUTO-CLUTCH WHEN ARMED",
       "Returns the clutch button (LB) to the game for drive-by aiming when armed.",
-      "Phone use, carjacking, and grapples are also automatically protected.", "REALISM & SAFETY", false, true, false}},
+      "Phone use, carjacking, and grapples are also automatically protected.", "COMBAT & REALISM", false, true, false}},
     {PauseRow::AutoSwitchWeaponManual,
      {"Auto-Switch on Weapon", "AUTO-SWITCH TO AUTO WHEN ARMED",
       "Temporarily switches Manual -> Native Auto while a weapon is equipped in a vehicle.",
@@ -1146,14 +1172,14 @@ void append_hud_layout_rows(const Config& cfg, std::vector<PauseRow>& rows) {
 }
 
 void append_transmission_rows(const Config& cfg, std::vector<PauseRow>& rows) {
-    rows.insert(rows.end(),
-                {PauseRow::StartManual, PauseRow::RealAutoMode, PauseRow::StartGear, PauseRow::RequireClutchToShift,
-                 PauseRow::AutoDownshiftFirst, PauseRow::ReverseLockoutMoving, PauseRow::AutoParkServiceMenu,
-                 PauseRow::ClutchBite, PauseRow::RevRetention, PauseRow::OverRevLimit, PauseRow::AutoFastShifts,
-                 PauseRow::AutoTempManual, PauseRow::AutoHoldGear, PauseRow::AutoSportMode, PauseRow::IdleCreep});
-    if (cfg.idle_creep) rows.push_back(PauseRow::CreepStrength);
-    rows.push_back(PauseRow::ShiftThrottleCut);
+    rows.insert(rows.end(), {PauseRow::StartManual, PauseRow::RealAutoMode, PauseRow::StartGear,
+                             PauseRow::AutoParkServiceMenu, PauseRow::RequireClutchToShift, PauseRow::ClutchBite,
+                             PauseRow::RevRetention, PauseRow::OverRevLimit, PauseRow::AutoDownshiftFirst,
+                             PauseRow::ReverseLockoutMoving, PauseRow::AutoSportMode, PauseRow::AutoFastShifts,
+                             PauseRow::AutoHoldGear, PauseRow::AutoTempManual, PauseRow::ShiftThrottleCut});
     if (cfg.shift_throttle_cut) rows.push_back(PauseRow::ShiftThrottleCutMs);
+    rows.push_back(PauseRow::IdleCreep);
+    if (cfg.idle_creep) rows.push_back(PauseRow::CreepStrength);
     rows.push_back(PauseRow::EngineBraking);
     rows.push_back(PauseRow::AutoBrakeLights);
 }
@@ -1168,8 +1194,13 @@ void append_performance_rows(const Config& cfg, std::vector<PauseRow>& rows) {
         rows.push_back(PauseRow::LaunchRpmPct);
         rows.push_back(PauseRow::LaunchTurboSpool);
     }
-    rows.insert(rows.end(), {PauseRow::RevLimiter, PauseRow::FreeRevAudio, PauseRow::ExhaustVolumeBoost,
-                             PauseRow::ExhaustOnStock, PauseRow::ExhaustDynamics, PauseRow::ExhaustPops});
+    rows.push_back(PauseRow::RevLimiter);
+    rows.push_back(PauseRow::FreeRevAudio);
+}
+
+void append_exhaust_rows(const Config& cfg, std::vector<PauseRow>& rows) {
+    rows.insert(rows.end(), {PauseRow::ExhaustVolumeBoost, PauseRow::ExhaustDynamics, PauseRow::ExhaustOnStock,
+                             PauseRow::ExhaustPops});
     if (cfg.exhaust_pops) {
         rows.push_back(PauseRow::ExhaustPopMin);
         rows.push_back(PauseRow::ExhaustPopMax);
@@ -1495,7 +1526,7 @@ bool apply_binding_action(Config& cfg, PauseRow row, int dir, bool lr, bool acce
                                              cfg.shift_up | cfg.shift_down | cfg.clutch | cfg.gauge_toggle);
             return true;
         case PauseRow::PadGaugeToggle:
-            cfg.gauge_toggle = cycle_pad_button(cfg.gauge_toggle, dir, true, cfg.hands_off);
+            cfg.gauge_toggle = cycle_pad_from(kBindableGaugePadButtons, cfg.gauge_toggle, dir, true, cfg.hands_off);
             return true;
         case PauseRow::PadHandsOffModeSwitch:
             cfg.hands_off_mode_switch = !cfg.hands_off_mode_switch;
@@ -1759,6 +1790,9 @@ std::vector<PauseRow> PauseMenuState::visible_rows() const {
             break;
         case PauseTab::Performance:
             append_performance_rows(cfg, rows);
+            break;
+        case PauseTab::Exhaust:
+            append_exhaust_rows(cfg, rows);
             break;
         case PauseTab::Assists:
             rows.insert(rows.end(),
@@ -2155,7 +2189,7 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
         case PauseRow::PadHandsOff:
             return pad_button_pos(cfg.hands_off, true, cfg.shift_up | cfg.shift_down | cfg.clutch | cfg.gauge_toggle);
         case PauseRow::PadGaugeToggle:
-            return pad_button_pos(cfg.gauge_toggle, true, cfg.hands_off);
+            return pad_pos_from(kBindableGaugePadButtons, cfg.gauge_toggle, true, cfg.hands_off);
         case PauseRow::KeyShiftUp:
             return key_binding_pos(cfg.keys.up, false,
                                    {cfg.keys.down, cfg.keys.park, cfg.keys.clutch, cfg.keys.toggle, cfg.keys.gauge});
@@ -3123,38 +3157,15 @@ bool apply_exhaust_slider_desc(PauseRow row, PauseRowDesc& out) {
     }
 }
 
-bool apply_assist_desc(PauseRow row, PauseRowDesc& out) {
-    switch (row) {
-        case PauseRow::TcsMode:
-            out.desc2 = "Use {dpad_lr} to choose Off, Sport, or Full traction control.";
-            return true;
-        case PauseRow::EscMode:
-            out.desc2 = "Use {dpad_lr} to choose Off, Sport, or Full stability control.";
-            return true;
-        case PauseRow::DriftAssist:
-            out.desc2 = "Use {dpad_lr} to choose Off, Light, Balanced, or Strong drift assist.";
-            return true;
-        case PauseRow::TriggerGripFeedback:
-            out.desc2 = "Use {dpad_lr} to choose Off, Subtle, Realistic, or Strong trigger haptics.";
-            return true;
-        default:
-            return false;
-    }
-}
-
 void apply_tuning_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDesc& out) {
-    if (apply_exhaust_slider_desc(row, out) || apply_assist_desc(row, out)) return;
+    if (apply_exhaust_slider_desc(row, out)) return;
     switch (row) {
-        case PauseRow::SpeedUnit:
-            out.desc2 = "Use {dpad_lr} to choose. Applies live and saves to INI.";
-            break;
         case PauseRow::HudStartMode:
-            out.desc2 =
-                is_pad ? ((cfg.hands_off != 0 && cfg.gauge_toggle != 0)
-                              ? "Use {dpad_lr} here. In-game: hold {hands_off} + {gauge_pad}."
-                              : "Use {dpad_lr} here. Bind Hands-Off & Gauge Cycle in Controls.")
-                       : (cfg.keys.gauge != 0 ? "Use {dpad_lr} here. In-game: press {key_gauge} to cycle."
-                                              : "Use {dpad_lr} here. Keyboard gauge key is Off (bind in Controls).");
+            out.desc2 = is_pad ? ((cfg.hands_off != 0 && cfg.gauge_toggle != 0)
+                                      ? "In-game: hold {hands_off} + {gauge_pad} to cycle anytime."
+                                      : "Bind Hands-Off & Gauge Cycle in Controls to cycle in-game.")
+                               : (cfg.keys.gauge != 0 ? "In-game: press {key_gauge} to cycle anytime."
+                                                      : "Keyboard gauge key is Off (bind in Controls).");
             break;
         case PauseRow::HudEditPositions:
             out.desc2 = "Full pixel-accurate X/Y range clamped inside the window. Press {pos_key} or {accept} to open.";
@@ -3166,40 +3177,6 @@ void apply_tuning_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDes
         case PauseRow::ResetDefaults:
             out.desc2 =
                 is_pad ? "Press {accept} to reset immediately." : "Press {accept} or click to reset immediately.";
-            break;
-        case PauseRow::InputModeRow:
-            out.desc2 = "Use {dpad_lr} to switch between Auto, Gamepad, or Keyboard.";
-            break;
-        case PauseRow::EngineBraking:
-            out.desc2 = "Use {dpad_lr} to choose Off, Normal, or Strong off-throttle braking.";
-            break;
-        case PauseRow::RevLimiter:
-            out.desc2 = "Use {dpad_lr} to choose Stock, Soft, or Hard bouncing fuel cut.";
-            break;
-        case PauseRow::ExhaustDynamics:
-            out.desc2 = "Use {dpad_lr} to choose Off, Subtle, Realistic, or Loud exhaust dynamics.";
-            break;
-        case PauseRow::ExhaustFlames:
-            out.desc2 = "Use {dpad_lr} to choose Off, Quickshift, or Backfire supplemental flames.";
-            break;
-        case PauseRow::ExhaustSmoke:
-            out.desc2 = "Use {dpad_lr} to choose Off, Free Rev, or Under Heavy Load smoke.";
-            break;
-        case PauseRow::TempUnitRow:
-            out.desc2 = "Use {dpad_lr} to switch between Celsius and Fahrenheit.";
-            break;
-        case PauseRow::PosSpeedMode:
-        case PauseRow::PosSpeedUnitMode:
-        case PauseRow::PosShiftLightMode:
-        case PauseRow::PosPedalsMode:
-        case PauseRow::PosBoostMode:
-        case PauseRow::PosFuelMode:
-        case PauseRow::PosPreviewMode:
-        case PauseRow::PosSensorsMode:
-        case PauseRow::PosDriftMode:
-        case PauseRow::PosGforceMode:
-        case PauseRow::PosDragMode:
-            out.desc2 = "Use {dpad_lr} to switch between Auto and Custom X/Y placement.";
             break;
         case PauseRow::CreepStrength:
             out.desc2 = "Range 0.2x-2.0x (default 1.0x).";
