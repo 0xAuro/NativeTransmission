@@ -957,7 +957,9 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         set_field<std::int32_t>(gearbox, gb::kEngaged, b.reverse);
         set_field<std::int32_t>(gearbox, gb::kWanted, b.reverse);
     }
-    g_original(gearbox, effective_throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+    // Pass 1.12x top into g_original while gear-locked in Manual so RAGE's gearbox update
+    // doesn't cut torque early at 1.00x nominal top (matching Native Auto's natural ~9.5k peak).
+    g_original(gearbox, effective_throttle, idle, top * 1.12f, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
     if (is_parked) {
         s.gear.store(kDriverGearPark, kRelaxed);
     } else if (is_neutral) {

@@ -45,8 +45,8 @@ inline constexpr float kStallHoldSec = 0.6f;
 inline constexpr float kEngineDamageFloor = 0.10f;         // 10% floor: smoking/struggling, never explodes at 0.0
 inline constexpr float kRedlineGraceSec = 4.0f;            // sustained lower-gear limiter hold before wear begins
 inline constexpr float kUnloadedRedlineGraceSec = 3.0f;    // neutral/park/clutch/handbrake rev-bomb grace
-inline constexpr float kOverRevGraceSec = 0.35f;           // mechanical over-rev (> 102% top_rpm) grace
-inline constexpr float kMechanicalOverRevShare = 1.02f;    // > 102% of top_rpm = true mechanical overspin
+inline constexpr float kOverRevGraceSec = 0.35f;           // mechanical over-rev (> 114% top_rpm) grace
+inline constexpr float kMechanicalOverRevShare = 1.14f;    // > 114% of nominal top_rpm = true mechanical overspin
 inline constexpr float kRedlineWearMinThrottle = 0.35f;    // must actually be on gas (coasting/engine-braking is safe)
 inline constexpr float kRedlineBasePerSec = 0.004f;        // 0.4%/sec at scale 1.0 (~4% per 10s on limiter)
 inline constexpr float kMoneyShiftBase = 0.010f;           // 1.0% one-shot hit for an over-revving downshift
