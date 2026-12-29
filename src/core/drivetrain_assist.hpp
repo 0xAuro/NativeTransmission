@@ -5,6 +5,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
@@ -181,13 +182,73 @@ struct ClutchBiteState {
     }
 };
 
-// ---- Traction Control (TCS / ASR) & ESC / Power-Slide Protection ------------
+// ---- Traction Control (TCS / ASR) & ESC / Look-Ahead Drift Assist -----------
+struct WheelSample {
+    float rolling_mps = 0.0f;       // omega * radius (m/s)
+    float longitudinal_mps = 0.0f;  // wheel + 0xb94 ground speed along wheel (m/s)
+    float lateral_mps = 0.0f;       // wheel + 0xb90 lateral scrub speed (m/s)
+    bool grounded = false;          // wheel + 0xa0 contact count > 0
+    bool driven = false;            // (wheel + 0x1198) & 0x10 != 0
+    bool valid = false;
+};
+
 struct WheelSpeeds {
     float fl = 0.0f;
     float fr = 0.0f;
     float rl = 0.0f;
     float rr = 0.0f;
     bool valid = false;
+    std::array<WheelSample, 8> samples{};
+    std::uint8_t sample_count = 0;
+};
+
+struct TcsOutput {
+    float throttle_scale = 1.0f;  // 0..1 cap on driver's throttle
+    float worst_slip = 0.0f;      // 0..1 worst grounded driven-wheel forward slip ratio
+    bool active = false;
+};
+
+// Physics-accurate per-wheel Traction Control (ported from DriveLab, MIT License):
+// evaluates grounded driven wheels only (supports FWD/RWD/AWD), exempts standing launches
+// below 20 MPH so launches never bog, and uses fast 30 ms attack / smooth 280 ms release.
+struct TractionControlState {
+    float scale = 1.0f;
+
+    TcsOutput step(AssistLevel level, bool burnout_active, float raw_rt, const WheelSpeeds& wheels, float dt_sec);
+
+    void reset() noexcept { scale = 1.0f; }
+};
+
+// Signed body slip angle in degrees from local vehicle velocity (local_vx = right, local_vy = forward).
+// Positive when travelling to the right of the nose (matching right-stick/steer sign); 0 when reversing.
+float compute_body_slip_angle_deg(float local_vx, float local_vy) noexcept;
+
+struct DriftAssistOutput {
+    float steer_scale = 1.0f;   // 0.45..1.00 (always 1.00 when counter-steering out of a slide)
+    float throttle_cap = 1.0f;  // 0.30..1.00 (cut halved while actively counter-steering)
+    bool active = false;
+};
+
+// Look-Ahead Drift Assist (ported from DriveLab, MIT License):
+// tracks body slip angle + 0.25 s slip-rate look-ahead above 25-45 MPH, eases throttle and
+// further-into-slide steering to prevent spinouts, and passes counter-steering 100% untouched.
+struct DriftAssistState {
+    float steer_scale = 1.0f;
+    float throttle = 1.0f;
+    float last_body = -1.0f;
+    float rate = 0.0f;
+    bool active = false;
+
+    DriftAssistOutput step(DriftAssistLevel level, bool permitted, float raw_rt, float speed_ms, float slip_angle_deg,
+                           float steering_x, float dt_sec);
+
+    void reset() noexcept {
+        steer_scale = 1.0f;
+        throttle = 1.0f;
+        last_body = -1.0f;
+        rate = 0.0f;
+        active = false;
+    }
 };
 
 struct AssistOutput {

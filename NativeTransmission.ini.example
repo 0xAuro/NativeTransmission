@@ -129,6 +129,9 @@ exhaust_smoke = off
 tcs_mode = off
 esc_mode = off
 
+; Look-Ahead Drift Assist: off, light, balanced, or strong.
+drift_assist = off
+
 ; Yield gear lock and trim torque during uncontrolled power slides.
 power_slide_protection = false
 

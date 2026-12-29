@@ -331,8 +331,9 @@ struct SharedState {
     std::atomic<bool> launch_staged{false};          // Launch Control actively holding staging RPM
     std::atomic<bool> launch_ready{false};           // Launch Control ready for release
     std::atomic<bool> burnout_active{false};
-    std::atomic<bool> tcs_active{false};       // TCS actively trimming torque
-    std::atomic<bool> esc_active{false};       // ESC actively intervening
+    std::atomic<bool> tcs_active{false};           // TCS actively trimming torque
+    std::atomic<bool> esc_active{false};           // ESC actively intervening
+    std::atomic<bool> drift_assist_active{false};  // Look-Ahead Drift Assist actively catching a slide
     std::atomic<bool> yield_gear_lock{false};  // Power-Slide Protection: temporarily yield gear lock during deep slide
     std::atomic<bool> truck_low_range{false};  // Heavy truck low range active
     std::atomic<bool> truck_split_hi{false};   // Heavy truck splitter high active
@@ -345,6 +346,10 @@ struct SharedState {
     AtomicFloat launch_throttle_cut;   // 0..1 active Launch Control staging/ramp throttle cut (0 = none, 1 = full cut)
     AtomicFloat launch_target_rpm;     // > 0: direct engine RPM target for 2-step staging / post-launch anti-bog floor
     AtomicFloat rev_retention_floor;   // 0..0.38 Manual-mode rev-retention throttle floor during shifts/clutch catch
+    AtomicFloat steer_x;               // -1..+1 live steering input (+1 = right) from controller
+    AtomicFloat drift_steer_scale;     // 0.45..1.00 Look-Ahead Drift Assist steering scale (1.0 when counter-steering)
+    AtomicFloat assist_throttle_cut;   // 0..1 combined TCS / ESC / Drift Assist throttle cut for pad triggers
+    AtomicFloat driven_wheel_slip;     // 0..1 worst grounded driven-wheel slip ratio (for TCS & trigger haptics)
     AtomicFloat boost_psi;             // current turbo boost (PSI)
     AtomicFloat boost_peak_psi;        // session peak boost (PSI)
     std::atomic<bool> turbo_fitted{false};
@@ -461,6 +466,7 @@ struct SharedState {
     std::atomic<std::uint8_t> live_exhaust_smoke{0};
     std::atomic<std::uint8_t> live_tcs_mode{0};
     std::atomic<std::uint8_t> live_esc_mode{0};
+    std::atomic<std::uint8_t> live_drift_assist{0};
     std::atomic<bool> live_power_slide_protection{false};
     std::atomic<std::uint8_t> live_truck_range_splitter{0};
     std::atomic<bool> live_jake_brake{false};
@@ -574,6 +580,10 @@ struct SharedState {
         sport_active.store(false, std::memory_order_relaxed);
         tcs_active.store(false, std::memory_order_relaxed);
         esc_active.store(false, std::memory_order_relaxed);
+        drift_assist_active.store(false, std::memory_order_relaxed);
+        drift_steer_scale.store(1.0f);
+        assist_throttle_cut.store(0.0f);
+        driven_wheel_slip.store(0.0f);
         yield_gear_lock.store(false, std::memory_order_relaxed);
         jake_active.store(false, std::memory_order_relaxed);
         temp_manual_gear.store(0, std::memory_order_relaxed);

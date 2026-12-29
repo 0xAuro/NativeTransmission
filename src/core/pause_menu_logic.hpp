@@ -84,6 +84,7 @@ enum class PauseRow : std::size_t {
     // Tab 2: ASSISTS
     TcsMode,
     EscMode,
+    DriftAssist,
     PowerSlideProtection,
     AutoClutchArmed,
     AutoSwitchWeaponManual,

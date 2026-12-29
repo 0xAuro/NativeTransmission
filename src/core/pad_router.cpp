@@ -6,6 +6,15 @@
 namespace mt {
 namespace {
 constexpr auto kRelaxed = std::memory_order_relaxed;
+
+float compute_pad_throttle_cap(const SharedState& s) noexcept {
+    const float kb_cap = s.kb_soft_active.load(kRelaxed) ? std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f) : 1.0f;
+    const float lc_cut = s.launch_throttle_cut.load();
+    const float lc_cap = (lc_cut > 0.001f) ? std::clamp(1.0f - lc_cut, 0.0f, 1.0f) : 1.0f;
+    const float assist_cut = s.assist_throttle_cut.load();
+    const float assist_cap = (assist_cut > 0.001f) ? std::clamp(1.0f - assist_cut, 0.0f, 1.0f) : 1.0f;
+    return std::min({kb_cap, lc_cap, assist_cap});
+}
 }  // namespace
 
 void PadOwnerTracker::reset() noexcept {
@@ -122,10 +131,7 @@ PadTriggerResult route_pad_triggers(const SharedState& s, std::uint64_t now_ms, 
     const bool clutch_held = s.clutch.load(kRelaxed);
     const bool neutral_held = s.neutral_gear.load(kRelaxed);
     const bool clutch_or_neutral = clutch_held || neutral_held;
-    const float kb_cap = s.kb_soft_active.load(kRelaxed) ? std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f) : 1.0f;
-    const float lc_cut = s.launch_throttle_cut.load();
-    const float lc_cap = (lc_cut > 0.001f) ? std::clamp(1.0f - lc_cut, 0.0f, 1.0f) : 1.0f;
-    const float throttle_cap = std::min(kb_cap, lc_cap);
+    const float throttle_cap = compute_pad_throttle_cap(s);
     const std::int16_t creep = compute_creep_trigger(
         s.live_idle_creep.load(kRelaxed) && !stalled && !kb_pedal_active && !launch_staged && !user_hb,
         clutch_or_neutral, raw_lt, speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked,

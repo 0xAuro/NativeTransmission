@@ -161,19 +161,39 @@ void on_wheel_read_seh(std::uintptr_t rsi, std::uintptr_t r14) {
         const std::uintptr_t body = rd<std::uintptr_t>(rsi, 16);
         if (!ptr_ok(fixed) || body != r14) return;
         const int count = rd<int>(fixed, 0x64);
-        if (count < 4 || count > 16) return;
+        if (count < 2 || count > 16) return;
+        const int limit = std::min(count, 8);
+        WheelSpeeds next{};
         float lin[4]{};
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < limit; ++i) {
             const std::uintptr_t info = rd<std::uintptr_t>(fixed, 0x2e8 + 8 * static_cast<std::size_t>(i));
             const std::uintptr_t wheel = rd<std::uintptr_t>(body, 0x1270 + 8 * static_cast<std::size_t>(i));
             if (!ptr_ok(info) || !ptr_ok(wheel)) return;
             const float radius = rd<float>(info, 0x1290);
             const float omega = rd<float>(wheel, 0x14);
             if (!std::isfinite(radius) || !std::isfinite(omega) || radius <= 0.05f || radius > 4.0f) return;
-            lin[i] = omega * radius;
+            const float rolling = omega * radius;
+            if (i < 4) lin[i] = rolling;
+            const float along = rd<float>(info, 0xb94);
+            const float across = rd<float>(info, 0xb90);
+            const std::uint32_t contacts = rd<std::uint32_t>(info, 0xa0);
+            const std::uint32_t flags = rd<std::uint32_t>(info, 0x1198);
+            WheelSample& ws = next.samples[static_cast<std::size_t>(i)];
+            ws.rolling_mps = rolling;
+            ws.longitudinal_mps = (std::isfinite(along) && std::fabs(along) < 400.0f) ? along : 0.0f;
+            ws.lateral_mps = (std::isfinite(across) && std::fabs(across) < 400.0f) ? across : 0.0f;
+            ws.grounded = contacts != 0u;
+            ws.driven = (flags & 0x10u) != 0u;
+            ws.valid = true;
+            next.sample_count = static_cast<std::uint8_t>(i + 1);
         }
+        next.fl = lin[0];
+        next.fr = lin[1];
+        next.rl = lin[2];
+        next.rr = lin[3];
+        next.valid = (count >= 4);
         if (!g_wheel_lock.test_and_set(std::memory_order_acquire)) {
-            g_wheels = {lin[0], lin[1], lin[2], lin[3], true};
+            g_wheels = next;
             g_wheels_ms = GetTickCount64();
             g_wheel_lock.clear(std::memory_order_release);
         }
