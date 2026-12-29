@@ -77,9 +77,6 @@ launch_trigger = brake_gas
 launch_rpm_pct = 0.55
 launch_turbo_spool = true
 
-; Standing burnout mode: off, two_pedal, or line_lock.
-burnout_mode = off
-
 ; Rev limiter feel: stock, soft, or hard.
 rev_limiter = stock
 

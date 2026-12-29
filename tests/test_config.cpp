@@ -234,14 +234,18 @@ TEST_CASE(
         "prompt_y = 86.4\n\n"
         "; Master toggle: false loads without hooks.\n"
         "enabled = true\n\n"
+        "; Standing burnout mode: off, two_pedal, or line_lock.\n"
+        "burnout_mode = line_lock\n\n"
         "; Keep custom user notes untouched.\n"
         "my_custom_note = keep_me\n";
 
     const auto synced = append_missing_ini_keys(old);
     REQUIRE(synced.has_value());
     CHECK(synced->added_keys.empty());
-    CHECK(synced->removed_keys.size() == 3u);
+    CHECK(synced->removed_keys.size() == 4u);
     CHECK(synced->text.find("enabled = true") == std::string::npos);
+    CHECK(synced->text.find("burnout_mode = line_lock") == std::string::npos);
+    CHECK(synced->text.find("Standing burnout mode") == std::string::npos);
     CHECK(synced->text.find("prompt_x = 98") == std::string::npos);
     CHECK(synced->text.find("prompt_y = 86.4") == std::string::npos);
     CHECK(synced->text.find("Master toggle") == std::string::npos);

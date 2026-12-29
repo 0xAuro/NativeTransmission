@@ -1031,7 +1031,7 @@ constexpr IniTemplateEntry kIniTemplate[] = {
 // Explicitly retired keys pruned automatically from outdated NativeTransmission.ini files.
 // Unknown/custom user keys not listed here are never removed.
 constexpr std::string_view kDeprecatedIniKeys[] = {
-    "enabled", "prompt_x", "prompt_y", "hud_widgets_x", "hud_widgets_y", "hud_perf_x", "hud_perf_y",
+    "enabled", "prompt_x", "prompt_y", "hud_widgets_x", "hud_widgets_y", "hud_perf_x", "hud_perf_y", "burnout_mode",
 };
 
 bool is_section_divider_comment(std::string_view trimmed) {
