@@ -173,8 +173,8 @@ struct TriggerOut {
 inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt, bool in_reverse, float road_speed_ms,
                                         std::int16_t creep_trigger = 0, bool parked = false, bool clutch = false,
                                         std::optional<float> forward_speed_ms = std::nullopt,
-                                        bool burnout_two_pedal = false, bool has_reverse_gear = true,
-                                        bool burnout_line_lock = false, float throttle_cap = 1.0f) {
+                                        bool burnout_active = false, bool has_reverse_gear = true,
+                                        float throttle_cap = 1.0f) {
     const float signed_spd =
         forward_speed_ms.has_value() ? *forward_speed_ms : (in_reverse ? -road_speed_ms : road_speed_ms);
     const bool moving_fwd = signed_spd > kStoppedSpeedMs;
@@ -201,8 +201,7 @@ inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt
     const std::int16_t coast_floor = (clutch && !braking) ? kClutchCoastRt : std::int16_t{0};
     const std::int16_t floor_rt = creep_trigger > coast_floor ? creep_trigger : coast_floor;
     if (braking) {
-        if (burnout_line_lock && raw_rt >= 19000) return {std::int16_t{0}, raw_rt};
-        if (burnout_two_pedal && raw_rt >= 19000) return {raw_lt, raw_rt};
+        if (burnout_active && raw_rt >= 19000) return {raw_lt, raw_rt};
         if (!has_reverse_gear) return {raw_lt, eff_rt};
         if (moving_fwd) return {raw_lt, eff_rt};
         if (moving_bwd) {
@@ -335,7 +334,6 @@ struct KbKeyRoute {
     bool in_reverse = false;
     bool parked = false;
     bool burnout_active = false;
-    bool burnout_line_lock = false;
     float road_speed_ms = 0.0f;
     std::optional<float> forward_speed_ms = std::nullopt;
     float stop_thresh_ms = kKbStopThreshMs;
@@ -378,8 +376,6 @@ inline std::size_t transform_gameinput_keys(GameInputKeyEntry* keys, std::size_t
         } else if (has_w) {
             w_act = KeyAction::SwapToS;
         }
-    } else if (r.burnout_line_lock && has_w && has_s) {
-        s_act = KeyAction::Drop;
     } else if (has_s && !r.burnout_active && (stopped || moving_bwd)) {
         s_act = KeyAction::Drop;
     }

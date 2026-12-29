@@ -20,9 +20,6 @@
 ; Startup transmission mode: native_auto, real_auto (PRND), or manual.
 start_mode = native_auto
 
-; Legacy boolean mirror of start_mode = manual.
-start_manual = false
-
 ; 3-step transmission toggle: Native Auto -> Real Auto (PRND) -> Manual.
 real_auto_mode = true
 
@@ -77,9 +74,6 @@ launch_trigger = brake_gas
 launch_rpm_pct = 0.55
 launch_turbo_spool = true
 
-; Standing burnout mode: off, two_pedal, or line_lock.
-burnout_mode = off
-
 ; Rev limiter feel: stock, soft, or hard.
 rev_limiter = stock
 
@@ -91,7 +85,7 @@ free_rev_audio = false
 exhaust_on_stock = false
 
 ; Exhaust acoustic dynamics (tunnel, underpass, and wall echo/bass on pops & bangs): off, subtle, realistic, or loud.
-exhaust_dynamics = subtle
+exhaust_dynamics = realistic
 
 ; Native exhaust pop/bang audio event on high-RPM shifts and redline.
 exhaust_pops = false

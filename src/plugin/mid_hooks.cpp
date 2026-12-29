@@ -216,21 +216,15 @@ void on_wheel_brake_seh(std::uintptr_t rsi, const WheelBrakeCmd& cmd) {
             if (!ptr_ok(info) || !ptr_ok(wheel)) continue;
             const float radius = rd<float>(info, 0x1290);
             if (!(radius > 0.05f && radius < 4.0f)) continue;
-            if (cmd.line_lock) {
-                // Line-lock: hold front wheels dead still (0 rad/s) while rear wheels spin freely.
-                *reinterpret_cast<float*>(wheel + 0x0c) = 0.0f;
-                *reinterpret_cast<float*>(wheel + 0x14) = 0.0f;
-            } else {
-                // ESC outer-wheel angular speed clamp
-                const float slip_factor = 1.0f - std::clamp(cmd.esc_strength, 0.05f, 0.35f);
-                const float cap = std::max(0.0f, cmd.vehicle_speed_ms * slip_factor / radius);
-                const float cur_omega = rd<float>(wheel, 0x14);
-                const float cur_drive = rd<float>(wheel, 0x0c);
-                const float next_omega = std::clamp(cur_omega, -cap, cap);
-                const float next_drive = std::clamp(cur_drive, -cap - next_omega, cap - next_omega);
-                if (next_drive != cur_drive) *reinterpret_cast<float*>(wheel + 0x0c) = next_drive;
-                if (next_omega != cur_omega) *reinterpret_cast<float*>(wheel + 0x14) = next_omega;
-            }
+            // ESC outer-wheel angular speed clamp
+            const float slip_factor = 1.0f - std::clamp(cmd.esc_strength, 0.05f, 0.35f);
+            const float cap = std::max(0.0f, cmd.vehicle_speed_ms * slip_factor / radius);
+            const float cur_omega = rd<float>(wheel, 0x14);
+            const float cur_drive = rd<float>(wheel, 0x0c);
+            const float next_omega = std::clamp(cur_omega, -cap, cap);
+            const float next_drive = std::clamp(cur_drive, -cap - next_omega, cap - next_omega);
+            if (next_drive != cur_drive) *reinterpret_cast<float*>(wheel + 0x0c) = next_drive;
+            if (next_omega != cur_omega) *reinterpret_cast<float*>(wheel + 0x14) = next_omega;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }

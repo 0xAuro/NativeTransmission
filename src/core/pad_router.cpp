@@ -129,8 +129,7 @@ PadTriggerResult route_pad_triggers(const SharedState& s, std::uint64_t now_ms, 
         s.live_creep_strength.load());
     const TriggerOut routed = route_manual_triggers(
         raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral && !launch_staged, s.signed_forward_speed(),
-        s.burnout_two_pedal.load(kRelaxed) && !launch_staged, s.uses_reverse_gear(),
-        s.burnout_line_lock.load(kRelaxed) && !launch_staged, throttle_cap);
+        s.burnout_active.load(kRelaxed) && !launch_staged, s.uses_reverse_gear(), throttle_cap);
     res.lt = routed.lt;
     res.rt = routed.rt;
     if (s.manual.load(kRelaxed) && !parked && !stalled && !in_rev && raw_lt <= kBrakeCancelRawLt &&

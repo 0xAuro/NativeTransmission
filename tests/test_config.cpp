@@ -187,7 +187,7 @@ TEST_CASE("append_missing_ini_keys preserves order, values, comments, BOM, and C
         "\xEF\xBB\xBF"
         "; custom user header\r\n"
         "[NativeTransmission]\r\n"
-        "Start_Manual = true\r\n"
+        "Start_Mode = manual\r\n"
         "Check_Updates = false\r\n"
         "log = true\r\n"
         "\r\n\r\n";
@@ -196,9 +196,9 @@ TEST_CASE("append_missing_ini_keys preserves order, values, comments, BOM, and C
     CHECK(updated->text.starts_with("\xEF\xBB\xBF; custom user header\r\n"));
     CHECK(updated->text.find("\r\n\r\n\r\n") == std::string::npos);
 
-    // speed_unit belongs between start_manual and check_updates; warn_outdated_vise belongs
+    // speed_unit belongs between start_mode and check_updates; warn_outdated_vise belongs
     // between check_updates and log.
-    const auto pos_start = updated->text.find("Start_Manual = true");
+    const auto pos_start = updated->text.find("Start_Mode = manual");
     const auto pos_speed = updated->text.find("speed_unit = mph");
     const auto pos_check = updated->text.find("Check_Updates = false");
     const auto pos_warn = updated->text.find("warn_outdated_vise = true");
@@ -234,14 +234,24 @@ TEST_CASE(
         "prompt_y = 86.4\n\n"
         "; Master toggle: false loads without hooks.\n"
         "enabled = true\n\n"
+        "; Standing burnout mode: off, two_pedal, or line_lock.\n"
+        "burnout_mode = line_lock\n\n"
+        "; Legacy boolean mirror of start_mode = manual.\n"
+        "start_manual = false\n\n"
+        "; Legacy single pop count.\n"
+        "exhaust_pop_count = 3\n\n"
         "; Keep custom user notes untouched.\n"
         "my_custom_note = keep_me\n";
 
     const auto synced = append_missing_ini_keys(old);
     REQUIRE(synced.has_value());
     CHECK(synced->added_keys.empty());
-    CHECK(synced->removed_keys.size() == 3u);
+    CHECK(synced->removed_keys.size() == 6u);
     CHECK(synced->text.find("enabled = true") == std::string::npos);
+    CHECK(synced->text.find("burnout_mode = line_lock") == std::string::npos);
+    CHECK(synced->text.find("Standing burnout mode") == std::string::npos);
+    CHECK(synced->text.find("start_manual = false") == std::string::npos);
+    CHECK(synced->text.find("exhaust_pop_count = 3") == std::string::npos);
     CHECK(synced->text.find("prompt_x = 98") == std::string::npos);
     CHECK(synced->text.find("prompt_y = 86.4") == std::string::npos);
     CHECK(synced->text.find("Master toggle") == std::string::npos);
@@ -258,7 +268,7 @@ TEST_CASE(
 TEST_CASE("append_missing_ini_keys keeps section divider comments above inserted section keys") {
     const std::string sectioned =
         "[NativeTransmission]\n"
-        "start_manual = false\n"
+        "start_mode = native_auto\n"
         "\n"
         "; --- HUD & Gauge ---\n"
         "; Initial gauge phase\n"

@@ -447,12 +447,8 @@ KeyMatch apply_drivetrain_enum_key(Config& cfg, std::string_view key, std::strin
         return parse_enum_table(cfg.launch_trigger, v, kMap);
     }
     if (key == "burnout_mode") {
-        static constexpr std::pair<std::string_view, BurnoutMode> kMap[] = {
-            {"off", BurnoutMode::Off},           {"two_pedal", BurnoutMode::TwoPedal},
-            {"twopedal", BurnoutMode::TwoPedal}, {"line_lock", BurnoutMode::LineLock},
-            {"linelock", BurnoutMode::LineLock},
-        };
-        return parse_enum_table(cfg.burnout_mode, v, kMap);
+        // Legacy INI key retained as a silent no-op; native two-pedal burnouts always work automatically.
+        return KeyMatch::Ok;
     }
     return KeyMatch::NotMatched;
 }
@@ -634,9 +630,6 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"start_mode",
      "; Startup transmission mode: native_auto, real_auto (PRND), or manual.\n"
      "start_mode = native_auto"},
-    {"start_manual",
-     "; Legacy boolean mirror of start_mode = manual.\n"
-     "start_manual = false"},
     {"real_auto_mode",
      "; 3-step transmission toggle: Native Auto -> Real Auto (PRND) -> Manual.\n"
      "real_auto_mode = true"},
@@ -688,9 +681,6 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"launch_turbo_spool",
      "; Build turbo spool audio while staging on Launch Control.\n"
      "launch_turbo_spool = true"},
-    {"burnout_mode",
-     "; Standing burnout mode: off, two_pedal, or line_lock.\n"
-     "burnout_mode = off"},
     {"free_rev_audio",
      "; Smooth free-rev engine audio pitch in Neutral or with clutch held.\n"
      "free_rev_audio = false"},
@@ -746,7 +736,7 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"exhaust_dynamics",
      "; Exhaust acoustic dynamics (tunnel, underpass, and wall echo/bass on pops & bangs): off, subtle, realistic, or "
      "loud.\n"
-     "exhaust_dynamics = subtle"},
+     "exhaust_dynamics = realistic"},
     {"exhaust_flames",
      "; Supplemental stock tailpipe flames (for cars without native flames): off, quickshift, or backfire.\n"
      "exhaust_flames = off"},
@@ -1038,7 +1028,8 @@ constexpr IniTemplateEntry kIniTemplate[] = {
 // Explicitly retired keys pruned automatically from outdated NativeTransmission.ini files.
 // Unknown/custom user keys not listed here are never removed.
 constexpr std::string_view kDeprecatedIniKeys[] = {
-    "enabled", "prompt_x", "prompt_y", "hud_widgets_x", "hud_widgets_y", "hud_perf_x", "hud_perf_y",
+    "enabled",    "prompt_x",   "prompt_y",     "hud_widgets_x", "hud_widgets_y",
+    "hud_perf_x", "hud_perf_y", "burnout_mode", "start_manual",  "exhaust_pop_count",
 };
 
 bool is_section_divider_comment(std::string_view trimmed) {

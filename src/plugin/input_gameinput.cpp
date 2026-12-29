@@ -411,7 +411,6 @@ KbKeyRoute build_kb_key_route(const SharedState& s, std::uint64_t now) {
     r.in_reverse = s.in_reverse.load(std::memory_order_relaxed);
     r.parked = s.parked.load(std::memory_order_relaxed);
     r.burnout_active = s.burnout_active.load(std::memory_order_relaxed);
-    r.burnout_line_lock = s.burnout_line_lock.load(std::memory_order_relaxed);
     r.road_speed_ms = s.road_speed.load();
     r.forward_speed_ms = s.signed_forward_speed();
     r.stop_thresh_ms = s.brake_hold_active.load(std::memory_order_relaxed) ? 1.5f : kKbStopThreshMs;

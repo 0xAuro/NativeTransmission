@@ -329,10 +329,8 @@ struct SharedState {
     std::atomic<bool> launch_staged{false};          // Launch Control actively holding staging RPM
     std::atomic<bool> launch_ready{false};           // Launch Control ready for release
     std::atomic<bool> burnout_active{false};
-    std::atomic<bool> burnout_line_lock{false};
-    std::atomic<bool> burnout_two_pedal{false};  // Two-pedal or line-lock burnout active
-    std::atomic<bool> tcs_active{false};         // TCS actively trimming torque
-    std::atomic<bool> esc_active{false};         // ESC actively intervening
+    std::atomic<bool> tcs_active{false};       // TCS actively trimming torque
+    std::atomic<bool> esc_active{false};       // ESC actively intervening
     std::atomic<bool> yield_gear_lock{false};  // Power-Slide Protection: temporarily yield gear lock during deep slide
     std::atomic<bool> truck_low_range{false};  // Heavy truck low range active
     std::atomic<bool> truck_split_hi{false};   // Heavy truck splitter high active
@@ -343,6 +341,7 @@ struct SharedState {
     AtomicFloat limiter_throttle_cut;  // 0..1 active rev-limiter fuel cut (0 = none, 1 = full cut)
     AtomicFloat limiter_target_rpm;    // > 0: direct engine RPM cap/bounce target (no dead-pedal cut)
     AtomicFloat launch_throttle_cut;   // 0..1 active Launch Control staging/ramp throttle cut (0 = none, 1 = full cut)
+    AtomicFloat launch_target_rpm;     // > 0: direct engine RPM target for 2-step staging / post-launch anti-bog floor
     AtomicFloat rev_retention_floor;   // 0..0.38 Manual-mode rev-retention throttle floor during shifts/clutch catch
     AtomicFloat boost_psi;             // current turbo boost (PSI)
     AtomicFloat boost_peak_psi;        // session peak boost (PSI)
@@ -431,7 +430,6 @@ struct SharedState {
     std::atomic<std::uint8_t> live_launch_trigger{0};
     AtomicFloat live_launch_rpm_pct;
     std::atomic<bool> live_launch_turbo_spool{true};
-    std::atomic<std::uint8_t> live_burnout_mode{0};
     std::atomic<bool> live_free_rev_audio{false};
     std::atomic<bool> live_exhaust_on_stock{false};
     std::atomic<bool> live_exhaust_pops{false};
@@ -451,7 +449,7 @@ struct SharedState {
     AtomicFloat live_burble_min_rpm_pct;
     AtomicFloat live_burble_min_speed_mph;
     std::atomic<std::uint8_t> live_exhaust_flames{0};
-    std::atomic<std::uint8_t> live_exhaust_dynamics{1};  // 0=Off, 1=Subtle, 2=Realistic, 3=Loud
+    std::atomic<std::uint8_t> live_exhaust_dynamics{2};  // 0=Off, 1=Subtle, 2=Realistic, 3=Loud
     AtomicFloat live_exhaust_flame_scale;
     std::atomic<std::uint32_t> live_exhaust_flame_interval_ms{320};
     std::atomic<std::uint8_t> live_exhaust_smoke{0};
@@ -560,13 +558,12 @@ struct SharedState {
         limiter_throttle_cut.store(0.0f);
         limiter_target_rpm.store(0.0f);
         launch_throttle_cut.store(0.0f);
+        launch_target_rpm.store(0.0f);
         rev_retention_floor.store(0.0f);
         free_rev_norm.store(0.0f);
         launch_staged.store(false, std::memory_order_relaxed);
         launch_ready.store(false, std::memory_order_relaxed);
         burnout_active.store(false, std::memory_order_relaxed);
-        burnout_line_lock.store(false, std::memory_order_relaxed);
-        burnout_two_pedal.store(false, std::memory_order_relaxed);
         tcs_active.store(false, std::memory_order_relaxed);
         esc_active.store(false, std::memory_order_relaxed);
         yield_gear_lock.store(false, std::memory_order_relaxed);

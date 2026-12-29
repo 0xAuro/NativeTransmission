@@ -5,7 +5,7 @@
 <h1 align="center">NativeTransmission</h1>
 
 <p align="center">
-  Standalone <a href="https://github.com/letilav0/VISE">VISE</a> plugin that adds a full drivetrain &amp; transmission suite: 3-mode shifting (Native Auto, Real Auto PRND, and Manual), ratio-based idle creep, launch control, line-lock burnouts, exhaust pops/burbles/flames, TCS/ESC driving assists, heavy truck range/splitter &amp; Jake brake, 12 independently placeable HUD/telemetry widgets, and a 5-tab native Pause Menu with live controller rebinding.
+  Standalone <a href="https://github.com/letilav0/VISE">VISE</a> plugin that adds a full drivetrain &amp; transmission suite: 3-mode shifting (Native Auto, Real Auto PRND, and Manual), ratio-based idle creep, launch control, standing burnouts, exhaust pops/burbles/flames, TCS/ESC driving assists, heavy truck range/splitter &amp; Jake brake, 12 independently placeable HUD/telemetry widgets, and a 5-tab native Pause Menu with live controller rebinding.
 </p>
 
 ---
@@ -100,7 +100,7 @@ Most settings can be tuned live from the 5-tab in-game **Pause Menu -> Native Tr
   - `idle_creep = true`, `creep_strength = 1.0`, `shift_throttle_cut = true`, `shift_throttle_cut_ms = 120`, `engine_braking = off`, `auto_brake_lights = true`.
   - Opt-in Automatic Upgrades: `auto_fast_shifts`, `auto_temp_manual`, `auto_hold_gear` (all `false` by default).
 - **Performance, Exhaust & Sound (all `off`/`false` by default):**
-  - `launch_control` (`off`/`classic`/`sport`/`aggressive`), `launch_rpm_pct`, `launch_turbo_spool`, `burnout_mode` (`off`/`two_pedal`/`line_lock`), `rev_limiter` (`stock`/`soft`/`hard`), `free_rev_audio`.
+  - `launch_control` (`off`/`classic`/`sport`/`aggressive`), `launch_trigger` (`brake_gas`/`handbrake_gas`), `launch_rpm_pct`, `launch_turbo_spool`, `rev_limiter` (`stock`/`soft`/`hard`), `free_rev_audio`.
   - `exhaust_pops` (loud native bangs + car's own/mod-shop flames with min/max burst range, interval, min RPM, frequency), `overrun_burble` (audio-only lift crackles), `exhaust_flames` (`off`/`quickshift`/`backfire` supplemental stock PTFX flames), `exhaust_smoke`.
 - **Assists, Realism & Heavy Trucks:**
   - `tcs_mode`, `esc_mode` (`off`/`sport`/`full`), `power_slide_protection = false`.

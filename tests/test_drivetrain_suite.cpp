@@ -31,18 +31,19 @@ TEST_CASE("LaunchController stages at adaptive RPM and ramps on release") {
     CHECK(released.throttle_cap < 1.0f);
 }
 
-TEST_CASE("evaluate_burnout activates TwoPedal and LineLock appropriately") {
-    const auto off = evaluate_burnout(BurnoutMode::Off, false, false, false, 0.0f, 0.9f, 0.9f, false);
-    CHECK_FALSE(off.active);
+TEST_CASE("evaluate_burnout detects native two-pedal burnouts automatically") {
+    const auto active = evaluate_burnout(false, false, false, 0.5f, 0.9f, 0.8f, false);
+    CHECK(active.active);
+    CHECK(active.suppress_reverse);
 
-    const auto two = evaluate_burnout(BurnoutMode::TwoPedal, false, false, false, 0.5f, 0.9f, 0.8f, false);
-    CHECK(two.active);
-    CHECK(two.suppress_reverse);
-    CHECK_FALSE(two.lock_front_wheels);
+    const auto parked = evaluate_burnout(true, false, false, 0.0f, 0.9f, 0.8f, false);
+    CHECK_FALSE(parked.active);
 
-    const auto ll = evaluate_burnout(BurnoutMode::LineLock, false, false, false, 0.5f, 0.9f, 0.8f, false);
-    CHECK(ll.active);
-    CHECK(ll.lock_front_wheels);
+    const auto fast = evaluate_burnout(false, false, false, 8.0f, 0.9f, 0.8f, false);
+    CHECK_FALSE(fast.active);
+
+    const auto clutch = evaluate_burnout(false, false, false, 0.5f, 0.9f, 0.8f, true);
+    CHECK_FALSE(clutch.active);
 }
 
 TEST_CASE("TCS and ESC intervene on wheel spin and slide angle") {
@@ -362,6 +363,37 @@ TEST_CASE("LaunchController supports HandbrakeGas (A+RT) trigger and forgiving r
     CHECK(out.staged);
     CHECK(out.ready);
     CHECK(out.throttle_cap == doctest::Approx(0.0f));
+    CHECK(out.target_engine_rpm > 0.0f);
+    CHECK(out.target_engine_rpm <= 8000.0f * 0.55f + 1.0f);
+
+    // Release into Aggressive: holds full 100% anti-bog RPM floor when engine dips below target,
+    // never restrains RPM already above floor, and fades out once speed passes speed limit.
+    LaunchController lc_agg;
+    const auto st_agg = lc_agg.step(LaunchMode::Aggressive, 0.60f, true, true, false, false, 0.0f, 1.0f, 0.0f, false,
+                                    4800.0f, 8000.0f, 1000, LaunchTrigger::HandbrakeGas, true);
+    CHECK(st_agg.staged);
+    const auto rel_bog = lc_agg.step(LaunchMode::Aggressive, 0.60f, true, true, false, false, 2.0f, 1.0f, 0.0f, false,
+                                     2200.0f, 8000.0f, 1100, LaunchTrigger::HandbrakeGas, false);
+    CHECK_FALSE(rel_bog.staged);
+    CHECK(rel_bog.target_engine_rpm == doctest::Approx(4800.0f));
+    CHECK(rel_bog.throttle_cap == doctest::Approx(1.0f));
+    // Never caps climbing RPM above floor.
+    const auto rel_high = lc_agg.step(LaunchMode::Aggressive, 0.60f, true, true, false, false, 5.0f, 1.0f, 0.0f, false,
+                                      6000.0f, 8000.0f, 1200, LaunchTrigger::HandbrakeGas, false);
+    CHECK(rel_high.target_engine_rpm < 0.0f);
+    // Speed limit ends the release assist cleanly.
+    const auto rel_done = lc_agg.step(LaunchMode::Aggressive, 0.60f, true, true, false, false, 18.0f, 1.0f, 0.0f, false,
+                                      2200.0f, 8000.0f, 1250, LaunchTrigger::HandbrakeGas, false);
+    CHECK(rel_done.target_engine_rpm < 0.0f);
+
+    // Classic holds a gentler 85% floor and lower initial throttle ramp than Aggressive.
+    LaunchController lc_cls;
+    (void)lc_cls.step(LaunchMode::Classic, 0.60f, true, true, false, false, 0.0f, 1.0f, 0.0f, false, 4800.0f, 8000.0f,
+                      1000, LaunchTrigger::HandbrakeGas, true);
+    const auto cls_rel = lc_cls.step(LaunchMode::Classic, 0.60f, true, true, false, false, 2.0f, 1.0f, 0.0f, false,
+                                     2200.0f, 8000.0f, 1050, LaunchTrigger::HandbrakeGas, false);
+    CHECK(cls_rel.target_engine_rpm == doctest::Approx(4800.0f * 0.85f));
+    CHECK(cls_rel.throttle_cap < 0.80f);
 }
 
 TEST_CASE("step_weapon_auto_switch temporarily switches Manual -> Stock while armed and leaves RealAuto untouched") {

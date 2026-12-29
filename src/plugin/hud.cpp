@@ -736,7 +736,7 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         w.gas = s.effective_driver_gas();
         w.brake = s.driver_brake();
         w.clutch = s.clutch.load(kRelaxed) ? 1.0f : 0.0f;
-        if (s.burnout_active.load(kRelaxed)) w.append_badge("LINE-LOCK ");
+        if (s.burnout_active.load(kRelaxed)) w.append_badge("BURNOUT ");
         if (s.tcs_active.load(kRelaxed)) w.append_badge("TCS ");
         if (s.esc_active.load(kRelaxed)) w.append_badge("ESC ");
         if (s.jake_active.load(kRelaxed)) w.append_badge("JAKE ");

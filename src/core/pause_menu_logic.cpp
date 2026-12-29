@@ -382,8 +382,8 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     // ---- TAB 1: PERFORMANCE ----
     {PauseRow::LaunchControl,
      {"Launch Control", "LAUNCH CONTROL", "Hold Brake/Handbrake (or Clutch) + Gas while stopped to stage launch RPM.",
-      "Post-launch throttle ramp: Classic (55%->100%, 1.1s) | Sport (72%, 0.75s) | Aggressive (88%, 0.4s).",
-      "LAUNCH & BURNOUTS", false, false, true}},
+      "Anti-bog RPM hold on release: Classic (smooth 85%) | Sport (brisk 94%) | Aggressive (full 100%).",
+      "LAUNCH CONTROL", false, false, true}},
     {PauseRow::LaunchTriggerRow,
      {"Launch Trigger", "LAUNCH CONTROL TRIGGER",
       "Choose how to stage Launch Control: {brake} + {throttle} or {handbrake} + {throttle}.",
@@ -396,11 +396,6 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Launch Turbo Spool", "LAUNCH TURBO SPOOL AUDIO",
       "Builds live turbocharger spool audio while staging on Launch Control.",
       "Works on turbo-fitted vehicles using the game's own turbo voice.", "", false, true, false, true}},
-    {PauseRow::BurnoutMode,
-     {"Standing Burnout", "STANDING BURNOUT MODE",
-      "Two-Pedal: hold Brake+Gas in gear without reversing. Line-Lock: clamps front wheels only.",
-      "Set Launch Control to Off for standing burnouts (Launch Control takes priority when stopped).", "", false, false,
-      true}},
     {PauseRow::RevLimiter,
      {"Rev Limiter Style", "REV LIMITER STYLE",
       "Stock: game default | Soft: smooth ceiling | Hard: crisp bouncing fuel cut.",
@@ -1134,8 +1129,8 @@ void append_performance_rows(const Config& cfg, std::vector<PauseRow>& rows) {
         rows.push_back(PauseRow::LaunchRpmPct);
         rows.push_back(PauseRow::LaunchTurboSpool);
     }
-    rows.insert(rows.end(), {PauseRow::BurnoutMode, PauseRow::RevLimiter, PauseRow::FreeRevAudio,
-                             PauseRow::ExhaustOnStock, PauseRow::ExhaustDynamics, PauseRow::ExhaustPops});
+    rows.insert(rows.end(), {PauseRow::RevLimiter, PauseRow::FreeRevAudio, PauseRow::ExhaustOnStock,
+                             PauseRow::ExhaustDynamics, PauseRow::ExhaustPops});
     if (cfg.exhaust_pops) {
         rows.push_back(PauseRow::ExhaustPopMin);
         rows.push_back(PauseRow::ExhaustPopMax);
@@ -1296,9 +1291,6 @@ bool reset_single_pause_row(Config& cfg, PauseRow row) {
             return true;
         case PauseRow::LaunchTriggerRow:
             cfg.launch_trigger = def.launch_trigger;
-            return true;
-        case PauseRow::BurnoutMode:
-            cfg.burnout_mode = def.burnout_mode;
             return true;
         case PauseRow::RevLimiter:
             cfg.rev_limiter = def.rev_limiter;
@@ -1522,9 +1514,6 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
             return true;
         case PauseRow::LaunchTriggerRow:
             cfg.launch_trigger = cycle_enum(cfg.launch_trigger, dir, 2);
-            return true;
-        case PauseRow::BurnoutMode:
-            cfg.burnout_mode = cycle_enum(cfg.burnout_mode, dir, 3);
             return true;
         case PauseRow::RevLimiter:
             cfg.rev_limiter = cycle_enum(cfg.rev_limiter, dir, 3);
@@ -2072,8 +2061,6 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
             return {static_cast<std::size_t>(cfg.launch_control) + 1, 4};
         case PauseRow::LaunchTriggerRow:
             return {static_cast<std::size_t>(cfg.launch_trigger) + 1, 2};
-        case PauseRow::BurnoutMode:
-            return {static_cast<std::size_t>(cfg.burnout_mode) + 1, 3};
         case PauseRow::RevLimiter:
             return {static_cast<std::size_t>(cfg.rev_limiter) + 1, 3};
         case PauseRow::ExhaustDynamics:
@@ -2297,11 +2284,6 @@ const char* launch_mode_label(LaunchMode m) {
     }
 }
 
-const char* burnout_mode_label(BurnoutMode m) {
-    if (m == BurnoutMode::Off) return "Off";
-    return m == BurnoutMode::TwoPedal ? "Two-Pedal" : "Line-Lock";
-}
-
 const char* rev_limiter_label(RevLimiterMode m) {
     if (m == RevLimiterMode::Stock) return "Stock";
     return m == RevLimiterMode::Soft ? "Soft" : "Hard Cut";
@@ -2347,8 +2329,6 @@ std::optional<std::string> format_drivetrain_label(const Config& cfg, PauseRow r
             return cfg.launch_trigger == LaunchTrigger::HandbrakeGas ? "A + RT" : "LT + RT";
         case PauseRow::LaunchRpmPct:
             return fmt_pct(cfg.launch_rpm_pct);
-        case PauseRow::BurnoutMode:
-            return burnout_mode_label(cfg.burnout_mode);
         case PauseRow::RevLimiter:
             return rev_limiter_label(cfg.rev_limiter);
         default:
@@ -2470,7 +2450,6 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     const StartMode eff = (c.start_manual && c.start_mode == StartMode::NativeAuto) ? StartMode::Manual : c.start_mode;
     u.emplace_back("start_mode", eff == StartMode::NativeAuto ? "native_auto"
                                                               : (eff == StartMode::RealAuto ? "real_auto" : "manual"));
-    u.emplace_back("start_manual", ini_bool(eff == StartMode::Manual));
     u.emplace_back("real_auto_mode", ini_bool(c.real_auto_mode));
     u.emplace_back("auto_downshift_first", ini_bool(c.auto_downshift_first));
     u.emplace_back("reverse_lockout_moving", ini_bool(c.reverse_lockout_moving));
@@ -2494,9 +2473,6 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     u.emplace_back("launch_trigger", c.launch_trigger == LaunchTrigger::HandbrakeGas ? "handbrake_gas" : "brake_gas");
     u.emplace_back("launch_rpm_pct", fmt_fixed2(c.launch_rpm_pct));
     u.emplace_back("launch_turbo_spool", ini_bool(c.launch_turbo_spool));
-    u.emplace_back("burnout_mode", c.burnout_mode == BurnoutMode::Off
-                                       ? "off"
-                                       : (c.burnout_mode == BurnoutMode::TwoPedal ? "two_pedal" : "line_lock"));
     u.emplace_back("free_rev_audio", ini_bool(c.free_rev_audio));
     u.emplace_back("exhaust_on_stock", ini_bool(c.exhaust_on_stock));
     u.emplace_back("exhaust_pops", ini_bool(c.exhaust_pops));
@@ -2516,7 +2492,7 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     u.emplace_back("burble_min_speed_mph", fmt_fixed1(c.burble_min_speed_mph));
     static constexpr std::array<const char*, 4> kReverbIni = {"off", "subtle", "realistic", "loud"};
     const auto rev_idx = static_cast<std::size_t>(c.exhaust_dynamics);
-    u.emplace_back("exhaust_dynamics", rev_idx < kReverbIni.size() ? kReverbIni[rev_idx] : "subtle");
+    u.emplace_back("exhaust_dynamics", rev_idx < kReverbIni.size() ? kReverbIni[rev_idx] : "realistic");
     u.emplace_back("exhaust_flames",
                    c.exhaust_flames == ExhaustFlameMode::Off
                        ? "off"
@@ -2915,10 +2891,6 @@ bool apply_drivetrain_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRo
             return true;
         case PauseRow::LaunchControl:
             apply_launch_desc(cfg, is_pad, out);
-            return true;
-        case PauseRow::BurnoutMode:
-            out.desc1 =
-                "Two-Pedal: hold {brake} + {throttle} in gear without reversing. Line-Lock: clamps front wheels.";
             return true;
         case PauseRow::TruckRangeSplitter:
             out.desc1 = "Press {key_l} for Low/High Range (1.55x torque) and {key_k} for Splitter Lo/Hi half-steps.";
