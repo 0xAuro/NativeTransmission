@@ -23,7 +23,6 @@ enum class StartMode : std::uint8_t { NativeAuto = 0, RealAuto = 1, Manual = 2 }
 enum class StartGear : std::uint8_t { First = 0, Neutral = 1, Park = 2 };
 enum class RevLimiterMode : std::uint8_t { Stock = 0, Soft = 1, Hard = 2 };
 enum class EngineBrakeMode : std::uint8_t { Off = 0, Normal = 1, Strong = 2 };
-enum class AutoHoldGearMode : std::uint8_t { Off = 0, NoUpshift = 1, LockGear = 2 };
 enum class LaunchMode : std::uint8_t { Off = 0, Classic = 1, Sport = 2, Aggressive = 3 };
 enum class LaunchTrigger : std::uint8_t { BrakeGas = 0, HandbrakeGas = 1 };
 enum class ExhaustFlameMode : std::uint8_t { Off = 0, Quickshift = 1, Backfire = 2 };
@@ -55,10 +54,11 @@ struct Config {
     EngineBrakeMode engine_braking = EngineBrakeMode::Off;  // off, normal, strong
     bool auto_fast_shifts = false;                          // quicker shift timing in automatic mode
     bool auto_temp_manual = false;                          // temporary manual paddle override while in automatic mode
-    AutoHoldGearMode auto_hold_gear = AutoHoldGearMode::Off;  // coasting hold in Real Auto: off, no_upshift, lock_gear
-    bool auto_sport_mode = false;                             // Real Auto Sport mode (P R N D S)
+    bool auto_hold_gear = false;                            // hold gear in powerband (no early upshifts) in Real Auto
+    bool auto_sport_mode = false;                           // Real Auto Sport mode (P R N D S)
 
     // Performance, launch, burnout & exhaust
+    bool real_world_tunes = false;                           // real-world 176-vehicle gearing & powerband tunes
     LaunchMode launch_control = LaunchMode::Off;             // off, classic, sport, aggressive
     LaunchTrigger launch_trigger = LaunchTrigger::BrakeGas;  // brake_gas (LT+RT) or handbrake_gas (A+RT)
     float launch_rpm_pct = 0.55f;                            // 0.30..0.90 adaptive % of vehicle redline

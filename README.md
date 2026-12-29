@@ -98,9 +98,9 @@ Most settings can be tuned live from the 5-tab in-game **Pause Menu -> Native Tr
   - `start_mode = native_auto` (`native_auto`, `real_auto`, or `manual`), `real_auto_mode = true` (cycles `Native Auto -> Real Auto (PRND) -> Manual` on `X+B` / `=`).
   - `start_gear = first` (`first`, `neutral`, `park`), `require_clutch_to_shift = false`, `auto_downshift_first = true`, `reverse_lockout_moving = true`, `clutch_bite = 0.35`, `rev_retention = true`.
   - `idle_creep = true`, `creep_strength = 1.0`, `shift_throttle_cut = true`, `shift_throttle_cut_ms = 120`, `engine_braking = off`, `auto_brake_lights = true`.
-  - Opt-in Automatic Upgrades: `auto_fast_shifts`, `auto_temp_manual`, `auto_hold_gear` (`off`/`no_upshift`/`lock_gear`), `auto_sport_mode` (`P R N D S` Sport mode with fast shifts, powerband hold & open exhaust valves).
+  - Opt-in Automatic Upgrades: `auto_fast_shifts`, `auto_temp_manual`, `auto_hold_gear`, `auto_sport_mode` (`P R N D S` Sport mode with fast shifts, powerband hold & open exhaust valves).
 - **Performance, Exhaust & Sound (all `off`/`false` by default):**
-  - `launch_control` (`off`/`classic`/`sport`/`aggressive`), `launch_trigger` (`brake_gas`/`handbrake_gas`), `launch_rpm_pct`, `launch_turbo_spool`, `rev_limiter` (`stock`/`soft`/`hard`), `free_rev_audio`, `exhaust_volume_boost` (`0.0`–`8.0 dB`).
+  - `real_world_tunes` (176 real-world vehicle powerband & gearing curves with automatic mod-shop stock restore), `launch_control` (`off`/`classic`/`sport`/`aggressive`), `launch_trigger` (`brake_gas`/`handbrake_gas`), `launch_rpm_pct`, `launch_turbo_spool`, `rev_limiter` (`stock`/`soft`/`hard`), `free_rev_audio`, `exhaust_volume_boost` (`0.0`–`8.0 dB`).
   - `exhaust_pops` (loud native bangs + car's own/mod-shop flames with min/max burst range, interval, min RPM, frequency), `overrun_burble` (audio-only lift crackles), `exhaust_flames` (`off`/`quickshift`/`backfire` supplemental stock PTFX flames), `exhaust_smoke`.
 - **Assists, Realism & Heavy Trucks:**
   - `tcs_mode`, `esc_mode` (`off`/`sport`/`full`), `power_slide_protection = false`.
@@ -127,7 +127,7 @@ NativeTransmission builds directly on the work of:
 - **[Eq-Transmission-control](https://github.com/MonolithBI/Eq-Transmission-control)** by **MonolithBI** (GPL-3.0-or-later) — standalone VISE C++ plugin architecture, SDL3/keyboard hooks, native camera-menu prompt, and ImGui tachometer HUD.
 - **[Manual-6](https://github.com/jackonick/Manual-6)** by **jackonick** (GPL-3.0-or-later) — original manual gearbox logic, game RVA/offset research, and `larp-gauge` dial design.
 - **[Kerosene](https://github.com/ACDevkit/Kerosene)** by **ACDevkit** (MIT) — drivetrain, ECS component accessors, mid-function telemetry/audio/per-wheel brake hooks, launch control, overrun burble, exhaust flame/smoke research, turbo boost & sensor probing, and heavy truck drivetrain ideas (which in turn credits **VIper Manual Transmission** for upstream drivetrain research).
-- **[DriveLab](https://codefloe.com/eswrg1243124srg/DriveLab)** by **DriveLab contributors** (MIT) — native continuous exhaust & engine volume mixer hook (`0x83cad0`).
+- **[DriveLab](https://codefloe.com/eswrg1243124srg/DriveLab)** by **DriveLab contributors** (MIT) — native continuous exhaust & engine volume mixer hook (`0x83cad0`) and real-world 176-vehicle gearing/torque tuning curves & torque-capacity gate sync.
 - **NativeTransmission** enhancements & maintenance — [@0xAuro](https://github.com/0xAuro).
 - **Button prompt icons** — [Kenney Input Prompts](https://kenney.nl/assets/input-prompts) (CC0 1.0 Public Domain), adapted via [@thyaguster](https://github.com/thyaguster) (MIT).
 

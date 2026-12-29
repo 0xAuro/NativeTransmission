@@ -281,62 +281,116 @@ inline StallStep step_stall_state(bool stalled, float stall_sec, bool engine_on,
     return {false, 0.0f, EngineCmd::None};
 }
 
+// Returns true when Hold Gear on Coast (or Sport Mode S) should cap kHighest = engaged
+// to prevent early upshifts:
+// - Off-gas coasting (< 5%): holds current gear (never short-shifts up while decelerating/coasting).
+// - In 2nd+ gear under any throttle: holds current gear until RPM reaches 88% of redline so
+//   neither light cruising throttle nor squeezing/gunning the gas ever triggers an unwanted early
+//   upshift (e.g. 4 -> 5 or 5 -> 6 -> 5).
+// - In 1st gear under gas: holds until 72% redline (light gas) or 88% (firm gas) when RPM is known.
 inline bool should_hold_auto_gear(bool enabled, float driver_gas, float engine_throttle, float driver_brake,
-                                  float road_speed_ms, std::int32_t engaged, std::int32_t first, std::int32_t count) {
-    return enabled && driver_gas < 0.05f && engine_throttle < 0.05f && driver_brake <= kBrakeCancelNorm &&
-           road_speed_ms > 4.0f && engaged >= first && engaged < count;
-}
-
-// Returns true when Hold Gear on Coast should also hold kLowest (preventing
-// coasting downshifts like 6 -> 5 -> 4 at highway speed) while RPM stays safely
-// above idle (>= 28% of redline) so the engine never bogs down as speed drops.
-inline bool should_hold_auto_gear_low(bool hold_gear, float rpm, float top_rpm) {
-    return hold_gear && top_rpm > 100.0f && rpm >= top_rpm * 0.28f;
+                                  float road_speed_ms, std::int32_t engaged, std::int32_t first, std::int32_t count,
+                                  float rpm = 0.0f, float top_rpm = 0.0f) {
+    if (!enabled || driver_brake > kBrakeCancelNorm || road_speed_ms <= 4.0f || engaged < first || engaged >= count) {
+        return false;
+    }
+    if (driver_gas < 0.05f && engine_throttle < 0.05f) {
+        return true;
+    }
+    if (top_rpm <= 100.0f) {
+        return false;
+    }
+    if (engaged > first) {
+        return rpm < top_rpm * 0.97f;
+    }
+    const float first_thresh = (driver_gas >= 0.50f) ? 0.96f : 0.72f;
+    return rpm < top_rpm * first_thresh;
 }
 
 // Returns true when Real Auto fast-shift acceleration should step engaged toward wanted.
-// While hold_gear is active (Hold Gear on Coast), upshifts are blocked; while hold_low is
-// also active, coasting downshifts are blocked until RPM drops near idle.
-inline bool should_auto_fast_shift(bool enabled, bool hold_gear, bool hold_low, float road_speed_ms,
-                                   std::int32_t engaged, std::int32_t wanted, std::int32_t first, std::int32_t count) {
+// Never forces an upshift while hold_gear is active or while RPM is below 95% redline
+// (eliminating premature upshift/downshift hunting when rolling back onto the throttle).
+inline bool should_auto_fast_shift(bool enabled, bool hold_gear, float road_speed_ms, std::int32_t engaged,
+                                   std::int32_t wanted, std::int32_t first, std::int32_t count, float rpm = 0.0f,
+                                   float top_rpm = 0.0f, float driver_gas = 1.0f) {
     if (!enabled || road_speed_ms <= 2.0f || engaged < first || wanted < first || wanted >= count ||
         wanted == engaged) {
         return false;
     }
-    if (hold_gear && wanted > engaged) {
-        return false;
+    if (wanted > engaged) {
+        if (hold_gear) return false;
+        if (top_rpm > 100.0f && rpm < top_rpm * 0.95f) return false;
+        return true;
     }
-    if (hold_low && wanted < engaged) {
-        return false;
-    }
-    return true;
+    // Downshifts: only accelerate genuine firm-throttle kickdowns (>= 70% gas); let the game's
+    // native gearbox handle calm deceleration downshifts smoothly without gear hunting.
+    return driver_gas >= 0.70f;
 }
 
 struct RealAutoShiftPolicy {
     bool fast_shifts = false;
-    std::uint8_t hold_gear_mode = 0;  // 0=Off, 1=NoUpshift, 2=LockGear
+    bool hold_gear = false;
     bool operator==(const RealAutoShiftPolicy&) const = default;
 };
 
 // Resolves effective Real Auto shift & coast-hold policy for D vs S:
 // - When Sport Mode (PRNDS) is Off, Drive (D) uses the user's Auto Fast Shifts and
-//   Hold Gear on Coast settings directly.
+//   Hold Gear on Coast toggles directly.
 // - When Sport Mode (PRNDS) is On, Drive (D) cruises calmly like stock automatic
-//   (no fast shifts or coast hold), and Sport (S) engages fast shifts + coast hold
-//   (at least No Upshift, or Lock Gear if configured).
+//   (no fast shifts or coast hold), and Sport (S) engages both fast shifts and powerband hold.
 inline RealAutoShiftPolicy resolve_real_auto_shift_policy(bool sport_enabled, bool in_sport, bool user_fast_shifts,
-                                                          std::uint8_t user_hold_mode) {
+                                                          bool user_hold_gear) {
     if (!sport_enabled) {
-        return {user_fast_shifts, user_hold_mode};
+        return {user_fast_shifts, user_hold_gear};
     }
     if (!in_sport) {
-        return {false, 0u};
+        return {false, false};
     }
-    return {true, user_hold_mode >= 2u ? std::uint8_t{2u} : std::uint8_t{1u}};
+    return {true, true};
 }
 
 inline bool should_apply_gas_cap(float gas_cap, float driver_gas) {
     return gas_cap < 0.99f && driver_gas > gas_cap;
+}
+
+// Minimum vehicle pitch |sin(theta)| to treat terrain as a genuine hill/slope (~2.5 deg).
+inline constexpr float kSlopeGradeMinSin = 0.044f;
+
+// Smoothly caps engine RPM down to true idle while the slope standstill-release nudge is active
+// with the driver's foot off the gas, preventing the ~8% trigger nudge from revving a decoupled
+// engine up to ~2,000 RPM. Returns 0 when inactive.
+inline float step_coast_idle_rpm_cap(bool active, float current_rpm, float idle_rpm, float dt_sec, float& cap_rpm) {
+    if (!active) {
+        cap_rpm = 0.0f;
+        return 0.0f;
+    }
+    const float idle = (std::isfinite(idle_rpm) && idle_rpm >= 400.0f && idle_rpm <= 2200.0f) ? idle_rpm : 850.0f;
+    const float cur = (std::isfinite(current_rpm) && current_rpm > 0.0f) ? current_rpm : idle;
+    if (cap_rpm <= 0.0f) {
+        cap_rpm = std::max(idle, cur);
+    } else {
+        const float dt = (std::isfinite(dt_sec) && dt_sec > 0.0f) ? std::min(dt_sec, 0.1f) : 0.0f;
+        cap_rpm = std::max(idle, cap_rpm - 4000.0f * dt);
+    }
+    return cap_rpm;
+}
+
+// Computes direct engine RPM climb when free-revving while rolling backwards in Neutral or
+// Manual Clutch-In (where pad RT is suppressed so RAGE does not treat RT as the foot brake).
+// Returns 0 when inactive, off-gas, or already at/above the throttle target.
+inline float step_backward_free_rev_rpm(bool active, float driver_gas, float current_rpm, float idle_rpm, float top_rpm,
+                                        float dt_sec) {
+    if (!active || !std::isfinite(driver_gas) || driver_gas < 0.05f || !std::isfinite(top_rpm) || top_rpm <= 100.0f) {
+        return 0.0f;
+    }
+    const float idle = (std::isfinite(idle_rpm) && idle_rpm >= 400.0f && idle_rpm <= 2200.0f) ? idle_rpm : 850.0f;
+    const float cur = (std::isfinite(current_rpm) && current_rpm > 0.0f) ? current_rpm : idle;
+    const float gas = std::clamp(driver_gas, 0.0f, 1.0f);
+    const float target = idle + (top_rpm - idle) * gas;
+    if (cur >= target) return 0.0f;
+    const float dt = (std::isfinite(dt_sec) && dt_sec > 0.0f) ? std::min(dt_sec, 0.1f) : 0.0f;
+    const float rate = std::max(2500.0f, (top_rpm - idle) * 1.45f * gas);
+    return std::min(target, cur + rate * dt);
 }
 
 // GameInput keyboard reading entry (official GameInputKeyState ABI, 12 bytes).

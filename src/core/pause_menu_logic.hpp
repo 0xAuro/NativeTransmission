@@ -51,6 +51,7 @@ enum class PauseRow : std::size_t {
     AutoBrakeLights,
 
     // Tab 1: PERFORMANCE
+    RealWorldTunes,
     LaunchControl,
     LaunchTriggerRow,
     LaunchRpmPct,

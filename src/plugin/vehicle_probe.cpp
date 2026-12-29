@@ -14,6 +14,7 @@
 #include "core/game_facts.hpp"
 #include "core/telemetry_logic.hpp"
 #include "core/vehicle_filter.hpp"
+#include "core/vehicle_tunes.hpp"
 #include "plugin/exhaust_fx.hpp"
 #include "plugin/game_prompt.hpp"
 #include "plugin/host_log.hpp"
@@ -54,6 +55,7 @@ bool g_cached_veh_is_plane = false;
 bool g_cached_veh_is_heavy_truck = false;
 bool g_cached_veh_is_motorcycle = false;
 bool g_cached_veh_factory_turbo = false;
+std::uint32_t g_cached_veh_model_joaat = 0;
 bool g_cached_veh_engine_modded = false;
 bool g_cached_veh_induction_modded = false;
 std::uint64_t g_last_mod_probe_ms = 0;
@@ -62,12 +64,15 @@ std::uint64_t g_last_veh_hi = 0;
 float g_redline_sec = 0.0f;
 float g_accum_damage_hp = 0.0f;
 float g_stall_sec = 0.0f;
+float g_coast_rpm_cap = 0.0f;
 
 HoldWithGrace g_struggle_grace;
 KinematicsTracker g_kinematics;
 BoostTracker g_boost;
 DragTimerState g_drag;
 ExhaustController g_exhaust;
+VehicleTuneCache g_tune_cache;
+std::uint64_t g_last_tune_ms = 0;
 std::uint64_t g_last_fuel_ms = 0;
 std::uint32_t g_seen_pop_seq = 0;
 bool g_last_jake_pulse = false;
@@ -106,9 +111,11 @@ void reset_vehicle_caches() {
     g_cached_ecs_info = {};
     g_last_eng_probe_ms = 0;
     g_last_enclosure_ms = 0;
+    g_last_tune_ms = 0;
     mid_hooks_set_enclosure(0.0f);
     g_gas_override_active = false;
     g_brake_override_active = false;
+    g_coast_rpm_cap = 0.0f;
     exhaust_fx_invalidate_cache();
 }
 
@@ -347,11 +354,63 @@ bool is_land_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t v
     g_cached_veh_lo = veh_lo;
     g_cached_veh_hi = veh_hi;
     g_cached_veh_is_land = res.eligible;
+    g_cached_veh_model_joaat = static_cast<std::uint32_t>(in.model_hash & 0xFFFFFFFFull);
     g_cached_veh_factory_turbo = is_factory_turbo_model(in.model_hash);
     g_cached_veh_engine_modded = false;
     g_cached_veh_induction_modded = false;
     g_last_mod_probe_ms = 0;
     return res.eligible;
+}
+
+void update_vehicle_tune(std::uint64_t veh_lo, std::uint64_t veh_hi, float speed_ms, bool enabled, bool service_menu,
+                         bool verbose_log, std::uint64_t now_t) {
+    if (veh_lo == 0u && veh_hi == 0u) return;
+    if (g_last_tune_ms != 0u && now_t < g_last_tune_ms + 100u) return;
+    g_last_tune_ms = now_t;
+
+    // Always resolve fresh ECS pointers + CModelInfo 32-bit JOAAT hash before writing so
+    // shop/component rebuilds never alias stale memory (ENTITY::GET_ENTITY_MODEL returns 64-bit
+    // MurmurHash3, whereas CModelInfo+0x68 holds the exact 32-bit JOAAT key).
+    const EcsVehicleInfo fresh = ecs_inspect_vehicle(veh_lo, veh_hi);
+    if (!fresh.valid || fresh.model_joaat == 0u) return;
+    const std::uint32_t model_joaat = fresh.model_joaat;
+    const auto* spec = find_vehicle_tune(model_joaat);
+    if (!spec) return;
+
+    const EcsTuneSnapshot snap = ecs_read_tune_snapshot(fresh);
+    if (!snap.valid) return;
+
+    if (!enabled || service_menu) {
+        if (g_tune_cache.needs_restore(model_joaat, veh_lo, veh_hi)) {
+            if (const auto* base = g_tune_cache.find(model_joaat)) {
+                if (ecs_write_tune_values(fresh, snap, base->stock_ratios.data(), base->count, base->stock_tq)) {
+                    g_tune_cache.mark_restored(veh_lo, veh_hi);
+                    MT_INFO("vehicle_tunes: restored stock spec for 0x%08X (tq=%.0f)", model_joaat, base->stock_tq);
+                }
+            }
+        }
+        return;
+    }
+
+    const auto* base = g_tune_cache.record_or_get(model_joaat, snap.ratios, snap.count, snap.torque);
+    if (!base || base->count == 0u) return;
+
+    std::array<float, kMaxTuneGears> tuned_ratios{};
+    const std::size_t n = compute_tuned_ratios(base->stock_ratios.data(), base->count, *spec, tuned_ratios.data());
+    if (n == 0u) return;
+    const float mph = speed_ms * 2.2369363f;
+    const float mult = eval_tune_torque_mult(*spec, mph, base->stock_ratios.data(), base->count, snap.engaged == 0);
+    const float target_tq = base->stock_tq * mult;
+    const bool first_time = !base->tuned_this_session;
+    if (ecs_write_tune_values(fresh, snap, tuned_ratios.data(), static_cast<std::uint32_t>(n), target_tq)) {
+        g_tune_cache.mark_tuned(model_joaat);
+        if (first_time || verbose_log) {
+            if (first_time) {
+                MT_INFO("vehicle_tunes: applied 0x%08X (gears=%u tq %.0f -> %.0f gear_scale=%.3f)", model_joaat,
+                        base->count, base->stock_tq, target_tq, spec->gear_scale);
+            }
+        }
+    }
 }
 
 void set_vehicle_flag(std::uint64_t hash, std::uint64_t veh_lo, std::uint64_t veh_hi, bool on) {
@@ -494,6 +553,19 @@ bool read_vehicle_speed_vector(std::uint64_t veh_lo, std::uint64_t veh_hi, float
     return std::isfinite(out_vx) && std::isfinite(out_vy);
 }
 
+// Reads the vehicle forward vector's Z component (sin(pitch); > 0 = nose uphill, < 0 = downhill).
+bool read_vehicle_forward_z(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_fwd_z) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 2;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    if (!call(native::kGetEntityForwardVector, c) || c.return_count < 2) return false;
+    const float fwd_z = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[1] & 0xFFFFFFFFull));
+    if (!std::isfinite(fwd_z)) return false;
+    out_fwd_z = fwd_z;
+    return true;
+}
+
 bool read_vehicle_fuel(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_cap, float& out_level) {
     alignas(16) float cap[4]{};
     alignas(16) float lvl[4]{};
@@ -578,6 +650,7 @@ InVehicle probe(double dt) {
         g_cached_veh_hi = 0;
         g_cached_veh_is_land = true;
         g_cached_veh_is_plane = false;
+        g_cached_veh_model_joaat = 0;
         g_cached_veh_factory_turbo = false;
         g_cached_veh_engine_modded = false;
         g_cached_veh_induction_modded = false;
@@ -1012,6 +1085,10 @@ InVehicle probe(double dt) {
             } else {
                 mid_hooks_set_enclosure(0.0f);
             }
+            if (driver_seat) {
+                update_vehicle_tune(veh_lo, veh_hi, speed, s.live_real_world_tunes.load(std::memory_order_relaxed),
+                                    service_menu, s.live_log.load(std::memory_order_relaxed), now_t);
+            }
 
             // 4. Burnout / Line-Lock, TCS / ESC / Power-Slide Protection & Engine/Jake Braking
             // (Manual & Real Auto drivers only; Native Auto / Stock stays 100% vanilla untouched).
@@ -1037,6 +1114,22 @@ InVehicle probe(double dt) {
                 s.esc_active.store(assist.esc_active, std::memory_order_relaxed);
                 s.yield_gear_lock.store(assist.yield_gear_lock, std::memory_order_relaxed);
 
+                const bool kb_space_hb = !host_is_menu_open(g_host) && game_input_focus_allowed() &&
+                                         (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0;
+                const bool decoupled_now =
+                    s.neutral_gear.load(std::memory_order_relaxed) || s.clutch.load(std::memory_order_relaxed);
+                const bool free_roll_eligible = decoupled_now && !s.parked.load(std::memory_order_relaxed) &&
+                                                !staged_lc && eff_brake <= kBrakeCancelNorm &&
+                                                !s.user_handbrake.load(std::memory_order_relaxed) && !kb_space_hb;
+                bool slope_now = false;
+                if (free_roll_eligible) {
+                    float fwd_z = 0.0f;
+                    if (read_vehicle_forward_z(veh_lo, veh_hi, fwd_z)) {
+                        slope_now = std::fabs(fwd_z) >= kSlopeGradeMinSin;
+                    }
+                }
+                s.on_slope.store(slope_now, std::memory_order_relaxed);
+
                 WheelBrakeCmd wb{};
                 wb.gearbox = ecs.gearbox;
                 wb.engine = ecs.engine;
@@ -1044,12 +1137,31 @@ InVehicle probe(double dt) {
                 if (assist.brake_wheel_mask != 0) {
                     wb.wheel_mask = assist.brake_wheel_mask;
                     wb.esc_strength = assist.brake_wheel_strength;
+                } else if (free_roll_eligible && speed_vec_ok && std::fabs(local_vy) > 0.04f) {
+                    // Sync grounded wheel spin strictly to real measured chassis velocity so tires
+                    // never rotate in place when stationary, yet spin 1:1 immediately once rolling.
+                    wb.free_roll = true;
+                    wb.forward_speed_ms = local_vy;
                 }
                 mid_hooks_set_wheel_brake(wb);
 
+                const bool coast_idle_pin = free_roll_eligible && slope_now && speed <= 0.85f && eff_gas < 0.05f &&
+                                            !ecs.is_electric && engine_on;
+                const float coast_cap =
+                    step_coast_idle_rpm_cap(coast_idle_pin, s.rpm.load(), s.idle_rpm.load(), dt_f, g_coast_rpm_cap);
+                const bool rolling_bwd_now = speed_vec_ok && local_vy < -0.05f;
+                const bool bwd_free_rev = free_roll_eligible && !cur_rev_state && rolling_bwd_now && eff_gas >= 0.05f &&
+                                          !ecs.is_electric && engine_on;
+                const float bwd_rev_rpm = step_backward_free_rev_rpm(bwd_free_rev, eff_gas, s.rpm.load(),
+                                                                     s.idle_rpm.load(), s.top_rpm.load(), dt_f);
                 const float launch_rpm = s.launch_target_rpm.load();
                 const float lim_target_rpm = s.limiter_target_rpm.load();
-                const float direct_rpm = (launch_rpm > 0.0f) ? launch_rpm : lim_target_rpm;
+                const float idle_clamp_rpm = (coast_cap > 0.0f && s.rpm.load() > coast_cap) ? coast_cap : 0.0f;
+                const float direct_rpm =
+                    (launch_rpm > 0.0f)
+                        ? launch_rpm
+                        : ((lim_target_rpm > 0.0f) ? lim_target_rpm
+                                                   : ((bwd_rev_rpm > 0.0f) ? bwd_rev_rpm : idle_clamp_rpm));
                 if (!ecs.is_electric && direct_rpm > 0.0f) {
                     ecs_set_engine_rpm(ecs.engine, direct_rpm);
                 }
@@ -1063,7 +1175,7 @@ InVehicle probe(double dt) {
                                          : 1.0f;
                 const float gas_cap = std::min({assist.throttle_cap, lim_cap, kb_cap, lc_cap});
                 const float ret_floor = (s.manual.load(std::memory_order_relaxed) && !cur_rev_state &&
-                                         eff_brake <= kBrakeCancelNorm && gas_cap > 0.99f)
+                                         !rolling_bwd_now && eff_brake <= kBrakeCancelNorm && gas_cap > 0.99f)
                                             ? std::clamp(s.rev_retention_floor.load(), 0.0f, 0.38f)
                                             : 0.0f;
                 if (!cur_rev_state && should_apply_gas_cap(gas_cap, eff_gas)) {
@@ -1114,6 +1226,8 @@ InVehicle probe(double dt) {
                 s.jake_active.store(false, std::memory_order_relaxed);
                 g_last_jake_pulse = false;
                 s.yield_gear_lock.store(false, std::memory_order_relaxed);
+                s.on_slope.store(false, std::memory_order_relaxed);
+                g_coast_rpm_cap = 0.0f;
                 mid_hooks_set_wheel_brake({});
                 if (g_gas_override_active) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey, eff_gas, 1);
@@ -1193,6 +1307,8 @@ InVehicle probe(double dt) {
         s.forward_speed.store(0.0f);
         s.forward_speed_valid.store(false, std::memory_order_relaxed);
         s.yield_gear_lock.store(false, std::memory_order_relaxed);
+        s.on_slope.store(false, std::memory_order_relaxed);
+        g_coast_rpm_cap = 0.0f;
         mid_hooks_set_target(0, 0, 0, 0, false, 0.0f, false, now_t);
         mid_hooks_set_exhaust_volume_db(0.0f);
         mid_hooks_set_wheel_brake({});
@@ -1222,7 +1338,8 @@ InVehicle probe(double dt) {
     const bool launch_staged_hold =
         controlled_in_car && has_veh && !service_menu && s.launch_staged.load(std::memory_order_relaxed);
     const bool want_rev_kb_brake = kb_braking && has_rev_gear && cur_in_rev;
-    const bool neutral_stopped_rev = controlled_in_car && !service_menu &&
+    const bool on_slope_now = s.on_slope.load(std::memory_order_relaxed);
+    const bool neutral_stopped_rev = controlled_in_car && !service_menu && !on_slope_now &&
                                      s.neutral_gear.load(std::memory_order_relaxed) && speed <= 0.35f && rt_held;
     auto game_window_focused = []() -> bool {
         if (host_is_menu_open(g_host)) return false;
@@ -1300,10 +1417,13 @@ InVehicle probe(double dt) {
         set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, true);
     } else {
         release_brake_hold();
-        if (has_veh && controlled_in_car && !service_menu && !lt_held && !user_hb_held &&
-            (s.neutral_gear.load(std::memory_order_relaxed) || s.clutch.load(std::memory_order_relaxed))) {
-            // Explicitly clear RAGE's standstill wheel-brake / handbrake latch while free-rolling
-            // in Neutral or Clutch-in so wheels rotate cleanly down slopes instead of sliding locked.
+        const bool decoupled =
+            s.neutral_gear.load(std::memory_order_relaxed) || s.clutch.load(std::memory_order_relaxed);
+        if (has_veh && controlled_in_car && !service_menu && !lt_held && !user_hb_held && decoupled &&
+            (on_slope_now || speed > 0.35f)) {
+            // Clear RAGE's standstill wheel-brake latch on real slopes or while genuinely rolling
+            // in Neutral / Clutch-in so wheels rotate freely down hills without turning flat
+            // ground into zero-friction ice when stationary.
             set_vehicle_flag(native::kSetVehicleHandbrake, veh_lo, veh_hi, false);
             set_vehicle_brake_amount(veh_lo, veh_hi, 0.0f);
         }

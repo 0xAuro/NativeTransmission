@@ -87,7 +87,8 @@ bool should_hold_parked_handbrake(const SharedState& s, std::uint64_t now_ms, bo
     if (!s.manual.load(kRelaxed) && s.current_drive_mode() != DriveMode::RealAuto) return false;
     const bool hold_hb_pad =
         s.launch_staged.load(kRelaxed) ||
-        ((s.parked.load(kRelaxed) || (s.neutral_gear.load(kRelaxed) && s.road_speed.load() <= 0.35f)) &&
+        ((s.parked.load(kRelaxed) ||
+          (s.neutral_gear.load(kRelaxed) && !s.on_slope.load(kRelaxed) && s.road_speed.load() <= 0.35f)) &&
          s.driver_gas() >= 0.05f);
     if (!hold_hb_pad) return false;
     return s.vehicle() == InVehicle::Yes && s.is_driver.load(kRelaxed) && s.probe_fresh(now_ms) &&
@@ -118,7 +119,9 @@ PadTriggerResult route_pad_triggers(const SharedState& s, std::uint64_t now_ms, 
     const float speed = s.road_speed.load();
     const bool launch_staged = s.launch_staged.load(kRelaxed);
     const bool user_hb = s.user_handbrake.load(kRelaxed);
-    const bool clutch_or_neutral = s.clutch.load(kRelaxed) || s.neutral_gear.load(kRelaxed);
+    const bool clutch_held = s.clutch.load(kRelaxed);
+    const bool neutral_held = s.neutral_gear.load(kRelaxed);
+    const bool clutch_or_neutral = clutch_held || neutral_held;
     const float kb_cap = s.kb_soft_active.load(kRelaxed) ? std::clamp(s.kb_throttle_cap.load(), 0.0f, 1.0f) : 1.0f;
     const float lc_cut = s.launch_throttle_cut.load();
     const float lc_cap = (lc_cut > 0.001f) ? std::clamp(1.0f - lc_cut, 0.0f, 1.0f) : 1.0f;
@@ -127,12 +130,24 @@ PadTriggerResult route_pad_triggers(const SharedState& s, std::uint64_t now_ms, 
         s.live_idle_creep.load(kRelaxed) && !stalled && !kb_pedal_active && !launch_staged && !user_hb,
         clutch_or_neutral, raw_lt, speed, s.creep_target_ms.load(), s.creep_torque_scale.load(), parked,
         s.live_creep_strength.load());
+    const std::optional<float> signed_fwd = s.signed_forward_speed();
+    const bool rolling_bwd = signed_fwd.has_value() && *signed_fwd < -0.05f;
+    // While rolling backwards in Neutral or Manual Clutch-In, RAGE treats RT > 0 as the foot brake.
+    // Suppress pad RT so free-rev blips never slow the car; vehicle_probe drives engine RPM directly.
+    const bool suppress_bwd_rev_brake = clutch_or_neutral && !parked && !in_rev && !launch_staged &&
+                                        raw_lt <= kBrakeCancelRawLt && raw_rt > kBrakeCancelRawLt && rolling_bwd;
+    const std::int16_t pad_raw_rt = suppress_bwd_rev_brake ? std::int16_t{0} : raw_rt;
+    // Release RAGE's standstill auto-brake on genuine hills (|fwd_z| >= 0.044) while stopped or
+    // starting to roll (<= 0.85 m/s) in Neutral or Clutch-In. Keep coast_nudge active even while
+    // suppress_bwd_rev_brake zeroes full RT so tapping RT never drops res.rt to 0 and re-engages
+    // RAGE's standstill brake. Flat ground stays at 0% RT with zero ice-sliding.
+    const bool coast_nudge = clutch_or_neutral && s.on_slope.load(kRelaxed) && speed <= 0.85f;
     const TriggerOut routed = route_manual_triggers(
-        raw_lt, raw_rt, in_rev, speed, creep, parked, clutch_or_neutral && !launch_staged, s.signed_forward_speed(),
+        raw_lt, pad_raw_rt, in_rev, speed, creep, parked, coast_nudge && !launch_staged, signed_fwd,
         s.burnout_active.load(kRelaxed) && !launch_staged, s.uses_reverse_gear(), throttle_cap);
     res.lt = routed.lt;
     res.rt = routed.rt;
-    if (s.manual.load(kRelaxed) && !parked && !stalled && !in_rev && raw_lt <= kBrakeCancelRawLt &&
+    if (s.manual.load(kRelaxed) && !parked && !stalled && !in_rev && !rolling_bwd && raw_lt <= kBrakeCancelRawLt &&
         throttle_cap > 0.99f) {
         const float ret_floor = std::clamp(s.rev_retention_floor.load(), 0.0f, 0.38f);
         if (ret_floor > 0.001f) {

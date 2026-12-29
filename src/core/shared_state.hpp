@@ -326,6 +326,7 @@ struct SharedState {
     std::atomic<std::uint32_t> veh_ecs_id{0};
     std::atomic<std::uintptr_t> veh_ecs_gearbox{0};  // exact ECS gearbox pointer (trans + 0x10) for instant player lock
     std::atomic<bool> neutral_gear{false};           // explicit Neutral gear selected (StartGear::Neutral or N)
+    std::atomic<bool> on_slope{false};               // true when vehicle pitch >= ~2.5 deg (hill/ramp)
     std::atomic<bool> sport_active{false};           // Real Auto Sport (S) mode active
     std::atomic<bool> launch_staged{false};          // Launch Control actively holding staging RPM
     std::atomic<bool> launch_ready{false};           // Launch Control ready for release
@@ -360,6 +361,7 @@ struct SharedState {
     AtomicFloat drift_angle_deg;                  // current drift slip angle (degrees)
     AtomicFloat drift_timer_sec;                  // active drift chain duration (seconds)
     AtomicFloat next_gear_rpm;                    // projected RPM in next upshift gear
+    AtomicFloat idle_rpm;                         // vehicle factory idle RPM from gearbox update
     std::atomic<std::uint32_t> last_shift_ms{0};  // measured shift latency in milliseconds
     AtomicFloat drag_0_60_sec;                    // best/last 0-60 mph (or 0-100 km/h) time
     AtomicFloat drag_0_100_sec;                   // best/last 0-100 mph time
@@ -426,8 +428,9 @@ struct SharedState {
     std::atomic<std::uint8_t> live_engine_braking{0};
     std::atomic<bool> live_auto_fast_shifts{false};
     std::atomic<bool> live_auto_temp_manual{false};
-    std::atomic<std::uint8_t> live_auto_hold_gear{0};
+    std::atomic<bool> live_auto_hold_gear{false};
     std::atomic<bool> live_auto_sport_mode{false};
+    std::atomic<bool> live_real_world_tunes{false};
     std::atomic<std::uint8_t> live_launch_control{0};
     std::atomic<std::uint8_t> live_launch_trigger{0};
     AtomicFloat live_launch_rpm_pct;
@@ -567,6 +570,7 @@ struct SharedState {
         launch_staged.store(false, std::memory_order_relaxed);
         launch_ready.store(false, std::memory_order_relaxed);
         burnout_active.store(false, std::memory_order_relaxed);
+        on_slope.store(false, std::memory_order_relaxed);
         sport_active.store(false, std::memory_order_relaxed);
         tcs_active.store(false, std::memory_order_relaxed);
         esc_active.store(false, std::memory_order_relaxed);

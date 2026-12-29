@@ -137,6 +137,7 @@ inline constexpr std::uint64_t kGetPedIsBeingGrappled = 0x4A74FBEAC42030DAull;  
 inline constexpr std::uint64_t kGetPedGrappleState = 0x68E5597FDCEE0EA2ull;             // (ped) -> int
 inline constexpr std::uint64_t kGetVehiclePetrolCapAndLevel = 0x9D3825FF88C2ACF0ull;    // (veh, float*, float*) -> void
 inline constexpr std::uint64_t kGetEntitySpeedVector = 0x95BE623A0D24F67Eull;           // (ent, relative) -> vec3
+inline constexpr std::uint64_t kGetEntityForwardVector = 0xA44F6468DBED263Full;         // (ent) -> vec3 forward
 inline constexpr std::uint64_t kGetEntityBoneIndexByName = 0x3893EDB145357016ull;       // (ent, hash) -> int
 inline constexpr std::uint64_t kGetWorldPosOfEntityBone = 0xCB97E35A7D305AF1ull;        // (ent, bone) -> vec3
 inline constexpr std::uint64_t kGetOffsetFromEntityGivenWorld = 0xD3651963B68394E5ull;  // (ent, x, y, z) -> vec3
