@@ -442,19 +442,14 @@ void on_exhaust_reverb_seh(std::uintptr_t engine, std::uintptr_t init, std::uint
         // intensity = 0.27 (0% below 0.27 so idle/overrun crackles stay natural, ramping
         // smoothly to 100% by 0.55 for big lift flame bangs). All other backfire/pop hashes
         // get full 100% weight.
-        // Exclude NativeTransmission's own audio-only Overrun Burble on Lift, rapid-fire
-        // popcorn crackles (0x4F40F76C), and coasting downshift blips (0x5BBB19E3). For all
-        // remaining events carrying an intensity param (throttle-lift 0xD09AE492, upshift
-        // 0xF57E41C7, backfire 0x5F6B9093), apply a soft-knee audio expander curve:
-        //   <= 0.24      : 0.00 (gentle upshifts & overrun burbles stay completely natural)
-        //   0.24 .. 0.35 : gentle cubic toe (0.00 -> 0.15)
-        //   0.35 .. 0.52 : steep punchy knee (0.15 -> 1.00)
-        //   >= 0.52      : 1.00 (full tunnel/underpass explosion on big bangs)
+        // Exclude NativeTransmission's own audio-only Overrun Burble on Lift.
+        // For vanilla throttle-lift (0xD09AE492), burbles sit at 0.10..0.43 while real
+        // flame blips sit at 0.64..0.98 -> soft-knee expander 0.50 -> 0.60 -> 0.85.
+        // For upshift (0xF57E41C7), gentle shifts sit at 0.07..0.19 while hard shifts sit
+        // at 0.41..1.00 -> soft-knee expander 0.24 -> 0.35 -> 0.52.
         const bool nt_overrun_burble = g_mix_lift.load(std::memory_order_relaxed) &&
                                        (g_mix_thread.load(std::memory_order_acquire) == GetCurrentThreadId());
-        const bool excluded_hash =
-            (event_hash == game::ecs::kExhaustCrackleHash) || (event_hash == game::ecs::kExhaustDownshiftHash);
-        float lift_weight = (nt_overrun_burble || excluded_hash) ? 0.0f : 1.0f;
+        float lift_weight = nt_overrun_burble ? 0.0f : 1.0f;
         if (is_player_engine && lift_weight > 0.0f) {
             float intensity = -1.0f;
             const std::uint32_t pcount = std::min(rd<std::uint32_t>(init, 0x44), 32u);
@@ -465,13 +460,17 @@ void on_exhaust_reverb_seh(std::uintptr_t engine, std::uintptr_t init, std::uint
                 }
             }
             if (std::isfinite(intensity) && intensity >= 0.0f) {
-                if (intensity <= 0.24f) {
+                const bool is_lift = (event_hash == game::ecs::kExhaustLiftHash);
+                const float lo = is_lift ? 0.44f : 0.24f;
+                const float knee = is_lift ? 0.48f : 0.35f;
+                const float hi = is_lift ? 0.72f : 0.52f;
+                if (intensity <= lo) {
                     lift_weight = 0.0f;
-                } else if (intensity < 0.35f) {
-                    const float u = (intensity - 0.24f) / 0.11f;
+                } else if (intensity < knee) {
+                    const float u = (intensity - lo) / (knee - lo);
                     lift_weight = 0.15f * u * u * u;
                 } else {
-                    const float v = std::clamp((intensity - 0.35f) / 0.17f, 0.0f, 1.0f);
+                    const float v = std::clamp((intensity - knee) / (hi - knee), 0.0f, 1.0f);
                     const float inv = 1.0f - v;
                     lift_weight = 0.15f + 0.85f * (1.0f - inv * inv);
                 }
@@ -479,18 +478,21 @@ void on_exhaust_reverb_seh(std::uintptr_t engine, std::uintptr_t init, std::uint
         }
         if (is_player_engine && lift_weight > 0.01f) {
             // Scale punch, wet reverb send, and bassy pitch drop by real acoustic enclosure,
-            // Exhaust Dynamics preset, and the soft-knee intensity weight. Wet reverb enters
-            // earlier (sqrt(w)) so medium flame blips still echo naturally, while heavy gain
-            // and sub-bass pitch drop follow w directly so crackles never sound weirdly pitched.
-            const float eff_punch = enc * scale * lift_weight;
-            const float eff_wet = enc * scale * std::sqrt(lift_weight);
+            // Exhaust Dynamics preset, and the soft-knee intensity weight. Because 0xD09AE492
+            // randomly mixes burble clips and flame blips at high intensity, cap its gain at 50%
+            // with zero pitch drop so burbles echo naturally while flame blips still ring cleanly.
+            const bool is_lift = (event_hash == game::ecs::kExhaustLiftHash);
+            const float gain_mul = is_lift ? 0.68f : 1.0f;
+            const float wet_mul = 1.0f;
+            const float eff_punch = enc * scale * lift_weight * gain_mul;
+            const float eff_wet = enc * scale * std::sqrt(lift_weight) * wet_mul;
             auto* const vol_ptr = reinterpret_cast<float*>(init + 0x14c);
             const float orig_vol = std::isfinite(*vol_ptr) ? *vol_ptr : 0.0f;
             *vol_ptr = std::min(orig_vol + eff_punch * 4.0f, 24.0f);
 
             auto* const post_vol_ptr = reinterpret_cast<float*>(init + 0x150);
             const float orig_post_vol = std::isfinite(*post_vol_ptr) ? *post_vol_ptr : 0.0f;
-            *post_vol_ptr = std::min(orig_post_vol + (4.0f + enc * 14.0f) * scale * lift_weight, 24.0f);
+            *post_vol_ptr = std::min(orig_post_vol + (4.0f + enc * 14.0f) * scale * lift_weight * gain_mul, 24.0f);
 
             const float wet_scale = std::min(1.0f + eff_wet * 7.0f, 12.0f);
             auto* const wet_ptr = reinterpret_cast<float*>(init + 0x260);
@@ -498,10 +500,12 @@ void on_exhaust_reverb_seh(std::uintptr_t engine, std::uintptr_t init, std::uint
                 wet_ptr[i] = wet_scale;
             }
 
-            auto* const pitch_ptr = reinterpret_cast<std::int16_t*>(init + 0x270);
-            const int pitch_drop = std::min(static_cast<int>(eff_punch * 300.0f), 380);
-            const int new_pitch = std::clamp(static_cast<int>(*pitch_ptr) - pitch_drop, -2400, 2400);
-            *pitch_ptr = static_cast<std::int16_t>(new_pitch);
+            if (!is_lift) {
+                auto* const pitch_ptr = reinterpret_cast<std::int16_t*>(init + 0x270);
+                const int pitch_drop = std::min(static_cast<int>(eff_punch * 300.0f), 380);
+                const int new_pitch = std::clamp(static_cast<int>(*pitch_ptr) - pitch_drop, -2400, 2400);
+                *pitch_ptr = static_cast<std::int16_t>(new_pitch);
+            }
         }
 
         if (ptr_ok(owner)) {
