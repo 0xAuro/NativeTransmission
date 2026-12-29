@@ -140,14 +140,27 @@ TEST_CASE("route_pad_triggers yields to keyboard pedals, applies rev-limiter cut
     const PadTriggerResult hill_roll = route_pad_triggers(s, 1050u, 0, 0);
     CHECK(hill_roll.rt == 0);
 
-    // Rolling backwards in Neutral or Manual Clutch-In with RT mashed suppresses pad RT (zero braking).
+    // Rolling backwards in Neutral or Manual Clutch-In with RT mashed suppresses full pad RT
+    // (zero braking), while keeping standstill release nudge at <= 0.85 m/s on slopes.
     s.forward_speed_valid.store(true);
     s.forward_speed.store(-1.2f);
     const PadTriggerResult bwd_rev = route_pad_triggers(s, 1050u, 0, 32767);
     CHECK(bwd_rev.rt == 0);
     CHECK(bwd_rev.lt == 0);
+    s.road_speed.store(0.25f);
+    s.forward_speed.store(-0.25f);
+    const PadTriggerResult bwd_slow_rev = route_pad_triggers(s, 1050u, 0, 32767);
+    CHECK(bwd_slow_rev.rt == kClutchCoastRt);
+    CHECK(bwd_slow_rev.lt == 0);
+    // Neutral revving on a slope never holds the RB handbrake button.
+    s.rt.store(1.0f);
+    CHECK_FALSE(should_hold_parked_handbrake(s, 1050u, false));
+    s.on_slope.store(false);
+    CHECK(should_hold_parked_handbrake(s, 1050u, false));
+    s.rt.store(0.0f);
 
     // Rolling forwards in Neutral with RT mashed passes RT through normally.
+    s.road_speed.store(1.2f);
     s.forward_speed.store(1.2f);
     const PadTriggerResult fwd_rev = route_pad_triggers(s, 1050u, 0, 32767);
     CHECK(fwd_rev.rt == 32767);

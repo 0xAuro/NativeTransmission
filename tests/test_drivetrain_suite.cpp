@@ -29,6 +29,12 @@ TEST_CASE("LaunchController stages at adaptive RPM and ramps on release") {
     CHECK_FALSE(released.staged);
     CHECK(released.throttle_cap >= 0.72f);
     CHECK(released.throttle_cap < 1.0f);
+
+    // Holding Clutch alone while rolling without Brake/Handbrake never hijacks into Launch Control.
+    LaunchController lc_clutch;
+    const auto rolling_clutch_rev = lc_clutch.step(LaunchMode::Sport, 0.55f, true, true, false, false, 1.2f, 0.9f, 0.0f,
+                                                   true, 4000.0f, 7000.0f, 1000, LaunchTrigger::HandbrakeGas, false);
+    CHECK_FALSE(rolling_clutch_rev.staged);
 }
 
 TEST_CASE("evaluate_burnout detects native two-pedal burnouts automatically") {

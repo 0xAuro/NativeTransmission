@@ -115,8 +115,10 @@ LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_s
     const float idle_rpm = std::min(850.0f, top_rpm * 0.15f);
     const float target = std::clamp(top_rpm * std::clamp(rpm_pct, 0.30f, 0.90f), idle_rpm, top_rpm);
     const float max_stage_speed = staged ? 3.5f : 2.5f;
-    const bool hold_trigger =
-        (trigger == LaunchTrigger::HandbrakeGas) ? (handbrake_held || clutch_held) : (raw_lt >= 0.40f || clutch_held);
+    // Require the configured Launch Trigger (Brake + Gas or Handbrake + Gas); never let standalone
+    // clutch-in rev-blips hijack into Launch Control and slam the handbrake while rolling.
+    (void)clutch_held;
+    const bool hold_trigger = (trigger == LaunchTrigger::HandbrakeGas) ? handbrake_held : (raw_lt >= 0.40f);
     const bool holding_stage = road_speed_ms <= max_stage_speed && raw_rt >= 0.45f && hold_trigger;
     if (holding_stage) {
         if (!staged) {

@@ -87,7 +87,8 @@ bool should_hold_parked_handbrake(const SharedState& s, std::uint64_t now_ms, bo
     if (!s.manual.load(kRelaxed) && s.current_drive_mode() != DriveMode::RealAuto) return false;
     const bool hold_hb_pad =
         s.launch_staged.load(kRelaxed) ||
-        ((s.parked.load(kRelaxed) || (s.neutral_gear.load(kRelaxed) && s.road_speed.load() <= 0.35f)) &&
+        ((s.parked.load(kRelaxed) ||
+          (s.neutral_gear.load(kRelaxed) && !s.on_slope.load(kRelaxed) && s.road_speed.load() <= 0.35f)) &&
          s.driver_gas() >= 0.05f);
     if (!hold_hb_pad) return false;
     return s.vehicle() == InVehicle::Yes && s.is_driver.load(kRelaxed) && s.probe_fresh(now_ms) &&
@@ -137,11 +138,10 @@ PadTriggerResult route_pad_triggers(const SharedState& s, std::uint64_t now_ms, 
                                         raw_lt <= kBrakeCancelRawLt && raw_rt > kBrakeCancelRawLt && rolling_bwd;
     const std::int16_t pad_raw_rt = suppress_bwd_rev_brake ? std::int16_t{0} : raw_rt;
     // Release RAGE's standstill auto-brake on genuine hills (|fwd_z| >= 0.044) while stopped or
-    // starting to roll (<= 0.85 m/s) in Neutral or Clutch-In. vehicle_probe pins engine RPM at
-    // true idle while off-gas so this never revs the engine, and mid_hooks syncs wheel spin to
-    // real chassis velocity once moving. Flat ground stays at 0% RT with zero ice-sliding.
-    const bool coast_nudge =
-        clutch_or_neutral && !suppress_bwd_rev_brake && s.on_slope.load(kRelaxed) && speed <= 0.85f;
+    // starting to roll (<= 0.85 m/s) in Neutral or Clutch-In. Keep coast_nudge active even while
+    // suppress_bwd_rev_brake zeroes full RT so tapping RT never drops res.rt to 0 and re-engages
+    // RAGE's standstill brake. Flat ground stays at 0% RT with zero ice-sliding.
+    const bool coast_nudge = clutch_or_neutral && s.on_slope.load(kRelaxed) && speed <= 0.85f;
     const TriggerOut routed = route_manual_triggers(
         raw_lt, pad_raw_rt, in_rev, speed, creep, parked, coast_nudge && !launch_staged, signed_fwd,
         s.burnout_active.load(kRelaxed) && !launch_staged, s.uses_reverse_gear(), throttle_cap);
