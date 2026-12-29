@@ -284,16 +284,26 @@ inline bool should_hold_auto_gear(bool enabled, float driver_gas, float engine_t
            road_speed_ms > 4.0f && engaged >= first && engaged < count;
 }
 
+// Returns true when Hold Gear on Coast should also hold kLowest (preventing
+// coasting downshifts like 6 -> 5 -> 4 at highway speed) while RPM stays safely
+// above idle (>= 28% of redline) so the engine never bogs down as speed drops.
+inline bool should_hold_auto_gear_low(bool hold_gear, float rpm, float top_rpm) {
+    return hold_gear && top_rpm > 100.0f && rpm >= top_rpm * 0.28f;
+}
+
 // Returns true when Real Auto fast-shift acceleration should step engaged toward wanted.
-// While hold_gear is active (Hold Gear on Coast), upshifts are blocked so Auto Fast Shifts
-// cannot override the coast gear cap; downshifts remain allowed.
-inline bool should_auto_fast_shift(bool enabled, bool hold_gear, float road_speed_ms, std::int32_t engaged,
-                                   std::int32_t wanted, std::int32_t first, std::int32_t count) {
+// While hold_gear is active (Hold Gear on Coast), upshifts are blocked; while hold_low is
+// also active, coasting downshifts are blocked until RPM drops near idle.
+inline bool should_auto_fast_shift(bool enabled, bool hold_gear, bool hold_low, float road_speed_ms,
+                                   std::int32_t engaged, std::int32_t wanted, std::int32_t first, std::int32_t count) {
     if (!enabled || road_speed_ms <= 2.0f || engaged < first || wanted < first || wanted >= count ||
         wanted == engaged) {
         return false;
     }
     if (hold_gear && wanted > engaged) {
+        return false;
+    }
+    if (hold_low && wanted < engaged) {
         return false;
     }
     return true;

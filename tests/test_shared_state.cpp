@@ -872,18 +872,24 @@ TEST_CASE("should_hold_auto_gear never traps gear while holding W/RT or braking 
     CHECK(should_hold_auto_gear(true, 0.0f, 0.0f, 0.0f, 12.0f, 3, 1, 6));
 }
 
-TEST_CASE("should_auto_fast_shift respects hold_gear on upshifts while allowing downshifts") {
+TEST_CASE("should_hold_auto_gear_low and should_auto_fast_shift hold gear cleanly on coast") {
+    // Above 28% redline holds kLowest; near idle (< 28%) releases so downshifts prevent lugging.
+    CHECK(should_hold_auto_gear_low(true, 3000.0f, 8000.0f));
+    CHECK(should_hold_auto_gear_low(true, 2240.0f, 8000.0f));
+    CHECK_FALSE(should_hold_auto_gear_low(true, 1800.0f, 8000.0f));
+    CHECK_FALSE(should_hold_auto_gear_low(false, 5000.0f, 8000.0f));
+
     // Normal fast upshift & downshift when hold_gear is false.
-    CHECK(should_auto_fast_shift(true, false, 15.0f, 3, 4, 1, 6));
-    CHECK(should_auto_fast_shift(true, false, 15.0f, 3, 2, 1, 6));
-    // Hold Gear on Coast blocks fast upshifts so Auto Fast Shifts cannot override the coast cap.
-    CHECK_FALSE(should_auto_fast_shift(true, true, 15.0f, 3, 4, 1, 6));
-    // Downshifts remain allowed while coasting.
-    CHECK(should_auto_fast_shift(true, true, 15.0f, 3, 2, 1, 6));
+    CHECK(should_auto_fast_shift(true, false, false, 15.0f, 3, 4, 1, 6));
+    CHECK(should_auto_fast_shift(true, false, false, 15.0f, 3, 2, 1, 6));
+    // Hold Gear on Coast blocks fast upshifts always, and blocks fast downshifts while hold_low is true.
+    CHECK_FALSE(should_auto_fast_shift(true, true, false, 15.0f, 3, 4, 1, 6));
+    CHECK(should_auto_fast_shift(true, true, false, 15.0f, 3, 2, 1, 6));
+    CHECK_FALSE(should_auto_fast_shift(true, true, true, 15.0f, 6, 5, 1, 6));
     // Disabled, low speed, or matching gear does not fire.
-    CHECK_FALSE(should_auto_fast_shift(false, false, 15.0f, 3, 4, 1, 6));
-    CHECK_FALSE(should_auto_fast_shift(true, false, 1.5f, 3, 4, 1, 6));
-    CHECK_FALSE(should_auto_fast_shift(true, false, 15.0f, 3, 3, 1, 6));
+    CHECK_FALSE(should_auto_fast_shift(false, false, false, 15.0f, 3, 4, 1, 6));
+    CHECK_FALSE(should_auto_fast_shift(true, false, false, 1.5f, 3, 4, 1, 6));
+    CHECK_FALSE(should_auto_fast_shift(true, false, false, 15.0f, 3, 3, 1, 6));
 }
 
 TEST_CASE("should_apply_gas_cap trims active gas and never injects positive gas off-throttle") {
