@@ -78,6 +78,13 @@ constexpr std::array<std::uint32_t, 12> kBindablePadButtons = {
     button::kUp, button::kDown, button::kLeft, button::kRight, button::kLS, button::kRS,
 };
 
+// Compact face-button choices for the Hands-Off + Gauge Cycle prompt (keeps the prompt cleanly stacked).
+constexpr std::array<std::uint32_t, 3> kBindableGaugePadButtons = {
+    button::kA,
+    button::kB,
+    button::kY,
+};
+
 // Popular keyboard & mouse VK codes available for in-game rebinding (in addition to whatever the user set in INI).
 constexpr std::array<std::uint8_t, 24> kBindableKeys = {
     key::kLBracket /* [ */,
@@ -106,11 +113,13 @@ constexpr std::array<std::uint8_t, 24> kBindableKeys = {
     key::kUp /* Up */,
 };
 
-std::uint32_t cycle_pad_button(std::uint32_t cur, int dir, bool allow_off, std::uint32_t forbidden_mask) {
+template <std::size_t N>
+std::uint32_t cycle_pad_from(const std::array<std::uint32_t, N>& choices, std::uint32_t cur, int dir, bool allow_off,
+                             std::uint32_t forbidden_mask) {
     std::vector<std::uint32_t> pool;
-    pool.reserve(kBindablePadButtons.size() + 1);
+    pool.reserve(choices.size() + 1);
     if (allow_off) pool.push_back(0u);
-    for (std::uint32_t b : kBindablePadButtons) {
+    for (std::uint32_t b : choices) {
         if ((forbidden_mask & b) == 0 || b == cur) pool.push_back(b);
     }
     if (pool.empty()) return cur;
@@ -125,20 +134,30 @@ std::uint32_t cycle_pad_button(std::uint32_t cur, int dir, bool allow_off, std::
     return pool[next];
 }
 
-std::pair<std::size_t, std::size_t> pad_button_pos(std::uint32_t cur, bool allow_off, std::uint32_t forbidden_mask) {
+template <std::size_t N>
+std::pair<std::size_t, std::size_t> pad_pos_from(const std::array<std::uint32_t, N>& choices, std::uint32_t cur,
+                                                 bool allow_off, std::uint32_t forbidden_mask) {
     std::size_t total = 0;
     std::size_t pos = 1;
     if (allow_off) {
         ++total;
         if (cur == 0u) pos = total;
     }
-    for (std::uint32_t b : kBindablePadButtons) {
+    for (std::uint32_t b : choices) {
         if ((forbidden_mask & b) == 0 || b == cur) {
             ++total;
             if (b == cur) pos = total;
         }
     }
     return {pos, total};
+}
+
+std::uint32_t cycle_pad_button(std::uint32_t cur, int dir, bool allow_off, std::uint32_t forbidden_mask) {
+    return cycle_pad_from(kBindablePadButtons, cur, dir, allow_off, forbidden_mask);
+}
+
+std::pair<std::size_t, std::size_t> pad_button_pos(std::uint32_t cur, bool allow_off, std::uint32_t forbidden_mask) {
+    return pad_pos_from(kBindablePadButtons, cur, allow_off, forbidden_mask);
 }
 
 std::uint8_t cycle_key_binding(std::uint8_t cur, int dir, bool allow_off, const std::array<std::uint8_t, 5>& used) {
@@ -1507,7 +1526,7 @@ bool apply_binding_action(Config& cfg, PauseRow row, int dir, bool lr, bool acce
                                              cfg.shift_up | cfg.shift_down | cfg.clutch | cfg.gauge_toggle);
             return true;
         case PauseRow::PadGaugeToggle:
-            cfg.gauge_toggle = cycle_pad_button(cfg.gauge_toggle, dir, true, cfg.hands_off);
+            cfg.gauge_toggle = cycle_pad_from(kBindableGaugePadButtons, cfg.gauge_toggle, dir, true, cfg.hands_off);
             return true;
         case PauseRow::PadHandsOffModeSwitch:
             cfg.hands_off_mode_switch = !cfg.hands_off_mode_switch;
@@ -2170,7 +2189,7 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
         case PauseRow::PadHandsOff:
             return pad_button_pos(cfg.hands_off, true, cfg.shift_up | cfg.shift_down | cfg.clutch | cfg.gauge_toggle);
         case PauseRow::PadGaugeToggle:
-            return pad_button_pos(cfg.gauge_toggle, true, cfg.hands_off);
+            return pad_pos_from(kBindableGaugePadButtons, cfg.gauge_toggle, true, cfg.hands_off);
         case PauseRow::KeyShiftUp:
             return key_binding_pos(cfg.keys.up, false,
                                    {cfg.keys.down, cfg.keys.park, cfg.keys.clutch, cfg.keys.toggle, cfg.keys.gauge});
@@ -3138,38 +3157,15 @@ bool apply_exhaust_slider_desc(PauseRow row, PauseRowDesc& out) {
     }
 }
 
-bool apply_assist_desc(PauseRow row, PauseRowDesc& out) {
-    switch (row) {
-        case PauseRow::TcsMode:
-            out.desc2 = "Use {dpad_lr} to choose Off, Sport, or Full traction control.";
-            return true;
-        case PauseRow::EscMode:
-            out.desc2 = "Use {dpad_lr} to choose Off, Sport, or Full stability control.";
-            return true;
-        case PauseRow::DriftAssist:
-            out.desc2 = "Use {dpad_lr} to choose Off, Light, Balanced, or Strong drift assist.";
-            return true;
-        case PauseRow::TriggerGripFeedback:
-            out.desc2 = "Use {dpad_lr} to choose Off, Subtle, Realistic, or Strong trigger haptics.";
-            return true;
-        default:
-            return false;
-    }
-}
-
 void apply_tuning_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDesc& out) {
-    if (apply_exhaust_slider_desc(row, out) || apply_assist_desc(row, out)) return;
+    if (apply_exhaust_slider_desc(row, out)) return;
     switch (row) {
-        case PauseRow::SpeedUnit:
-            out.desc2 = "Use {dpad_lr} to choose. Applies live and saves to INI.";
-            break;
         case PauseRow::HudStartMode:
-            out.desc2 =
-                is_pad ? ((cfg.hands_off != 0 && cfg.gauge_toggle != 0)
-                              ? "Use {dpad_lr} here. In-game: hold {hands_off} + {gauge_pad}."
-                              : "Use {dpad_lr} here. Bind Hands-Off & Gauge Cycle in Controls.")
-                       : (cfg.keys.gauge != 0 ? "Use {dpad_lr} here. In-game: press {key_gauge} to cycle."
-                                              : "Use {dpad_lr} here. Keyboard gauge key is Off (bind in Controls).");
+            out.desc2 = is_pad ? ((cfg.hands_off != 0 && cfg.gauge_toggle != 0)
+                                      ? "In-game: hold {hands_off} + {gauge_pad} to cycle anytime."
+                                      : "Bind Hands-Off & Gauge Cycle in Controls to cycle in-game.")
+                               : (cfg.keys.gauge != 0 ? "In-game: press {key_gauge} to cycle anytime."
+                                                      : "Keyboard gauge key is Off (bind in Controls).");
             break;
         case PauseRow::HudEditPositions:
             out.desc2 = "Full pixel-accurate X/Y range clamped inside the window. Press {pos_key} or {accept} to open.";
@@ -3181,40 +3177,6 @@ void apply_tuning_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDes
         case PauseRow::ResetDefaults:
             out.desc2 =
                 is_pad ? "Press {accept} to reset immediately." : "Press {accept} or click to reset immediately.";
-            break;
-        case PauseRow::InputModeRow:
-            out.desc2 = "Use {dpad_lr} to switch between Auto, Gamepad, or Keyboard.";
-            break;
-        case PauseRow::EngineBraking:
-            out.desc2 = "Use {dpad_lr} to choose Off, Normal, or Strong off-throttle braking.";
-            break;
-        case PauseRow::RevLimiter:
-            out.desc2 = "Use {dpad_lr} to choose Stock, Soft, or Hard bouncing fuel cut.";
-            break;
-        case PauseRow::ExhaustDynamics:
-            out.desc2 = "Use {dpad_lr} to choose Off, Subtle, Realistic, or Loud exhaust dynamics.";
-            break;
-        case PauseRow::ExhaustFlames:
-            out.desc2 = "Use {dpad_lr} to choose Off, Quickshift, or Backfire supplemental flames.";
-            break;
-        case PauseRow::ExhaustSmoke:
-            out.desc2 = "Use {dpad_lr} to choose Off, Free Rev, or Under Heavy Load smoke.";
-            break;
-        case PauseRow::TempUnitRow:
-            out.desc2 = "Use {dpad_lr} to switch between Celsius and Fahrenheit.";
-            break;
-        case PauseRow::PosSpeedMode:
-        case PauseRow::PosSpeedUnitMode:
-        case PauseRow::PosShiftLightMode:
-        case PauseRow::PosPedalsMode:
-        case PauseRow::PosBoostMode:
-        case PauseRow::PosFuelMode:
-        case PauseRow::PosPreviewMode:
-        case PauseRow::PosSensorsMode:
-        case PauseRow::PosDriftMode:
-        case PauseRow::PosGforceMode:
-        case PauseRow::PosDragMode:
-            out.desc2 = "Use {dpad_lr} to switch between Auto and Custom X/Y placement.";
             break;
         case PauseRow::CreepStrength:
             out.desc2 = "Range 0.2x-2.0x (default 1.0x).";
