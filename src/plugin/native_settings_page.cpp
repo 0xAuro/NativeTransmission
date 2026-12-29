@@ -1266,7 +1266,7 @@ constexpr std::array<RowSpec, 19> kTabTransmission = {
     bool_spec(PauseRow::AutoBrakeLights),
 };
 
-constexpr std::array<RowSpec, 27> kTabPerformance = {
+constexpr std::array<RowSpec, 28> kTabPerformance = {
     list_spec(PauseRow::LaunchControl, kLaunchModeOpts),
     list_spec(PauseRow::LaunchTriggerRow, kLaunchTriggerOpts),
     int_spec(PauseRow::LaunchRpmPct, 30, 90, 5),
