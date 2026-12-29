@@ -401,7 +401,7 @@ bool exhaust_reverb_layout_ok() {
 }
 
 std::atomic<float> g_player_enclosure{0.0f};
-std::atomic<std::uint8_t> g_reverb_mode{2u};  // 0=Off, 1=Subtle, 2=Realistic, 3=Loud
+std::atomic<std::uint8_t> g_reverb_mode{1u};  // 0=Off, 1=Subtle, 2=Realistic, 3=Loud
 
 void on_exhaust_reverb_seh(std::uintptr_t engine, std::uintptr_t init, std::uint32_t event_hash) {
     __try {
@@ -730,7 +730,7 @@ void mid_hooks_set_enclosure(float enclosure) {
 }
 
 void mid_hooks_set_reverb_mode(std::uint8_t mode) {
-    g_reverb_mode.store(mode <= 3u ? mode : 2u, std::memory_order_relaxed);
+    g_reverb_mode.store(mode <= 3u ? mode : 1u, std::memory_order_relaxed);
 }
 
 void mid_hooks_set_wheel_brake(const WheelBrakeCmd& cmd) {
