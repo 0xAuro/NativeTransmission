@@ -326,6 +326,7 @@ struct SharedState {
     std::atomic<std::uint32_t> veh_ecs_id{0};
     std::atomic<std::uintptr_t> veh_ecs_gearbox{0};  // exact ECS gearbox pointer (trans + 0x10) for instant player lock
     std::atomic<bool> neutral_gear{false};           // explicit Neutral gear selected (StartGear::Neutral or N)
+    std::atomic<bool> on_slope{false};               // true when vehicle pitch >= ~2.5 deg (hill/ramp)
     std::atomic<bool> sport_active{false};           // Real Auto Sport (S) mode active
     std::atomic<bool> launch_staged{false};          // Launch Control actively holding staging RPM
     std::atomic<bool> launch_ready{false};           // Launch Control ready for release
@@ -568,6 +569,7 @@ struct SharedState {
         launch_staged.store(false, std::memory_order_relaxed);
         launch_ready.store(false, std::memory_order_relaxed);
         burnout_active.store(false, std::memory_order_relaxed);
+        on_slope.store(false, std::memory_order_relaxed);
         sport_active.store(false, std::memory_order_relaxed);
         tcs_active.store(false, std::memory_order_relaxed);
         esc_active.store(false, std::memory_order_relaxed);

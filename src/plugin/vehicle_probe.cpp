@@ -551,6 +551,17 @@ bool read_vehicle_speed_vector(std::uint64_t veh_lo, std::uint64_t veh_hi, float
     return std::isfinite(out_vx) && std::isfinite(out_vy);
 }
 
+// Returns true when the vehicle sits on a genuine grade (|sin(pitch)| >= 0.044, ~2.5 deg).
+bool is_vehicle_on_slope(std::uint64_t veh_lo, std::uint64_t veh_hi) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 2;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    if (!call(native::kGetEntityForwardVector, c) || c.return_count < 2) return false;
+    const float fwd_z = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[1] & 0xFFFFFFFFull));
+    return std::isfinite(fwd_z) && std::fabs(fwd_z) >= 0.044f;
+}
+
 bool read_vehicle_fuel(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_cap, float& out_level) {
     alignas(16) float cap[4]{};
     alignas(16) float lvl[4]{};
@@ -1362,11 +1373,16 @@ InVehicle probe(double dt) {
         set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, true);
     } else {
         release_brake_hold();
-        if (has_veh && controlled_in_car && !service_menu && !lt_held && !user_hb_held && speed > 0.35f &&
-            (s.neutral_gear.load(std::memory_order_relaxed) || s.clutch.load(std::memory_order_relaxed))) {
-            // Only clear RAGE's wheel-brake latch while genuinely rolling (> 0.35 m/s) in
-            // Neutral or Clutch-in so wheels rotate down slopes without turning flat ground
-            // into zero-friction ice when stationary.
+        const bool decoupled =
+            s.neutral_gear.load(std::memory_order_relaxed) || s.clutch.load(std::memory_order_relaxed);
+        const bool on_slope =
+            (has_veh && controlled_in_car && !service_menu && decoupled) ? is_vehicle_on_slope(veh_lo, veh_hi) : false;
+        s.on_slope.store(on_slope, std::memory_order_relaxed);
+        if (has_veh && controlled_in_car && !service_menu && !lt_held && !user_hb_held && decoupled &&
+            (on_slope || speed > 0.35f)) {
+            // Clear RAGE's standstill wheel-brake latch on real slopes or while genuinely rolling
+            // in Neutral / Clutch-in so wheels rotate freely down hills without turning flat
+            // ground into zero-friction ice when stationary.
             set_vehicle_flag(native::kSetVehicleHandbrake, veh_lo, veh_hi, false);
             set_vehicle_brake_amount(veh_lo, veh_hi, 0.0f);
         }
