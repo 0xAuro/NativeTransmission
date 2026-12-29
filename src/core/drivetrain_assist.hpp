@@ -78,6 +78,7 @@ struct LaunchOutput {
     bool spool_audio = false;
     float throttle_cap = 1.0f;  // 0..1 cap during staging or controlled launch ramp
     float target_rpm = 0.0f;    // > 0 when holding staging RPM
+    float clutch_slip = 1.0f;   // 0..1 progressive clutch slip after launch release (prevents RPM bog)
 };
 
 struct LaunchController {
