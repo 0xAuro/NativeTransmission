@@ -3,6 +3,7 @@
 #include <limits>
 #include <vector>
 
+#include "core/config.hpp"
 #include "core/shared_state.hpp"
 
 using namespace mt;
@@ -890,6 +891,29 @@ TEST_CASE("should_hold_auto_gear_low and should_auto_fast_shift hold gear cleanl
     CHECK_FALSE(should_auto_fast_shift(false, false, false, 15.0f, 3, 4, 1, 6));
     CHECK_FALSE(should_auto_fast_shift(true, false, false, 1.5f, 3, 4, 1, 6));
     CHECK_FALSE(should_auto_fast_shift(true, false, false, 15.0f, 3, 3, 1, 6));
+}
+
+TEST_CASE("auto_hold_gear INI parsing supports 3-way enum and legacy booleans") {
+    {
+        const auto r = mt::parse_config("auto_hold_gear = false\n");
+        CHECK(r.warnings.empty());
+        CHECK(r.config.auto_hold_gear == mt::AutoHoldGearMode::Off);
+    }
+    {
+        const auto r = mt::parse_config("auto_hold_gear = true\n");
+        CHECK(r.warnings.empty());
+        CHECK(r.config.auto_hold_gear == mt::AutoHoldGearMode::NoUpshift);
+    }
+    {
+        const auto r = mt::parse_config("auto_hold_gear = no_upshift\n");
+        CHECK(r.warnings.empty());
+        CHECK(r.config.auto_hold_gear == mt::AutoHoldGearMode::NoUpshift);
+    }
+    {
+        const auto r = mt::parse_config("auto_hold_gear = lock_gear\n");
+        CHECK(r.warnings.empty());
+        CHECK(r.config.auto_hold_gear == mt::AutoHoldGearMode::LockGear);
+    }
 }
 
 TEST_CASE("should_apply_gas_cap trims active gas and never injects positive gas off-throttle") {

@@ -48,9 +48,10 @@ clutch_bite = 0.35
 rev_retention = true
 
 ; Automatic mode upgrades (all off by default).
+; auto_hold_gear: off, no_upshift (prevent early upshifts, still downshift), or lock_gear (hold gear until near idle).
 auto_fast_shifts = false
 auto_temp_manual = false
-auto_hold_gear = false
+auto_hold_gear = off
 
 ; Gentle idle creep in 1st, 2nd (weaker), and Reverse when off brakes/clutch.
 ; Tune creep pull with creep_strength (0.2 to 2.0).

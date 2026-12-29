@@ -99,7 +99,7 @@ void set_config(const Config& c) {
     g_shared.live_engine_braking.store(static_cast<std::uint8_t>(c.engine_braking), std::memory_order_relaxed);
     g_shared.live_auto_fast_shifts.store(c.auto_fast_shifts, std::memory_order_relaxed);
     g_shared.live_auto_temp_manual.store(c.auto_temp_manual, std::memory_order_relaxed);
-    g_shared.live_auto_hold_gear.store(c.auto_hold_gear, std::memory_order_relaxed);
+    g_shared.live_auto_hold_gear.store(static_cast<std::uint8_t>(c.auto_hold_gear), std::memory_order_relaxed);
     g_shared.live_launch_control.store(static_cast<std::uint8_t>(c.launch_control), std::memory_order_relaxed);
     g_shared.live_launch_rpm_pct.store(c.launch_rpm_pct);
     g_shared.live_launch_turbo_spool.store(c.launch_turbo_spool, std::memory_order_relaxed);
