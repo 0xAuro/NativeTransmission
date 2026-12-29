@@ -99,10 +99,10 @@ TEST_CASE("KinematicsTracker and DragTimerState compute drift angle, G-forces, a
 TEST_CASE("RevLimiter, EngineBraking, ClutchBite, AutoTempManual, and BoostTracker cover all branches") {
     RevLimiter rl;
     CHECK_FALSE(rl.step(RevLimiterMode::Stock, 7600.0f, 7000.0f, 1.0f, 1000).cutting);
-    // Below 105% / 108% redline, Soft and Hard stay wide open so high-revving cars reach full stock peak.
-    CHECK_FALSE(rl.step(RevLimiterMode::Soft, 7300.0f, 7000.0f, 1.0f, 1000).cutting);
+    // Below 107.5% / 108% redline, Soft and Hard stay wide open so high-revving cars reach full stock peak.
+    CHECK_FALSE(rl.step(RevLimiterMode::Soft, 7450.0f, 7000.0f, 1.0f, 1000).cutting);
     CHECK_FALSE(rl.step(RevLimiterMode::Hard, 7500.0f, 7000.0f, 1.0f, 1000).cutting);
-    const auto soft = rl.step(RevLimiterMode::Soft, 7450.0f, 7000.0f, 1.0f, 1000);
+    const auto soft = rl.step(RevLimiterMode::Soft, 7600.0f, 7000.0f, 1.0f, 1000);
     CHECK(soft.cutting);
     CHECK(soft.throttle_mult < 1.0f);
     const auto hard1 = rl.step(RevLimiterMode::Hard, 7600.0f, 7000.0f, 1.0f, 1000);

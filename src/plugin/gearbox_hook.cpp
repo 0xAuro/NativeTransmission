@@ -710,10 +710,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             const bool ra_brake_decouple = s.uses_reverse_gear() && raw_brake_only &&
                                            (s.road_speed.load() <= kStoppedSpeedMs || ra_bwd_brake) &&
                                            !s.burnout_active.load(kRelaxed);
-            clutch_after(gearbox, key,
-                         s.parked.load(kRelaxed) || s.neutral_gear.load(kRelaxed) || s.launch_staged.load(kRelaxed) ||
-                             ra_brake_decouple,
-                         g_last_clutch_slip.load());
+            clutch_after(gearbox, key, s.parked.load(kRelaxed) || s.neutral_gear.load(kRelaxed) || ra_brake_decouple);
         } else if (s.manual.load(kRelaxed) && s.is_driver.load(kRelaxed)) {
             const bool provisional_park = !player && !g_player_confirmed.load(kRelaxed) && in_veh == InVehicle::Yes &&
                                           fast_ecs_box != 0 && key == fast_ecs_box && s.parked.load(kRelaxed) &&
@@ -982,15 +979,14 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         set_field<std::int32_t>(gearbox, gb::kHighest, b.highest);
         set_field<std::int32_t>(gearbox, gb::kLowest, b.lowest);
     }
-    // Decouple drivetrain when clutch is held, when in Neutral or Park, when Launch Control
-    // is staged, when stopped and holding the brake, or when braking backward motion in a forward gear.
+    // Decouple drivetrain when clutch is held, when in Neutral or Park, when stopped and holding
+    // the brake, or when braking backward motion in a forward gear. Keep the drivetrain preloaded
+    // against the handbrake during Launch Control staging (matching Native Auto's zero-bog launch).
     const bool bwd_brake_decouple = !in_rev && fwd_spd_manual < -kStoppedSpeedMs;
     const bool stopped_brake_decouple = use_rev && raw_brake_only &&
                                         (s.road_speed.load() <= kStoppedSpeedMs || bwd_brake_decouple) &&
-                                        !s.burnout_active.load(kRelaxed);
-    clutch_after(gearbox, key,
-                 clutch_held || is_parked || is_neutral || s.launch_staged.load(kRelaxed) || stopped_brake_decouple,
-                 clutch_slip);
+                                        !s.burnout_active.load(kRelaxed) && !s.launch_staged.load(kRelaxed);
+    clutch_after(gearbox, key, clutch_held || is_parked || is_neutral || stopped_brake_decouple, clutch_slip);
 }
 
 // ---- Script tick: the log -------------------------------------------------------

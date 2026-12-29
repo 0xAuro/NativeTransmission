@@ -5,30 +5,24 @@ namespace mt {
 namespace {
 
 std::uint64_t launch_ramp_ms(LaunchMode mode) noexcept {
-    if (mode == LaunchMode::Sport) return 650u;
-    if (mode == LaunchMode::Aggressive) return 350u;
-    return 1100u;
+    if (mode == LaunchMode::Sport) return 500u;
+    if (mode == LaunchMode::Aggressive) return 200u;
+    return 900u;
 }
 
 float launch_floor_cap(LaunchMode mode) noexcept {
-    if (mode == LaunchMode::Sport) return 0.72f;
-    if (mode == LaunchMode::Aggressive) return 0.95f;
-    return 0.45f;
-}
-
-float launch_slip_start(LaunchMode mode) noexcept {
-    if (mode == LaunchMode::Sport) return 0.42f;
-    if (mode == LaunchMode::Aggressive) return 0.62f;
-    return 0.25f;
+    if (mode == LaunchMode::Sport) return 0.85f;
+    if (mode == LaunchMode::Aggressive) return 1.00f;
+    return 0.65f;
 }
 
 float launch_stage_throttle_cap(float rpm, float target) noexcept {
-    // Clutch is decoupled during staging (zero load): cut throttle to 0% once at target
-    // so rev-happy engines hold the configured Launch Target RPM instead of hitting redline.
+    // Drivetrain stays preloaded against the handbrake during staging (matching Native Auto's
+    // zero-bog launch); taper throttle smoothly into target RPM and cut to 0% above 101%.
     if (rpm >= target * 1.01f) return 0.0f;
-    if (rpm >= target * 0.96f) return 0.08f;
-    if (rpm >= target * 0.88f) return 0.25f;
-    return 0.65f;
+    if (rpm >= target * 0.96f) return 0.15f;
+    if (rpm >= target * 0.88f) return 0.45f;
+    return 1.0f;
 }
 
 void apply_tcs_assist(AssistLevel tcs, float road_speed_ms, float raw_rt, const WheelSpeeds& wheels,
@@ -102,8 +96,6 @@ LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_s
         const float progress = 1.0f - std::clamp(rem / total, 0.0f, 1.0f);
         const float floor_cap = launch_floor_cap(mode);
         out.throttle_cap = floor_cap + (1.0f - floor_cap) * progress;
-        const float slip_start = launch_slip_start(mode);
-        out.clutch_slip = slip_start + (1.0f - slip_start) * progress;
     }
     return out;
 }
@@ -131,12 +123,12 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
     }
     const float share = rpm / top_rpm;
     if (mode == RevLimiterMode::Soft) {
-        // Progressive smooth taper near the real stock engine ceiling (105%..108.5% of nominal top_rpm)
-        // so high-revving cars reach their full stock peak RPM without cutting early.
-        if (share >= 1.05f) {
+        // Progressive smooth taper right at the real stock peak ceiling (107.5%..111.5% of nominal
+        // top_rpm, matching Hard at 108% with a gentle 20% floor so revs hold smoothly without bouncing).
+        if (share >= 1.075f) {
             out.cutting = true;
-            const float over = std::clamp((share - 1.05f) / 0.035f, 0.0f, 1.0f);
-            out.throttle_mult = 1.0f - 0.92f * over;
+            const float over = std::clamp((share - 1.075f) / 0.04f, 0.0f, 1.0f);
+            out.throttle_mult = 1.0f - 0.80f * over;
         }
         return out;
     }

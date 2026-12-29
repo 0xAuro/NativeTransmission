@@ -65,7 +65,7 @@ struct Config {
     bool launch_turbo_spool = true;                          // build turbo spool audio during launch staging
     BurnoutMode burnout_mode = BurnoutMode::Off;             // off, two_pedal, line_lock
     bool free_rev_audio = false;                             // smooth free-rev audio pitch in Neutral / clutch-in
-    bool exhaust_on_stock = false;                           // allow exhaust pops/burbles/flames on stock (unmodded) cars
+    bool exhaust_on_stock = false;  // allow exhaust pops/burbles/flames on stock (unmodded) cars
     ExhaustReverbMode exhaust_dynamics =
         ExhaustReverbMode::Realistic;                 // exhaust acoustic dynamics: off, subtle, realistic, loud
     bool exhaust_pops = false;                        // native exhaust pop/bang audio event on high-RPM shifts
