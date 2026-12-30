@@ -327,7 +327,6 @@ struct SharedState {
     std::atomic<std::uintptr_t> veh_ecs_gearbox{0};  // exact ECS gearbox pointer (trans + 0x10) for instant player lock
     std::atomic<std::uintptr_t> veh_ecs_engine{
         0};                                  // exact ECS engine pointer (eng_comp + 0xf0) for physics-thread RPM cap
-    AtomicFloat engine_limiter_mult;         // engine + 0xd0 actual rev-limiter multiplier over top_rpm (0 -> 1.0)
     std::atomic<bool> neutral_gear{false};   // explicit Neutral gear selected (StartGear::Neutral or N)
     std::atomic<bool> on_slope{false};       // true when vehicle pitch >= ~2.5 deg (hill/ramp)
     std::atomic<bool> sport_active{false};   // Real Auto Sport (S) mode active
@@ -921,7 +920,6 @@ struct SharedState {
         veh_ecs_id.store(0, std::memory_order_relaxed);
         veh_ecs_gearbox.store(0, std::memory_order_relaxed);
         veh_ecs_engine.store(0, std::memory_order_relaxed);
-        engine_limiter_mult.store(1.0f);
         truck_low_range.store(false, std::memory_order_relaxed);
         truck_split_hi.store(false, std::memory_order_relaxed);
         boost_psi.store(0.0f);

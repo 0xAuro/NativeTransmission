@@ -46,6 +46,11 @@ void mid_hooks_set_enclosure(float enclosure);
 // Sets the tunnel reverb preset (0 = Off, 1 = Subtle, 2 = Realistic, 3 = Loud).
 void mid_hooks_set_reverb_mode(std::uint8_t mode);
 
+// Tracks Manual mode and recent real manual downshifts so phantom game downshift
+// audio events (0x5BBB19E3) fired during hard/emergency braking are muted cleanly.
+void mid_hooks_set_manual_mode(bool manual_active);
+void mid_hooks_note_manual_downshift(std::uint64_t now_ms);
+
 // Sets continuous native exhaust & engine volume boost in dB (0.0 = stock, up to 8.0 dB).
 // Hooks the continuous mixer at 0x83cad0 (MIT DriveLab), completely separate from Exhaust Dynamics pops.
 void mid_hooks_set_exhaust_volume_db(float db);

@@ -177,34 +177,46 @@ BurnoutOutput evaluate_burnout(bool parked, bool neutral, bool in_reverse, float
 RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm, float raw_rt, std::uint64_t now_ms) {
     RevLimiterOutput out{};
     if (mode == RevLimiterMode::Stock || top_rpm <= 100.0f || raw_rt < 0.20f) {
-        cut_phase = false;
-        pinned_since_ms = 0;
+        reset();
         return out;
     }
-    if (mode == RevLimiterMode::Soft) {
-        pinned_since_ms = 0;
-        // Soft limiter: hold smoothly right at the engine's actual rev limiter ceiling
-        // (top_rpm * ENGINE_LIMITER) without cutting power early or harsh bouncing.
-        if (rpm >= top_rpm) {
-            out.cutting = true;
-            out.target_rpm = top_rpm;
+
+    // Drop cleanly out of limiter state as soon as the driver upshifts or revs fall well below redline.
+    if (rpm < top_rpm * 0.93f) {
+        reset();
+        return out;
+    }
+
+    // While accelerating past ENGINE_MAX (top_rpm), let the engine pull freely just like Stock
+    // (where inertia/boost naturally climbs past top_rpm to each car's true peak before the stock
+    // governor catches). Engage Soft/Hard only once RPM actually peaks (plateaus >= 40 ms or dips
+    // below peak_rpm - 25) or hits the 1.12x safety ceiling.
+    if (!limiter_engaged) {
+        if (rpm < top_rpm) return out;
+        if (peak_rpm <= 0.0f || rpm > peak_rpm + 15.0f) {
+            peak_rpm = rpm;
+            peak_seen_ms = now_ms;
+            return out;
         }
-        return out;
-    }
-    // Hard limiter: crisp rhythmic fuel/ignition bounce right at the engine's actual
-    // rev limiter ceiling (55 ms cut/dip to 95% / 45 ms recovery with exhaust pop).
-    // Never fires below 99.5% of the actual limiter ceiling so power delivery up to
-    // redline stays 100% identical to Stock.
-    const float share = rpm / top_rpm;
-    if (share < 0.995f && !cut_phase) {
-        pinned_since_ms = 0;
-        return out;
-    }
-    if (share < 0.94f) {
+        const bool plateaued = (now_ms >= peak_seen_ms && (now_ms - peak_seen_ms) >= 40u);
+        const bool peaked_and_dipped = (rpm < peak_rpm - 25.0f);
+        const bool hit_ceiling = (rpm >= top_rpm * 1.12f);
+        if (!plateaued && !peaked_and_dipped && !hit_ceiling) return out;
+        limiter_engaged = true;
+        ceiling_rpm = std::max(peak_rpm, top_rpm);
         cut_phase = false;
-        pinned_since_ms = 0;
+        next_bounce_ms = 0;
+    }
+
+    if (mode == RevLimiterMode::Soft) {
+        // Soft limiter: hold smoothly right at the captured peak RPM with zero early cut and no bounce.
+        out.cutting = true;
+        out.target_rpm = ceiling_rpm;
         return out;
     }
+
+    // Hard limiter: crisp rhythmic fuel/ignition bounce right at the captured peak RPM
+    // (55 ms fuel-cut dip to 95.5% / 45 ms recovery to 100% with exhaust pop).
     if (now_ms >= next_bounce_ms) {
         cut_phase = !cut_phase;
         next_bounce_ms = now_ms + (cut_phase ? 55u : 45u);
@@ -212,7 +224,7 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
     }
     out.cutting = true;
     out.throttle_mult = cut_phase ? 0.0f : 1.0f;
-    out.target_rpm = cut_phase ? (top_rpm * 0.95f) : top_rpm;
+    out.target_rpm = cut_phase ? (ceiling_rpm * 0.955f) : ceiling_rpm;
     return out;
 }
 

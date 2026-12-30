@@ -17,6 +17,7 @@
 #include "core/player_detect.hpp"
 #include "core/telemetry_logic.hpp"
 #include "plugin/host_log.hpp"
+#include "plugin/mid_hooks.hpp"
 #include "plugin/plugin_state.hpp"
 #include "plugin/vehicle_ecs.hpp"
 
@@ -482,7 +483,10 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     }
 
     if (!act || !table_ok) {
-        if (player) clear_stock_final_drive(key, true);
+        if (player) {
+            clear_stock_final_drive(key, true);
+            mid_hooks_set_manual_mode(false);
+        }
         float auto_throttle = throttle;
         bool auto_limits_patched = false;
         std::int32_t saved_lo = b.lowest, saved_hi = b.highest;
@@ -631,12 +635,9 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                     const bool ra_lim_ok = ra_park || ra_neu || hold_gear || s.launch_staged.load(kRelaxed) ||
                                            s.burnout_active.load(kRelaxed) || (b.engaged >= b.count - 1);
                     if (ra_lim_ok) {
-                        const float raw_mult = s.engine_limiter_mult.load();
-                        const float lim_mult = (raw_mult >= 0.5f && raw_mult <= 2.0f) ? raw_mult : 1.0f;
-                        const float ra_lim_rpm = top * kRadPerSecToRpm * lim_mult;
                         const RevLimiterOutput rl =
                             g_limiter.step(static_cast<RevLimiterMode>(s.live_rev_limiter.load(kRelaxed)),
-                                           speed * kRadPerSecToRpm, ra_lim_rpm, drv_gas, now);
+                                           speed * kRadPerSecToRpm, top * kRadPerSecToRpm, drv_gas, now);
                         s.limiter_throttle_cut.store(rl.cutting ? std::clamp(1.0f - rl.throttle_mult, 0.0f, 1.0f)
                                                                 : 0.0f);
                         s.limiter_target_rpm.store(rl.target_rpm > 0.0f ? rl.target_rpm : 0.0f);
@@ -790,11 +791,13 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     std::int32_t pending = park_step.pending;
     s.parked.store(is_parked, kRelaxed);
 
+    mid_hooks_set_manual_mode(true);
     // Auto-downshift back to 1st gear when braking to a sudden stop in 2nd+ gear (opt-in).
     if (!is_parked && !is_neutral && s.live_auto_downshift_first.load(kRelaxed) && drv_brk > kBrakeCancelNorm &&
         s.road_speed.load() <= 1.2f && held_in > b.first) {
         held_in = b.first;
         pending = 0;
+        mid_hooks_note_manual_downshift(now);
     }
 
     // Reverse lockout while moving forward (> ~3 mph): prevents panic-braking downshifts
@@ -813,6 +816,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                              : decide(b_eff, held_in, pending, s.live_over_rev_limit.load(),
                                       std::span<const float>(ratios.data(), static_cast<std::size_t>(b.count)), e);
     if (!is_parked && pending != 0 && c.gear != b.engaged) {
+        if (c.gear < b.engaged) mid_hooks_note_manual_downshift(now);
         g_shift_req_ms.store(now, kRelaxed);
         g_shift_target_idx.store(c.gear, kRelaxed);
         if (!g_ctrl_busy.test_and_set(std::memory_order_acquire)) {
@@ -942,11 +946,8 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             effective_throttle = std::min(effective_throttle, lc.throttle_cap);
         }
 
-        const float raw_mult = s.engine_limiter_mult.load();
-        const float lim_mult = (raw_mult >= 0.5f && raw_mult <= 2.0f) ? raw_mult : 1.0f;
-        const float lim_rpm = max_rpm * lim_mult;
         const RevLimiterOutput rl = g_limiter.step(static_cast<RevLimiterMode>(s.live_rev_limiter.load(kRelaxed)),
-                                                   engine_rpm, lim_rpm, drv_gas, now);
+                                                   engine_rpm, max_rpm, drv_gas, now);
         s.limiter_throttle_cut.store(rl.cutting ? std::clamp(1.0f - rl.throttle_mult, 0.0f, 1.0f) : 0.0f);
         s.limiter_target_rpm.store(rl.target_rpm > 0.0f ? rl.target_rpm : 0.0f);
         if (rl.target_rpm > 0.0f && !lc.staged && !s.is_electric.load(kRelaxed)) {
