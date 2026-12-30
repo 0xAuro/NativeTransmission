@@ -11,6 +11,7 @@
 #include "core/chassis_physics.hpp"
 #include "core/game_facts.hpp"
 #include "plugin/host_log.hpp"
+#include "plugin/plugin_state.hpp"
 #include "plugin/vise_util.hpp"
 
 namespace mt::plugin {
@@ -447,8 +448,7 @@ bool exhaust_reverb_layout_ok() {
 std::atomic<float> g_player_enclosure{0.0f};
 std::atomic<std::uint8_t> g_reverb_mode{1u};  // 0=Off, 1=Subtle, 2=Realistic, 3=Loud
 std::atomic<float> g_exhaust_vol_db{0.0f};    // 0.0..8.0 dB continuous native exhaust/engine volume gain
-std::atomic<bool> g_manual_mode_active{false};
-std::atomic<std::uint64_t> g_last_manual_downshift_ms{0};
+std::atomic<bool> g_verbose_audio_log{false};
 
 // ---- 7b. Continuous Native Exhaust & Engine Volume Gain (0x83cad0, MIT DriveLab) ----
 bool exhaust_vol_layout_ok() {
@@ -494,17 +494,20 @@ void on_exhaust_reverb_seh(std::uintptr_t engine, std::uintptr_t init, std::uint
         const std::uintptr_t want_owner = g_target_audio_owner.load(std::memory_order_relaxed);
         const bool is_player_engine = (want_owner != 0u) && (owner == want_owner);
 
-        // Suppress phantom game downshift audio events (0x5BBB19E3) during hard/emergency braking
-        // in Manual mode when no real manual downshift occurred in the last 400 ms.
-        if (is_player_engine && event_hash == game::ecs::kExhaustDownshiftHash &&
-            g_manual_mode_active.load(std::memory_order_relaxed)) {
-            const std::uint64_t now = GetTickCount64();
-            const std::uint64_t last_ds = g_last_manual_downshift_ms.load(std::memory_order_relaxed);
-            if (last_ds == 0u || now < last_ds || (now - last_ds) > 400u) {
-                *reinterpret_cast<float*>(init + 0x14c) = -100.0f;
-                *reinterpret_cast<float*>(init + 0x150) = -100.0f;
-                return;
+        if (is_player_engine && g_verbose_audio_log.load(std::memory_order_relaxed)) {
+            float dbg_int = -1.0f;
+            const std::uint32_t pcount = std::min(rd<std::uint32_t>(init, 0x44), 32u);
+            for (std::uint32_t i = 0; i < pcount; ++i) {
+                if (rd<std::uint32_t>(init, 0x48u + i * 8u) == 0xefcd993du) {
+                    dbg_int = rd<float>(init, 0x4cu + i * 8u);
+                    break;
+                }
             }
+            const SharedState& s = shared();
+            MT_INFO("audio_event: hash=0x%08X int=%.3f manual=%d gear=%d brk=%.2f gas=%.2f spd=%.1f rpm=%.0f/%.0f",
+                    static_cast<unsigned>(event_hash), dbg_int, s.manual.load(std::memory_order_relaxed) ? 1 : 0,
+                    s.gear.load(std::memory_order_relaxed), s.driver_brake(), s.driver_gas(), s.road_speed.load(),
+                    s.rpm.load(), s.top_rpm.load());
         }
 
         const std::uint8_t mode = g_reverb_mode.load(std::memory_order_relaxed);
@@ -1178,12 +1181,8 @@ void mid_hooks_set_reverb_mode(std::uint8_t mode) {
     g_reverb_mode.store(mode <= 3u ? mode : 1u, std::memory_order_relaxed);
 }
 
-void mid_hooks_set_manual_mode(bool manual_active) {
-    g_manual_mode_active.store(manual_active, std::memory_order_relaxed);
-}
-
-void mid_hooks_note_manual_downshift(std::uint64_t now_ms) {
-    g_last_manual_downshift_ms.store(now_ms, std::memory_order_relaxed);
+void mid_hooks_set_verbose_audio_log(bool enabled) {
+    g_verbose_audio_log.store(enabled, std::memory_order_relaxed);
 }
 
 void mid_hooks_set_exhaust_volume_db(float db) {

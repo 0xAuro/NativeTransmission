@@ -483,10 +483,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     }
 
     if (!act || !table_ok) {
-        if (player) {
-            clear_stock_final_drive(key, true);
-            mid_hooks_set_manual_mode(false);
-        }
+        if (player) clear_stock_final_drive(key, true);
         float auto_throttle = throttle;
         bool auto_limits_patched = false;
         std::int32_t saved_lo = b.lowest, saved_hi = b.highest;
@@ -791,13 +788,11 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     std::int32_t pending = park_step.pending;
     s.parked.store(is_parked, kRelaxed);
 
-    mid_hooks_set_manual_mode(true);
     // Auto-downshift back to 1st gear when braking to a sudden stop in 2nd+ gear (opt-in).
     if (!is_parked && !is_neutral && s.live_auto_downshift_first.load(kRelaxed) && drv_brk > kBrakeCancelNorm &&
         s.road_speed.load() <= 1.2f && held_in > b.first) {
         held_in = b.first;
         pending = 0;
-        mid_hooks_note_manual_downshift(now);
     }
 
     // Reverse lockout while moving forward (> ~3 mph): prevents panic-braking downshifts
@@ -816,7 +811,6 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                              : decide(b_eff, held_in, pending, s.live_over_rev_limit.load(),
                                       std::span<const float>(ratios.data(), static_cast<std::size_t>(b.count)), e);
     if (!is_parked && pending != 0 && c.gear != b.engaged) {
-        if (c.gear < b.engaged) mid_hooks_note_manual_downshift(now);
         g_shift_req_ms.store(now, kRelaxed);
         g_shift_target_idx.store(c.gear, kRelaxed);
         if (!g_ctrl_busy.test_and_set(std::memory_order_acquire)) {
