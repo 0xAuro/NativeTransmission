@@ -173,8 +173,8 @@ struct Config {
     float hud_drift_scale = 1.0f;
     float hud_gforce_scale = 1.0f;
     float hud_drag_scale = 1.0f;
-    std::uint32_t gauge_toggle = button::kB;    // in the hold-hands-off view, in a car: shows/hides the gauge; 0 = off
-    bool hands_off_mode_switch = false;         // opt-in: hold hands_off + press R3 in a car to cycle trans mode
+    std::uint32_t gauge_toggle = button::kB;    // in the hold-hands-off view, in a car: B toggles gauge; 0 = off
+    std::uint32_t hands_off_mode_switch = 0u;   // opt-in: hold hands_off + A or R3 in a car to cycle trans mode
     SpeedUnit speed_unit = SpeedUnit::Mph;      // not in Manual-6
     bool auto_brake_lights = true;              // keep brake lights lit while fully stopped in automatic mode
     bool idle_creep = true;                     // gentle idle creep in 1st, 2nd, and Reverse when off brakes/clutch

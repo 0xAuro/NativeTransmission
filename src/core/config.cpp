@@ -115,7 +115,6 @@ KeyMatch apply_bool_key(Config& cfg, std::string_view key, std::string_view valu
         {"auto_switch_weapon_manual", &Config::auto_switch_weapon_manual},
         {"stall_engine", &Config::stall_engine},
         {"engine_damage", &Config::engine_damage},
-        {"hands_off_mode_switch", &Config::hands_off_mode_switch},
         {"kb_soft_throttle", &Config::kb_soft_throttle},
         {"plane_throttle_hold", &Config::plane_throttle_hold},
         {"check_updates", &Config::check_updates},
@@ -350,11 +349,21 @@ KeyMatch apply_binding_key(Config& cfg, std::string_view key, std::string_view v
         {"clutch", &Config::clutch, true},
         {"hands_off", &Config::hands_off, true},
         {"gauge_toggle", &Config::gauge_toggle, true},
+        {"hands_off_mode_switch", &Config::hands_off_mode_switch, true},
     };
     for (const auto& f : kPadFields) {
         if (key != f.name) continue;
-        if (f.allow_off && lower(value) == "off") {
+        const auto lo = lower(value);
+        if (f.allow_off && (lo == "off" || lo == "false" || lo == "0" || lo == "no" || lo == "none")) {
             cfg.*(f.member) = 0;
+            return KeyMatch::Ok;
+        }
+        if (key == "gauge_toggle" && (lo == "on" || lo == "true" || lo == "1" || lo == "yes")) {
+            cfg.gauge_toggle = button::kB;
+            return KeyMatch::Ok;
+        }
+        if (key == "hands_off_mode_switch" && (lo == "on" || lo == "true" || lo == "1" || lo == "yes")) {
+            cfg.hands_off_mode_switch = button::kA;
             return KeyMatch::Ok;
         }
         if (const auto b = parse_button(value)) {
@@ -560,7 +569,8 @@ void validate_config_bindings(ConfigResult& r) {
     constexpr std::uint32_t kAllowedPadMask = button::kA | button::kB | button::kX | button::kY | button::kLB |
                                               button::kRB | button::kUp | button::kDown | button::kLeft |
                                               button::kRight | button::kLS | button::kRS;
-    constexpr std::uint32_t kAllowedGaugeMask = button::kA | button::kB | button::kY;
+    constexpr std::uint32_t kAllowedGaugeMask = button::kB;
+    constexpr std::uint32_t kAllowedModeSwitchMask = button::kA | button::kRS;
 
     auto enforce_pad = [&](std::uint32_t& field, std::uint32_t allowed, std::uint32_t fallback, bool allow_off,
                            std::string_view key_name, std::string_view desc) {
@@ -577,8 +587,9 @@ void validate_config_bindings(ConfigResult& r) {
     enforce_pad(r.config.shift_down, kAllowedPadMask, button::kB, false, "shift_down", "disallowed button");
     enforce_pad(r.config.clutch, kAllowedPadMask, button::kLB, true, "clutch", "disallowed button");
     enforce_pad(r.config.hands_off, kAllowedPadMask, button::kDown, true, "hands_off", "disallowed button");
-    enforce_pad(r.config.gauge_toggle, kAllowedGaugeMask, button::kB, true, "gauge_toggle",
-                "only off, A, B, or Y are allowed");
+    enforce_pad(r.config.gauge_toggle, kAllowedGaugeMask, button::kB, true, "gauge_toggle", "fixed to B or off");
+    enforce_pad(r.config.hands_off_mode_switch, kAllowedModeSwitchMask, 0u, true, "hands_off_mode_switch",
+                "only off, A, or R3 are allowed");
 
     if (r.config.shift_up == r.config.shift_down) {
         r.warnings.emplace_back("shift_up and shift_down are the same button; using X up and B down");
@@ -607,6 +618,11 @@ void validate_config_bindings(ConfigResult& r) {
     if (c.gauge_toggle != 0 && c.gauge_toggle == c.hands_off) {
         r.warnings.emplace_back("gauge_toggle is the hands_off button; gauge_toggle is off");
         r.config.gauge_toggle = 0;
+        r.bindings_reset = true;
+    }
+    if (c.hands_off_mode_switch != 0 && c.hands_off_mode_switch == c.hands_off) {
+        r.warnings.emplace_back("hands_off_mode_switch is the hands_off button; hands_off_mode_switch is off");
+        r.config.hands_off_mode_switch = 0;
         r.bindings_reset = true;
     }
 }
@@ -1042,11 +1058,11 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Gamepad hands-off button: while held, buttons perform normal game actions (or \"off\").\n"
      "hands_off = DOWN"},
     {"gauge_toggle",
-     "; Gamepad gauge cycle button (hold hands_off + press this to cycle HUD, or \"off\").\n"
+     "; Gamepad gauge cycle (hold hands_off + press B to cycle HUD): B (on) or off.\n"
      "gauge_toggle = B"},
     {"hands_off_mode_switch",
-     "; Opt-in: hold hands_off + press R3 in a car to cycle transmission modes (Native Auto / Real Auto / Manual).\n"
-     "hands_off_mode_switch = false"},
+     "; Opt-in: hold hands_off + press A or R3 (RS) in a car to cycle transmission modes: off, A, or RS.\n"
+     "hands_off_mode_switch = off"},
     {"key_up",
      "; Keyboard or mouse shift-up binding (supports Mouse3/Mouse4/Mouse5, PgUp/PgDn, Num+/-).\n"
      "key_up = ["},

@@ -53,7 +53,7 @@ bool g_has_button_rs = false;
 std::vector<std::pair<std::string, AtlasRect>> g_atlas_icons;
 std::uint32_t g_cached_cfg_gen = 0;
 std::uint32_t g_cached_gauge_toggle = 0;
-bool g_cached_mode_switch = false;
+std::uint32_t g_cached_mode_switch = 0;
 bool g_cached_gauge_init = false;
 
 bool is_nfp_module_loaded() {
@@ -662,7 +662,23 @@ void VISE_CALL tick(void* /*user*/, double dt) {
     if (!g_cached_gauge_init || gen != g_cached_cfg_gen) {
         g_cached_gauge_init = true;
         g_cached_cfg_gen = gen;
-        g_cached_mode_switch = config().hands_off_mode_switch;
+        const std::uint32_t next_mode = config().hands_off_mode_switch;
+        if (next_mode != g_cached_mode_switch) {
+            g_cached_mode_switch = next_mode;
+            if (g_state == Atlas::Ready) {
+                g_has_button_rs = false;
+                if (next_mode != 0u) {
+                    const std::string icon = atlas_button_icon(button_name(next_mode));
+                    for (const auto& [name, rect] : g_atlas_icons) {
+                        if (name == icon) {
+                            g_button_rs = rect;
+                            g_has_button_rs = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         const std::uint32_t next_btn = config().gauge_toggle;
         if (next_btn != g_cached_gauge_toggle) {
             g_cached_gauge_toggle = next_btn;
@@ -683,17 +699,18 @@ void VISE_CALL tick(void* /*user*/, double dt) {
     const bool want_gauge = active_gauge && s.gauge_prompt.load(kRelaxed) && in_car_visible;
     const std::uint32_t gauge_action = active_gauge ? control_action_for_button(g_cached_gauge_toggle) : 0u;
 
-    const bool active_mode = g_cached_mode_switch;
+    const bool active_mode = g_cached_mode_switch != 0u;
     const bool want_mode = active_mode && s.mode_switch_prompt.load(kRelaxed) && in_car_visible;
-    const std::uint32_t mode_action = active_mode ? control_action_for_button(button::kRS) : 0u;
+    const std::uint32_t mode_action = active_mode ? control_action_for_button(g_cached_mode_switch) : 0u;
 
     // Register CAR GAUGE first, then TOGGLE TRANSMISSION (low priority so any
-    // world/marker prompt using R3 automatically hides it and takes priority).
+    // world/marker prompt using the same button automatically hides it and takes priority).
     const bool gauge_native = active_gauge
                                   ? step_native_prompt(g_gauge_slot, want_gauge, gauge_action, g_cached_gauge_toggle)
                                   : (hide_prompt_slot(g_gauge_slot), true);
-    const bool mode_native = active_mode ? step_native_prompt(g_mode_slot, want_mode, mode_action, button::kRS, true)
-                                         : (hide_prompt_slot(g_mode_slot), true);
+    const bool mode_native = active_mode
+                                 ? step_native_prompt(g_mode_slot, want_mode, mode_action, g_cached_mode_switch, true)
+                                 : (hide_prompt_slot(g_mode_slot), true);
     if (gauge_native && mode_native) return;
 
     const bool need_atlas_gauge = active_gauge && !gauge_native && want_gauge;
