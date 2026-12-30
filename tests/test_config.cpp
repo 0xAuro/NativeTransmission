@@ -146,23 +146,35 @@ TEST_CASE("update and VISE compat warning flags default on and parse") {
 TEST_CASE("gauge_toggle setting") {
     const auto d = parse_config("");
     CHECK(d.config.gauge_toggle == button::kB);
-    const auto r = parse_config("gauge_toggle = Y\n");
+    const auto r = parse_config("gauge_toggle = B\n");
     CHECK(r.warnings.empty());
-    CHECK(r.config.gauge_toggle == button::kY);
+    CHECK(r.config.gauge_toggle == button::kB);
+    const auto on = parse_config("gauge_toggle = true\n");
+    CHECK(on.warnings.empty());
+    CHECK(on.config.gauge_toggle == button::kB);
     CHECK(parse_config("gauge_toggle = off\n").config.gauge_toggle == 0u);
 }
 
 TEST_CASE("gauge_toggle on the hands_off button turns it off") {
-    const auto r = parse_config("hands_off = Y\ngauge_toggle = Y\n");
+    const auto r = parse_config("shift_down = A\nhands_off = B\ngauge_toggle = B\n");
     CHECK(r.warnings.size() == 1);
     CHECK(r.config.gauge_toggle == 0u);
 }
 
-TEST_CASE("hands_off_mode_switch defaults to false and parses boolean") {
-    CHECK_FALSE(parse_config("").config.hands_off_mode_switch);
-    const auto on = parse_config("hands_off_mode_switch = true\n");
-    CHECK(on.warnings.empty());
-    CHECK(on.config.hands_off_mode_switch);
+TEST_CASE("hands_off_mode_switch defaults to off and supports A, R3, and legacy true migration") {
+    CHECK(parse_config("").config.hands_off_mode_switch == 0u);
+    const auto legacy_on = parse_config("hands_off_mode_switch = true\n");
+    CHECK(legacy_on.warnings.empty());
+    CHECK(legacy_on.config.hands_off_mode_switch == button::kA);
+    const auto btn_a = parse_config("hands_off_mode_switch = A\n");
+    CHECK(btn_a.warnings.empty());
+    CHECK(btn_a.config.hands_off_mode_switch == button::kA);
+    const auto btn_rs = parse_config("hands_off_mode_switch = RS\n");
+    CHECK(btn_rs.warnings.empty());
+    CHECK(btn_rs.config.hands_off_mode_switch == button::kRS);
+    const auto bad = parse_config("hands_off_mode_switch = LB\n");
+    CHECK(bad.bindings_reset);
+    CHECK(bad.config.hands_off_mode_switch == 0u);
 }
 
 TEST_CASE("shift_throttle_cut_ms defaults to 120 and validates 20..500") {
@@ -370,9 +382,14 @@ TEST_CASE("disallowed controller bindings automatically reset to defaults") {
     CHECK(lb_gauge.bindings_reset);
     CHECK(lb_gauge.config.gauge_toggle == button::kB);
 
-    const auto ok_y = parse_config("gauge_toggle = y\n");
-    CHECK_FALSE(ok_y.bindings_reset);
-    CHECK(ok_y.config.gauge_toggle == button::kY);
+    const auto old_y = parse_config("gauge_toggle = y\n");
+    CHECK(old_y.bindings_reset);
+    CHECK(old_y.config.gauge_toggle == button::kB);
+    CHECK_FALSE(old_y.warnings.empty());
+
+    const auto old_a = parse_config("gauge_toggle = a\n");
+    CHECK(old_a.bindings_reset);
+    CHECK(old_a.config.gauge_toggle == button::kB);
 
     const auto ok_off = parse_config("gauge_toggle = off\n");
     CHECK_FALSE(ok_off.bindings_reset);

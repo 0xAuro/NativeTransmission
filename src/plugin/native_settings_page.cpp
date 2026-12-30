@@ -242,24 +242,22 @@ constexpr std::array<const char*, 12> kPadReqOptionLabels = {
     "~INPUT_FRONTEND_LB~",     "~INPUT_FRONTEND_RB~",     "~INPUT_FRONTEND_UP~", "~INPUT_FRONTEND_DOWN~",
     "~INPUT_FRONTEND_LEFT~",   "~INPUT_FRONTEND_RIGHT~",  "~INPUT_FRONTEND_LS~", "~INPUT_FRONTEND_RS~",
 };
-constexpr std::array<std::uint32_t, 4> kPadGaugeOptionBits = {
+constexpr std::array<std::uint32_t, 3> kPadModeSwitchOptionBits = {
     0u,
     button::kA,
-    button::kB,
-    button::kY,
+    button::kRS,
 };
-constexpr std::array<const char*, 4> kPadGaugeOptionLabels = {
+constexpr std::array<const char*, 3> kPadModeSwitchOptionLabels = {
     "Off",
     "~INPUT_FRONTEND_ACCEPT~",
-    "~INPUT_FRONTEND_CANCEL~",
-    "~INPUT_FRONTEND_Y~",
+    "~INPUT_FRONTEND_RS~",
 };
 
-constexpr std::int32_t pad_gauge_bit_to_idx(std::uint32_t bit) noexcept {
-    for (std::size_t i = 0; i < kPadGaugeOptionBits.size(); ++i) {
-        if (kPadGaugeOptionBits[i] == bit) return static_cast<std::int32_t>(i);
+constexpr std::int32_t pad_mode_switch_bit_to_idx(std::uint32_t bit) noexcept {
+    for (std::size_t i = 0; i < kPadModeSwitchOptionBits.size(); ++i) {
+        if (kPadModeSwitchOptionBits[i] == bit) return static_cast<std::int32_t>(i);
     }
-    return bit == 0u ? 0 : 2;  // default to B if an unsupported INI button was set
+    return 0;
 }
 
 constexpr std::string_view native_pad_blip(std::uint32_t bit) noexcept {
@@ -305,6 +303,8 @@ std::string resolve_native_help_token(std::string_view tok, const Config& cfg, b
     if (tok == "gauge_pad") return std::string(native_pad_blip(cfg.gauge_toggle));
     if (tok == "rb") return std::string(native_pad_blip(button::kRB));
     if (tok == "rs") return std::string(native_pad_blip(button::kRS));
+    if (tok == "a") return std::string(native_pad_blip(button::kA));
+    if (tok == "b") return std::string(native_pad_blip(button::kB));
     if (tok == "dpad_down") return "~INPUT_FRONTEND_DOWN~";
     if (tok == "dpad_lr") return is_pad ? "~INPUT_FRONTEND_LEFT~ / ~INPUT_FRONTEND_RIGHT~" : "Left/Right";
     if (tok == "key_up") return cfg.keys.up ? key_name(cfg.keys.up) : "Off";
@@ -741,9 +741,9 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
         case PauseRow::PadHandsOff:
             return pad_bit_to_idx(c.hands_off, true);
         case PauseRow::PadGaugeToggle:
-            return pad_gauge_bit_to_idx(c.gauge_toggle);
+            return c.gauge_toggle != 0u ? 1 : 0;
         case PauseRow::PadHandsOffModeSwitch:
-            return c.hands_off_mode_switch ? 1 : 0;
+            return pad_mode_switch_bit_to_idx(c.hands_off_mode_switch);
         case PauseRow::KeyShiftUp:
             return key_vk_to_idx(c.keys.up, false);
         case PauseRow::KeyShiftDown:
@@ -1143,11 +1143,11 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
                 std::clamp(iv, 0, static_cast<int>(kPadOptionBits.size()) - 1))];
             return false;
         case PauseRow::PadGaugeToggle:
-            c.gauge_toggle = kPadGaugeOptionBits[static_cast<std::size_t>(
-                std::clamp(iv, 0, static_cast<int>(kPadGaugeOptionBits.size()) - 1))];
+            c.gauge_toggle = (iv != 0) ? (c.hands_off == button::kB ? 0u : button::kB) : 0u;
             return false;
         case PauseRow::PadHandsOffModeSwitch:
-            c.hands_off_mode_switch = iv != 0;
+            c.hands_off_mode_switch = kPadModeSwitchOptionBits[static_cast<std::size_t>(
+                std::clamp(iv, 0, static_cast<int>(kPadModeSwitchOptionBits.size()) - 1))];
             return false;
         case PauseRow::KeyShiftUp:
             c.keys.up = kKeyOptionVks[1u + static_cast<std::size_t>(
@@ -1470,8 +1470,8 @@ constexpr std::array<RowSpec, 19> kTabControls = {
     list_spec(PauseRow::PadShiftDown, kPadReqOptionLabels),
     list_spec(PauseRow::PadClutch, kPadOptionLabels),
     list_spec(PauseRow::PadHandsOff, kPadOptionLabels),
-    list_spec(PauseRow::PadGaugeToggle, kPadGaugeOptionLabels),
-    bool_spec(PauseRow::PadHandsOffModeSwitch),
+    bool_spec(PauseRow::PadGaugeToggle),
+    list_spec(PauseRow::PadHandsOffModeSwitch, kPadModeSwitchOptionLabels),
     list_spec(PauseRow::KeyShiftUp, kKeyReqOptionLabels),
     list_spec(PauseRow::KeyShiftDown, kKeyReqOptionLabels),
     list_spec(PauseRow::KeyPark, kKeyOptionLabels),

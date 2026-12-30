@@ -78,11 +78,10 @@ constexpr std::array<std::uint32_t, 12> kBindablePadButtons = {
     button::kUp, button::kDown, button::kLeft, button::kRight, button::kLS, button::kRS,
 };
 
-// Compact face-button choices for the Hands-Off + Gauge Cycle prompt (keeps the prompt cleanly stacked).
-constexpr std::array<std::uint32_t, 3> kBindableGaugePadButtons = {
+// Allowed controller buttons for Hands-Off Mode Switch (A avoids marker conflicts; R3 kept as option).
+constexpr std::array<std::uint32_t, 2> kBindableModeSwitchPadButtons = {
     button::kA,
-    button::kB,
-    button::kY,
+    button::kRS,
 };
 
 // Popular keyboard & mouse VK codes available for in-game rebinding (in addition to whatever the user set in INI).
@@ -865,14 +864,12 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "While held, all shift/clutch buttons pass through to normal game actions.",
       "Also reveals the Gauge Cycle prompt when held inside a vehicle.", "", false, false, true}},
     {PauseRow::PadGaugeToggle,
-     {"Gauge Cycle (Pad)", "GAMEPAD GAUGE CYCLE",
-      "Hold Hands-Off and press this button in a car to cycle Full -> Gear -> Off.",
-      "Set to Off to disable controller gauge cycling.", "", false, false, true}},
+     {"Gauge Cycle (B)", "GAMEPAD GAUGE CYCLE (B)", "Hold Hands-Off and press B in a car to cycle Full -> Gear -> Off.",
+      "Set to Off to disable controller gauge cycling.", "", false, true, false}},
     {PauseRow::PadHandsOffModeSwitch,
-     {"Hands-Off + R3 Mode Switch", "HANDS-OFF + R3 MODE SWITCH",
-      "Hold Hands-Off and press R3 in a car to cycle transmission modes.",
-      "Useful alongside or instead of X + B; remap Hands-Off if D-Pad Down opens the HUD menu.", "", false, false,
-      true}},
+     {"Hands-Off Mode Switch", "HANDS-OFF MODE SWITCH (OFF / A / R3)",
+      "Hold Hands-Off and press A or R3 in a car to cycle transmission modes.",
+      "Choose A to avoid conflicts with world markers, R3, or Off.", "", false, false, true}},
     {PauseRow::KeyShiftUp,
      {"Shift Up (Key)", "KEYBOARD / MOUSE SHIFT UP",
       "Keyboard or mouse button (including Mouse4 / Mouse5) to shift up a gear.",
@@ -1526,10 +1523,11 @@ bool apply_binding_action(Config& cfg, PauseRow row, int dir, bool lr, bool acce
                                              cfg.shift_up | cfg.shift_down | cfg.clutch | cfg.gauge_toggle);
             return true;
         case PauseRow::PadGaugeToggle:
-            cfg.gauge_toggle = cycle_pad_from(kBindableGaugePadButtons, cfg.gauge_toggle, dir, true, cfg.hands_off);
+            cfg.gauge_toggle = (cfg.gauge_toggle != 0u) ? 0u : (cfg.hands_off == button::kB ? 0u : button::kB);
             return true;
         case PauseRow::PadHandsOffModeSwitch:
-            cfg.hands_off_mode_switch = !cfg.hands_off_mode_switch;
+            cfg.hands_off_mode_switch =
+                cycle_pad_from(kBindableModeSwitchPadButtons, cfg.hands_off_mode_switch, dir, true, cfg.hands_off);
             return true;
         case PauseRow::KeyShiftUp:
             cfg.keys.up =
@@ -2085,6 +2083,8 @@ bool PauseMenuState::toggle_value(PauseRow row) const {
             return cfg.overrun_burble;
         case PauseRow::PowerSlideProtection:
             return cfg.power_slide_protection;
+        case PauseRow::PadGaugeToggle:
+            return cfg.gauge_toggle != 0u;
         case PauseRow::AutoClutchArmed:
             return cfg.auto_clutch_when_armed;
         case PauseRow::AutoSwitchWeaponManual:
@@ -2187,9 +2187,11 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
         case PauseRow::PadClutch:
             return pad_button_pos(cfg.clutch, true, cfg.hands_off);
         case PauseRow::PadHandsOff:
-            return pad_button_pos(cfg.hands_off, true, cfg.shift_up | cfg.shift_down | cfg.clutch | cfg.gauge_toggle);
-        case PauseRow::PadGaugeToggle:
-            return pad_pos_from(kBindableGaugePadButtons, cfg.gauge_toggle, true, cfg.hands_off);
+            return pad_button_pos(
+                cfg.hands_off, true,
+                cfg.shift_up | cfg.shift_down | cfg.clutch | cfg.gauge_toggle | cfg.hands_off_mode_switch);
+        case PauseRow::PadHandsOffModeSwitch:
+            return pad_pos_from(kBindableModeSwitchPadButtons, cfg.hands_off_mode_switch, true, cfg.hands_off);
         case PauseRow::KeyShiftUp:
             return key_binding_pos(cfg.keys.up, false,
                                    {cfg.keys.down, cfg.keys.park, cfg.keys.clutch, cfg.keys.toggle, cfg.keys.gauge});
@@ -2215,7 +2217,7 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
 
 bool PauseMenuState::is_pad_binding_row(PauseRow row) {
     return row == PauseRow::PadShiftUp || row == PauseRow::PadShiftDown || row == PauseRow::PadClutch ||
-           row == PauseRow::PadHandsOff || row == PauseRow::PadGaugeToggle;
+           row == PauseRow::PadHandsOff || row == PauseRow::PadHandsOffModeSwitch;
 }
 
 std::uint32_t PauseMenuState::pad_binding_button(PauseRow row) const {
@@ -2228,8 +2230,8 @@ std::uint32_t PauseMenuState::pad_binding_button(PauseRow row) const {
             return cfg.clutch;
         case PauseRow::PadHandsOff:
             return cfg.hands_off;
-        case PauseRow::PadGaugeToggle:
-            return cfg.gauge_toggle;
+        case PauseRow::PadHandsOffModeSwitch:
+            return cfg.hands_off_mode_switch;
         default:
             return 0u;
     }
@@ -2453,9 +2455,9 @@ std::optional<std::string> format_binding_label(const Config& cfg, PauseRow row,
         case PauseRow::PadHandsOff:
             return format_pad_button_for_kind(cfg.hands_off, gamepad_kind);
         case PauseRow::PadGaugeToggle:
-            return format_pad_button_for_kind(cfg.gauge_toggle, gamepad_kind);
+            return cfg.gauge_toggle != 0u ? "On" : "Off";
         case PauseRow::PadHandsOffModeSwitch:
-            return cfg.hands_off_mode_switch ? "On" : "Off";
+            return format_pad_button_for_kind(cfg.hands_off_mode_switch, gamepad_kind);
         case PauseRow::KeyShiftUp:
             return cfg.keys.up ? key_name(cfg.keys.up) : "Off";
         case PauseRow::KeyShiftDown:
@@ -2696,7 +2698,8 @@ void append_pos_and_binding_ini_updates(const Config& c, std::vector<std::pair<s
     u.emplace_back("clutch", c.clutch ? std::string(button_name(c.clutch)) : "off");
     u.emplace_back("hands_off", c.hands_off ? std::string(button_name(c.hands_off)) : "off");
     u.emplace_back("gauge_toggle", c.gauge_toggle ? std::string(button_name(c.gauge_toggle)) : "off");
-    u.emplace_back("hands_off_mode_switch", ini_bool(c.hands_off_mode_switch));
+    u.emplace_back("hands_off_mode_switch",
+                   c.hands_off_mode_switch != 0u ? std::string(button_name(c.hands_off_mode_switch)) : "off");
     u.emplace_back("key_up", key_name(c.keys.up));
     u.emplace_back("key_down", key_name(c.keys.down));
     u.emplace_back("key_park", c.keys.park ? key_name(c.keys.park) : "off");
@@ -2865,7 +2868,7 @@ bool is_known_inline_token(std::string_view tok) noexcept {
         "key_gauge", "key_w",     "key_n",   "key_l",     "key_k",      "active_shift_up", "active_shift_down",
         "clutch",    "throttle",  "brake",   "handbrake", "dpad_lr",
     };
-    if (tok == "fast_step" || tok == "rb" || tok == "rs") return true;
+    if (tok == "fast_step" || tok == "rb" || tok == "rs" || tok == "a" || tok == "b") return true;
     return std::ranges::find(kTokens, tok) != kTokens.end();
 }
 
@@ -2910,6 +2913,8 @@ InlineToken resolve_inline_token(std::string_view tok, bool is_pad, std::uint8_t
     if (tok == "gauge_pad") return pad_badge_for_button(cfg.gauge_toggle, gk);
     if (tok == "rb") return pad_badge_for_button(button::kRB, gk);
     if (tok == "rs") return pad_badge_for_button(button::kRS, gk);
+    if (tok == "a") return pad_badge_for_button(button::kA, gk);
+    if (tok == "b") return pad_badge_for_button(button::kB, gk);
     if (tok == "dpad_down") return {"DPAD_DOWN", false, false, true};
     if (tok == "dpad_lr") return {"DPAD_LR", false, false, is_pad};
     if (tok == "key_up") return key_badge_for_vk(cfg.keys.up);
@@ -3026,7 +3031,13 @@ bool apply_drivetrain_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRo
     }
 }
 
-bool apply_binding_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDesc& out) {
+std::string_view mode_switch_desc1(std::uint32_t btn) noexcept {
+    if (btn == button::kA) return "Hold {hands_off} + press {a} in a car to cycle transmission modes.";
+    if (btn == button::kRS) return "Hold {hands_off} + press {rs} in a car to cycle transmission modes.";
+    return "Hold {hands_off} + press {a} or {rs} in a car to cycle transmission modes.";
+}
+
+bool apply_pad_binding_desc(const Config& cfg, PauseRow row, PauseRowDesc& out) {
     switch (row) {
         case PauseRow::PadShiftUp:
             out.desc1 = "Tap {shift_up} to shift up. Press {shift_up} + {shift_down} together to toggle Manual / Auto.";
@@ -3051,13 +3062,21 @@ bool apply_binding_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDe
         case PauseRow::PadGaugeToggle:
             out.desc1 = (cfg.hands_off != 0 && cfg.gauge_toggle != 0)
                             ? "Hold {hands_off} + press {gauge_pad} in a car to cycle the HUD gauge."
-                            : "Use {dpad_lr} to choose a gamepad gauge cycle button (or Off).";
+                            : "Gauge Cycle is Off. Toggle On to cycle the HUD gauge with {hands_off} + {b}.";
             out.desc2 = "Applies immediately and saves to NativeTransmission.ini.";
             return true;
         case PauseRow::PadHandsOffModeSwitch:
-            out.desc1 = "Hold {hands_off} + press {rs} in a car to cycle transmission modes.";
-            out.desc2 = "Applies live and saves to NativeTransmission.ini (requires Hands-Off assigned).";
+            out.desc1 = mode_switch_desc1(cfg.hands_off_mode_switch);
+            out.desc2 = "Choose {a} to avoid marker conflicts, {rs}, or Off (requires Hands-Off assigned).";
             return true;
+        default:
+            return false;
+    }
+}
+
+bool apply_binding_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDesc& out) {
+    if (apply_pad_binding_desc(cfg, row, out)) return true;
+    switch (row) {
         case PauseRow::KeyShiftUp:
             out.desc1 = "Press {key_up} to shift up a gear (supports keyboard & Mouse3/4/5).";
             out.desc2 = "Use {dpad_lr} to rebind live. Saves automatically to NativeTransmission.ini.";
