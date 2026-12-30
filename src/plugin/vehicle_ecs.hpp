@@ -59,6 +59,10 @@ void ecs_write_pedal(std::uintptr_t control, std::uint64_t action, float value, 
 // overshoot capping / hard-cut bounce without ever cutting the driver's gas pedal.
 void ecs_set_engine_rpm(std::uintptr_t engine, float rpm);
 
+// Reads the engine's actual rev-limiter multiplier over ENGINE_MAX (f32 at engine + 0xd0,
+// typically 1.0..1.15; MIT DriveLab). Returns 1.0f if unavailable or out of sane range.
+float ecs_read_engine_limiter_mult(std::uintptr_t engine);
+
 // Reads live gear-ratio array, engine definition torque, and engaged gear for real-world vehicle tuning.
 EcsTuneSnapshot ecs_read_tune_snapshot(const EcsVehicleInfo& info);
 

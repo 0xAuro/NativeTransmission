@@ -18,6 +18,7 @@
 #include "core/telemetry_logic.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/plugin_state.hpp"
+#include "plugin/vehicle_ecs.hpp"
 
 namespace mt::plugin {
 namespace {
@@ -630,12 +631,19 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                     const bool ra_lim_ok = ra_park || ra_neu || hold_gear || s.launch_staged.load(kRelaxed) ||
                                            s.burnout_active.load(kRelaxed) || (b.engaged >= b.count - 1);
                     if (ra_lim_ok) {
+                        const float raw_mult = s.engine_limiter_mult.load();
+                        const float lim_mult = (raw_mult >= 0.5f && raw_mult <= 2.0f) ? raw_mult : 1.0f;
+                        const float ra_lim_rpm = top * kRadPerSecToRpm * lim_mult;
                         const RevLimiterOutput rl =
                             g_limiter.step(static_cast<RevLimiterMode>(s.live_rev_limiter.load(kRelaxed)),
-                                           speed * kRadPerSecToRpm, top * kRadPerSecToRpm, drv_gas, now);
+                                           speed * kRadPerSecToRpm, ra_lim_rpm, drv_gas, now);
                         s.limiter_throttle_cut.store(rl.cutting ? std::clamp(1.0f - rl.throttle_mult, 0.0f, 1.0f)
                                                                 : 0.0f);
                         s.limiter_target_rpm.store(rl.target_rpm > 0.0f ? rl.target_rpm : 0.0f);
+                        if (rl.target_rpm > 0.0f && !lc.staged && !s.is_electric.load(kRelaxed)) {
+                            const std::uintptr_t eng = s.veh_ecs_engine.load(kRelaxed);
+                            if (eng != 0u) ecs_set_engine_rpm(eng, rl.target_rpm);
+                        }
                         g_last_rl_cutting.store(rl.cutting, kRelaxed);
                         g_last_rl_mult.store(rl.cutting ? rl.throttle_mult : 1.0f);
                         if (rl.cutting) auto_throttle *= rl.throttle_mult;
@@ -934,10 +942,17 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             effective_throttle = std::min(effective_throttle, lc.throttle_cap);
         }
 
+        const float raw_mult = s.engine_limiter_mult.load();
+        const float lim_mult = (raw_mult >= 0.5f && raw_mult <= 2.0f) ? raw_mult : 1.0f;
+        const float lim_rpm = max_rpm * lim_mult;
         const RevLimiterOutput rl = g_limiter.step(static_cast<RevLimiterMode>(s.live_rev_limiter.load(kRelaxed)),
-                                                   engine_rpm, max_rpm, drv_gas, now);
+                                                   engine_rpm, lim_rpm, drv_gas, now);
         s.limiter_throttle_cut.store(rl.cutting ? std::clamp(1.0f - rl.throttle_mult, 0.0f, 1.0f) : 0.0f);
         s.limiter_target_rpm.store(rl.target_rpm > 0.0f ? rl.target_rpm : 0.0f);
+        if (rl.target_rpm > 0.0f && !lc.staged && !s.is_electric.load(kRelaxed)) {
+            const std::uintptr_t eng = s.veh_ecs_engine.load(kRelaxed);
+            if (eng != 0u) ecs_set_engine_rpm(eng, rl.target_rpm);
+        }
         g_last_rl_cutting.store(rl.cutting, kRelaxed);
         g_last_rl_mult.store(rl.cutting ? rl.throttle_mult : 1.0f);
         if (rl.cutting) effective_throttle *= rl.throttle_mult;
@@ -958,10 +973,17 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     apply_truck_final_drive(gearbox, key, truck_mult);
 
     const bool yield_lock = (!is_parked && !in_rev && s.yield_gear_lock.load(kRelaxed)) || bike_walk_reverse;
+    const bool holding_engaged_gear = !is_parked && !is_neutral && !in_rev && !yield_lock && c.gear == b.engaged;
     if (!yield_lock) {
         const GearLimits limits = limits_for(b, c.gear);
         set_field<std::int32_t>(gearbox, gb::kHighest, limits.highest);
         set_field<std::int32_t>(gearbox, gb::kLowest, limits.lowest);
+        if (holding_engaged_gear && b.wanted != c.gear) {
+            // Reject spurious game-requested downshift targets (e.g. during emergency braking)
+            // before the step so the gearbox never fires a phantom downshift sound.
+            set_field<std::int32_t>(gearbox, gb::kWanted, c.gear);
+            set_field<float>(gearbox, gb::kShiftProgress, 0.0f);
+        }
     }
     if (in_rev) {
         set_field<std::int32_t>(gearbox, gb::kEngaged, b.reverse);
@@ -984,6 +1006,10 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                                 b.lowest,
                                 b.reverse,
                                 b.first};
+        if (holding_engaged_gear && after.engaged == c.gear && after.wanted != c.gear) {
+            set_field<std::int32_t>(gearbox, gb::kWanted, c.gear);
+            set_field<float>(gearbox, gb::kShiftProgress, 0.0f);
+        }
         s.gear.store(driver_gear(after), kRelaxed);
         s.in_top_gear.store(after.engaged >= after.count - 1, kRelaxed);
     }

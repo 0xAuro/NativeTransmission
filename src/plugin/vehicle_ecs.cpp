@@ -277,6 +277,16 @@ void ecs_set_engine_rpm(std::uintptr_t engine, float rpm) {
     }
 }
 
+float ecs_read_engine_limiter_mult(std::uintptr_t engine) {
+    if (!g_layout_ok || !ptr_ok(engine)) return 1.0f;
+    __try {
+        const float mult = read_mem<float>(engine, 0xd0u);
+        if (std::isfinite(mult) && mult >= 0.5f && mult <= 2.0f) return mult;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return 1.0f;
+}
+
 EcsTuneSnapshot ecs_read_tune_snapshot(const EcsVehicleInfo& info) {
     EcsTuneSnapshot out{};
     if (!g_layout_ok || !info.valid || !ptr_ok(info.trans_comp) || !ptr_ok(info.engine_comp) || !ptr_ok(info.engine)) {

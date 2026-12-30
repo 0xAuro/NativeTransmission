@@ -183,23 +183,26 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
     }
     if (mode == RevLimiterMode::Soft) {
         pinned_since_ms = 0;
-        // Soft limiter: bound actual overshoot directly at redline (engine angular velocity)
-        // without ever cutting the gas pedal, so upshifting stays 100% smooth and responsive.
-        if (rpm > top_rpm) {
+        // Soft limiter: hold smoothly right at the engine's actual rev limiter ceiling
+        // (top_rpm * ENGINE_LIMITER) without cutting power early or harsh bouncing.
+        if (rpm >= top_rpm) {
             out.cutting = true;
             out.target_rpm = top_rpm;
         }
         return out;
     }
-    // Hard limiter: directly bounce engine angular velocity between 100% and 93% redline
-    // (55 ms dip / 45 ms recovery) with exhaust pops, while keeping the gas pedal 100% alive
-    // so shifting up at redline never hits a dead pedal or lurches.
+    // Hard limiter: crisp rhythmic fuel/ignition bounce right at the engine's actual
+    // rev limiter ceiling (55 ms cut/dip to 95% / 45 ms recovery with exhaust pop).
+    // Never fires below 99.5% of the actual limiter ceiling so power delivery up to
+    // redline stays 100% identical to Stock.
     const float share = rpm / top_rpm;
-    if (share < 0.99f) {
-        if (share < 0.92f) {
-            cut_phase = false;
-            pinned_since_ms = 0;
-        }
+    if (share < 0.995f && !cut_phase) {
+        pinned_since_ms = 0;
+        return out;
+    }
+    if (share < 0.94f) {
+        cut_phase = false;
+        pinned_since_ms = 0;
         return out;
     }
     if (now_ms >= next_bounce_ms) {
@@ -208,7 +211,8 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
         if (!cut_phase) out.pop_trigger = true;
     }
     out.cutting = true;
-    out.target_rpm = cut_phase ? (top_rpm * 0.93f) : top_rpm;
+    out.throttle_mult = cut_phase ? 0.0f : 1.0f;
+    out.target_rpm = cut_phase ? (top_rpm * 0.95f) : top_rpm;
     return out;
 }
 
@@ -317,7 +321,7 @@ AssistOutput evaluate_driving_assists(AssistLevel tcs, AssistLevel esc, bool pow
     apply_tcs_assist(tcs, road_speed_ms, raw_rt, wheels, out);
     apply_esc_assist(esc, road_speed_ms, abs_angle, lateral_vel, out);
 
-    if (power_slide_protect && road_speed_ms >= 6.0f && abs_angle >= 18.0f) {
+    if (power_slide_protect && raw_rt >= 0.15f && road_speed_ms >= 6.0f && abs_angle >= 18.0f) {
         out.yield_gear_lock = true;
         out.throttle_cap = std::min(out.throttle_cap, 0.45f);
     }

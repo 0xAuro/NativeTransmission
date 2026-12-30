@@ -36,18 +36,19 @@ inline constexpr std::array<std::uint8_t, 10> kPadSetTriggerPrologue = {0x56, 0x
 
 // ---- Gearbox fields (offsets from the gearbox pointer) -----------------------
 namespace gearbox {
-inline constexpr std::uint32_t kRatios = 0x28;        // ptr to f32 per gear index
-inline constexpr std::uint32_t kDriveState = 0x50;    // i32: 0 full, 1/2 full unless no torque, 3 none, 4 x clutch
-inline constexpr std::uint32_t kClutchNow = 0x58;     // f32
-inline constexpr std::uint32_t kClutchTarget = 0x60;  // f32
-inline constexpr std::uint32_t kFinalDrive = 0x78;    // f32
-inline constexpr std::uint32_t kEngaged = 0xc4;       // i32
-inline constexpr std::uint32_t kWanted = 0xcc;        // i32
-inline constexpr std::uint32_t kCount = 0xd4;         // i32
-inline constexpr std::uint32_t kHighest = 0xd8;       // i32
-inline constexpr std::uint32_t kLowest = 0xdc;        // i32
-inline constexpr std::uint32_t kReverse = 0xe4;       // i32, -1 = none
-inline constexpr std::uint32_t kFirst = 0xe8;         // i32
+inline constexpr std::uint32_t kRatios = 0x28;         // ptr to f32 per gear index
+inline constexpr std::uint32_t kDriveState = 0x50;     // i32: 0 full, 1/2 full unless no torque, 3 none, 4 x clutch
+inline constexpr std::uint32_t kClutchNow = 0x58;      // f32
+inline constexpr std::uint32_t kClutchTarget = 0x60;   // f32
+inline constexpr std::uint32_t kShiftProgress = 0x70;  // f32 (0 = not shifting; reset when rejecting spurious target)
+inline constexpr std::uint32_t kFinalDrive = 0x78;     // f32
+inline constexpr std::uint32_t kEngaged = 0xc4;        // i32
+inline constexpr std::uint32_t kWanted = 0xcc;         // i32
+inline constexpr std::uint32_t kCount = 0xd4;          // i32
+inline constexpr std::uint32_t kHighest = 0xd8;        // i32
+inline constexpr std::uint32_t kLowest = 0xdc;         // i32
+inline constexpr std::uint32_t kReverse = 0xe4;        // i32, -1 = none
+inline constexpr std::uint32_t kFirst = 0xe8;          // i32
 
 inline constexpr std::int32_t kDriveStateNone = 3;    // no torque to the wheels (the clutch)
 inline constexpr std::int32_t kDriveStateClutch = 4;  // wheel torque scaled by kClutchNow

@@ -231,19 +231,22 @@ TEST_CASE("manual trigger routing suppresses brake-as-reverse in forward gears a
           TriggerOut{24000, 26000});
 
     // Reverse gear, moving backward: RT drives reverse (sent as LT), LT brakes (sent as RT).
+    // With creep_trigger = 0 (idle_creep disabled), no hidden LT creep floor is injected.
     CHECK(route_manual_triggers(0, 25000, true, 4.0f) == TriggerOut{25000, 0});
-    CHECK(route_manual_triggers(0, 0, true, 4.0f) == TriggerOut{kReverseLightLt, 0});
+    CHECK(route_manual_triggers(0, 0, true, 4.0f) == TriggerOut{0, 0});
     CHECK(route_manual_triggers(20000, 0, true, 4.0f) == TriggerOut{0, 20000});
     // Sub-deadzone LT noise (<= kBrakeCancelRawLt) must never cancel reverse gas or leak into RT.
     CHECK(route_manual_triggers(1, 25000, true, 4.0f) == TriggerOut{25000, 0});
     CHECK(route_manual_triggers(kBrakeCancelRawLt, 25000, true, 4.0f) == TriggerOut{25000, 0});
     CHECK(route_manual_triggers(kBrakeCancelRawLt + 1, 25000, true, 4.0f) == TriggerOut{0, kBrakeCancelRawLt + 1});
 
-    // Reverse gear, stopped: reverse lights stay lit (softer floor when braking); LT never fights forward.
+    // Reverse gear, stopped: zero creep when idle_creep is off or clutch held; creeps only when creep_trigger > 0.
     CHECK(route_manual_triggers(0, 25000, true, 0.0f) == TriggerOut{25000, 0});
-    CHECK(route_manual_triggers(0, 0, true, 0.0f) == TriggerOut{kReverseLightLt, 0});
-    CHECK(route_manual_triggers(32767, 0, true, 0.0f) == TriggerOut{kReverseLightBrakeLt, 0});
-    CHECK(route_manual_triggers(32767, 0, true, kStoppedSpeedMs) == TriggerOut{kReverseLightBrakeLt, 0});
+    CHECK(route_manual_triggers(0, 0, true, 0.0f) == TriggerOut{0, 0});
+    CHECK(route_manual_triggers(0, 0, true, 0.0f, 3200) == TriggerOut{3200, 0});
+    CHECK(route_manual_triggers(0, 0, true, 0.0f, 3200, false, true) == TriggerOut{0, 0});
+    CHECK(route_manual_triggers(32767, 0, true, 0.0f) == TriggerOut{0, 0});
+    CHECK(route_manual_triggers(32767, 0, true, kStoppedSpeedMs) == TriggerOut{0, 0});
 }
 
 TEST_CASE("idle creep tapers with speed, scales by torque, and cancels on brake or clutch") {
@@ -730,7 +733,7 @@ TEST_CASE("route_manual_triggers uses signed forward velocity so LT always brake
     CHECK(route_manual_triggers(22000, 0, true, 4.0f, 0, false, false, -4.0f) == TriggerOut{0, 22000});
     // Stopped (signed velocity within [-kStoppedSpeedMs, +kStoppedSpeedMs]) even if lateral speed is non-zero.
     CHECK(route_manual_triggers(32767, 0, false, 2.0f, 0, false, false, -0.2f) == TriggerOut{0, 0});
-    CHECK(route_manual_triggers(32767, 0, true, 2.0f, 0, false, false, 0.2f) == TriggerOut{kReverseLightBrakeLt, 0});
+    CHECK(route_manual_triggers(32767, 0, true, 2.0f, 0, false, false, 0.2f) == TriggerOut{0, 0});
 }
 
 TEST_CASE("toggling from Native Auto to Real Auto while reversing stays in Reverse and turns LT into brakes") {

@@ -1034,6 +1034,8 @@ InVehicle probe(double dt) {
         const EcsVehicleInfo& ecs = g_cached_ecs_info;
         s.veh_ecs_id.store(ecs.ecs_id, std::memory_order_relaxed);
         s.veh_ecs_gearbox.store(ecs.valid ? ecs.gearbox : 0, std::memory_order_relaxed);
+        s.veh_ecs_engine.store(ecs.valid ? ecs.engine : 0, std::memory_order_relaxed);
+        s.engine_limiter_mult.store(ecs.valid ? ecs_read_engine_limiter_mult(ecs.engine) : 1.0f);
         s.is_electric.store(ecs.is_electric, std::memory_order_relaxed);
 
         if (ecs.valid) {
@@ -1376,6 +1378,8 @@ InVehicle probe(double dt) {
         s.haptic_right_trigger.store(0.0f);
         s.veh_ecs_id.store(0, std::memory_order_relaxed);
         s.veh_ecs_gearbox.store(0, std::memory_order_relaxed);
+        s.veh_ecs_engine.store(0, std::memory_order_relaxed);
+        s.engine_limiter_mult.store(1.0f);
         s.forward_speed.store(0.0f);
         s.forward_speed_valid.store(false, std::memory_order_relaxed);
         s.yield_gear_lock.store(false, std::memory_order_relaxed);

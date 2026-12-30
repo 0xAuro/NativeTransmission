@@ -188,13 +188,14 @@ inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt
         return {0, eff_rt};
     }
     if (in_reverse) {
-        const std::int16_t light_floor = braking ? kReverseLightBrakeLt : kReverseLightLt;
-        const std::int16_t idle_floor = (!braking && creep_trigger > light_floor) ? creep_trigger : light_floor;
+        // Respect idle_creep / clutch: never inject a hidden LT floor when creep_trigger is 0,
+        // otherwise Reverse creeps backwards even when Idle Creep is disabled.
+        const std::int16_t idle_floor = (!braking && !clutch && creep_trigger > 0) ? creep_trigger : std::int16_t{0};
         const std::int16_t rev_lt = eff_rt > idle_floor ? eff_rt : idle_floor;
         if (braking) {
             if (moving_bwd) return {std::int16_t{0}, raw_lt};
             if (moving_fwd) return {raw_lt, std::int16_t{0}};
-            return {rev_lt, std::int16_t{0}};
+            return {eff_rt, std::int16_t{0}};
         }
         return {rev_lt, std::int16_t{0}};
     }

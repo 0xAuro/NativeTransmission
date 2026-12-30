@@ -106,20 +106,22 @@ TEST_CASE("KinematicsTracker and DragTimerState compute drift angle, G-forces, a
 TEST_CASE("RevLimiter, EngineBraking, ClutchBite, AutoTempManual, and BoostTracker cover all branches") {
     RevLimiter rl;
     CHECK_FALSE(rl.step(RevLimiterMode::Stock, 7500.0f, 7000.0f, 1.0f, 1000).cutting);
-    // Soft limiter: bounds overshoot directly at redline without cutting gas throttle.
-    CHECK_FALSE(rl.step(RevLimiterMode::Soft, 6950.0f, 7000.0f, 1.0f, 1000).cutting);
+    // Soft limiter: holds smoothly at the actual limiter ceiling without cutting early.
+    CHECK_FALSE(rl.step(RevLimiterMode::Soft, 6990.0f, 7000.0f, 1.0f, 1000).cutting);
     const auto soft = rl.step(RevLimiterMode::Soft, 7250.0f, 7000.0f, 1.0f, 1000);
     CHECK(soft.cutting);
     CHECK(soft.throttle_mult == doctest::Approx(1.0f));
     CHECK(soft.target_rpm == doctest::Approx(7000.0f));
-    // Hard limiter: bounces engine RPM directly between 93% and 100% redline with pops, never cutting throttle.
-    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6800.0f, 7000.0f, 1.0f, 1000).cutting);
-    const auto hard1 = rl.step(RevLimiterMode::Hard, 6950.0f, 7000.0f, 1.0f, 1000);
+    // Hard limiter: never fires before 99.5% of the actual limiter ceiling; bounces between 95% and 100% with fuel cut
+    // on the dip phase so RPM cannot keep climbing past the limiter, and exhaust pop on recovery.
+    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6940.0f, 7000.0f, 1.0f, 1000).cutting);
+    const auto hard1 = rl.step(RevLimiterMode::Hard, 6970.0f, 7000.0f, 1.0f, 1000);
     CHECK(hard1.cutting);
-    CHECK(hard1.throttle_mult == doctest::Approx(1.0f));
-    CHECK(hard1.target_rpm == doctest::Approx(7000.0f * 0.93f));
-    const auto hard2 = rl.step(RevLimiterMode::Hard, 6950.0f, 7000.0f, 1.0f, 1060);
+    CHECK(hard1.throttle_mult == doctest::Approx(0.0f));
+    CHECK(hard1.target_rpm == doctest::Approx(7000.0f * 0.95f));
+    const auto hard2 = rl.step(RevLimiterMode::Hard, 6970.0f, 7000.0f, 1.0f, 1060);
     CHECK(hard2.pop_trigger);
+    CHECK(hard2.throttle_mult == doctest::Approx(1.0f));
     CHECK(hard2.target_rpm == doctest::Approx(7000.0f));
     CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6200.0f, 7000.0f, 1.0f, 1200).cutting);
 
