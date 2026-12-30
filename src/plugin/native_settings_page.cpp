@@ -608,6 +608,8 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return c.shift_throttle_cut ? 1 : 0;
         case PauseRow::ShiftThrottleCutMs:
             return static_cast<std::int32_t>(c.shift_throttle_cut_ms);
+        case PauseRow::FastManualShifts:
+            return c.fast_manual_shifts ? 1 : 0;
         case PauseRow::EngineBraking:
             return static_cast<std::int32_t>(c.engine_braking);
         case PauseRow::AutoBrakeLights:
@@ -869,6 +871,9 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             return false;
         case PauseRow::ShiftThrottleCutMs:
             c.shift_throttle_cut_ms = static_cast<std::uint32_t>(std::clamp(iv, 20, 500));
+            return false;
+        case PauseRow::FastManualShifts:
+            c.fast_manual_shifts = (iv != 0);
             return false;
         case PauseRow::EngineBraking:
             c.engine_braking = static_cast<EngineBrakeMode>(std::clamp(iv, 0, 2));
@@ -1300,7 +1305,7 @@ constexpr RowSpec list_spec(PauseRow r, const std::array<const char*, N>& opts, 
     return s;
 }
 
-constexpr std::array<RowSpec, 20> kTabTransmission = {
+constexpr std::array<RowSpec, 21> kTabTransmission = {
     list_spec(PauseRow::StartManual, kStartModeOpts),
     bool_spec(PauseRow::RealAutoMode),
     list_spec(PauseRow::StartGear, kStartGearOpts),
@@ -1317,6 +1322,7 @@ constexpr std::array<RowSpec, 20> kTabTransmission = {
     bool_spec(PauseRow::AutoTempManual),
     bool_spec(PauseRow::ShiftThrottleCut),
     int_spec(PauseRow::ShiftThrottleCutMs, 20, 500, 10),
+    bool_spec(PauseRow::FastManualShifts),
     bool_spec(PauseRow::IdleCreep),
     float_spec(PauseRow::CreepStrength, 0.2f, 2.0f, 0.1f),
     list_spec(PauseRow::EngineBraking, kEngineBrakeOpts),

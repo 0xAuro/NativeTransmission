@@ -397,14 +397,14 @@ TEST_CASE("car-aware engine damage respects per-car redline, top-gear cruising, 
         CHECK(res.damage_hp == doctest::Approx(kRedlineBasePerSec * 1.15f));
     }
 
-    // True mechanical over-rev (> 114% top_rpm) deals faster wear even in top gear or with soft limiter.
+    // True mechanical over-rev (> 122% top_rpm) deals faster wear even in top gear or with soft limiter.
     {
         timer = 0.0f;
         RedlineWearInput overrev = base_input();
         overrev.in_top_gear = true;
         overrev.soft_limiter = true;
         overrev.throttle = 0.0f;
-        overrev.rpm = 8500.0f * 1.20f;
+        overrev.rpm = 8500.0f * 1.25f;
         overrev.dt_sec = kOverRevGraceSec;
         CHECK(evaluate_redline_wear(overrev, timer).damage_hp == 0.0f);
         overrev.dt_sec = 1.0f;

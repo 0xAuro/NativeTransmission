@@ -342,9 +342,10 @@ struct SharedState {
     std::atomic<bool> jake_active{false};      // Jake brake retarder active
     std::atomic<std::int32_t> temp_manual_gear{0};  // Temporary manual gear override while in automatic mode (0 = none)
 
-    AtomicFloat free_rev_norm;         // 0..1 normalized free-rev audio RPM pitch
-    AtomicFloat limiter_throttle_cut;  // 0..1 active rev-limiter fuel cut (0 = none, 1 = full cut)
-    AtomicFloat limiter_target_rpm;    // > 0: direct engine RPM cap/bounce target (no dead-pedal cut)
+    AtomicFloat free_rev_norm;                           // 0..1 normalized free-rev audio RPM pitch
+    AtomicFloat limiter_throttle_cut;                    // 0..1 active rev-limiter fuel cut (0 = none, 1 = full cut)
+    AtomicFloat limiter_target_rpm;                      // > 0: direct engine RPM cap/bounce target (no dead-pedal cut)
+    std::atomic<bool> shift_throttle_cut_active{false};  // brief upshift gas-pedal cut in Manual mode
     AtomicFloat launch_throttle_cut;   // 0..1 active Launch Control staging/ramp throttle cut (0 = none, 1 = full cut)
     AtomicFloat launch_target_rpm;     // > 0: direct engine RPM target for 2-step staging / post-launch anti-bog floor
     AtomicFloat rev_retention_floor;   // 0..0.38 Manual-mode rev-retention throttle floor during shifts/clutch catch
@@ -494,6 +495,7 @@ struct SharedState {
     AtomicFloat live_creep_strength;
     std::atomic<bool> live_shift_throttle_cut{true};
     std::atomic<std::uint32_t> live_shift_throttle_cut_ms{static_cast<std::uint32_t>(kShiftThrottleCutMs)};
+    std::atomic<bool> live_fast_manual_shifts{false};
     std::atomic<bool> live_auto_clutch_when_armed{true};
     std::atomic<bool> live_auto_switch_weapon_manual{false};
     std::atomic<bool> live_stall_engine{false};
@@ -576,6 +578,7 @@ struct SharedState {
         creep_torque_scale.store(0.0f);
         limiter_throttle_cut.store(0.0f);
         limiter_target_rpm.store(0.0f);
+        shift_throttle_cut_active.store(false, std::memory_order_relaxed);
         launch_throttle_cut.store(0.0f);
         launch_target_rpm.store(0.0f);
         rev_retention_floor.store(0.0f);

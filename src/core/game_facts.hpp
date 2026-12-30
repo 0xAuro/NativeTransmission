@@ -77,6 +77,7 @@ inline constexpr std::uint64_t kAudioMixMidRva = 0x0500604C;        // vehicle a
 inline constexpr std::uint64_t kAudioInitAddEnvIdRva = 0x052B3020;  // void (audSoundInitParams*, u32 id)
 inline constexpr std::uint64_t kWheelReadMidRva = 0x05198ABF;       // per-wheel speed telemetry
 inline constexpr std::uint64_t kWheelBrakeMidRva = 0x051911F8;      // per-wheel brake / line-lock / ESC
+inline constexpr std::uint64_t kEngineTorqueRva = 0x0519CF90;  // float (engine, speed, boost) torque (MIT DriveLab)
 inline constexpr std::uint64_t kTyrePrepareRva = 0x05191270;   // tyre solver prep (wheel + 0xbe0 grip, MIT DriveLab)
 inline constexpr std::uint64_t kSteerWheelsRva = 0x05135CA0;   // wheel steer step (wheel + 0x12bc angle, MIT DriveLab)
 inline constexpr std::uint64_t kDashboardMidRva = 0x03D3D80E;  // 51-float dashboard publish

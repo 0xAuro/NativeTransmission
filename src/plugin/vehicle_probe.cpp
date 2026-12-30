@@ -388,8 +388,8 @@ void update_vehicle_tune(std::uint64_t veh_lo, std::uint64_t veh_hi, float speed
     if (!snap.valid) return;
 
     if (!enabled || service_menu) {
-        if (g_tune_cache.needs_restore(model_joaat, veh_lo, veh_hi)) {
-            if (const auto* base = g_tune_cache.find(model_joaat)) {
+        if (g_tune_cache.needs_restore(model_joaat, snap.count, veh_lo, veh_hi)) {
+            if (const auto* base = g_tune_cache.find(model_joaat, snap.count)) {
                 if (ecs_write_tune_values(fresh, snap, base->stock_ratios.data(), base->count, base->stock_tq)) {
                     g_tune_cache.mark_restored(veh_lo, veh_hi);
                     MT_INFO("vehicle_tunes: restored stock spec for 0x%08X (tq=%.0f)", model_joaat, base->stock_tq);
@@ -410,7 +410,7 @@ void update_vehicle_tune(std::uint64_t veh_lo, std::uint64_t veh_hi, float speed
     const float target_tq = base->stock_tq * mult;
     const bool first_time = !base->tuned_this_session;
     if (ecs_write_tune_values(fresh, snap, tuned_ratios.data(), static_cast<std::uint32_t>(n), target_tq)) {
-        g_tune_cache.mark_tuned(model_joaat);
+        g_tune_cache.mark_tuned(model_joaat, snap.count);
         if (first_time || verbose_log) {
             if (first_time) {
                 MT_INFO("vehicle_tunes: applied 0x%08X (gears=%u tq %.0f -> %.0f gear_scale=%.3f)", model_joaat,
@@ -1215,7 +1215,8 @@ InVehicle probe(double dt) {
                                    has_per_wheel ? tcs_out.active : assist.tcs_active, tcs_cap, dt_f);
                 s.haptic_left_trigger.store(hap.left_trigger);
                 s.haptic_right_trigger.store(hap.right_trigger);
-                const float gas_cap = std::min({assist_cap_now, lim_cap, kb_cap, lc_cap});
+                const float shift_cut_cap = s.shift_throttle_cut_active.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
+                const float gas_cap = std::min({assist_cap_now, lim_cap, kb_cap, lc_cap, shift_cut_cap});
                 const float ret_floor = (s.manual.load(std::memory_order_relaxed) && !cur_rev_state &&
                                          !rolling_bwd_now && eff_brake <= kBrakeCancelNorm && gas_cap > 0.99f)
                                             ? std::clamp(s.rev_retention_floor.load(), 0.0f, 0.38f)

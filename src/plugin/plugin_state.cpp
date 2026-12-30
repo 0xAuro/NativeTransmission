@@ -131,7 +131,6 @@ void set_config(const Config& c) {
     g_shared.live_exhaust_flames.store(static_cast<std::uint8_t>(c.exhaust_flames), std::memory_order_relaxed);
     g_shared.live_exhaust_dynamics.store(static_cast<std::uint8_t>(c.exhaust_dynamics), std::memory_order_relaxed);
     mid_hooks_set_reverb_mode(static_cast<std::uint8_t>(c.exhaust_dynamics));
-    mid_hooks_set_verbose_audio_log(c.log);
     g_shared.live_exhaust_flame_scale.store(c.exhaust_flame_scale);
     g_shared.live_exhaust_flame_interval_ms.store(c.exhaust_flame_interval_ms, std::memory_order_relaxed);
     g_shared.live_exhaust_smoke.store(static_cast<std::uint8_t>(c.exhaust_smoke), std::memory_order_relaxed);
@@ -161,6 +160,7 @@ void set_config(const Config& c) {
     g_shared.live_creep_strength.store(c.creep_strength);
     g_shared.live_shift_throttle_cut.store(c.shift_throttle_cut, std::memory_order_relaxed);
     g_shared.live_shift_throttle_cut_ms.store(c.shift_throttle_cut_ms, std::memory_order_relaxed);
+    g_shared.live_fast_manual_shifts.store(c.fast_manual_shifts, std::memory_order_relaxed);
     g_shared.live_auto_clutch_when_armed.store(c.auto_clutch_when_armed, std::memory_order_relaxed);
     g_shared.live_auto_switch_weapon_manual.store(c.auto_switch_weapon_manual, std::memory_order_relaxed);
     g_shared.live_stall_engine.store(c.stall_engine, std::memory_order_relaxed);

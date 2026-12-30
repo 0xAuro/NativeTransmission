@@ -140,29 +140,30 @@ bool tune_baseline_valid(const float* ratios, std::size_t count, float torque) n
     return true;
 }
 
-const VehicleTuneBaseline* VehicleTuneCache::find(std::uint32_t joaat) const noexcept {
+const VehicleTuneBaseline* VehicleTuneCache::find(std::uint32_t joaat, std::uint32_t count) const noexcept {
     for (std::size_t i = 0; i < size_; ++i) {
-        if (entries_[i].joaat == joaat) return &entries_[i];
+        if (entries_[i].joaat == joaat && (count == 0u || entries_[i].count == count)) return &entries_[i];
     }
     return nullptr;
 }
 
 const VehicleTuneBaseline* VehicleTuneCache::record_or_get(std::uint32_t joaat, const float* ratios, std::size_t count,
                                                            float torque) noexcept {
-    if (const auto* existing = find(joaat)) return existing;
+    const auto count_u32 = static_cast<std::uint32_t>(count);
+    if (const auto* existing = find(joaat, count_u32)) return existing;
     if (joaat == 0u || !tune_baseline_valid(ratios, count, torque) || size_ >= kCapacity) return nullptr;
     VehicleTuneBaseline& dst = entries_[size_++];
     dst = VehicleTuneBaseline{};
     dst.joaat = joaat;
-    dst.count = static_cast<std::uint32_t>(count);
+    dst.count = count_u32;
     for (std::size_t i = 0; i < count; ++i) dst.stock_ratios[i] = ratios[i];
     dst.stock_tq = torque;
     return &dst;
 }
 
-void VehicleTuneCache::mark_tuned(std::uint32_t joaat) noexcept {
+void VehicleTuneCache::mark_tuned(std::uint32_t joaat, std::uint32_t count) noexcept {
     for (std::size_t i = 0; i < size_; ++i) {
-        if (entries_[i].joaat == joaat) {
+        if (entries_[i].joaat == joaat && (count == 0u || entries_[i].count == count)) {
             entries_[i].tuned_this_session = true;
             restored_n_ = 0;
             return;
@@ -170,8 +171,9 @@ void VehicleTuneCache::mark_tuned(std::uint32_t joaat) noexcept {
     }
 }
 
-bool VehicleTuneCache::needs_restore(std::uint32_t joaat, std::uint64_t veh_lo, std::uint64_t veh_hi) const noexcept {
-    const auto* base = find(joaat);
+bool VehicleTuneCache::needs_restore(std::uint32_t joaat, std::uint32_t count, std::uint64_t veh_lo,
+                                     std::uint64_t veh_hi) const noexcept {
+    const auto* base = find(joaat, count);
     if (!base || !base->tuned_this_session) return false;
     for (std::size_t i = 0; i < restored_n_; ++i) {
         if (restored_[i].lo == veh_lo && restored_[i].hi == veh_hi) return false;

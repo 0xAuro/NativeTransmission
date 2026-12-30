@@ -395,6 +395,10 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::ShiftThrottleCutMs,
      {"Shift Cut Duration", "SHIFT CUT DURATION", "How long throttle is cut on each manual upshift (20 ms to 500 ms).",
       "Default 120 ms. Shorter feels snappier; longer drops revs further.", "", true, false, false, true}},
+    {PauseRow::FastManualShifts,
+     {"Fast Manual Shifts", "FAST MANUAL SHIFTS",
+      "Snaps manual gear changes immediately like a sequential or dual-clutch box.",
+      "Off keeps the stock shift transition delay; On engages the next gear instantly.", "", false, true, false}},
     {PauseRow::EngineBraking,
      {"Engine Braking", "ENGINE BRAKING",
       "Adds natural off-throttle deceleration in Manual and Real Auto Drive (Off / Normal / Strong).",
@@ -1067,6 +1071,7 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::RearWheelSteering, &Config::rear_wheel_steering},
     {PauseRow::IdleCreep, &Config::idle_creep},
     {PauseRow::ShiftThrottleCut, &Config::shift_throttle_cut},
+    {PauseRow::FastManualShifts, &Config::fast_manual_shifts},
     {PauseRow::AutoBrakeLights, &Config::auto_brake_lights},
     {PauseRow::LaunchTurboSpool, &Config::launch_turbo_spool},
     {PauseRow::FreeRevAudio, &Config::free_rev_audio},
@@ -1175,6 +1180,7 @@ void append_transmission_rows(const Config& cfg, std::vector<PauseRow>& rows) {
                              PauseRow::ReverseLockoutMoving, PauseRow::AutoSportMode, PauseRow::AutoFastShifts,
                              PauseRow::AutoHoldGear, PauseRow::AutoTempManual, PauseRow::ShiftThrottleCut});
     if (cfg.shift_throttle_cut) rows.push_back(PauseRow::ShiftThrottleCutMs);
+    rows.push_back(PauseRow::FastManualShifts);
     rows.push_back(PauseRow::IdleCreep);
     if (cfg.idle_creep) rows.push_back(PauseRow::CreepStrength);
     rows.push_back(PauseRow::EngineBraking);
@@ -2034,104 +2040,12 @@ float PauseMenuState::slider_fraction(PauseRow row) const {
 }
 
 bool PauseMenuState::toggle_value(PauseRow row) const {
-    switch (row) {
-        case PauseRow::StartManual:
-            return cfg.start_manual;
-        case PauseRow::RealAutoMode:
-            return cfg.real_auto_mode;
-        case PauseRow::RequireClutchToShift:
-            return cfg.require_clutch_to_shift;
-        case PauseRow::AutoDownshiftFirst:
-            return cfg.auto_downshift_first;
-        case PauseRow::ReverseLockoutMoving:
-            return cfg.reverse_lockout_moving;
-        case PauseRow::AutoParkServiceMenu:
-            return cfg.auto_park_service_menu;
-        case PauseRow::RevRetention:
-            return cfg.rev_retention;
-        case PauseRow::AutoFastShifts:
-            return cfg.auto_fast_shifts;
-        case PauseRow::AutoTempManual:
-            return cfg.auto_temp_manual;
-        case PauseRow::AutoHoldGear:
-            return cfg.auto_hold_gear;
-        case PauseRow::AutoSportMode:
-            return cfg.auto_sport_mode;
-        case PauseRow::RealWorldTunes:
-            return cfg.real_world_tunes;
-        case PauseRow::TyreHeat:
-            return cfg.tyre_heat;
-        case PauseRow::RearWheelSteering:
-            return cfg.rear_wheel_steering;
-        case PauseRow::IdleCreep:
-            return cfg.idle_creep;
-        case PauseRow::ShiftThrottleCut:
-            return cfg.shift_throttle_cut;
-        case PauseRow::AutoBrakeLights:
-            return cfg.auto_brake_lights;
-        case PauseRow::LaunchTurboSpool:
-            return cfg.launch_turbo_spool;
-        case PauseRow::FreeRevAudio:
-            return cfg.free_rev_audio;
-        case PauseRow::ExhaustOnStock:
-            return cfg.exhaust_on_stock;
-        case PauseRow::ExhaustPops:
-            return cfg.exhaust_pops;
-        case PauseRow::ExhaustPopIntervalRandom:
-            return cfg.exhaust_pop_interval_random;
-        case PauseRow::OverrunBurble:
-            return cfg.overrun_burble;
-        case PauseRow::PowerSlideProtection:
-            return cfg.power_slide_protection;
-        case PauseRow::PadGaugeToggle:
-            return cfg.gauge_toggle != 0u;
-        case PauseRow::AutoClutchArmed:
-            return cfg.auto_clutch_when_armed;
-        case PauseRow::AutoSwitchWeaponManual:
-            return cfg.auto_switch_weapon_manual;
-        case PauseRow::StallEngine:
-            return cfg.stall_engine;
-        case PauseRow::EngineDamage:
-            return cfg.engine_damage;
-        case PauseRow::JakeBrake:
-            return cfg.jake_brake;
-        case PauseRow::PlaneThrottleHold:
-            return cfg.plane_throttle_hold;
-        case PauseRow::KbSoftThrottle:
-            return cfg.kb_soft_throttle;
-        case PauseRow::HudSpeedometer:
-            return cfg.hud_speedometer;
-        case PauseRow::HudPassengerMode:
-            return cfg.hud_passenger_mode;
-        case PauseRow::HudBoostGauge:
-            return cfg.hud_boost_gauge;
-        case PauseRow::HudFuelGauge:
-            return cfg.hud_fuel_gauge;
-        case PauseRow::HudEngineSensors:
-            return cfg.hud_engine_sensors;
-        case PauseRow::HudShiftLight:
-            return cfg.hud_shift_light;
-        case PauseRow::HudPedalBars:
-            return cfg.hud_pedal_bars;
-        case PauseRow::HudGforceGlobe:
-            return cfg.hud_gforce_globe;
-        case PauseRow::HudDriftTelemetry:
-            return cfg.hud_drift_telemetry;
-        case PauseRow::HudShiftPreview:
-            return cfg.hud_shift_preview;
-        case PauseRow::HudDragTimers:
-            return cfg.hud_drag_timers;
-        case PauseRow::PauseMenuEntry:
-            return cfg.pause_menu;
-        case PauseRow::CheckUpdates:
-            return cfg.check_updates;
-        case PauseRow::WarnOutdatedVise:
-            return cfg.warn_outdated_vise;
-        case PauseRow::DiagnosticLog:
-            return cfg.log;
-        default:
-            return false;
+    if (row == PauseRow::StartManual) return cfg.start_manual;
+    if (row == PauseRow::PadGaugeToggle) return cfg.gauge_toggle != 0u;
+    for (const auto& b : kToggleRowBindings) {
+        if (b.row == row) return cfg.*(b.member);
     }
+    return false;
 }
 
 std::pair<std::size_t, std::size_t> widget_mode_selector_position(const Config& cfg, PauseRow row) {
@@ -2649,6 +2563,7 @@ void append_hud_and_system_ini_updates(const Config& c, std::vector<std::pair<st
     u.emplace_back("creep_strength", fmt_fixed1(c.creep_strength));
     u.emplace_back("shift_throttle_cut", ini_bool(c.shift_throttle_cut));
     u.emplace_back("shift_throttle_cut_ms", std::to_string(c.shift_throttle_cut_ms));
+    u.emplace_back("fast_manual_shifts", ini_bool(c.fast_manual_shifts));
     u.emplace_back("auto_clutch_when_armed", ini_bool(c.auto_clutch_when_armed));
     u.emplace_back("auto_switch_weapon_manual", ini_bool(c.auto_switch_weapon_manual));
     u.emplace_back("stall_engine", ini_bool(c.stall_engine));

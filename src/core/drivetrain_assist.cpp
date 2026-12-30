@@ -188,9 +188,9 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
     }
 
     // While accelerating past ENGINE_MAX (top_rpm), let the engine pull freely just like Stock
-    // (where inertia/boost naturally climbs past top_rpm to each car's true peak before the stock
-    // governor catches). Engage Soft/Hard only once RPM actually peaks (plateaus >= 40 ms or dips
-    // below peak_rpm - 25) or hits the 1.12x safety ceiling.
+    // (where inertia/boost naturally climbs past top_rpm up to ~120% before the stock governor
+    // catches). Engage Soft/Hard only once RPM actually peaks (plateaus >= 40 ms or dips below
+    // peak_rpm - 25) or hits the 1.25x safety ceiling.
     if (!limiter_engaged) {
         if (rpm < top_rpm) return out;
         if (peak_rpm <= 0.0f || rpm > peak_rpm + 15.0f) {
@@ -200,7 +200,7 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
         }
         const bool plateaued = (now_ms >= peak_seen_ms && (now_ms - peak_seen_ms) >= 40u);
         const bool peaked_and_dipped = (rpm < peak_rpm - 25.0f);
-        const bool hit_ceiling = (rpm >= top_rpm * 1.12f);
+        const bool hit_ceiling = (rpm >= top_rpm * 1.25f);
         if (!plateaued && !peaked_and_dipped && !hit_ceiling) return out;
         limiter_engaged = true;
         ceiling_rpm = std::max(peak_rpm, top_rpm);
@@ -209,14 +209,17 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
     }
 
     if (mode == RevLimiterMode::Soft) {
-        // Soft limiter: hold smoothly right at the captured peak RPM with zero early cut and no bounce.
+        // Soft limiter: smoothly taper engine torque right at the captured peak RPM (0x519cf90)
+        // with zero bounce and zero early power loss.
+        const float over = std::clamp((rpm - ceiling_rpm * 0.985f) / (ceiling_rpm * 0.03f), 0.0f, 1.0f);
         out.cutting = true;
-        out.target_rpm = ceiling_rpm;
+        out.throttle_mult = 1.0f - 0.85f * over;
+        out.target_rpm = -1.0f;
         return out;
     }
 
-    // Hard limiter: crisp rhythmic fuel/ignition bounce right at the captured peak RPM
-    // (55 ms fuel-cut dip to 95.5% / 45 ms recovery to 100% with exhaust pop).
+    // Hard limiter: crisp rhythmic ignition/torque cut right at the captured peak RPM
+    // (55 ms 0% torque cut / 45 ms 100% torque recovery with exhaust pop via 0x519cf90).
     if (now_ms >= next_bounce_ms) {
         cut_phase = !cut_phase;
         next_bounce_ms = now_ms + (cut_phase ? 55u : 45u);
@@ -224,7 +227,7 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
     }
     out.cutting = true;
     out.throttle_mult = cut_phase ? 0.0f : 1.0f;
-    out.target_rpm = cut_phase ? (ceiling_rpm * 0.955f) : ceiling_rpm;
+    out.target_rpm = -1.0f;
     return out;
 }
 

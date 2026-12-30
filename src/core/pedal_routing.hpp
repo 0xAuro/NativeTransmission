@@ -42,11 +42,12 @@ inline constexpr float kStallHoldSec = 0.6f;
 
 // Engine wear tuning (scaled by config.engine_damage_scale).
 // Title build 1.0.2.1 GET/SET_VEHICLE_ENGINE_HEALTH uses normalized [0.0..1.0] (1.0 = pristine).
-inline constexpr float kEngineDamageFloor = 0.10f;         // 10% floor: smoking/struggling, never explodes at 0.0
-inline constexpr float kRedlineGraceSec = 4.0f;            // sustained lower-gear limiter hold before wear begins
-inline constexpr float kUnloadedRedlineGraceSec = 3.0f;    // neutral/park/clutch/handbrake rev-bomb grace
-inline constexpr float kOverRevGraceSec = 0.35f;           // mechanical over-rev (> 114% top_rpm) grace
-inline constexpr float kMechanicalOverRevShare = 1.14f;    // > 114% of nominal top_rpm = true mechanical overspin
+inline constexpr float kEngineDamageFloor = 0.10f;       // 10% floor: smoking/struggling, never explodes at 0.0
+inline constexpr float kRedlineGraceSec = 4.0f;          // sustained lower-gear limiter hold before wear begins
+inline constexpr float kUnloadedRedlineGraceSec = 3.0f;  // neutral/park/clutch/handbrake rev-bomb grace
+inline constexpr float kOverRevGraceSec = 0.35f;         // mechanical over-rev (> 122% top_rpm) grace
+inline constexpr float kMechanicalOverRevShare =
+    1.22f;  // > 122% of nominal top_rpm = true mechanical overspin (Stock pulls reach ~120%)
 inline constexpr float kRedlineWearMinThrottle = 0.35f;    // must actually be on gas (coasting/engine-braking is safe)
 inline constexpr float kRedlineBasePerSec = 0.004f;        // 0.4%/sec at scale 1.0 (~4% per 10s on limiter)
 inline constexpr float kMoneyShiftBase = 0.010f;           // 1.0% one-shot hit for an over-revving downshift
