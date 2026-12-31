@@ -632,6 +632,8 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return static_cast<std::int32_t>(c.rev_limiter);
         case PauseRow::FreeRevAudio:
             return c.free_rev_audio ? 1 : 0;
+        case PauseRow::ExhaustOpenValvesManual:
+            return c.exhaust_open_valves_manual ? 1 : 0;
         case PauseRow::ExhaustOnStock:
             return c.exhaust_on_stock ? 1 : 0;
         case PauseRow::ExhaustPops:
@@ -912,6 +914,9 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             return false;
         case PauseRow::ExhaustVolumeBoost:
             c.exhaust_volume_boost = std::clamp(fv, 0.0f, 8.0f);
+            return false;
+        case PauseRow::ExhaustOpenValvesManual:
+            c.exhaust_open_valves_manual = (iv != 0);
             return false;
         case PauseRow::ExhaustOnStock:
             c.exhaust_on_stock = (iv != 0);
@@ -1346,8 +1351,9 @@ constexpr std::array<RowSpec, 9> kTabPerformance = {
     bool_spec(PauseRow::FreeRevAudio),
 };
 
-constexpr std::array<RowSpec, 22> kTabExhaust = {
+constexpr std::array<RowSpec, 23> kTabExhaust = {
     float_spec(PauseRow::ExhaustVolumeBoost, 0.0f, 8.0f, 0.5f),
+    bool_spec(PauseRow::ExhaustOpenValvesManual),
     list_spec(PauseRow::ExhaustDynamics, kExhaustDynamicsOpts),
     bool_spec(PauseRow::ExhaustOnStock),
     bool_spec(PauseRow::ExhaustPops),

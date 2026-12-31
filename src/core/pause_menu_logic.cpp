@@ -453,8 +453,12 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::ExhaustVolumeBoost,
      {"Exhaust Volume Boost", "NATIVE EXHAUST VOLUME BOOST",
       "Boosts the car's native continuous exhaust & engine volume (0.0 to 8.0 dB).",
-      "Sport (S) mode also opens exhaust valves (+3.5 dB). Leaves Exhaust Dynamics pops untouched.",
+      "Sport (S) and Open Valves (Manual) add +3.5 dB (capped at 8.0 dB total). Leaves pops untouched.",
       "VOLUME & ACOUSTICS", true, false, false}},
+    {PauseRow::ExhaustOpenValvesManual,
+     {"Open Valves (Manual)", "OPEN EXHAUST VALVES IN MANUAL",
+      "Opens exhaust valves (+3.5 dB, matching Sport mode) while driving in Manual mode.",
+      "Combines with Exhaust Volume Boost up to a hard 8.0 dB ceiling.", "", false, true, false}},
     {PauseRow::ExhaustOnStock,
      {"Allow Exhaust FX on Stock", "ALLOW EXHAUST FX ON STOCK CARS",
       "Allow pops, burbles & flames on cars without at least a Stage 1 Engine upgrade.",
@@ -1081,6 +1085,7 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::AutoBrakeLights, &Config::auto_brake_lights},
     {PauseRow::LaunchTurboSpool, &Config::launch_turbo_spool},
     {PauseRow::FreeRevAudio, &Config::free_rev_audio},
+    {PauseRow::ExhaustOpenValvesManual, &Config::exhaust_open_valves_manual},
     {PauseRow::ExhaustOnStock, &Config::exhaust_on_stock},
     {PauseRow::ExhaustPops, &Config::exhaust_pops},
     {PauseRow::ExhaustPopIntervalRandom, &Config::exhaust_pop_interval_random},
@@ -1208,8 +1213,8 @@ void append_performance_rows(const Config& cfg, std::vector<PauseRow>& rows) {
 }
 
 void append_exhaust_rows(const Config& cfg, std::vector<PauseRow>& rows) {
-    rows.insert(rows.end(), {PauseRow::ExhaustVolumeBoost, PauseRow::ExhaustDynamics, PauseRow::ExhaustOnStock,
-                             PauseRow::ExhaustPops});
+    rows.insert(rows.end(), {PauseRow::ExhaustVolumeBoost, PauseRow::ExhaustOpenValvesManual, PauseRow::ExhaustDynamics,
+                             PauseRow::ExhaustOnStock, PauseRow::ExhaustPops});
     if (cfg.exhaust_pops) {
         rows.push_back(PauseRow::ExhaustPopMin);
         rows.push_back(PauseRow::ExhaustPopMax);
@@ -2519,6 +2524,7 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     u.emplace_back("launch_turbo_spool", ini_bool(c.launch_turbo_spool));
     u.emplace_back("free_rev_audio", ini_bool(c.free_rev_audio));
     u.emplace_back("exhaust_volume_boost", fmt_fixed1(c.exhaust_volume_boost));
+    u.emplace_back("exhaust_open_valves_manual", ini_bool(c.exhaust_open_valves_manual));
     u.emplace_back("exhaust_on_stock", ini_bool(c.exhaust_on_stock));
     u.emplace_back("exhaust_pops", ini_bool(c.exhaust_pops));
     u.emplace_back("exhaust_pop_min", std::to_string(c.exhaust_pop_min));

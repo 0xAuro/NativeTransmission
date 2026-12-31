@@ -69,7 +69,8 @@ struct Config {
     bool launch_turbo_spool = true;                          // build turbo spool audio during launch staging
     bool free_rev_audio = false;                             // smooth free-rev audio pitch in Neutral / clutch-in
     float exhaust_volume_boost = 0.0f;                       // 0.0..8.0 dB continuous native exhaust/engine volume gain
-    bool exhaust_on_stock = false;  // allow exhaust pops/burbles/flames on stock (unmodded) cars
+    bool exhaust_open_valves_manual = false;  // apply open-valves (+3.5 dB, capped at 8.0 dB) in Manual mode
+    bool exhaust_on_stock = false;            // allow exhaust pops/burbles/flames on stock (unmodded) cars
     ExhaustReverbMode exhaust_dynamics =
         ExhaustReverbMode::Realistic;                 // exhaust acoustic dynamics: off, subtle, realistic, loud
     bool exhaust_pops = false;                        // native exhaust pop/bang audio event on high-RPM shifts

@@ -10,6 +10,21 @@
 
 namespace mt {
 
+constexpr float kOpenValvesBoostDb = 3.5f;
+constexpr float kExhaustVolumeMaxDb = 8.0f;
+
+// Computes the combined native exhaust/engine volume gain in dB.
+// Sport (S) mode and optional Manual open valves each open the valves (+3.5 dB, non-stacking),
+// and the combined slider + open-valves total is hard-capped at 8.0 dB.
+inline float compute_exhaust_volume_db(bool driver_active, bool is_electric, bool service_menu, float user_boost_db,
+                                       bool sport_valves_open, bool manual_mode, bool manual_open_valves) noexcept {
+    if (!driver_active || is_electric || service_menu) return 0.0f;
+    const float base = std::clamp(user_boost_db, 0.0f, kExhaustVolumeMaxDb);
+    const bool valves_open = sport_valves_open || (manual_mode && manual_open_valves);
+    const float valves = valves_open ? kOpenValvesBoostDb : 0.0f;
+    return std::clamp(base + valves, 0.0f, kExhaustVolumeMaxDb);
+}
+
 struct ExhaustOutput {
     bool trigger_pop = false;    // native exhaust pop event (0x5f6b9093)
     bool trigger_lift = false;   // native lift event (0xd09ae492)

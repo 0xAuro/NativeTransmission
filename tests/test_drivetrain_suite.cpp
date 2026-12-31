@@ -507,3 +507,27 @@ TEST_CASE("DriftAssistState uses look-ahead slip angle and always passes counter
     CHECK(catch_out.steer_scale > 0.98f);
     CHECK(catch_out.throttle_cap > spin.throttle_cap);
 }
+
+TEST_CASE("compute_exhaust_volume_db applies manual open valves and enforces 8.0 dB ceiling") {
+    // Inactive driver, electric vehicle, or service menu always yields 0 dB.
+    CHECK(compute_exhaust_volume_db(false, false, false, 4.0f, true, true, true) == doctest::Approx(0.0f));
+    CHECK(compute_exhaust_volume_db(true, true, false, 4.0f, true, true, true) == doctest::Approx(0.0f));
+    CHECK(compute_exhaust_volume_db(true, false, true, 4.0f, true, true, true) == doctest::Approx(0.0f));
+
+    // Manual mode with open valves OFF: user slider only.
+    CHECK(compute_exhaust_volume_db(true, false, false, 0.0f, false, true, false) == doctest::Approx(0.0f));
+    CHECK(compute_exhaust_volume_db(true, false, false, 3.0f, false, true, false) == doctest::Approx(3.0f));
+
+    // Manual mode with open valves ON: adds +3.5 dB matching Sport mode.
+    CHECK(compute_exhaust_volume_db(true, false, false, 0.0f, false, true, true) == doctest::Approx(3.5f));
+    CHECK(compute_exhaust_volume_db(true, false, false, 2.5f, false, true, true) == doctest::Approx(6.0f));
+
+    // Non-manual mode with manual open valves ON does NOT open valves unless Sport is active.
+    CHECK(compute_exhaust_volume_db(true, false, false, 2.0f, false, false, true) == doctest::Approx(2.0f));
+    CHECK(compute_exhaust_volume_db(true, false, false, 2.0f, true, false, false) == doctest::Approx(5.5f));
+
+    // Hard 8.0 dB combined ceiling regardless of slider + open valves.
+    CHECK(compute_exhaust_volume_db(true, false, false, 6.0f, false, true, true) == doctest::Approx(8.0f));
+    CHECK(compute_exhaust_volume_db(true, false, false, 8.0f, false, true, true) == doctest::Approx(8.0f));
+    CHECK(compute_exhaust_volume_db(true, false, false, 8.0f, true, true, true) == doctest::Approx(8.0f));
+}
