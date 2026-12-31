@@ -1407,6 +1407,27 @@ InVehicle probe(double dt) {
                 } else if (rev_rumble.right_trigger > 0.001f) {
                     s.haptic_right_trigger.store(std::max(s.haptic_right_trigger.load(), rev_rumble.right_trigger));
                 }
+                if (s.live_log.load(std::memory_order_relaxed) && rhi.top_rpm > 100.0f &&
+                    (rhi.rpm >= rhi.top_rpm * 0.78f || rhi.limiter_cutting)) {
+                    static std::uint64_t last_shift_log_ms = 0;
+                    if (now_t >= last_shift_log_ms && (now_t - last_shift_log_ms) >= 75u) {
+                        last_shift_log_ms = now_t;
+                        const float eff_ceil = std::max(rhi.top_rpm, g_rev_haptics.learned_ceiling_rpm);
+                        const ShiftPointWindow win = compute_shift_point_window(
+                            eff_ceil, rhi.next_gear_ratio_step, rhi.in_top_gear, g_rev_haptics.rpm_rate_smooth);
+                        MT_INFO(
+                            "haptics-shift: g=%d rpm=%.0f sm=%.0f top=%.0f ceil=%.0f tq=%.1f rate=%.0f step=%.3f "
+                            "pre=%.0f shift=%.0f opt=%.0f rt=%.2f excl=%d cut=%d",
+                            s.gear.load(std::memory_order_relaxed), static_cast<double>(rhi.rpm),
+                            static_cast<double>(g_rev_haptics.rpm_smooth), static_cast<double>(rhi.top_rpm),
+                            static_cast<double>(eff_ceil), static_cast<double>(mid_hooks_last_engine_torque()),
+                            static_cast<double>(g_rev_haptics.rpm_rate_smooth),
+                            static_cast<double>(rhi.next_gear_ratio_step), static_cast<double>(win.pre_start_rpm),
+                            static_cast<double>(win.shift_start_rpm), static_cast<double>(win.optimal_rpm),
+                            static_cast<double>(rev_rumble.right_trigger), rev_rumble.exclusive_rt ? 1 : 0,
+                            rhi.limiter_cutting ? 1 : 0);
+                    }
+                }
                 update_pad_shake(s, rev_rumble.low, rev_rumble.high, now_t);
             }
 
@@ -1473,7 +1494,7 @@ InVehicle probe(double dt) {
         g_tcs.reset();
         g_drift_assist.reset();
         g_haptics.reset();
-        g_rev_haptics.reset();
+        g_rev_haptics.reset_vehicle();
         g_last_fuel_ms = 0;
         g_last_jake_pulse = false;
         s.burnout_active.store(false, std::memory_order_relaxed);

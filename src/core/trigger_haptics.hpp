@@ -108,19 +108,34 @@ struct RevLimiterHapticsState {
     float right_trigger = 0.0f;
     float pulse_phase = 0.0f;
     float stock_redline_sec = 0.0f;
-    float prev_rpm = 0.0f;
-    float rpm_rate_smooth = 0.0f;
+    float rpm_smooth = 0.0f;
+    float prev_rpm_smooth = 0.0f;
+    float rpm_rate_signed = 0.0f;
+    float rpm_rate_smooth = 0.0f;      // positive climb rate (RPM/sec) derived from signed smoothed derivative
+    float learned_ceiling_rpm = 0.0f;  // self-calibrated true rev ceiling for the current vehicle
+    float learned_top_rpm = 0.0f;      // nominal top_rpm for which learned_ceiling_rpm was captured
 
     GripRumbleOut step(const RevLimiterHapticsInput& in) noexcept;
 
+    // Resets active output & smoothing (e.g. off-throttle or menu pause) while preserving
+    // the current vehicle's self-calibrated rev ceiling.
     void reset() noexcept {
         low = 0.0f;
         high = 0.0f;
         right_trigger = 0.0f;
         pulse_phase = 0.0f;
         stock_redline_sec = 0.0f;
-        prev_rpm = 0.0f;
+        rpm_smooth = 0.0f;
+        prev_rpm_smooth = 0.0f;
+        rpm_rate_signed = 0.0f;
         rpm_rate_smooth = 0.0f;
+    }
+
+    // Full reset when exiting or switching vehicles (clears learned rev ceiling).
+    void reset_vehicle() noexcept {
+        reset();
+        learned_ceiling_rpm = 0.0f;
+        learned_top_rpm = 0.0f;
     }
 };
 

@@ -119,16 +119,20 @@ TEST_CASE("RevLimiterHapticsState keeps approach subtle and snaps sharply into i
     // Mid-approach (7600 RPM, inside pre-warning but below shift_start) -> subtle trigger whisper, grips silent.
     in.rpm = 7600.0f;
     GripRumbleOut pre{};
-    for (int i = 0; i < 15; ++i) pre = h.step(in);
+    for (int i = 0; i < 40; ++i) pre = h.step(in);
     CHECK(pre.low == 0.0f);
     CHECK(pre.high == 0.0f);
     CHECK(pre.right_trigger > 0.05f);
     CHECK(pre.right_trigger <= 0.20f);  // Never saturates even on Strong!
     CHECK_FALSE(pre.exclusive_rt);
 
-    // Crossing into optimal shift window (7780 RPM) -> immediate 4x+ snap, exclusive RT preemption, low grip stays 0!
-    in.rpm = 7780.0f;
-    const auto snap = h.step(in);
+    // Climbing into optimal shift window (7800 RPM) -> immediate 4x+ snap, exclusive RT preemption, low grip stays 0!
+    in.rpm = 7800.0f;
+    GripRumbleOut snap{};
+    for (int i = 0; i < 15; ++i) {
+        snap = h.step(in);
+        if (snap.exclusive_rt) break;
+    }
     CHECK(snap.right_trigger > 0.85f);
     CHECK(snap.right_trigger > pre.right_trigger * 4.0f);
     CHECK(snap.low == 0.0f);
@@ -271,4 +275,48 @@ TEST_CASE("RevLimiterHapticsState pulses crisp deep-trough 7.5 Hz shift cue and 
     }
     CHECK(top_max - top_min < 0.05f);
     CHECK(top_max < 0.25f);
+}
+
+TEST_CASE("RevLimiterHapticsState rejects RPM jitter and self-calibrates true rev ceiling above nominal top_rpm") {
+    RevLimiterHapticsState h;
+    RevLimiterHapticsInput in{};
+    in.mode = TriggerFeedbackMode::Strong;
+    in.limiter_mode = RevLimiterMode::Hard;
+    in.permitted = true;
+    in.top_rpm = 8500.0f;
+    in.raw_rt = 1.0f;
+    in.dt_sec = 0.016f;
+    in.next_gear_ratio_step = 0.857f;  // 6th -> 7th on an 8-speed supercar
+
+    // 1. Pull in a lower gear past nominal 8500 up to 10150 RPM (like a boosted/tuned supercar).
+    for (int i = 0; i < 60; ++i) {
+        in.rpm = 7500.0f + static_cast<float>(i) * 45.0f;  // smoothly climbs to ~10155 RPM
+        (void)h.step(in);
+    }
+    CHECK(h.learned_ceiling_rpm > 9950.0f);
+    CHECK(h.learned_ceiling_rpm <= 8500.0f * 1.25f);
+
+    // 2. Lift off throttle briefly during shift (reset preserves learned_ceiling_rpm for the same car).
+    in.raw_rt = 0.0f;
+    (void)h.step(in);
+    CHECK(h.learned_ceiling_rpm > 9950.0f);
+
+    // 3. Land in 6th gear at 8800 RPM with +/-500 RPM driveline jitter (mean climb ~ 0):
+    //    - Jitter must NOT rectify into a bogus 5000+ RPM/s climb rate
+    //    - 8800 RPM is well below learned ~10100 ceiling, so 6th gear stays silent instead of screaming!
+    in.raw_rt = 1.0f;
+    GripRumbleOut sixth{};
+    for (int i = 0; i < 40; ++i) {
+        in.rpm = 8800.0f + ((i % 2 == 0) ? 500.0f : -500.0f);
+        sixth = h.step(in);
+    }
+    CHECK(h.rpm_rate_smooth < 500.0f);
+    CHECK_FALSE(sixth.exclusive_rt);
+    CHECK(sixth.right_trigger == 0.0f);
+
+    // 4. Switching to a different car (different top_rpm) resets the learned ceiling cleanly.
+    in.top_rpm = 6500.0f;
+    in.rpm = 5000.0f;
+    (void)h.step(in);
+    CHECK(h.learned_ceiling_rpm == doctest::Approx(6500.0f));
 }

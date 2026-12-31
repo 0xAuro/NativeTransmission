@@ -248,15 +248,42 @@ ShiftPointWindow compute_shift_point_window(float top_rpm, float next_gear_ratio
 
 namespace {
 
-void update_rpm_climb_rate(float rpm, float dt_sec, float& prev_rpm, float& rpm_rate_smooth) noexcept {
-    if (prev_rpm > 100.0f && rpm > prev_rpm) {
-        const float inst_rate = std::min((rpm - prev_rpm) / dt_sec, 9000.0f);
-        const float alpha = 1.0f - std::exp(-dt_sec / 0.055f);
-        rpm_rate_smooth += (inst_rate - rpm_rate_smooth) * alpha;
-    } else {
-        rpm_rate_smooth *= std::exp(-dt_sec / 0.090f);
+void update_rpm_kinematics(float rpm, float dt_sec, float& rpm_smooth, float& prev_rpm_smooth, float& rpm_rate_signed,
+                           float& rpm_rate_smooth) noexcept {
+    if (rpm_smooth <= 100.0f) {
+        rpm_smooth = rpm;
+        prev_rpm_smooth = rpm;
+        rpm_rate_signed = 0.0f;
+        rpm_rate_smooth = 0.0f;
+        return;
     }
-    prev_rpm = rpm;
+    // Smooth raw RPM first (75 ms) so +/-600 RPM driveline/bump oscillations cancel out,
+    // then take the SIGNED derivative before clamping >= 0 (prevents jitter rectification).
+    const float rpm_alpha = 1.0f - std::exp(-dt_sec / 0.075f);
+    rpm_smooth += (rpm - rpm_smooth) * rpm_alpha;
+    const float raw_rate = std::clamp((rpm_smooth - prev_rpm_smooth) / dt_sec, -9000.0f, 9000.0f);
+    prev_rpm_smooth = rpm_smooth;
+    const float rate_alpha = 1.0f - std::exp(-dt_sec / 0.120f);
+    rpm_rate_signed += (raw_rate - rpm_rate_signed) * rate_alpha;
+    rpm_rate_smooth = std::max(0.0f, rpm_rate_signed);
+}
+
+float update_effective_ceiling(const RevLimiterHapticsInput& in, float rpm_smooth, float rpm_rate_signed,
+                               float& learned_ceiling_rpm, float& learned_top_rpm) noexcept {
+    if (learned_top_rpm <= 100.0f || std::fabs(in.top_rpm - learned_top_rpm) > 50.0f) {
+        learned_top_rpm = in.top_rpm;
+        learned_ceiling_rpm = in.top_rpm;
+    }
+    const float max_sane = in.top_rpm * 1.25f;
+    if (std::isfinite(in.ceiling_rpm) && in.ceiling_rpm > learned_ceiling_rpm) {
+        learned_ceiling_rpm = std::min(in.ceiling_rpm, max_sane);
+    }
+    // Upgraded/boosted/tuned cars pull past nominal top_rpm (up to ~1.25x). Learn the true
+    // smooth ceiling while pulling on throttle (ignore downshift over-rev deceleration).
+    if (in.raw_rt >= 0.40f && rpm_rate_signed >= -200.0f && rpm_smooth > learned_ceiling_rpm) {
+        learned_ceiling_rpm = std::min(rpm_smooth, max_sane);
+    }
+    return std::max(in.top_rpm, learned_ceiling_rpm);
 }
 
 struct ShiftTargets {
@@ -283,7 +310,7 @@ ShiftTargets eval_limiter_targets(const RevLimiterHapticsInput& in, const RevHap
     return {prof.lim_low * 0.12f, prof.lim_high * 0.12f, prof.lim_rt * 0.10f, true};
 }
 
-ShiftTargets eval_shift_zone_targets(const RevLimiterHapticsInput& in, const RevHapticsProfile& prof,
+ShiftTargets eval_shift_zone_targets(const RevLimiterHapticsInput& in, float eval_rpm, const RevHapticsProfile& prof,
                                      const ShiftPointWindow& win, bool stock_at_limiter, float& pulse_phase) noexcept {
     // 1. Rev limiter bounce (full grips + trigger, synced to Hard / Soft / Stock cut).
     if (in.limiter_cutting || stock_at_limiter) {
@@ -291,7 +318,7 @@ ShiftTargets eval_shift_zone_targets(const RevLimiterHapticsInput& in, const Rev
     }
 
     // 2. Focused optimal shift-now zone: isolated right-trigger snap-in + crisp 7.5 Hz ERM pulse.
-    if (!in.in_top_gear && in.rpm >= win.shift_start_rpm) {
+    if (!in.in_top_gear && eval_rpm >= win.shift_start_rpm) {
         constexpr float kShiftPulseHz = 7.5f;
         const bool high_beat = pulse_phase < 0.52f;
         pulse_phase = std::fmod(pulse_phase + in.dt_sec * kShiftPulseHz, 1.0f);
@@ -302,9 +329,9 @@ ShiftTargets eval_shift_zone_targets(const RevLimiterHapticsInput& in, const Rev
 
     // 3. Subtle trigger-only approach feather (grips completely silent for maximum shift-point contrast).
     pulse_phase = 0.0f;
-    if (in.rpm >= win.pre_start_rpm && win.shift_start_rpm > win.pre_start_rpm + 1.0f) {
+    if (eval_rpm >= win.pre_start_rpm && win.shift_start_rpm > win.pre_start_rpm + 1.0f) {
         const float u =
-            std::clamp((in.rpm - win.pre_start_rpm) / (win.shift_start_rpm - win.pre_start_rpm), 0.0f, 1.0f);
+            std::clamp((eval_rpm - win.pre_start_rpm) / (win.shift_start_rpm - win.pre_start_rpm), 0.0f, 1.0f);
         const float curve = u * u;
         const float rt = prof.pre_lo + (prof.pre_hi - prof.pre_lo) * curve;
         const float top_grip = in.in_top_gear ? (prof.shift_grip_hi * curve) : 0.0f;
@@ -321,16 +348,19 @@ GripRumbleOut RevLimiterHapticsState::step(const RevLimiterHapticsInput& in) noe
         return {};
     }
 
-    update_rpm_climb_rate(in.rpm, in.dt_sec, prev_rpm, rpm_rate_smooth);
+    update_rpm_kinematics(in.rpm, in.dt_sec, rpm_smooth, prev_rpm_smooth, rpm_rate_signed, rpm_rate_smooth);
+    const float effective_ceil =
+        update_effective_ceiling(in, rpm_smooth, rpm_rate_signed, learned_ceiling_rpm, learned_top_rpm);
     const ShiftPointWindow win =
-        compute_shift_point_window(in.top_rpm, in.next_gear_ratio_step, in.in_top_gear, rpm_rate_smooth);
+        compute_shift_point_window(effective_ceil, in.next_gear_ratio_step, in.in_top_gear, rpm_rate_smooth);
 
-    const bool stock_zone = in.limiter_mode == RevLimiterMode::Stock && in.rpm >= in.top_rpm * 0.99f;
+    const bool stock_zone =
+        in.limiter_mode == RevLimiterMode::Stock && rpm_smooth >= effective_ceil * 0.99f && rpm_rate_signed < 200.0f;
     stock_redline_sec = stock_zone ? std::min(stock_redline_sec + in.dt_sec, 1.0f) : 0.0f;
-    const bool stock_at_limiter = stock_zone && (stock_redline_sec >= 0.03f || in.rpm >= in.top_rpm * 1.015f);
+    const bool stock_at_limiter = stock_zone && (stock_redline_sec >= 0.04f || rpm_smooth >= effective_ceil * 1.01f);
 
     const RevHapticsProfile prof = rev_mode_profile(in.mode);
-    const ShiftTargets tgt = eval_shift_zone_targets(in, prof, win, stock_at_limiter, pulse_phase);
+    const ShiftTargets tgt = eval_shift_zone_targets(in, rpm_smooth, prof, win, stock_at_limiter, pulse_phase);
 
     if (tgt.snap) {
         // Instant attack/release for crisp shift-point snap-in and ERM-motor pulse edges.
