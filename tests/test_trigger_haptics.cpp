@@ -97,35 +97,39 @@ TEST_CASE("TriggerHapticsController respects Off/Subtle/Realistic/Strong scaling
     CHECK(paused.left_trigger == 0.0f);
 }
 
-TEST_CASE("RevLimiterHapticsState ramps progressively near redline and stays silent below 80%") {
+TEST_CASE("RevLimiterHapticsState keeps approach subtle and snaps sharply into isolated optimal shift point") {
     RevLimiterHapticsState h;
     RevLimiterHapticsInput in{};
-    in.mode = TriggerFeedbackMode::Realistic;
+    in.mode = TriggerFeedbackMode::Strong;
     in.limiter_mode = RevLimiterMode::Hard;
     in.permitted = true;
     in.top_rpm = 8000.0f;
+    in.next_gear_ratio_step = 0.74f;  // optimal ~ 95.75% = 7660 RPM, shift_start ~ 7460 RPM (slow)
     in.raw_rt = 1.0f;
     in.dt_sec = 0.016f;
 
-    // Below 80% (6000 RPM = 75%) -> silent.
-    in.rpm = 6000.0f;
+    // Below pre-warning onset (6500 RPM = 81.25%) -> completely silent.
+    in.rpm = 6500.0f;
     const auto low_rpm = h.step(in);
     CHECK(low_rpm.low == 0.0f);
     CHECK(low_rpm.high == 0.0f);
+    CHECK(low_rpm.right_trigger == 0.0f);
 
-    // 86% RPM (6880 RPM) -> noticeable progressive hum above motor spin-up floor.
-    in.rpm = 6880.0f;
-    GripRumbleOut mid{};
-    for (int i = 0; i < 15; ++i) mid = h.step(in);
-    CHECK(mid.high > 0.14f);
-    CHECK(mid.low > 0.08f);
+    // Mid-approach (7250 RPM, inside pre-warning but below shift_start) -> subtle trigger whisper, grips silent.
+    in.rpm = 7250.0f;
+    GripRumbleOut pre{};
+    for (int i = 0; i < 15; ++i) pre = h.step(in);
+    CHECK(pre.low == 0.0f);
+    CHECK(pre.high == 0.0f);
+    CHECK(pre.right_trigger > 0.05f);
+    CHECK(pre.right_trigger <= 0.20f);  // Never saturates even on Strong!
 
-    // 99% RPM (7920 RPM) -> clearly stronger than 86%.
-    in.rpm = 7920.0f;
-    GripRumbleOut near_red{};
-    for (int i = 0; i < 15; ++i) near_red = h.step(in);
-    CHECK(near_red.high > mid.high * 1.8f);
-    CHECK(near_red.low > mid.low * 1.8f);
+    // Crossing into optimal shift window (7520 RPM) -> immediate 4x+ snap on right trigger, low grip stays 0!
+    in.rpm = 7520.0f;
+    const auto snap = h.step(in);
+    CHECK(snap.right_trigger > 0.85f);
+    CHECK(snap.right_trigger > pre.right_trigger * 4.0f);
+    CHECK(snap.low == 0.0f);
 }
 
 TEST_CASE("RevLimiterHapticsState pulses on Hard, Soft, and Stock limiters and respects scaling/suppression") {
@@ -144,17 +148,17 @@ TEST_CASE("RevLimiterHapticsState pulses on Hard, Soft, and Stock limiters and r
 
     in.limiter_cut_phase = false;
     GripRumbleOut burst{};
-    for (int i = 0; i < 6; ++i) burst = hard.step(in);
+    for (int i = 0; i < 4; ++i) burst = hard.step(in);
     in.limiter_cut_phase = true;
     GripRumbleOut trough{};
-    for (int i = 0; i < 6; ++i) trough = hard.step(in);
-    CHECK(burst.high > 0.60f);
-    CHECK(burst.low > 0.40f);
-    CHECK(burst.right_trigger > 0.65f);
-    CHECK(trough.high < burst.high * 0.35f);
-    CHECK(trough.right_trigger < burst.right_trigger * 0.35f);
+    for (int i = 0; i < 4; ++i) trough = hard.step(in);
+    CHECK(burst.high > 0.65f);
+    CHECK(burst.low > 0.50f);
+    CHECK(burst.right_trigger > 0.80f);
+    CHECK(trough.high < 0.05f);
+    CHECK(trough.right_trigger < 0.05f);
 
-    // Soft limiter oscillates periodically at 11 Hz.
+    // Soft limiter oscillates with deep ERM-friendly trough at 7.5 Hz.
     RevLimiterHapticsState soft;
     in.limiter_mode = RevLimiterMode::Soft;
     in.limiter_cut_phase = false;
@@ -162,15 +166,13 @@ TEST_CASE("RevLimiterHapticsState pulses on Hard, Soft, and Stock limiters and r
     float soft_max = 0.0f;
     for (int i = 0; i < 20; ++i) {
         const auto o = soft.step(in);
-        if (i >= 4) {
-            soft_min = std::min(soft_min, o.high);
-            soft_max = std::max(soft_max, o.high);
-        }
+        soft_min = std::min(soft_min, o.high);
+        soft_max = std::max(soft_max, o.high);
     }
-    CHECK(soft_max > 0.50f);
-    CHECK(soft_min < soft_max - 0.12f);
+    CHECK(soft_max > 0.65f);
+    CHECK(soft_min < 0.15f);
 
-    // Stock limiter pulses periodically once redline is reached/held.
+    // Stock limiter pulses with deep trough at 6.5 Hz once redline is reached/held.
     RevLimiterHapticsState stock;
     in.limiter_mode = RevLimiterMode::Stock;
     in.limiter_cutting = false;
@@ -180,13 +182,13 @@ TEST_CASE("RevLimiterHapticsState pulses on Hard, Soft, and Stock limiters and r
     float stock_max = 0.0f;
     for (int i = 0; i < 25; ++i) {
         const auto o = stock.step(in);
-        if (i >= 6) {
+        if (i >= 3) {
             stock_min = std::min(stock_min, o.high);
             stock_max = std::max(stock_max, o.high);
         }
     }
-    CHECK(stock_max > 0.45f);
-    CHECK(stock_min < stock_max - 0.10f);
+    CHECK(stock_max > 0.65f);
+    CHECK(stock_min < 0.15f);
 
     // Off, unpermitted, or off-throttle immediately clears rumble to zero.
     in.mode = TriggerFeedbackMode::Off;
@@ -199,67 +201,59 @@ TEST_CASE("RevLimiterHapticsState pulses on Hard, Soft, and Stock limiters and r
     CHECK(stock.step(in).high == 0.0f);
 }
 
-TEST_CASE("compute_optimal_shift_cue_rpm scales by gear ratio step, climb rate, and top gear") {
+TEST_CASE("compute_shift_point_window adapts to gear ratio step, acceleration rate, and top gear") {
     constexpr float kRedline = 8000.0f;
 
-    // Wide gear step (1->2, step=0.58) revs closer to redline than tight step (5->6, step=0.88).
-    const float wide_cue = compute_optimal_shift_cue_rpm(kRedline, 0.58f, false, 0.0f);
-    const float mid_cue = compute_optimal_shift_cue_rpm(kRedline, 0.74f, false, 0.0f);
-    const float tight_cue = compute_optimal_shift_cue_rpm(kRedline, 0.88f, false, 0.0f);
-    CHECK(wide_cue > mid_cue);
-    CHECK(mid_cue > tight_cue);
-    CHECK(wide_cue == doctest::Approx(kRedline * 0.985f));
-    CHECK(tight_cue == doctest::Approx(kRedline * 0.925f));
+    // Wide gear step (1->2, step=0.58) targets higher optimal RPM than tight step (5->6, step=0.88).
+    const auto wide = compute_shift_point_window(kRedline, 0.58f, false, 0.0f);
+    const auto mid = compute_shift_point_window(kRedline, 0.74f, false, 0.0f);
+    const auto tight = compute_shift_point_window(kRedline, 0.88f, false, 0.0f);
+    CHECK(wide.optimal_rpm > mid.optimal_rpm);
+    CHECK(mid.optimal_rpm > tight.optimal_rpm);
+    CHECK(wide.optimal_rpm == doctest::Approx(kRedline * 0.985f));
+    CHECK(tight.optimal_rpm == doctest::Approx(kRedline * 0.930f));
 
-    // Fast RPM climb rate pulls the shift cue earlier for reaction lead-time (capped at 8% of redline).
-    const float fast_cue = compute_optimal_shift_cue_rpm(kRedline, 0.58f, false, 4500.0f);
-    CHECK(fast_cue < wide_cue - 350.0f);
-    CHECK(fast_cue >= kRedline * 0.84f);
+    // Slow pull keeps shift-now zone razor-tight (2.5% = 200 RPM below optimal).
+    CHECK(wide.optimal_rpm - wide.shift_start_rpm == doctest::Approx(kRedline * 0.025f));
 
-    // Top gear (no next gear) never cues an early shift; returns ref_rpm.
-    CHECK(compute_optimal_shift_cue_rpm(kRedline, 0.88f, true, 4000.0f) == doctest::Approx(kRedline));
+    // Fast pull (4500 RPM/s, e.g. 1st gear WOT) opens shift-now zone ~190 ms ahead (~855 RPM lead).
+    const auto fast = compute_shift_point_window(kRedline, 0.58f, false, 4500.0f);
+    CHECK(fast.shift_start_rpm < wide.shift_start_rpm - 600.0f);
+    CHECK(fast.optimal_rpm - fast.shift_start_rpm == doctest::Approx(4500.0f * 0.19f));
 
-    // Unknown ratio step falls back cleanly to 96% redline.
-    CHECK(compute_optimal_shift_cue_rpm(kRedline, 0.0f, false, 0.0f) == doctest::Approx(kRedline * 0.96f));
+    // Top gear (no next gear) never cues an early shift; ramps only above 92% into redline.
+    const auto top = compute_shift_point_window(kRedline, 0.88f, true, 4000.0f);
+    CHECK(top.pre_start_rpm == doctest::Approx(kRedline * 0.92f));
+    CHECK(top.shift_start_rpm == doctest::Approx(kRedline));
 }
 
-TEST_CASE("RevLimiterHapticsState pulses crisp shift-now trigger cue in optimal window and skips it in top gear") {
+TEST_CASE("RevLimiterHapticsState pulses crisp deep-trough 7.5 Hz shift cue and skips it in top gear") {
     RevLimiterHapticsState h;
     RevLimiterHapticsInput in{};
-    in.mode = TriggerFeedbackMode::Realistic;
+    in.mode = TriggerFeedbackMode::Strong;
     in.limiter_mode = RevLimiterMode::Hard;
     in.permitted = true;
     in.top_rpm = 8000.0f;
     in.raw_rt = 1.0f;
     in.dt_sec = 0.016f;
-    in.next_gear_ratio_step = 0.88f;  // close ratio -> cue at 92.5% = 7400 RPM
+    in.next_gear_ratio_step = 0.88f;  // tight ratio -> optimal 7440, shift_start 7240
     in.in_top_gear = false;
-    in.rpm = 7550.0f;  // above 7400 cue, well below 8000 limiter
+    in.rpm = 7350.0f;  // inside focused optimal shift zone, well below 8000 limiter
 
     float rt_min = 1.0f;
     float rt_max = 0.0f;
     for (int i = 0; i < 20; ++i) {
         const auto o = h.step(in);
-        if (i >= 4) {
-            rt_min = std::min(rt_min, o.right_trigger);
-            rt_max = std::max(rt_max, o.right_trigger);
-        }
+        rt_min = std::min(rt_min, o.right_trigger);
+        rt_max = std::max(rt_max, o.right_trigger);
     }
-    CHECK(rt_max > 0.70f);
-    CHECK(rt_min < rt_max - 0.15f);
+    CHECK(rt_max > 0.95f);
+    CHECK(rt_min < 0.15f);  // Deep trough so Xbox ERM trigger motor physically pulses!
 
-    // Same RPM in top gear: no shift-now pulse (smooth approach ramp instead).
+    // Same RPM in top gear (91.9% < 92%): completely silent!
     RevLimiterHapticsState top_h;
     in.in_top_gear = true;
-    float top_min = 1.0f;
-    float top_max = 0.0f;
-    for (int i = 0; i < 20; ++i) {
-        const auto o = top_h.step(in);
-        if (i >= 8) {
-            top_min = std::min(top_min, o.right_trigger);
-            top_max = std::max(top_max, o.right_trigger);
-        }
-    }
-    CHECK(top_max - top_min < 0.05f);
-    CHECK(top_max < rt_max);
+    const auto top_out = top_h.step(in);
+    CHECK(top_out.right_trigger == 0.0f);
+    CHECK(top_out.high == 0.0f);
 }

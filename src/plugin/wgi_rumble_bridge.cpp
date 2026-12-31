@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -48,6 +49,7 @@ std::atomic<std::uint32_t> g_inflight{0};
 
 AtomicFloat g_host_lo, g_host_hi, g_host_lt, g_host_rt;
 AtomicFloat g_want_lo, g_want_hi, g_want_lt, g_want_rt;
+AtomicFloat g_sent_lo, g_sent_hi, g_sent_rt;
 std::atomic<bool> g_active{false};
 std::atomic<std::uint64_t> g_last_send_ms{0};
 std::atomic<std::uint64_t> g_last_update_ms{0};
@@ -196,7 +198,9 @@ bool wgi_rumble_bridge_update(float grip_low, float grip_high, float trig_left, 
     if (!want && !was) return true;
 
     const std::uint64_t last = g_last_send_ms.load(std::memory_order_relaxed);
-    if (want && was && now_ms >= last && (now_ms - last) < kUpdateIntervalMs) return true;
+    const bool sharp_edge = std::fabs(rt - g_sent_rt.load()) >= 0.18f || std::fabs(hi - g_sent_hi.load()) >= 0.18f ||
+                            std::fabs(lo - g_sent_lo.load()) >= 0.18f;
+    if (want && was && !sharp_edge && now_ms >= last && (now_ms - last) < kUpdateIntervalMs) return true;
 
     GamepadVibration vib{};
     vib.LeftMotor = want ? std::max(g_host_lo.load(), lo) : g_host_lo.load();
@@ -206,6 +210,9 @@ bool wgi_rumble_bridge_update(float grip_low, float grip_high, float trig_left, 
 
     const HRESULT hr = send_vibration(pad, vib);
     g_last_send_ms.store(now_ms, std::memory_order_relaxed);
+    g_sent_lo.store(want ? lo : 0.0f);
+    g_sent_hi.store(want ? hi : 0.0f);
+    g_sent_rt.store(want ? rt : 0.0f);
     if (FAILED(hr)) {
         __try {
             pad->Release();
@@ -239,6 +246,9 @@ bool wgi_rumble_bridge_watchdog(std::uint64_t now_ms, bool force_silence) noexce
     g_host_hi.store(0.0f);
     g_host_lt.store(0.0f);
     g_host_rt.store(0.0f);
+    g_sent_lo.store(0.0f);
+    g_sent_hi.store(0.0f);
+    g_sent_rt.store(0.0f);
     if (g_pad != nullptr) {
         const GamepadVibration zero{};
         (void)send_vibration(g_pad, zero);

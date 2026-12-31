@@ -80,16 +80,27 @@ struct RevLimiterHapticsInput {
     bool in_top_gear = false;           // true in highest forward gear (no upshift available)
 };
 
-// Computes the per-car, per-gear optimal upshift RPM cue from live redline, live next-gear
-// ratio step (next_ratio / cur_ratio), and smoothed RPM climb rate (RPM/sec).
-// Wide gear steps (e.g. 1->2) rev closer to redline; close ratios (e.g. 5->6) shift slightly
-// earlier to stay in peak power; fast RPM climb rates add reaction lead-time. In top gear,
-// returns ref_rpm so only the actual rev limiter pulses.
-float compute_optimal_shift_cue_rpm(float ref_rpm, float next_gear_ratio_step, bool in_top_gear,
-                                    float rpm_rate_per_sec) noexcept;
+struct ShiftPointWindow {
+    float pre_start_rpm = 0.0f;    // subtle trigger-only pre-warning onset
+    float shift_start_rpm = 0.0f;  // focused optimal shift-now trigger zone onset
+    float optimal_rpm = 0.0f;      // target optimal upshift RPM for this car & gear
+};
 
-// Progressive controller grip + right-trigger vibration scaled per car and per gear to the
-// optimal upshift point, followed by a crisp shift-now pulse and Hard/Soft/Stock limiter bounce.
+// Computes the acceleration-adaptive shift-point window for the current car and gear.
+// Uses live redline (top_rpm), live next-gear ratio step (next_ratio / cur_ratio), and
+// live smoothed RPM climb rate (rpm_rate_per_sec) via time-to-shift kinematics:
+//   - Wide gear drops (e.g. 1->2, step <= 0.60) target 98.5% redline; close ratios (e.g. 5->6,
+//     step >= 0.88) target 93.0% so the next gear lands in peak power.
+//   - Faster acceleration opens the focused shift-now window ~190 ms ahead of optimal_rpm
+//     (capped at 11% of top_rpm), while slow pulls stay razor-tight (2.5% floor).
+//   - In top gear (no next gear), returns a tight redline-only ramp with no early shift cue.
+ShiftPointWindow compute_shift_point_window(float top_rpm, float next_gear_ratio_step, bool in_top_gear,
+                                            float rpm_rate_per_sec) noexcept;
+
+// Acceleration-adaptive shift-point and rev-limiter controller haptics:
+//   1. Subtle trigger-only feather ramp approaching the shift point (grips silent)
+//   2. Focused, isolated right-trigger shift-now kick at the kinematic shift window
+//   3. Full grip + trigger bounce synced to Hard / Soft / Stock rev limiter
 struct RevLimiterHapticsState {
     float low = 0.0f;
     float high = 0.0f;
