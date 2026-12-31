@@ -18,6 +18,7 @@ namespace mt::plugin {
 void gameinput_rumble_bridge_set_image(std::uintptr_t base, std::size_t size) noexcept;
 bool gameinput_rumble_bridge_update(const SharedState& s, float raw_lt_f, float raw_rt_f,
                                     std::uint64_t now_ms) noexcept;
+void gameinput_rumble_bridge_silence() noexcept;
 void gameinput_rumble_bridge_shutdown() noexcept;
 
 class GameInputInputSource final : public InputSource {

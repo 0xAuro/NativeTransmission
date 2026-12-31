@@ -16,9 +16,11 @@
 #include "core/hud.hpp"
 #include "core/hud_layout.hpp"
 #include "plugin/host_log.hpp"
+#include "plugin/input_gameinput.hpp"
 #include "plugin/plugin_state.hpp"
 #include "plugin/vise_ui_bridge.hpp"
 #include "plugin/vise_util.hpp"
+#include "plugin/wgi_rumble_bridge.hpp"
 
 namespace mt::plugin {
 namespace {
@@ -28,6 +30,7 @@ constexpr float kPi = 3.14159265f;
 
 vise_handle_t g_hud{};
 vise_handle_t g_watch{};
+const vise_host_api_v1* g_host = nullptr;
 
 // The gauge's settings, live: set at install, then again whenever the ini is
 // saved (the script tick watches it), read by the overlay thread.
@@ -562,6 +565,12 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     g_view_w.store(vw);
     g_view_h.store(vh);
     const SharedState& s = shared();
+    const std::uint64_t frame_now = now_ms();
+    const bool pause_or_unfocused = s.pause_menu_open.load(kRelaxed) || s.is_paused(frame_now) ||
+                                    host_is_menu_open(g_host) || !game_input_focus_allowed();
+    if (wgi_rumble_bridge_watchdog(frame_now, pause_or_unfocused) || pause_or_unfocused) {
+        gameinput_rumble_bridge_silence();
+    }
     if (!s.live_hud.load(kRelaxed)) return;
 
     const auto now = std::chrono::steady_clock::now();
@@ -897,6 +906,7 @@ bool prepare_font(const std::wstring& plugins_dir) {
 
 void hud_install(const vise_host_api_v1* host, bool overlay_draw, const std::wstring& ini_path) {
     if (host == nullptr) return;
+    g_host = host;
     g_ini = ini_path;
     g_since_check = 0;
     {
