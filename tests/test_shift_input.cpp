@@ -399,3 +399,23 @@ TEST_CASE("hands_off + R3 mode switch toggles transmission mode and suppresses R
     CHECK(disabled_open.gauge_prompt);
     CHECK_FALSE(disabled_open.mode_switch_prompt);
 }
+
+TEST_CASE("holding D-pad Up to talk to NPCs/passengers passes X/B/LB straight to the game without shifting") {
+    ShiftInput s(kGaugeKeys);
+    // Holding D-pad Up + pressing B or X passes both straight through with zero shift/park/gauge prompt.
+    const auto talk_b = s.update(button::kUp | kB, 1000, kInCarGauge);
+    CHECK(talk_b.buttons == (button::kUp | kB));
+    CHECK(talk_b.shift == 0);
+    CHECK_FALSE(talk_b.park);
+    CHECK_FALSE(talk_b.gauge_prompt);
+    CHECK_FALSE(talk_b.gauge_toggled);
+
+    const auto talk_x = s.update(button::kUp | kX, 1100, kInCarGauge);
+    CHECK(talk_x.buttons == (button::kUp | kX));
+    CHECK(talk_x.shift == 0);
+
+    // Releasing everything emits no stray shift; next tap shifts normally.
+    CHECK(s.update(0, 1200, kInCarGauge).shift == 0);
+    CHECK(s.update(kX, 1300, kInCarGauge).buttons == 0u);
+    CHECK(s.update(0, 1360, kInCarGauge).shift == 1);
+}
