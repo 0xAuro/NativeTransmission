@@ -9,6 +9,7 @@
 #include <cstdint>
 
 #include "plugin/host_log.hpp"
+#include "plugin/plugin_state.hpp"
 #include "plugin/vise_util.hpp"
 
 namespace mt::plugin {

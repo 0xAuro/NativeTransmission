@@ -25,6 +25,7 @@
 #include "plugin/sdl_rumble_bridge.hpp"
 #include "plugin/vehicle_ecs.hpp"
 #include "plugin/vise_util.hpp"
+#include "plugin/wgi_rumble_bridge.hpp"
 
 namespace mt::plugin {
 namespace {
@@ -167,7 +168,16 @@ void update_pad_shake(const SharedState& s, float low, float high, std::uint64_t
     // and only forward grip motors, so also forward trigger-only demand to SDL_RumbleGamepadTriggers
     // (without calling SDL_RumbleGamepad) when SDL3.dll is present.
     if (gameinput_rumble_bridge_update(s, s.lt.load(), s.rt.load(), now_t)) {
-        sdl_trigger_rumble_update(hlt, hrt, now_t);
+        if (!wgi_rumble_bridge_update(low, high, hlt, hrt, now_t)) {
+            sdl_trigger_rumble_update(hlt, hrt, now_t);
+        }
+        if (g_pad_shake_active) {
+            pad_stop_control_shake();
+            g_pad_shake_active = false;
+        }
+        return;
+    }
+    if (wgi_rumble_bridge_update(low, high, hlt, hrt, now_t)) {
         if (g_pad_shake_active) {
             pad_stop_control_shake();
             g_pad_shake_active = false;
@@ -1748,6 +1758,7 @@ void vehicle_probe_shutdown(const vise_host_api_v1* host) {
     // Note: during host shutdown (state_ == stopping), invoke_native returns VISE_ERR_UNAVAILABLE,
     // so release_brake_hold() best-efforts when available and clears all local state cleanly.
     sdl_rumble_bridge_shutdown();
+    wgi_rumble_bridge_shutdown();
     gameinput_rumble_bridge_shutdown();
     release_brake_hold();
     g_cached_veh_lo = 0;
