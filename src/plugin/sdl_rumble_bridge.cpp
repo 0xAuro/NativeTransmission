@@ -234,6 +234,11 @@ bool sdl_rumble_bridge_update(float grip_low, float grip_high, float trig_left, 
             const bool tok = g_orig_trig(pad, out_lt, out_rt, want_trig ? 120u : 0u);
             g_in_our_call = false;
             g_last_trig_ms.store(now_ms, std::memory_order_relaxed);
+            static std::atomic<bool> logged_first_trig{false};
+            if (want_trig && !logged_first_trig.exchange(true, std::memory_order_relaxed)) {
+                MT_INFO("haptics: SDL3 trigger rumble sent (ok=%d lt=%u rt=%u)", tok ? 1 : 0,
+                        static_cast<unsigned>(out_lt), static_cast<unsigned>(out_rt));
+            }
             ok = ok || tok;
         } else {
             ok = true;
@@ -241,6 +246,43 @@ bool sdl_rumble_bridge_update(float grip_low, float grip_high, float trig_left, 
     }
 
     return ok;
+}
+
+void sdl_trigger_rumble_update(float trig_left, float trig_right, std::uint64_t now_ms) noexcept {
+    if (!g_initialized.load(std::memory_order_acquire)) try_init_sdl_rumble();
+    if (!g_available.load(std::memory_order_acquire) || g_stopping.load(std::memory_order_acquire) ||
+        g_orig_trig == nullptr) {
+        return;
+    }
+
+    const std::uint16_t lt16 = to_u16(trig_left);
+    const std::uint16_t rt16 = to_u16(trig_right);
+    const bool want_trig = lt16 > 0u || rt16 > 0u;
+    const bool was_trig = g_trig_active.load(std::memory_order_relaxed);
+    g_want_lt.store(lt16, std::memory_order_relaxed);
+    g_want_rt.store(rt16, std::memory_order_relaxed);
+    g_trig_active.store(want_trig, std::memory_order_relaxed);
+    if (!want_trig && !was_trig) return;
+
+    void* pad = resolve_active_gamepad();
+    if (pad == nullptr) return;
+
+    const std::uint64_t last = g_last_trig_ms.load(std::memory_order_relaxed);
+    if (!want_trig || !was_trig || (now_ms >= last && (now_ms - last) >= 20u)) {
+        const std::uint16_t out_lt = want_trig ? std::max(g_game_lt.load(std::memory_order_relaxed), lt16)
+                                               : g_game_lt.load(std::memory_order_relaxed);
+        const std::uint16_t out_rt = want_trig ? std::max(g_game_rt.load(std::memory_order_relaxed), rt16)
+                                               : g_game_rt.load(std::memory_order_relaxed);
+        g_in_our_call = true;
+        const bool tok = g_orig_trig(pad, out_lt, out_rt, want_trig ? 100u : 0u);
+        g_in_our_call = false;
+        g_last_trig_ms.store(now_ms, std::memory_order_relaxed);
+        static std::atomic<bool> logged_first_trig_only{false};
+        if (want_trig && !logged_first_trig_only.exchange(true, std::memory_order_relaxed)) {
+            MT_INFO("haptics: SDL3 trigger-only rumble sent (ok=%d lt=%u rt=%u)", tok ? 1 : 0,
+                    static_cast<unsigned>(out_lt), static_cast<unsigned>(out_rt));
+        }
+    }
 }
 
 void sdl_rumble_bridge_shutdown() noexcept {

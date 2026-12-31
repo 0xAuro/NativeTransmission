@@ -162,12 +162,19 @@ void update_pad_shake(const SharedState& s, float low, float high, std::uint64_t
     }
     const float hlt = s.haptic_left_trigger.load();
     const float hrt = s.haptic_right_trigger.load();
-    // Use GameInput exclusively when available in the game IAT (4-motor grip + impulse triggers);
-    // calling SDL_RumbleGamepad alongside GameInput on Windows Xbox controllers invokes XInput
-    // inside SDL3 and zeroes out the impulse trigger motors. Fall back to SDL3 or PAD shake only
-    // when GameInput is absent.
-    if (gameinput_rumble_bridge_update(s, s.lt.load(), s.rt.load(), now_t) ||
-        sdl_rumble_bridge_update(low, high, hlt, hrt, now_t)) {
+    // Use GameInput when available in the game IAT (so its SetRumbleState merge hook prevents the
+    // host from overwriting grip rumble). Some HLE GameInput implementations ignore trigger motors
+    // and only forward grip motors, so also forward trigger-only demand to SDL_RumbleGamepadTriggers
+    // (without calling SDL_RumbleGamepad) when SDL3.dll is present.
+    if (gameinput_rumble_bridge_update(s, s.lt.load(), s.rt.load(), now_t)) {
+        sdl_trigger_rumble_update(hlt, hrt, now_t);
+        if (g_pad_shake_active) {
+            pad_stop_control_shake();
+            g_pad_shake_active = false;
+        }
+        return;
+    }
+    if (sdl_rumble_bridge_update(low, high, hlt, hrt, now_t)) {
         if (g_pad_shake_active) {
             pad_stop_control_shake();
             g_pad_shake_active = false;
