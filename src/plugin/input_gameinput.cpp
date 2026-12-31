@@ -75,7 +75,7 @@ void* g_set_rumble_target = nullptr;
 std::atomic<bool> g_rumble_hooked{false};
 std::atomic<bool> g_haptic_active{false};
 AtomicFloat g_game_low, g_game_high, g_game_lt, g_game_rt;
-AtomicFloat g_want_lt, g_want_rt;
+AtomicFloat g_want_low, g_want_high, g_want_lt, g_want_rt;
 std::atomic<std::uint64_t> g_last_rumble_ms{0};
 thread_local bool g_in_our_rumble = false;
 GetKeyCountFn g_orig_key_count = nullptr;
@@ -500,6 +500,8 @@ void WINAPI set_rumble_detour(void* dev, const GameInputRumbleParams* params) {
     g_game_rt.store(std::clamp(params->right_trigger, 0.0f, 1.0f));
     if (g_haptic_active.load(std::memory_order_relaxed)) {
         GameInputRumbleParams merged = *params;
+        merged.low_frequency = std::max(merged.low_frequency, g_want_low.load());
+        merged.high_frequency = std::max(merged.high_frequency, g_want_high.load());
         merged.left_trigger = std::max(merged.left_trigger, g_want_lt.load());
         merged.right_trigger = std::max(merged.right_trigger, g_want_rt.load());
         g_orig_set_rumble(dev, &merged);
@@ -511,13 +513,16 @@ void WINAPI set_rumble_detour(void* dev, const GameInputRumbleParams* params) {
 void apply_gi_trigger_haptics(void* reading, const SharedState& s, std::uint64_t now, float raw_lt_f,
                               float raw_rt_f) noexcept {
     if (reading == nullptr) return;
-    const bool allow = s.live_trigger_grip_feedback.load(std::memory_order_relaxed) != 0u &&
-                       !s.pause_menu_open.load(std::memory_order_relaxed) && !s.is_paused(now) &&
-                       !s.in_service_menu.load(std::memory_order_relaxed) &&
-                       s.is_driver.load(std::memory_order_relaxed) && game_input_focus_allowed();
-    const float hl = (allow && raw_lt_f > 0.1f) ? std::clamp(s.haptic_left_trigger.load(), 0.0f, 0.6f) : 0.0f;
-    const float hr = (allow && raw_rt_f > 0.1f) ? std::clamp(s.haptic_right_trigger.load(), 0.0f, 0.6f) : 0.0f;
-    const bool want_now = hl > 0.001f || hr > 0.001f;
+    const bool base_allow = !s.pause_menu_open.load(std::memory_order_relaxed) && !s.is_paused(now) &&
+                            !s.in_service_menu.load(std::memory_order_relaxed) &&
+                            s.is_driver.load(std::memory_order_relaxed) && game_input_focus_allowed();
+    const bool trig_allow = base_allow && s.live_trigger_grip_feedback.load(std::memory_order_relaxed) != 0u;
+    const bool grip_allow = base_allow && s.live_rev_limiter_vibration.load(std::memory_order_relaxed) != 0u;
+    const float hl = (trig_allow && raw_lt_f > 0.1f) ? std::clamp(s.haptic_left_trigger.load(), 0.0f, 0.6f) : 0.0f;
+    const float hr = (trig_allow && raw_rt_f > 0.1f) ? std::clamp(s.haptic_right_trigger.load(), 0.0f, 0.6f) : 0.0f;
+    const float rlo = (grip_allow && raw_rt_f > 0.1f) ? std::clamp(s.haptic_rumble_low.load(), 0.0f, 1.0f) : 0.0f;
+    const float rhi = (grip_allow && raw_rt_f > 0.1f) ? std::clamp(s.haptic_rumble_high.load(), 0.0f, 1.0f) : 0.0f;
+    const bool want_now = hl > 0.001f || hr > 0.001f || rlo > 0.001f || rhi > 0.001f;
     const bool was_active = g_haptic_active.load(std::memory_order_relaxed);
     if (!want_now && !was_active) return;
 
@@ -544,13 +549,15 @@ void apply_gi_trigger_haptics(void* reading, const SharedState& s, std::uint64_t
             SetRumbleStateFn fn = g_orig_set_rumble != nullptr
                                       ? g_orig_set_rumble
                                       : reinterpret_cast<SetRumbleStateFn>(dev_vtbl[kVtblDeviceSetRumbleState]);
+            g_want_low.store(rlo);
+            g_want_high.store(rhi);
             g_want_lt.store(hl);
             g_want_rt.store(hr);
             g_haptic_active.store(want_now, std::memory_order_relaxed);
             g_last_rumble_ms.store(now, std::memory_order_relaxed);
             GameInputRumbleParams p{};
-            p.low_frequency = g_game_low.load();
-            p.high_frequency = g_game_high.load();
+            p.low_frequency = want_now ? std::max(g_game_low.load(), rlo) : g_game_low.load();
+            p.high_frequency = want_now ? std::max(g_game_high.load(), rhi) : g_game_high.load();
             p.left_trigger = want_now ? std::max(g_game_lt.load(), hl) : g_game_lt.load();
             p.right_trigger = want_now ? std::max(g_game_rt.load(), hr) : g_game_rt.load();
             g_in_our_rumble = true;
@@ -765,6 +772,7 @@ InstallResult GameInputInputSource::install() {
     }
     const bool kb_hooked = install_key_hooks(targets.key_count, targets.key_state);
     g_hooked = true;
+    shared().direct_rumble_backend.store(true, std::memory_order_relaxed);
     MT_INFO("input: GameInput resolved via %s (keyboard pedal hook=%d)", create_origin_, kb_hooked ? 1 : 0);
     return InstallResult::Installed;
 }
@@ -867,6 +875,7 @@ void GameInputInputSource::uninstall() {
     g_kb_hooked = false;
     g_rumble_hooked.store(false, std::memory_order_release);
     g_haptic_active.store(false, std::memory_order_relaxed);
+    shared().direct_rumble_backend.store(false, std::memory_order_relaxed);
     g_device_owner.reset();
     shared().set_pad_clutch(false);
 }

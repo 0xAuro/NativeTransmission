@@ -75,6 +75,9 @@ ExhaustController g_exhaust;
 TractionControlState g_tcs;
 DriftAssistState g_drift_assist;
 TriggerHapticsController g_haptics;
+RevLimiterHapticsState g_rev_haptics;
+bool g_pad_shake_active = false;
+std::uint64_t g_last_pad_shake_ms = 0;
 VehicleTuneCache g_tune_cache;
 std::uint64_t g_last_tune_ms = 0;
 std::uint64_t g_last_fuel_ms = 0;
@@ -123,11 +126,51 @@ void reset_vehicle_caches() {
     g_tcs.reset();
     g_drift_assist.reset();
     g_haptics.reset();
+    g_rev_haptics.reset();
     exhaust_fx_invalidate_cache();
 }
 
 bool call(std::uint64_t hash, vise_native_ctx_v1& c) {
     return call_native(g_host, hash, c);
+}
+
+void pad_set_control_shake(std::int32_t duration_ms, std::int32_t frequency) {
+    vise_native_ctx_v1 c{};
+    c.args[0] = 0;
+    c.args[1] = static_cast<std::uint64_t>(std::clamp(duration_ms, 0, 1000));
+    c.args[2] = static_cast<std::uint64_t>(std::clamp(frequency, 0, 255));
+    c.arg_count = 3;
+    (void)call(game::native::kPadSetControlShake, c);
+}
+
+void pad_stop_control_shake() {
+    vise_native_ctx_v1 c{};
+    c.args[0] = 0;
+    c.arg_count = 1;
+    (void)call(game::native::kPadStopControlShake, c);
+}
+
+void update_pad_shake(const SharedState& s, float low, float high, std::uint64_t now_t) {
+    if (s.direct_rumble_backend.load(std::memory_order_relaxed)) {
+        if (g_pad_shake_active) {
+            pad_stop_control_shake();
+            g_pad_shake_active = false;
+        }
+        return;
+    }
+    const float combined = std::clamp(0.45f * low + 0.55f * high, 0.0f, 1.0f);
+    const auto freq = static_cast<std::int32_t>(std::lround(combined * 255.0f));
+    if (freq > 0) {
+        if (!g_pad_shake_active || (now_t >= g_last_pad_shake_ms && (now_t - g_last_pad_shake_ms) >= 25u)) {
+            pad_set_control_shake(60, freq);
+            g_pad_shake_active = true;
+            g_last_pad_shake_ms = now_t;
+        }
+    } else if (g_pad_shake_active) {
+        pad_stop_control_shake();
+        g_pad_shake_active = false;
+        g_last_pad_shake_ms = now_t;
+    }
 }
 
 struct WorldPos {
@@ -1304,6 +1347,30 @@ InVehicle probe(double dt) {
                 }
             }
 
+            // 4b. Rev Limiter Controller Vibration (works across Manual, Real Auto, and Stock)
+            {
+                const auto rev_vib_mode =
+                    static_cast<TriggerFeedbackMode>(s.live_rev_limiter_vibration.load(std::memory_order_relaxed));
+                const bool rev_vib_ok = driver_seat && !service_menu && engine_on &&
+                                        !s.pause_menu_open.load(std::memory_order_relaxed) &&
+                                        !host_is_menu_open(g_host) && game_input_focus_allowed();
+                RevLimiterHapticsInput rhi{};
+                rhi.mode = rev_vib_mode;
+                rhi.limiter_mode = static_cast<RevLimiterMode>(s.live_rev_limiter.load(std::memory_order_relaxed));
+                rhi.permitted = rev_vib_ok;
+                rhi.rpm = s.rpm.load();
+                rhi.top_rpm = s.top_rpm.load();
+                rhi.ceiling_rpm = s.limiter_ceiling_rpm.load();
+                rhi.raw_rt = pad_rt;
+                rhi.limiter_cutting = s.limiter_cutting.load(std::memory_order_relaxed);
+                rhi.limiter_cut_phase = s.limiter_cut_phase.load(std::memory_order_relaxed);
+                rhi.dt_sec = dt_f;
+                const GripRumbleOut rev_rumble = g_rev_haptics.step(rhi);
+                s.haptic_rumble_low.store(rev_rumble.low);
+                s.haptic_rumble_high.store(rev_rumble.high);
+                update_pad_shake(s, rev_rumble.low, rev_rumble.high, now_t);
+            }
+
             // 5. Exhaust Pops, Overrun Burble, Native PTFX Flames & Exhaust Smoke (driver only)
             if (driver_seat) {
                 const bool fx_allowed = exhaust_fx_allowed(s.live_exhaust_on_stock.load(std::memory_order_relaxed),
@@ -1367,6 +1434,7 @@ InVehicle probe(double dt) {
         g_tcs.reset();
         g_drift_assist.reset();
         g_haptics.reset();
+        g_rev_haptics.reset();
         g_last_fuel_ms = 0;
         g_last_jake_pulse = false;
         s.burnout_active.store(false, std::memory_order_relaxed);
@@ -1376,6 +1444,9 @@ InVehicle probe(double dt) {
         s.driven_wheel_slip.store(0.0f);
         s.haptic_left_trigger.store(0.0f);
         s.haptic_right_trigger.store(0.0f);
+        s.haptic_rumble_low.store(0.0f);
+        s.haptic_rumble_high.store(0.0f);
+        update_pad_shake(s, 0.0f, 0.0f, now_t);
         s.veh_ecs_id.store(0, std::memory_order_relaxed);
         s.veh_ecs_gearbox.store(0, std::memory_order_relaxed);
         s.veh_ecs_engine.store(0, std::memory_order_relaxed);

@@ -139,6 +139,8 @@ void set_config(const Config& c) {
     g_shared.live_drift_assist.store(static_cast<std::uint8_t>(c.drift_assist), std::memory_order_relaxed);
     g_shared.live_trigger_grip_feedback.store(static_cast<std::uint8_t>(c.trigger_grip_feedback),
                                               std::memory_order_relaxed);
+    g_shared.live_rev_limiter_vibration.store(static_cast<std::uint8_t>(c.rev_limiter_vibration),
+                                              std::memory_order_relaxed);
     g_shared.live_power_slide_protection.store(c.power_slide_protection, std::memory_order_relaxed);
     g_shared.live_truck_range_splitter.store(static_cast<std::uint8_t>(c.truck_range_splitter),
                                              std::memory_order_relaxed);

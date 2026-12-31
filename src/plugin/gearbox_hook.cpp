@@ -641,6 +641,9 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                                            speed * kRadPerSecToRpm, top * kRadPerSecToRpm, drv_gas, now);
                         s.limiter_throttle_cut.store(0.0f);
                         s.limiter_target_rpm.store(rl.target_rpm > 0.0f ? rl.target_rpm : 0.0f);
+                        s.limiter_cutting.store(rl.cutting, kRelaxed);
+                        s.limiter_cut_phase.store(rl.cut_phase, kRelaxed);
+                        s.limiter_ceiling_rpm.store(rl.ceiling_rpm);
                         mid_hooks_set_rev_limiter_torque_mult(rl.cutting ? rl.throttle_mult : 1.0f);
                         g_last_rl_cutting.store(rl.cutting, kRelaxed);
                         g_last_rl_mult.store(rl.cutting ? rl.throttle_mult : 1.0f);
@@ -651,6 +654,9 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                         g_last_rl_mult.store(1.0f);
                         s.limiter_throttle_cut.store(0.0f);
                         s.limiter_target_rpm.store(0.0f);
+                        s.limiter_cutting.store(false, kRelaxed);
+                        s.limiter_cut_phase.store(false, kRelaxed);
+                        s.limiter_ceiling_rpm.store(0.0f);
                         mid_hooks_set_rev_limiter_torque_mult(1.0f);
                     }
                     g_ctrl_busy.clear(std::memory_order_release);
@@ -950,6 +956,9 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                                                    engine_rpm, max_rpm, drv_gas, now);
         s.limiter_throttle_cut.store(0.0f);
         s.limiter_target_rpm.store(rl.target_rpm > 0.0f ? rl.target_rpm : 0.0f);
+        s.limiter_cutting.store(rl.cutting, kRelaxed);
+        s.limiter_cut_phase.store(rl.cut_phase, kRelaxed);
+        s.limiter_ceiling_rpm.store(rl.ceiling_rpm);
         mid_hooks_set_rev_limiter_torque_mult(rl.cutting ? rl.throttle_mult : 1.0f);
         g_last_rl_cutting.store(rl.cutting, kRelaxed);
         g_last_rl_mult.store(rl.cutting ? rl.throttle_mult : 1.0f);

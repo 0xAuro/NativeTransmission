@@ -121,8 +121,10 @@ BurnoutOutput evaluate_burnout(bool parked, bool neutral, bool in_reverse, float
 // ---- Rev Limiter (Stock / Soft / Hard Cut) ----------------------------------
 struct RevLimiterOutput {
     bool cutting = false;
+    bool cut_phase = false;  // true during Hard limiter fuel-cut trough (false on recovery burst)
     float throttle_mult = 1.0f;
     float target_rpm = -1.0f;  // >= 0: write directly to engine angular velocity (no dead-pedal throttle cut)
+    float ceiling_rpm = 0.0f;  // > 0: captured peak RPM while limiter is engaged
     bool pop_trigger = false;
 };
 
