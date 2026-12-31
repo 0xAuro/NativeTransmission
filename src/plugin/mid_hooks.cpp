@@ -50,6 +50,7 @@ SafetyHookInline g_rear_steer_hook;
 SafetyHookMid g_disable_ctrl_hook;
 SafetyHookMid g_open_list_hook;
 SafetyHookMid g_close_list_hook;
+SafetyHookMid g_wanted_clamp_hook;
 
 // Read-only service-menu observers (PAD::DISABLE_CONTROL_ACTION + HUD list menu)
 std::atomic<std::uint64_t> g_veh_accel_disabled_ms{0};
@@ -525,6 +526,45 @@ void on_gear_shift_sound(std::uintptr_t veh_audio, std::uint64_t sound_ref, std:
         }
     }
     g_gear_shift_sound_hook.call<void>(veh_audio, sound_ref, is_interior, gear);
+}
+
+// ---- 7a. Root-Cause Gearbox Wanted-Gear Clamp (0x519AE0A) -------------------
+// Inside gearbox update (0x5199C60), both auto-downshift (0x519A52B) and
+// emergency brake-to-1st (0x519ADFF) jump to 0x519AE0A (`mov [rsi+0xcc], eax`)
+// BEFORE the kLowest/kHighest clamp at 0x519A547, so `engaged != wanted` skips
+// the clamp and triggers a brief phantom shift + clutch drop + RPM rev-match.
+// Clamping `eax` to [kLowest, kHighest] for the player's gearbox fixes the root
+// cause cleanly while preserving real manual shifts and stock auto behavior.
+bool wanted_clamp_layout_ok() {
+    if (!mid_code_ok(game::ecs::kGearboxWantedClampMidRva, 11u)) return false;
+    __try {
+        return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kGearboxWantedClampMidRva),
+                           "\x89\x86\xcc\x00\x00\x00\xe9\x1c\xf7\xff\xff", 11) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void clamp_wanted_gear_seh(std::uintptr_t gearbox, std::uintptr_t& rax_reg) noexcept {
+    __try {
+        const std::int32_t hi = rd<std::int32_t>(gearbox, game::gearbox::kHighest);
+        const std::int32_t lo = rd<std::int32_t>(gearbox, game::gearbox::kLowest);
+        if (lo < 0 || hi < lo || hi >= 32) return;
+        const auto cur = static_cast<std::int32_t>(static_cast<std::uint32_t>(rax_reg));
+        const std::int32_t clamped = std::clamp(cur, lo, hi);
+        if (clamped != cur) {
+            rax_reg = static_cast<std::uint32_t>(clamped);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+void on_wanted_gear_clamp(SafetyHookContext& ctx) {
+    InflightGuard guard;
+    if (g_stopping.load(std::memory_order_acquire)) return;
+    const std::uintptr_t target = g_target_box.load(std::memory_order_relaxed);
+    if (target == 0u || ctx.rsi != target) return;
+    clamp_wanted_gear_seh(ctx.rsi, ctx.rax);
 }
 
 bool engine_torque_layout_ok() {
@@ -1206,11 +1246,18 @@ void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
             ok_list = 1;
         }
     }
+    int ok_clamp = 0;
+    if (wanted_clamp_layout_ok()) {
+        ok_clamp = install_mid_checked("wanted_clamp", game::ecs::kGearboxWantedClampMidRva, g_wanted_clamp_hook,
+                                       on_wanted_gear_clamp)
+                       ? 1
+                       : 0;
+    }
     MT_INFO(
-        "mid_hooks: wheel=%d brake=%d rpm=%d turbo=%d dash=%d mix=%d reverb=%d ev=%d mech=%d vol=%d tq=%d tyre=%d "
-        "rear=%d ctrl=%d list=%d",
-        ok_wheel, ok_brake, ok_rpm, ok_turbo, ok_dash, ok_mix, ok_reverb, ok_ev, ok_mech, ok_vol, ok_tq, ok_tyre,
-        ok_rear, ok_ctrl, ok_list);
+        "mid_hooks: wheel=%d brake=%d rpm=%d turbo=%d dash=%d mix=%d reverb=%d ev=%d mech=%d clamp=%d vol=%d tq=%d "
+        "tyre=%d rear=%d ctrl=%d list=%d",
+        ok_wheel, ok_brake, ok_rpm, ok_turbo, ok_dash, ok_mix, ok_reverb, ok_ev, ok_mech, ok_clamp, ok_vol, ok_tq,
+        ok_tyre, ok_rear, ok_ctrl, ok_list);
 }
 
 void mid_hooks_remove() {
@@ -1235,7 +1282,7 @@ void mid_hooks_remove() {
     while (g_inflight.load(std::memory_order_acquire) != 0u && GetTickCount64() < deadline) {
         Sleep(1);
     }
-    const std::uintptr_t targets[16] = {
+    const std::uintptr_t targets[17] = {
         g_wheel_hook ? g_wheel_hook.target_address() : 0u,
         g_brake_hook ? g_brake_hook.target_address() : 0u,
         g_rpm_hook ? g_rpm_hook.target_address() : 0u,
@@ -1245,6 +1292,7 @@ void mid_hooks_remove() {
         g_exhaust_reverb_hook ? g_exhaust_reverb_hook.target_address() : 0u,
         g_exhaust_event_hook ? g_exhaust_event_hook.target_address() : 0u,
         g_gear_shift_sound_hook ? g_gear_shift_sound_hook.target_address() : 0u,
+        g_wanted_clamp_hook ? g_wanted_clamp_hook.target_address() : 0u,
         g_exhaust_vol_hook ? g_exhaust_vol_hook.target_address() : 0u,
         g_engine_torque_hook ? g_engine_torque_hook.target_address() : 0u,
         g_tyre_heat_hook ? g_tyre_heat_hook.target_address() : 0u,
@@ -1263,6 +1311,7 @@ void mid_hooks_remove() {
         g_exhaust_reverb_hook.reset();
         g_exhaust_event_hook.reset();
         g_gear_shift_sound_hook.reset();
+        g_wanted_clamp_hook.reset();
         g_exhaust_vol_hook.reset();
         g_engine_torque_hook.reset();
         g_tyre_heat_hook.reset();
