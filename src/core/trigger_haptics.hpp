@@ -118,7 +118,8 @@ struct RevLimiterHapticsState {
     float rpm_h1 = 0.0f;
     float rpm_h2 = 0.0f;
     std::uint8_t rpm_hist_count = 0;
-    float shift_hold_sec = 0.0f;  // 350 ms hold timer preventing shift-cue dropouts across dips/rate tapers
+    float shift_hold_sec = 0.0f;   // 220 ms hold timer preventing shift-cue dropouts across dips/rate tapers
+    float gear_settle_sec = 0.0f;  // 120 ms post-shift clutch settle (suppresses gear-change rate spikes)
     int last_gear = 0;
     float learned_ceiling_rpm = 0.0f;  // self-calibrated true rev ceiling for the current vehicle
     float learned_top_rpm = 0.0f;      // nominal top_rpm for which learned_ceiling_rpm was captured
@@ -142,6 +143,7 @@ struct RevLimiterHapticsState {
         rpm_h2 = 0.0f;
         rpm_hist_count = 0;
         shift_hold_sec = 0.0f;
+        gear_settle_sec = 0.0f;
         last_gear = 0;
     }
 

@@ -225,10 +225,10 @@ TEST_CASE("compute_shift_point_window adapts to gear ratio step, acceleration ra
     // Slow pull keeps shift-now zone razor-tight (1.5% = 120 RPM below optimal).
     CHECK(wide.optimal_rpm - wide.shift_start_rpm == doctest::Approx(kRedline * 0.015f));
 
-    // Fast pull (4500 RPM/s, e.g. 2nd gear WOT) opens shift-now zone ~220 ms ahead (~990 RPM lead).
+    // Fast pull (4500 RPM/s, e.g. 2nd gear WOT) opens shift-now zone ~180 ms ahead (~810 RPM lead).
     const auto fast = compute_shift_point_window(kRedline, 0.58f, false, 4500.0f);
-    CHECK(fast.shift_start_rpm < wide.shift_start_rpm - 700.0f);
-    CHECK(fast.optimal_rpm - fast.shift_start_rpm == doctest::Approx(4500.0f * 0.22f));
+    CHECK(fast.shift_start_rpm < wide.shift_start_rpm - 600.0f);
+    CHECK(fast.optimal_rpm - fast.shift_start_rpm == doctest::Approx(4500.0f * 0.18f));
 
     // Top gear (no next gear) never cues an early shift; ramps only above 92% into redline.
     const auto top = compute_shift_point_window(kRedline, 0.88f, true, 4000.0f);
