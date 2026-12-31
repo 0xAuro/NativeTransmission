@@ -465,6 +465,35 @@ TEST_CASE("Park cannot be engaged while in motion, engages when stopped, and shi
     CHECK(step_park_state(true, 1, -1, false, 0.0f, 1, -1) == ParkStep{false, 1, 0});
 }
 
+TEST_CASE("Manual mode Neutral sits cleanly between Reverse and 1st with moving reverse lockout") {
+    // 1st -> Neutral on shift down (works both stopped and while coasting forward).
+    CHECK(step_manual_neutral(false, false, 1, 1, -1, 1, 0, true, 0.0f) == ManualNeutralStep{true, 1, 0});
+    CHECK(step_manual_neutral(false, false, 1, 1, -1, 1, 0, true, 8.0f) == ManualNeutralStep{true, 1, 0});
+
+    // Neutral -> 1st on shift up.
+    CHECK(step_manual_neutral(false, true, 1, 1, +1, 1, 0, true, 0.0f) == ManualNeutralStep{false, 1, 0});
+
+    // Neutral -> Reverse on shift down when stopped or rolling back; blocked while moving forward with lockout on.
+    CHECK(step_manual_neutral(false, true, 1, 1, -1, 1, 0, true, 0.0f) == ManualNeutralStep{false, 0, 0});
+    CHECK(step_manual_neutral(false, true, 1, 1, -1, 1, 0, true, -2.0f) == ManualNeutralStep{false, 0, 0});
+    CHECK(step_manual_neutral(false, true, 1, 1, -1, 1, 0, true, 5.0f) == ManualNeutralStep{true, 1, 0});
+    CHECK(step_manual_neutral(false, true, 1, 1, -1, 1, 0, false, 5.0f) == ManualNeutralStep{false, 0, 0});
+
+    // Reverse -> Neutral on shift up (single tap stops in N; double tap advances straight to 1st).
+    CHECK(step_manual_neutral(false, false, 0, 0, +1, 1, 0, true, 0.0f) == ManualNeutralStep{true, 1, 0});
+    CHECK(step_manual_neutral(false, false, 0, 0, +2, 1, 0, true, 0.0f) == ManualNeutralStep{false, 1, 0});
+
+    // 2nd -> 1st stays a normal downshift (does not skip into Neutral).
+    CHECK(step_manual_neutral(false, false, 2, 2, -1, 1, 0, true, 10.0f) == ManualNeutralStep{false, 2, -1});
+
+    // Bikes / gearboxes without reverse: 1st <-> N works, shift down from N stays in N.
+    CHECK(step_manual_neutral(false, false, 1, 1, -1, 1, -1, true, 0.0f) == ManualNeutralStep{true, 1, 0});
+    CHECK(step_manual_neutral(false, true, 1, 1, -1, 1, -1, true, 0.0f) == ManualNeutralStep{true, 1, 0});
+
+    // Parked always clears neutral.
+    CHECK(step_manual_neutral(true, true, 1, 1, 0, 1, 0, true, 0.0f) == ManualNeutralStep{false, 1, 0});
+}
+
 TEST_CASE("moving forward 1st -> Reverse triggers reverse-slam damage detection, stopped or parked does not") {
     // Moving forward > kReverseShiftDamageSpeedMs and downshifting from 1st (1) to Reverse (0): slam!
     CHECK(is_moving_reverse_slam(false, -1, 1, 0, 1, 0, 6.0f));

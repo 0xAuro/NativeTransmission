@@ -724,10 +724,13 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                 s.gear.store(driver_gear(b), kRelaxed);
             } else if (s.parked.load(kRelaxed)) {
                 s.gear.store(kDriverGearPark, kRelaxed);
+            } else if (s.neutral_gear.load(kRelaxed)) {
+                s.gear.store(0, kRelaxed);
             } else if (s.in_reverse.load(kRelaxed)) {
                 s.gear.store(-1, kRelaxed);
             } else {
-                s.gear.store(driver_gear(b), kRelaxed);
+                const std::int32_t drv = driver_gear(b);
+                if (drv > 0) s.gear.store(drv, kRelaxed);
             }
         }
         g_original(gearbox, auto_throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
@@ -775,10 +778,6 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     if (req_unpark && s.parked.load(kRelaxed) && raw_pending == 0) {
         raw_pending = 1;
     }
-    if (is_neutral && raw_pending != 0) {
-        is_neutral = false;
-        s.neutral_gear.store(false, kRelaxed);
-    }
 
     const bool use_rev = s.uses_reverse_gear();
     GearboxView b_eff = b;
@@ -792,13 +791,15 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     const ParkStep park_step = step_park_state(s.parked.load(kRelaxed), init_held, raw_pending, req_park,
                                                s.road_speed.load(), b_eff.first, b_eff.reverse);
     const bool is_parked = park_step.parked;
-    if (is_parked && is_neutral) {
-        is_neutral = false;
-        s.neutral_gear.store(false, kRelaxed);
-    }
-    std::int32_t held_in = park_step.held;
-    std::int32_t pending = park_step.pending;
+    const float fwd_spd_manual = s.effective_forward_speed();
+    const ManualNeutralStep neu_step =
+        step_manual_neutral(is_parked, is_neutral, park_step.held, b.engaged, park_step.pending, b_eff.first,
+                            b_eff.reverse, s.live_reverse_lockout_moving.load(kRelaxed), fwd_spd_manual);
+    is_neutral = neu_step.neutral;
+    std::int32_t held_in = neu_step.held;
+    std::int32_t pending = neu_step.pending;
     s.parked.store(is_parked, kRelaxed);
+    s.neutral_gear.store(is_neutral, kRelaxed);
 
     mid_hooks_set_manual_mode(true);
     // Auto-downshift back to 1st gear when braking to a sudden stop in 2nd+ gear (opt-in).
@@ -809,18 +810,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         mid_hooks_note_manual_shift(now, true);
     }
 
-    // Reverse lockout while moving forward (> ~3 mph): prevents panic-braking downshifts
-    // from overshooting 1st gear straight into Reverse, while still allowing R when rolling back.
-    const float fwd_spd_manual = s.effective_forward_speed();
-    if (!is_parked && !is_neutral && s.live_reverse_lockout_moving.load(kRelaxed) && pending < 0 &&
-        fwd_spd_manual > 1.35f) {
-        const std::int32_t cur_idx = (held_in >= 0) ? held_in : b.engaged;
-        if (cur_idx >= b.first && cur_idx + pending < b.first) {
-            pending = b.first - cur_idx;  // stop cleanly at 1st gear
-        }
-    }
-
-    const GearChoice c = is_parked
+    const GearChoice c = (is_parked || is_neutral)
                              ? GearChoice{b_eff.first, 0}
                              : decide(b_eff, held_in, pending, s.live_over_rev_limit.load(),
                                       std::span<const float>(ratios.data(), static_cast<std::size_t>(b.count)), e);
@@ -875,14 +865,15 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         }
     }
     s.held.store(c.gear, kRelaxed);
-    const bool in_rev = !is_parked && b_eff.reverse >= 0 && b_eff.reverse < b_eff.first && c.gear == b_eff.reverse;
+    const bool in_rev =
+        !is_parked && !is_neutral && b_eff.reverse >= 0 && b_eff.reverse < b_eff.first && c.gear == b_eff.reverse;
     s.in_reverse.store(in_rev, kRelaxed);
 
     // Realistic idle creep: 1st creeps cleanly, 2nd lugs gently with lower torque,
     // Reverse creeps gently, and 3rd+ gears are too tall to creep off idle.
     float target_ms = 0.0f;
     float torque_scale = 0.0f;
-    if (!is_parked) {
+    if (!is_parked && !is_neutral) {
         if (in_rev) {
             target_ms = kCreepReverseMs;
             torque_scale = 0.75f;
@@ -894,8 +885,8 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             torque_scale = 0.72f;
         }
     }
-    if (is_parked || s.stalled.load(kRelaxed) || s.user_handbrake.load(kRelaxed) || drv_brk > kBrakeCancelNorm ||
-        s.clutch.load(kRelaxed)) {
+    if (is_parked || is_neutral || s.stalled.load(kRelaxed) || s.user_handbrake.load(kRelaxed) ||
+        drv_brk > kBrakeCancelNorm || s.clutch.load(kRelaxed)) {
         target_ms = 0.0f;
         torque_scale = 0.0f;
     }
