@@ -127,6 +127,10 @@ std::uint64_t g_wheels_ms = 0;
 std::atomic_flag g_brake_lock = ATOMIC_FLAG_INIT;
 std::atomic<bool> g_brake_active{false};
 WheelBrakeCmd g_brake_cmd{};
+std::atomic<std::uint32_t> g_abs_hook_hits{0};
+std::atomic<std::uint32_t> g_abs_clamped_wheels{0};
+std::atomic<int> g_abs_last_count{0};
+std::atomic<float> g_abs_min_mps{999.0f};
 
 // Dashboard 51-float telemetry
 std::atomic_flag g_dash_lock = ATOMIC_FLAG_INIT;
@@ -264,6 +268,8 @@ void on_wheel_brake_seh(std::uintptr_t rsi, const WheelBrakeCmd& cmd) {
             return;
         }
         if (cmd.abs_active) {
+            g_abs_hook_hits.fetch_add(1u, std::memory_order_relaxed);
+            g_abs_last_count.store(count, std::memory_order_relaxed);
             if (count < 2 || count > 16) return;
             const int limit = std::min(count, 8);
             const float abs_fwd = std::fabs(cmd.forward_speed_ms);
@@ -273,6 +279,8 @@ void on_wheel_brake_seh(std::uintptr_t rsi, const WheelBrakeCmd& cmd) {
             const bool high_phase = ((cmd.stamp_ms / 36u) % 2u) == 0u;
             const float pulse = high_phase ? 0.03f : -0.03f;
             const float base_roll = std::clamp(cmd.abs_min_roll_factor + pulse, 0.65f, 0.86f);
+            float min_lin = 999.0f;
+            std::uint32_t clamped_now = 0u;
             for (int i = 0; i < limit; ++i) {
                 const std::uintptr_t info = rd<std::uintptr_t>(fixed, 0x2e8 + 8 * static_cast<std::size_t>(i));
                 const std::uintptr_t wheel = rd<std::uintptr_t>(body, 0x1270 + 8 * static_cast<std::size_t>(i));
@@ -285,21 +293,26 @@ void on_wheel_brake_seh(std::uintptr_t rsi, const WheelBrakeCmd& cmd) {
                 const float roll_ratio = std::clamp(base_roll + (is_rear ? 0.03f : 0.0f), 0.65f, 0.88f);
                 const float cur_omega = rd<float>(wheel, 0x14);
                 const float cur_drive = rd<float>(wheel, 0x0c);
+                min_lin = std::min(min_lin, std::fabs(cur_omega * radius));
                 const float floor_mag = (abs_fwd * roll_ratio) / radius;
                 if (cmd.forward_speed_ms > 0.0f) {
                     if (cur_omega < floor_mag) {
                         *reinterpret_cast<float*>(wheel + 0x14) = floor_mag;
                         if (cur_drive < 0.0f) *reinterpret_cast<float*>(wheel + 0x0c) = 0.0f;
                         if (info != wheel) *reinterpret_cast<float*>(info + 0x14) = floor_mag;
+                        ++clamped_now;
                     }
                 } else {
                     if (cur_omega > -floor_mag) {
                         *reinterpret_cast<float*>(wheel + 0x14) = -floor_mag;
                         if (cur_drive > 0.0f) *reinterpret_cast<float*>(wheel + 0x0c) = 0.0f;
                         if (info != wheel) *reinterpret_cast<float*>(info + 0x14) = -floor_mag;
+                        ++clamped_now;
                     }
                 }
             }
+            if (clamped_now > 0u) g_abs_clamped_wheels.fetch_add(clamped_now, std::memory_order_relaxed);
+            if (min_lin < 900.0f) g_abs_min_mps.store(min_lin, std::memory_order_relaxed);
             return;
         }
         if (count < 4) return;
@@ -1443,6 +1456,16 @@ void mid_hooks_set_wheel_brake(const WheelBrakeCmd& cmd) {
         g_brake_active.store(true, std::memory_order_release);
         g_brake_lock.clear(std::memory_order_release);
     }
+}
+
+AbsDiagSnapshot mid_hooks_take_abs_diag() {
+    AbsDiagSnapshot snap{};
+    snap.hook_hits = g_abs_hook_hits.exchange(0u, std::memory_order_relaxed);
+    snap.clamped_wheels = g_abs_clamped_wheels.exchange(0u, std::memory_order_relaxed);
+    snap.wheel_count = g_abs_last_count.load(std::memory_order_relaxed);
+    snap.min_omega_mps = g_abs_min_mps.exchange(999.0f, std::memory_order_relaxed);
+    if (snap.min_omega_mps > 900.0f) snap.min_omega_mps = -1.0f;
+    return snap;
 }
 
 WheelSpeeds mid_hooks_poll_wheels() {

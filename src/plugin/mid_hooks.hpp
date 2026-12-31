@@ -71,6 +71,14 @@ void mid_hooks_set_chassis_physics(bool tyre_heat_on, bool rear_steer_on, std::u
 // Submits a per-wheel brake/line-lock command (pass wheel_mask=0 to cancel).
 void mid_hooks_set_wheel_brake(const WheelBrakeCmd& cmd);
 
+struct AbsDiagSnapshot {
+    std::uint32_t hook_hits = 0;
+    std::uint32_t clamped_wheels = 0;
+    int wheel_count = 0;
+    float min_omega_mps = 0.0f;
+};
+AbsDiagSnapshot mid_hooks_take_abs_diag();
+
 // Polls the latest per-wheel linear speeds (m/s) for the active vehicle.
 WheelSpeeds mid_hooks_poll_wheels();
 
