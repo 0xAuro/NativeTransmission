@@ -422,9 +422,11 @@ AbsOutput evaluate_abs(AssistLevel level, bool burnout_active, bool handbrake_he
         return out;
     }
 
-    // Sport ABS allows 18% peak braking slip (0.82 roll floor) for trail-braking feel;
-    // Full ABS holds a tight 11% slip window (0.89 roll floor) for maximum lateral & bike stability.
-    const float min_roll = (level == AssistLevel::Sport) ? 0.82f : 0.89f;
+    // Keep braking right in RAGE's peak longitudinal tire-grip window so stopping distance stays
+    // crisp (never slower than ABS off) while preventing full wheel lockup and rear kick-outs:
+    //   Sport ABS: 28% peak slip (0.72 roll floor) for aggressive threshold/trail braking
+    //   Full ABS:  22% peak slip (0.78 roll floor) for maximum stopping power + full steering stability
+    const float min_roll = (level == AssistLevel::Sport) ? 0.72f : 0.78f;
     const float slip_thresh = 1.0f - min_roll;
     out.armed = true;
     out.min_roll_factor = min_roll;

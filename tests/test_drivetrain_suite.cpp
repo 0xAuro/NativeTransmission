@@ -588,19 +588,19 @@ TEST_CASE("evaluate_abs prevents brake lockup on both 2-wheel motorbikes and 4-w
     CHECK_FALSE(off.armed);
     CHECK_FALSE(off.active);
 
-    // Full ABS -> armed with tight 0.89 roll floor (11% max slip) and detects rear lockup on the bike!
+    // Full ABS -> armed with peak-grip 0.78 roll floor (22% max slip) and detects rear lockup on the bike!
     const auto full_bike = evaluate_abs(AssistLevel::Full, false, false, 0.90f, 20.0f, bike);
     CHECK(full_bike.armed);
     CHECK(full_bike.active);
-    CHECK(full_bike.min_roll_factor == doctest::Approx(0.89f));
+    CHECK(full_bike.min_roll_factor == doctest::Approx(0.78f));
     CHECK(full_bike.worst_slip == doctest::Approx(0.40f));
 
-    // Sport ABS -> armed with 0.82 roll floor (18% max slip): 15% slip does NOT trigger active badge yet, 40% does.
-    bike.samples[1].rolling_mps = 17.0f;  // 15% slip
+    // Sport ABS -> armed with 0.72 roll floor (28% max slip): 25% slip does NOT trigger Sport yet, Full does.
+    bike.samples[1].rolling_mps = 15.0f;  // 25% slip
     const auto sport_mild = evaluate_abs(AssistLevel::Sport, false, false, 0.90f, 20.0f, bike);
     CHECK(sport_mild.armed);
     CHECK_FALSE(sport_mild.active);
-    CHECK(sport_mild.min_roll_factor == doctest::Approx(0.82f));
+    CHECK(sport_mild.min_roll_factor == doctest::Approx(0.72f));
     const auto full_mild = evaluate_abs(AssistLevel::Full, false, false, 0.90f, 20.0f, bike);
     CHECK(full_mild.active);
 
