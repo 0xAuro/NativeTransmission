@@ -362,11 +362,14 @@ TEST_CASE("auto_sport_mode and exhaust_volume_boost parse and validate cleanly")
     const auto def = parse_config("");
     CHECK_FALSE(def.config.auto_sport_mode);
     CHECK(def.config.exhaust_volume_boost == doctest::Approx(0.0f));
+    CHECK_FALSE(def.config.exhaust_open_valves_manual);
 
-    const auto r = parse_config("auto_sport_mode = true\nexhaust_volume_boost = 4.5\n");
+    const auto r =
+        parse_config("auto_sport_mode = true\nexhaust_volume_boost = 4.5\nexhaust_open_valves_manual = true\n");
     CHECK(r.warnings.empty());
     CHECK(r.config.auto_sport_mode);
     CHECK(r.config.exhaust_volume_boost == doctest::Approx(4.5f));
+    CHECK(r.config.exhaust_open_valves_manual);
 
     const auto bad = parse_config("exhaust_volume_boost = 12.0\n");
     CHECK(bad.warnings.size() == 1u);

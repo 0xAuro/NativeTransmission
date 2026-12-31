@@ -89,6 +89,7 @@ KeyMatch apply_bool_key(Config& cfg, std::string_view key, std::string_view valu
         {"rear_wheel_steering", &Config::rear_wheel_steering},
         {"launch_turbo_spool", &Config::launch_turbo_spool},
         {"free_rev_audio", &Config::free_rev_audio},
+        {"exhaust_open_valves_manual", &Config::exhaust_open_valves_manual},
         {"exhaust_on_stock", &Config::exhaust_on_stock},
         {"exhaust_pops", &Config::exhaust_pops},
         {"exhaust_pop_interval_random", &Config::exhaust_pop_interval_random},
@@ -760,6 +761,10 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"exhaust_volume_boost",
      "; Boost the car's native continuous exhaust & engine volume in dB (0.0 to 8.0).\n"
      "exhaust_volume_boost = 0.0"},
+    {"exhaust_open_valves_manual",
+     "; Open exhaust valves (+3.5 dB, matching Sport mode) while driving in Manual mode.\n"
+     "; Combines with exhaust_volume_boost up to a hard 8.0 dB ceiling.\n"
+     "exhaust_open_valves_manual = false"},
     {"exhaust_on_stock",
      "; Allow exhaust pops, overrun burbles, and exhaust flames on stock cars.\n"
      "; When false (default), cars need at least a Stage 1 Engine upgrade to trigger them.\n"

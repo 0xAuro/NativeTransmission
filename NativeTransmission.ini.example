@@ -99,6 +99,10 @@ free_rev_audio = false
 ; Boost the car's native continuous exhaust & engine volume in dB (0.0 to 8.0).
 exhaust_volume_boost = 0.0
 
+; Open exhaust valves (+3.5 dB, matching Sport mode) while driving in Manual mode.
+; Combines with exhaust_volume_boost up to a hard 8.0 dB ceiling.
+exhaust_open_valves_manual = false
+
 ; Allow exhaust pops, overrun burbles, and exhaust flames on stock cars.
 ; When false (default), cars need at least a Stage 1 Engine upgrade to trigger them.
 exhaust_on_stock = false
