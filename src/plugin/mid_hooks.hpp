@@ -20,6 +20,8 @@ struct WheelBrakeCmd {
     std::uintptr_t engine = 0;
     std::uint8_t wheel_mask = 0;  // bit0=FL, bit1=FR, bit2=RL, bit3=RR
     bool free_roll = false;       // Neutral / Clutch-In free-rolling wheel spin sync
+    bool abs_active = false;      // Per-wheel ABS anti-lockup floor (2-wheel bikes & 4-8 wheel cars)
+    float abs_min_roll_factor = 0.0f;
     float forward_speed_ms = 0.0f;
     float vehicle_speed_ms = 0.0f;
     float esc_strength = 0.0f;  // 0..1
@@ -68,6 +70,14 @@ void mid_hooks_set_chassis_physics(bool tyre_heat_on, bool rear_steer_on, std::u
 
 // Submits a per-wheel brake/line-lock command (pass wheel_mask=0 to cancel).
 void mid_hooks_set_wheel_brake(const WheelBrakeCmd& cmd);
+
+struct AbsDiagSnapshot {
+    std::uint32_t hook_hits = 0;
+    std::uint32_t clamped_wheels = 0;
+    int wheel_count = 0;
+    float min_omega_mps = 0.0f;
+};
+AbsDiagSnapshot mid_hooks_take_abs_diag();
 
 // Polls the latest per-wheel linear speeds (m/s) for the active vehicle.
 WheelSpeeds mid_hooks_poll_wheels();

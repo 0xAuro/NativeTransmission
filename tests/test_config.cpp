@@ -412,3 +412,13 @@ TEST_CASE("start_gear parses sport and s aliases") {
     CHECK(r2.warnings.empty());
     CHECK(r2.config.start_gear == StartGear::Sport);
 }
+
+TEST_CASE("abs_mode parses off, sport, and full") {
+    const auto r1 = parse_config("abs_mode = sport\n");
+    CHECK(r1.warnings.empty());
+    CHECK(r1.config.abs_mode == AssistLevel::Sport);
+
+    const auto r2 = parse_config("abs_mode = full\n");
+    CHECK(r2.warnings.empty());
+    CHECK(r2.config.abs_mode == AssistLevel::Full);
+}

@@ -258,6 +258,19 @@ struct TractionControlState {
     void reset() noexcept { scale = 1.0f; }
 };
 
+// ---- Anti-Lock Brakes (ABS) for Cars & Motorbikes ---------------------------
+struct AbsOutput {
+    bool armed = false;            // true when braking above low-speed cutoff with ABS enabled (physics clamp active)
+    bool active = false;           // true when any grounded wheel's braking slip exceeds target (HUD ABS badge)
+    float min_roll_factor = 0.0f;  // minimum rolling-speed ratio vs chassis speed (0.82 Sport, 0.89 Full)
+    float worst_slip = 0.0f;       // worst grounded wheel braking slip in [0, 1]
+};
+
+// Evaluates per-wheel braking slip for both 2-wheel motorbikes and 4+ wheel cars.
+// Disengages cleanly below 3.0 m/s (~6.7 mph) for crisp full stops and yields when handbrake is held.
+AbsOutput evaluate_abs(AssistLevel level, bool burnout_active, bool handbrake_held, float raw_lt,
+                       float forward_speed_ms, const WheelSpeeds& wheels) noexcept;
+
 // Signed body slip angle in degrees from local vehicle velocity (local_vx = right, local_vy = forward).
 // Positive when travelling to the right of the nose (matching right-stick/steer sign); 0 when reversing.
 float compute_body_slip_angle_deg(float local_vx, float local_vy) noexcept;

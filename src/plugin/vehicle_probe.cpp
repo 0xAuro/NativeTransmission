@@ -1233,11 +1233,36 @@ InVehicle probe(double dt) {
                 }
                 s.on_slope.store(slope_now, std::memory_order_relaxed);
 
+                const bool abs_hb = s.user_handbrake.load(std::memory_order_relaxed) || kb_space_hb;
+                const float abs_fwd_spd = speed_vec_ok ? local_vy : (cur_rev_state ? -speed : speed);
+                const auto abs_mode_live = static_cast<AssistLevel>(s.live_abs_mode.load(std::memory_order_relaxed));
+                const AbsOutput abs_out =
+                    evaluate_abs(abs_mode_live, bo.active, abs_hb, eff_brake, abs_fwd_spd, wheels);
+                s.abs_active.store(abs_out.active, std::memory_order_relaxed);
+                if (s.live_log.load(std::memory_order_relaxed) && eff_brake > 0.15f && speed > 3.0f) {
+                    static std::uint64_t last_abs_log_ms = 0;
+                    if (now_t >= last_abs_log_ms && (now_t - last_abs_log_ms) >= 100u) {
+                        last_abs_log_ms = now_t;
+                        const AbsDiagSnapshot diag = mid_hooks_take_abs_diag();
+                        MT_INFO(
+                            "abs-diag: mode=%d armed=%d act=%d fwd=%.1f brk=%.2f hits=%u clamp=%u n=%d min_w=%.2f "
+                            "slip=%.2f w_cnt=%u",
+                            static_cast<int>(abs_mode_live), abs_out.armed ? 1 : 0, abs_out.active ? 1 : 0,
+                            static_cast<double>(abs_fwd_spd), static_cast<double>(eff_brake), diag.hook_hits,
+                            diag.clamped_wheels, diag.wheel_count, static_cast<double>(diag.min_omega_mps),
+                            static_cast<double>(abs_out.worst_slip), static_cast<unsigned>(wheels.sample_count));
+                    }
+                }
+
                 WheelBrakeCmd wb{};
                 wb.gearbox = ecs.gearbox;
                 wb.engine = ecs.engine;
                 wb.vehicle_speed_ms = speed;
-                if (assist.brake_wheel_mask != 0) {
+                if (abs_out.armed) {
+                    wb.abs_active = true;
+                    wb.abs_min_roll_factor = abs_out.min_roll_factor;
+                    wb.forward_speed_ms = abs_fwd_spd;
+                } else if (assist.brake_wheel_mask != 0) {
                     wb.wheel_mask = assist.brake_wheel_mask;
                     wb.esc_strength = assist.brake_wheel_strength;
                 } else if (free_roll_eligible && speed_vec_ok && std::fabs(local_vy) > 0.04f) {
@@ -1344,6 +1369,7 @@ InVehicle probe(double dt) {
                 s.burnout_active.store(false, std::memory_order_relaxed);
                 s.tcs_active.store(false, std::memory_order_relaxed);
                 s.esc_active.store(false, std::memory_order_relaxed);
+                s.abs_active.store(false, std::memory_order_relaxed);
                 s.drift_assist_active.store(false, std::memory_order_relaxed);
                 s.drift_steer_scale.store(1.0f);
                 s.assist_throttle_cut.store(0.0f);

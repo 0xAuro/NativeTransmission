@@ -494,13 +494,14 @@ KeyMatch apply_misc_enum_key(Config& cfg, std::string_view key, std::string_view
         };
         return parse_enum_table(cfg.exhaust_smoke, v, kMap);
     }
-    if (key == "tcs_mode" || key == "esc_mode") {
+    if (key == "tcs_mode" || key == "esc_mode" || key == "abs_mode") {
         static constexpr std::pair<std::string_view, AssistLevel> kMap[] = {
             {"off", AssistLevel::Off},
             {"sport", AssistLevel::Sport},
             {"full", AssistLevel::Full},
         };
-        return parse_enum_table(key == "tcs_mode" ? cfg.tcs_mode : cfg.esc_mode, v, kMap);
+        AssistLevel& dst = (key == "tcs_mode") ? cfg.tcs_mode : ((key == "esc_mode") ? cfg.esc_mode : cfg.abs_mode);
+        return parse_enum_table(dst, v, kMap);
     }
     if (key == "drift_assist") {
         static constexpr std::pair<std::string_view, DriftAssistLevel> kMap[] = {
@@ -837,6 +838,9 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"esc_mode",
      "; Electronic stability control (ESC): off, sport, or full.\n"
      "esc_mode = off"},
+    {"abs_mode",
+     "; Anti-lock brakes (ABS) for cars and motorbikes: off, sport, or full.\n"
+     "abs_mode = off"},
     {"drift_assist",
      "; Look-Ahead Drift Assist: off, light, balanced, or strong.\n"
      "drift_assist = off"},
