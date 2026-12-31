@@ -126,8 +126,8 @@ TEST_CASE("RevLimiterHapticsState keeps approach subtle and snaps sharply into i
     CHECK(pre.right_trigger <= 0.20f);  // Never saturates even on Strong!
     CHECK_FALSE(pre.exclusive_rt);
 
-    // Climbing into optimal shift window (7800 RPM) -> immediate 4x+ snap, exclusive RT preemption, low grip stays 0!
-    in.rpm = 7800.0f;
+    // Climbing into optimal shift window (7860 RPM) -> immediate 4x+ snap, exclusive RT preemption, low grip stays 0!
+    in.rpm = 7860.0f;
     GripRumbleOut snap{};
     for (int i = 0; i < 15; ++i) {
         snap = h.step(in);
@@ -213,25 +213,25 @@ TEST_CASE("RevLimiterHapticsState pulses on Hard, Soft, and Stock limiters and r
 TEST_CASE("compute_shift_point_window adapts to gear ratio step, acceleration rate, and top gear") {
     constexpr float kRedline = 8000.0f;
 
-    // Wide gear step (1->2, step=0.58) targets 99.5% redline; tight step (6->7, step=0.88) targets 97.0%.
+    // Wide gear step (1->2, step=0.58) targets 99.5% redline; tight step (6->7, step=0.88) targets 98.5%.
     const auto wide = compute_shift_point_window(kRedline, 0.58f, false, 0.0f);
     const auto mid = compute_shift_point_window(kRedline, 0.74f, false, 0.0f);
     const auto tight = compute_shift_point_window(kRedline, 0.88f, false, 0.0f);
     CHECK(wide.optimal_rpm > mid.optimal_rpm);
     CHECK(mid.optimal_rpm > tight.optimal_rpm);
     CHECK(wide.optimal_rpm == doctest::Approx(kRedline * 0.995f));
-    CHECK(tight.optimal_rpm == doctest::Approx(kRedline * 0.970f));
+    CHECK(tight.optimal_rpm == doctest::Approx(kRedline * 0.985f));
 
-    // Slow pull keeps shift-now zone razor-tight (1.5% = 120 RPM below optimal).
-    CHECK(wide.optimal_rpm - wide.shift_start_rpm == doctest::Approx(kRedline * 0.015f));
+    // Slow pull keeps shift-now zone razor-tight (1.2% = 96 RPM below optimal).
+    CHECK(wide.optimal_rpm - wide.shift_start_rpm == doctest::Approx(kRedline * 0.012f));
 
     // Fast pull (4500 RPM/s) scales lead dynamically with transmission-agnostic gear_shortness:
-    // tall gear (shortness=0.0) uses 150 ms lead; short 1st gear (shortness=1.0) uses 300 ms lead.
+    // tall gear (shortness=0.0) uses 110 ms lead; short 1st gear (shortness=1.0) uses 380 ms lead.
     const auto fast_tall = compute_shift_point_window(kRedline, 0.58f, false, 4500.0f, 0.0f);
     const auto fast_short = compute_shift_point_window(kRedline, 0.58f, false, 4500.0f, 1.0f);
-    CHECK(fast_tall.optimal_rpm - fast_tall.shift_start_rpm == doctest::Approx(4500.0f * 0.15f));
-    CHECK(fast_short.optimal_rpm - fast_short.shift_start_rpm == doctest::Approx(4500.0f * 0.30f));
-    CHECK(fast_short.shift_start_rpm < fast_tall.shift_start_rpm - 500.0f);
+    CHECK(fast_tall.optimal_rpm - fast_tall.shift_start_rpm == doctest::Approx(4500.0f * 0.11f));
+    CHECK(fast_short.optimal_rpm - fast_short.shift_start_rpm == doctest::Approx(4500.0f * 0.38f));
+    CHECK(fast_short.shift_start_rpm < fast_tall.shift_start_rpm - 1000.0f);
 
     // Log-normalized gear shortness is 1.0 in 1st gear, 0.0 in top gear, and invariant to final-drive scaling.
     CHECK(compute_gear_shortness(3.40f, 3.40f, 0.72f) == doctest::Approx(1.0f));
@@ -242,9 +242,9 @@ TEST_CASE("compute_shift_point_window adapts to gear ratio step, acceleration ra
     CHECK(g3 < 0.65f);
     CHECK(g3 == doctest::Approx(g3_scaled));
 
-    // Top gear (no next gear) never cues an early shift; ramps only above 92% into redline.
+    // Top gear (no next gear) never cues an upshift or pre-warning (only limiter bounce fires).
     const auto top = compute_shift_point_window(kRedline, 0.88f, true, 4000.0f);
-    CHECK(top.pre_start_rpm == doctest::Approx(kRedline * 0.92f));
+    CHECK(top.pre_start_rpm == doctest::Approx(kRedline));
     CHECK(top.shift_start_rpm == doctest::Approx(kRedline));
 }
 
@@ -257,9 +257,9 @@ TEST_CASE("RevLimiterHapticsState pulses crisp deep-trough 7.5 Hz shift cue and 
     in.top_rpm = 8000.0f;
     in.raw_rt = 1.0f;
     in.dt_sec = 0.016f;
-    in.next_gear_ratio_step = 0.88f;  // tight ratio -> optimal 7760, shift_start 7640
+    in.next_gear_ratio_step = 0.88f;  // tight ratio -> optimal 7880, shift_start 7784
     in.in_top_gear = false;
-    in.rpm = 7700.0f;  // inside focused optimal shift zone, below 8000 limiter
+    in.rpm = 7820.0f;  // inside focused optimal shift zone, below 8000 limiter
 
     float rt_min = 1.0f;
     float rt_max = 0.0f;
@@ -272,21 +272,15 @@ TEST_CASE("RevLimiterHapticsState pulses crisp deep-trough 7.5 Hz shift cue and 
     CHECK(rt_max > 0.95f);
     CHECK(rt_min < 0.15f);  // Deep trough so Xbox ERM trigger motor physically pulses!
 
-    // Same RPM in top gear (96.25%): gentle approach ramp, NOT exclusive pulsing.
+    // Same RPM in top gear (below limiter cut): completely silent (no upshift vibration in top gear!).
     RevLimiterHapticsState top_h;
     in.in_top_gear = true;
-    float top_min = 1.0f;
-    float top_max = 0.0f;
     for (int i = 0; i < 20; ++i) {
         const auto o = top_h.step(in);
-        if (i >= 6) {
-            top_min = std::min(top_min, o.right_trigger);
-            top_max = std::max(top_max, o.right_trigger);
-        }
         CHECK_FALSE(o.exclusive_rt);
+        CHECK(o.right_trigger == 0.0f);
+        CHECK(o.high == 0.0f);
     }
-    CHECK(top_max - top_min < 0.05f);
-    CHECK(top_max < 0.25f);
 }
 
 TEST_CASE("RevLimiterHapticsState rejects RPM jitter and self-calibrates true rev ceiling above nominal top_rpm") {
@@ -344,6 +338,7 @@ TEST_CASE("RevLimiterHapticsState phase-lead compensation cues fast 1st-4th gear
     in.top_rpm = 8500.0f;
     in.ceiling_seed_scale = 1.18f;  // 10,030 RPM seeded ceiling (modded/turbo supercar)
     in.next_gear_ratio_step = 0.72f;
+    in.gear_shortness = 0.75f;  // 2nd gear leverage
     in.raw_rt = 1.0f;
     in.dt_sec = 0.016f;
 

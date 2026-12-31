@@ -230,14 +230,15 @@ ShiftPointWindow compute_shift_point_window(float top_rpm, float next_gear_ratio
                                             float rpm_rate_per_sec, float gear_shortness) noexcept {
     if (!std::isfinite(top_rpm) || top_rpm <= 100.0f) return {};
     if (in_top_gear) {
-        return {top_rpm * 0.92f, top_rpm, top_rpm};
+        // Top gear has no next gear: never cue an upshift (only rev-limiter bounce fires at redline).
+        return {top_rpm, top_rpm, top_rpm};
     }
 
-    float opt_share = 0.985f;
+    float opt_share = 0.990f;
     if (std::isfinite(next_gear_ratio_step) && next_gear_ratio_step > 0.30f && next_gear_ratio_step < 0.99f) {
-        // Wide drop (1->2, step <= 0.60) revs to 99.5%; close overdrive drop (step >= 0.88) shifts at 97.0%.
+        // Wide drop (1->2, step <= 0.60) revs to 99.5%; close overdrive drop (step >= 0.88) shifts at 98.5%.
         const float t = std::clamp((next_gear_ratio_step - 0.60f) / (0.88f - 0.60f), 0.0f, 1.0f);
-        opt_share = 0.995f - 0.025f * t;
+        opt_share = 0.995f - 0.010f * t;
     }
     const float optimal_rpm = top_rpm * opt_share;
     const float rate =
@@ -245,19 +246,19 @@ ShiftPointWindow compute_shift_point_window(float top_rpm, float next_gear_ratio
     const float s = std::isfinite(gear_shortness) ? std::clamp(gear_shortness, 0.0f, 1.0f) : 0.0f;
 
     // Transmission-agnostic gear-ratio lead scaling:
-    // Short lower gears (s -> 1.0) get up to 300 ms reaction lead (24% max cap) for rapid WOT pulls;
-    // tall higher gears (s -> 0.0) tighten to 150 ms lead (12% max cap, 1.5% floor).
-    const float shift_lead_sec = 0.15f + 0.15f * s;
-    const float pre_lead_sec = 0.32f + 0.18f * s;
-    const float shift_max_frac = 0.12f + 0.12f * s;
-    const float pre_max_frac = 0.16f + 0.12f * s;
+    // Short lower gears (s -> 1.0) get up to 380 ms reaction lead (26% max cap) for rapid WOT pulls;
+    // tall higher gears (s -> 0.0) tighten to 110 ms lead (10% max cap, 1.2% floor).
+    const float shift_lead_sec = 0.11f + 0.27f * s;
+    const float pre_lead_sec = 0.26f + 0.26f * s;
+    const float shift_max_frac = 0.10f + 0.16f * s;
+    const float pre_max_frac = 0.14f + 0.16f * s;
     const float shift_width =
-        std::clamp(std::max(top_rpm * 0.015f, rate * shift_lead_sec), top_rpm * 0.015f, top_rpm * shift_max_frac);
+        std::clamp(std::max(top_rpm * 0.012f, rate * shift_lead_sec), top_rpm * 0.012f, top_rpm * shift_max_frac);
     const float pre_width =
-        std::clamp(std::max({top_rpm * 0.050f, shift_width + top_rpm * 0.030f, rate * pre_lead_sec}), top_rpm * 0.050f,
+        std::clamp(std::max({top_rpm * 0.040f, shift_width + top_rpm * 0.025f, rate * pre_lead_sec}), top_rpm * 0.040f,
                    top_rpm * pre_max_frac);
-    const float shift_start = std::max(top_rpm * (0.84f - 0.10f * s), optimal_rpm - shift_width);
-    const float pre_start = std::max(top_rpm * (0.78f - 0.10f * s), optimal_rpm - pre_width);
+    const float shift_start = std::max(top_rpm * (0.88f - 0.16f * s), optimal_rpm - shift_width);
+    const float pre_start = std::max(top_rpm * (0.82f - 0.16f * s), optimal_rpm - pre_width);
     return {std::min(pre_start, shift_start), shift_start, optimal_rpm};
 }
 
@@ -278,8 +279,8 @@ float push_rpm_median(float rpm, float& h0, float& h1, float& h2, std::uint8_t& 
     return (count >= 3u) ? median3(h0, h1, h2) : rpm;
 }
 
-void update_rpm_kinematics(float rpm_med, float dt_sec, bool settling_gear, float& rpm_smooth, float& prev_rpm_smooth,
-                           float& rpm_rate_signed, float& rpm_rate_smooth) noexcept {
+void update_rpm_kinematics(float rpm_med, float dt_sec, bool settling_gear, float gear_shortness, float& rpm_smooth,
+                           float& prev_rpm_smooth, float& rpm_rate_signed, float& rpm_rate_smooth) noexcept {
     if (rpm_smooth <= 100.0f) {
         rpm_smooth = rpm_med;
         prev_rpm_smooth = rpm_med;
@@ -287,9 +288,9 @@ void update_rpm_kinematics(float rpm_med, float dt_sec, bool settling_gear, floa
         rpm_rate_smooth = 0.0f;
         return;
     }
-    // Fast 35 ms RPM smoothing (with 3-sample median pre-filter) keeps position lag tiny,
-    // while a 200 ms signed slope filter rejects road-bump RPM oscillations in Gears 3-6
-    // so only genuine sustained acceleration widens the shift window.
+    // Fast 35 ms RPM smoothing (with 3-sample median pre-filter) keeps position lag tiny.
+    // Slope filter adapts to gear leverage: 80 ms in short 1st gear (locks onto rapid pulls fast)
+    // up to 250 ms in tall overdrive gears (completely rejects road-bump RPM oscillations).
     const float rpm_alpha = 1.0f - std::exp(-dt_sec / 0.035f);
     rpm_smooth += (rpm_med - rpm_smooth) * rpm_alpha;
     const float raw_rate = std::clamp((rpm_smooth - prev_rpm_smooth) / dt_sec, -9000.0f, 9000.0f);
@@ -299,7 +300,9 @@ void update_rpm_kinematics(float rpm_med, float dt_sec, bool settling_gear, floa
         rpm_rate_smooth = 0.0f;
         return;
     }
-    const float rate_alpha = 1.0f - std::exp(-dt_sec / 0.200f);
+    const float s = std::isfinite(gear_shortness) ? std::clamp(gear_shortness, 0.0f, 1.0f) : 0.0f;
+    const float rate_tau = 0.250f - 0.170f * s;
+    const float rate_alpha = 1.0f - std::exp(-dt_sec / rate_tau);
     rpm_rate_signed += (raw_rate - rpm_rate_signed) * rate_alpha;
     rpm_rate_smooth = std::max(0.0f, rpm_rate_signed);
 }
@@ -357,8 +360,14 @@ ShiftTargets eval_shift_zone_targets(const RevLimiterHapticsInput& in, float eva
         return eval_limiter_targets(in, prof, stock_at_limiter, pulse_phase);
     }
 
-    // 2. Focused optimal shift-now zone: isolated right-trigger snap-in + crisp 7.5 Hz ERM pulse.
-    if (!in.in_top_gear && (shift_latched || eval_rpm >= win.shift_start_rpm)) {
+    // 2. Top gear has no upshift: stay completely silent until actual rev-limiter bounce.
+    if (in.in_top_gear) {
+        pulse_phase = 0.0f;
+        return {};
+    }
+
+    // 3. Focused optimal shift-now zone: isolated right-trigger snap-in + crisp 7.5 Hz ERM pulse.
+    if (shift_latched || eval_rpm >= win.shift_start_rpm) {
         constexpr float kShiftPulseHz = 7.5f;
         const bool high_beat = pulse_phase < 0.52f;
         pulse_phase = std::fmod(pulse_phase + in.dt_sec * kShiftPulseHz, 1.0f);
@@ -367,15 +376,14 @@ ShiftTargets eval_shift_zone_targets(const RevLimiterHapticsInput& in, float eva
         return {0.0f, grip_hi, rt, true};
     }
 
-    // 3. Subtle trigger-only approach feather (grips completely silent for maximum shift-point contrast).
+    // 4. Subtle trigger-only approach feather (grips completely silent for maximum shift-point contrast).
     pulse_phase = 0.0f;
     if (eval_rpm >= win.pre_start_rpm && win.shift_start_rpm > win.pre_start_rpm + 1.0f) {
         const float u =
             std::clamp((eval_rpm - win.pre_start_rpm) / (win.shift_start_rpm - win.pre_start_rpm), 0.0f, 1.0f);
         const float curve = u * u;
         const float rt = prof.pre_lo + (prof.pre_hi - prof.pre_lo) * curve;
-        const float top_grip = in.in_top_gear ? (prof.shift_grip_hi * curve) : 0.0f;
-        return {0.0f, top_grip, rt, false};
+        return {0.0f, 0.0f, rt, false};
     }
     return {};
 }
@@ -401,15 +409,16 @@ GripRumbleOut RevLimiterHapticsState::step(const RevLimiterHapticsInput& in) noe
         rpm_rate_smooth = 0.0f;
         rpm_hist_count = 0;
         pulse_phase = 0.0f;
-        gear_settle_sec = 0.12f;
+        const float s = std::isfinite(in.gear_shortness) ? std::clamp(in.gear_shortness, 0.0f, 1.0f) : 0.0f;
+        gear_settle_sec = 0.14f - 0.10f * s;
     }
     if (in.gear > 0) last_gear = in.gear;
     const bool settling_gear = gear_settle_sec > 0.0f;
     if (settling_gear) gear_settle_sec = std::max(0.0f, gear_settle_sec - in.dt_sec);
 
     const float rpm_med = push_rpm_median(in.rpm, rpm_h0, rpm_h1, rpm_h2, rpm_hist_count);
-    update_rpm_kinematics(rpm_med, in.dt_sec, settling_gear, rpm_smooth, prev_rpm_smooth, rpm_rate_signed,
-                          rpm_rate_smooth);
+    update_rpm_kinematics(rpm_med, in.dt_sec, settling_gear, in.gear_shortness, rpm_smooth, prev_rpm_smooth,
+                          rpm_rate_signed, rpm_rate_smooth);
     // First-order phase-lead compensation cancels the 35 ms low-pass lag on fast 1st-4th pulls.
     const float eval_rpm = std::min(rpm_smooth + rpm_rate_smooth * 0.035f, rpm_med + 150.0f);
     const float effective_ceil =
