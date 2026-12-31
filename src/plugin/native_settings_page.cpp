@@ -165,7 +165,7 @@ bool resolve_settings_pages_api(SettingsPagesApi& out) noexcept {
 // ---- Option tables for native choice lists -----------------------------------
 
 constexpr std::array<const char*, 3> kStartModeOpts = {"Native Auto", "Real Auto (PRND)", "Manual"};
-constexpr std::array<const char*, 3> kStartGearOpts = {"1st Gear", "Neutral (N)", "Park (P)"};
+constexpr std::array<const char*, 4> kStartGearOpts = {"1st Gear", "Neutral (N)", "Park (P)", "Sport (S)"};
 constexpr std::array<const char*, 3> kEngineBrakeOpts = {"Off", "Normal", "Strong"};
 constexpr std::array<const char*, 4> kLaunchModeOpts = {"Off", "Classic", "Sport", "Aggressive"};
 constexpr std::array<const char*, 2> kLaunchTriggerOpts = {"Brake + Gas", "Handbrake + Gas"};
@@ -829,7 +829,7 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             c.real_auto_mode = (iv != 0);
             return false;
         case PauseRow::StartGear:
-            c.start_gear = static_cast<StartGear>(std::clamp(iv, 0, 2));
+            c.start_gear = static_cast<StartGear>(std::clamp(iv, 0, 3));
             return false;
         case PauseRow::RequireClutchToShift:
             c.require_clutch_to_shift = (iv != 0);

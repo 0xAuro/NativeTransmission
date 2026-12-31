@@ -402,3 +402,13 @@ TEST_CASE("disallowed controller bindings automatically reset to defaults") {
     CHECK(menu_shift.bindings_reset);
     CHECK(menu_shift.config.shift_up == button::kX);
 }
+
+TEST_CASE("start_gear parses sport and s aliases") {
+    const auto r1 = parse_config("start_gear = sport\n");
+    CHECK(r1.warnings.empty());
+    CHECK(r1.config.start_gear == StartGear::Sport);
+
+    const auto r2 = parse_config("start_gear = s\n");
+    CHECK(r2.warnings.empty());
+    CHECK(r2.config.start_gear == StartGear::Sport);
+}

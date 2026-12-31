@@ -678,17 +678,22 @@ struct SharedState {
         const bool start_park = park_off_engine || (!keep_reverse && (next_manual || next_real_auto) && sg == 2u &&
                                                     road_speed.load() <= kStoppedSpeedMs);
         const bool start_neutral = !keep_reverse && !start_park && (next_manual || next_real_auto) && sg == 1u;
+        const bool start_sport = !keep_reverse && !start_park && !start_neutral && next_real_auto && sg == 3u &&
+                                 live_auto_sport_mode.load(std::memory_order_relaxed);
         manual.store(next_manual, std::memory_order_relaxed);
         held.store(-1, std::memory_order_relaxed);
         clear_clutch();
         in_reverse.store(keep_reverse, std::memory_order_relaxed);
         parked.store(start_park, std::memory_order_relaxed);
         neutral_gear.store(start_neutral, std::memory_order_relaxed);
+        sport_active.store(start_sport, std::memory_order_relaxed);
         if (next_real_auto) {
             prnd_sel.store(
                 static_cast<std::int8_t>(
                     keep_reverse ? PrndPos::Reverse
-                                 : (start_park ? PrndPos::Park : (start_neutral ? PrndPos::Neutral : PrndPos::Drive))),
+                                 : (start_park ? PrndPos::Park
+                                               : (start_neutral ? PrndPos::Neutral
+                                                                : (start_sport ? PrndPos::Sport : PrndPos::Drive)))),
                 std::memory_order_relaxed);
         } else {
             prnd_sel.store(static_cast<std::int8_t>(PrndPos::Drive), std::memory_order_relaxed);
@@ -880,23 +885,29 @@ struct SharedState {
         }
     }
 
-    // Applies the configured Start Gear (0=1st, 1=Neutral, 2=Park) for Manual / Real Auto
-    // on session init or vehicle re-entry.
+    // Applies the configured Start Gear (0=1st, 1=Neutral, 2=Park, 3=Sport with fallback to 1st/Drive)
+    // for Manual / Real Auto on session init or vehicle re-entry.
     void apply_start_gear(DriveMode mode, std::uint8_t sg, bool allow_park = true) {
         in_reverse.store(false, std::memory_order_relaxed);
         if (mode == DriveMode::Stock) {
             parked.store(false, std::memory_order_relaxed);
             neutral_gear.store(false, std::memory_order_relaxed);
+            sport_active.store(false, std::memory_order_relaxed);
             prnd_sel.store(static_cast<std::int8_t>(PrndPos::Drive), std::memory_order_relaxed);
             gear.store(0, std::memory_order_relaxed);
             return;
         }
         const bool start_park = allow_park && sg == 2u;
         const bool start_neutral = !start_park && sg == 1u;
+        const bool start_sport = !start_park && !start_neutral && mode == DriveMode::RealAuto && sg == 3u &&
+                                 live_auto_sport_mode.load(std::memory_order_relaxed);
         parked.store(start_park, std::memory_order_relaxed);
         neutral_gear.store(start_neutral, std::memory_order_relaxed);
+        sport_active.store(start_sport, std::memory_order_relaxed);
         prnd_sel.store(
-            static_cast<std::int8_t>(start_park ? PrndPos::Park : (start_neutral ? PrndPos::Neutral : PrndPos::Drive)),
+            static_cast<std::int8_t>(
+                start_park ? PrndPos::Park
+                           : (start_neutral ? PrndPos::Neutral : (start_sport ? PrndPos::Sport : PrndPos::Drive))),
             std::memory_order_relaxed);
         gear.store(start_park ? -2 : (start_neutral ? 0 : 1), std::memory_order_relaxed);
     }

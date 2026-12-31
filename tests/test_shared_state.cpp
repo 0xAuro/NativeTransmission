@@ -494,6 +494,56 @@ TEST_CASE("Manual mode Neutral sits cleanly between Reverse and 1st with moving 
     CHECK(step_manual_neutral(true, true, 1, 1, 0, 1, 0, true, 0.0f) == ManualNeutralStep{false, 1, 0});
 }
 
+TEST_CASE("StartGear::Sport starts Real Auto in Sport (S) when enabled and falls back cleanly to 1st/Drive otherwise") {
+    SharedState s;
+    const auto sg_sport = static_cast<std::uint8_t>(StartGear::Sport);
+    s.live_start_gear.store(sg_sport, std::memory_order_relaxed);
+
+    // 1. Real Auto + Sport mode enabled -> starts in Sport (S).
+    s.live_auto_sport_mode.store(true, std::memory_order_relaxed);
+    s.apply_start_gear(DriveMode::RealAuto, sg_sport, true);
+    CHECK(s.prnd_sel.load(std::memory_order_relaxed) == static_cast<std::int8_t>(PrndPos::Sport));
+    CHECK(s.sport_active.load(std::memory_order_relaxed));
+    CHECK_FALSE(s.parked.load(std::memory_order_relaxed));
+    CHECK_FALSE(s.neutral_gear.load(std::memory_order_relaxed));
+    CHECK(s.gear.load(std::memory_order_relaxed) == 1);
+
+    // 2. Real Auto + Sport mode disabled -> falls back cleanly to Drive (D) / 1st.
+    s.live_auto_sport_mode.store(false, std::memory_order_relaxed);
+    s.apply_start_gear(DriveMode::RealAuto, sg_sport, true);
+    CHECK(s.prnd_sel.load(std::memory_order_relaxed) == static_cast<std::int8_t>(PrndPos::Drive));
+    CHECK_FALSE(s.sport_active.load(std::memory_order_relaxed));
+    CHECK_FALSE(s.parked.load(std::memory_order_relaxed));
+    CHECK_FALSE(s.neutral_gear.load(std::memory_order_relaxed));
+    CHECK(s.gear.load(std::memory_order_relaxed) == 1);
+
+    // 3. Manual mode (even when auto_sport_mode is true) -> falls back cleanly to 1st gear.
+    s.live_auto_sport_mode.store(true, std::memory_order_relaxed);
+    s.apply_start_gear(DriveMode::Manual, sg_sport, true);
+    CHECK_FALSE(s.sport_active.load(std::memory_order_relaxed));
+    CHECK_FALSE(s.parked.load(std::memory_order_relaxed));
+    CHECK_FALSE(s.neutral_gear.load(std::memory_order_relaxed));
+    CHECK(s.gear.load(std::memory_order_relaxed) == 1);
+
+    // 4. Cycling into Real Auto via toggle() honors Sport (S) when enabled and falls back when disabled.
+    s.live_real_auto_mode.store(true, std::memory_order_relaxed);
+    s.drive_mode.store(static_cast<std::uint8_t>(DriveMode::Stock), std::memory_order_relaxed);
+    s.in_vehicle.store(static_cast<std::uint8_t>(InVehicle::Yes), std::memory_order_relaxed);
+    s.engine_running.store(true, std::memory_order_relaxed);
+    s.veh_engine_was_on.store(true, std::memory_order_relaxed);
+    s.toggle();
+    CHECK(s.current_drive_mode() == DriveMode::RealAuto);
+    CHECK(s.prnd_sel.load(std::memory_order_relaxed) == static_cast<std::int8_t>(PrndPos::Sport));
+    CHECK(s.sport_active.load(std::memory_order_relaxed));
+
+    s.live_auto_sport_mode.store(false, std::memory_order_relaxed);
+    s.drive_mode.store(static_cast<std::uint8_t>(DriveMode::Stock), std::memory_order_relaxed);
+    s.toggle();
+    CHECK(s.current_drive_mode() == DriveMode::RealAuto);
+    CHECK(s.prnd_sel.load(std::memory_order_relaxed) == static_cast<std::int8_t>(PrndPos::Drive));
+    CHECK_FALSE(s.sport_active.load(std::memory_order_relaxed));
+}
+
 TEST_CASE("moving forward 1st -> Reverse triggers reverse-slam damage detection, stopped or parked does not") {
     // Moving forward > kReverseShiftDamageSpeedMs and downshifting from 1st (1) to Reverse (0): slam!
     CHECK(is_moving_reverse_slam(false, -1, 1, 0, 1, 0, 6.0f));

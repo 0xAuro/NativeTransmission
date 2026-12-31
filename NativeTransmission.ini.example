@@ -23,7 +23,7 @@ start_mode = native_auto
 ; 3-step transmission toggle: Native Auto -> Real Auto (PRND) -> Manual.
 real_auto_mode = true
 
-; Gear selected when entering manual mode: first, neutral, or park.
+; Gear selected when entering Manual or Real Auto: first, neutral, park, or sport (falls back to 1st/Drive if Sport mode is off).
 start_gear = first
 
 ; Refuse manual gear shifts unless the clutch is held.
