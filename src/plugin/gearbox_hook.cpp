@@ -640,7 +640,9 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                                        top * kRadPerSecToRpm, dt_s);
                     s.free_rev_norm.store(g_clutch_bite.free_rev_norm);
                     s.rev_retention_floor.store(0.0f);
-                    const bool ra_lim_ok = ra_park || ra_neu || hold_gear || s.launch_staged.load(kRelaxed) ||
+                    // Only run Soft/Hard rev limiter in Park/Neutral, Launch Staging, Burnout, or Top Gear
+                    // (never cut engine torque mid-gear while Real Auto Sport is pulling toward an upshift).
+                    const bool ra_lim_ok = ra_park || ra_neu || s.launch_staged.load(kRelaxed) ||
                                            s.burnout_active.load(kRelaxed) || (b.engaged >= b.count - 1);
                     if (ra_lim_ok) {
                         const RevLimiterOutput rl =

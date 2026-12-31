@@ -189,19 +189,18 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
 
     // While accelerating past ENGINE_MAX (top_rpm), let the engine pull freely just like Stock
     // (where inertia/boost naturally climbs past top_rpm up to ~120% before the stock governor
-    // catches). Engage Soft/Hard only once RPM actually peaks (plateaus >= 40 ms or dips below
-    // peak_rpm - 25) or hits the 1.25x safety ceiling.
+    // catches). Engage Soft/Hard only once RPM genuinely plateaus (>= 140 ms without a new peak,
+    // ignoring single-frame bump/wheelspin RPM jitter) or hits the 1.25x safety ceiling.
     if (!limiter_engaged) {
         if (rpm < top_rpm) return out;
-        if (peak_rpm <= 0.0f || rpm > peak_rpm + 15.0f) {
+        if (peak_rpm <= 0.0f || rpm > peak_rpm + 25.0f) {
             peak_rpm = rpm;
             peak_seen_ms = now_ms;
             return out;
         }
-        const bool plateaued = (now_ms >= peak_seen_ms && (now_ms - peak_seen_ms) >= 40u);
-        const bool peaked_and_dipped = (rpm < peak_rpm - 25.0f);
+        const bool plateaued = (now_ms >= peak_seen_ms && (now_ms - peak_seen_ms) >= 140u);
         const bool hit_ceiling = (rpm >= top_rpm * 1.25f);
-        if (!plateaued && !peaked_and_dipped && !hit_ceiling) return out;
+        if (!plateaued && !hit_ceiling) return out;
         limiter_engaged = true;
         ceiling_rpm = std::max(peak_rpm, top_rpm);
         cut_phase = false;
