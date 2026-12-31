@@ -223,30 +223,30 @@ GripRumbleOut RevLimiterHapticsState::step(const RevLimiterHapticsInput& in) noe
 
     if (in.limiter_cutting && in.limiter_mode == RevLimiterMode::Hard) {
         pulsing = true;
-        target_low = in.limiter_cut_phase ? 0.0f : 0.72f;
-        target_high = in.limiter_cut_phase ? 0.0f : 0.92f;
-        target_rt = in.limiter_cut_phase ? 0.0f : 0.85f;
+        target_low = in.limiter_cut_phase ? 0.0f : 0.55f;
+        target_high = in.limiter_cut_phase ? 0.0f : 0.72f;
+        target_rt = in.limiter_cut_phase ? 0.0f : 0.90f;
     } else if (in.limiter_cutting && in.limiter_mode == RevLimiterMode::Soft) {
         pulsing = true;
         pulse_phase = std::fmod(pulse_phase + in.dt_sec * kSoftPulseHz, 1.0f);
         const float wave = 0.5f - 0.5f * std::cos(kTwoPi * pulse_phase);
-        target_low = 0.15f + 0.40f * wave;
-        target_high = 0.25f + 0.60f * wave;
-        target_rt = 0.20f + 0.55f * wave;
+        target_low = 0.12f + 0.34f * wave;
+        target_high = 0.20f + 0.50f * wave;
+        target_rt = 0.25f + 0.60f * wave;
     } else if (stock_at_limiter) {
         pulsing = true;
         pulse_phase = std::fmod(pulse_phase + in.dt_sec * kStockPulseHz, 1.0f);
         const float wave = 0.5f - 0.5f * std::cos(kTwoPi * pulse_phase);
-        target_low = 0.10f + 0.55f * wave;
-        target_high = 0.15f + 0.70f * wave;
-        target_rt = 0.15f + 0.65f * wave;
+        target_low = 0.10f + 0.45f * wave;
+        target_high = 0.15f + 0.58f * wave;
+        target_rt = 0.20f + 0.65f * wave;
     } else if (share >= kApproachStart) {
         pulse_phase = 0.0f;
         const float u = std::clamp((share - kApproachStart) / (1.0f - kApproachStart), 0.0f, 1.0f);
         const float curve = 0.35f * u + 0.65f * u * u;
-        target_low = 0.08f + 0.26f * curve;
-        target_high = 0.14f + 0.38f * curve;
-        target_rt = 0.12f + 0.36f * curve;
+        target_low = 0.08f + 0.17f * curve;
+        target_high = 0.14f + 0.28f * curve;
+        target_rt = 0.15f + 0.40f * curve;
     } else {
         pulse_phase = 0.0f;
     }
