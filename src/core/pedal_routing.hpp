@@ -240,6 +240,63 @@ inline ParkStep step_park_state(bool is_parked, std::int32_t held_in, std::int32
     return {is_parked, held_in, pending};
 }
 
+struct ManualNeutralStep {
+    bool neutral = false;
+    std::int32_t held = -1;
+    std::int32_t pending = 0;
+
+    bool operator==(const ManualNeutralStep&) const = default;
+};
+
+// Manual-mode Neutral (N) gear state machine placed between Reverse (R) and 1st gear (1):
+//   1st --(shift down)--> N --(shift down)--> R (blocked if moving forward with lockout on)
+//   R   --(shift up)----> N --(shift up)----> 1st
+// In Neutral, the drivetrain is decoupled identically to holding the clutch (free-revving engine,
+// free-roll on hills, zero idle creep).
+inline ManualNeutralStep step_manual_neutral(bool is_parked, bool is_neutral, std::int32_t held_in,
+                                             std::int32_t engaged, std::int32_t pending, std::int32_t first_gear,
+                                             std::int32_t reverse_gear, bool reverse_lockout_moving,
+                                             float fwd_speed_ms) noexcept {
+    if (is_parked) return {false, held_in, pending};
+    const bool has_rev = (reverse_gear >= 0 && reverse_gear < first_gear);
+    const bool rev_blocked = reverse_lockout_moving && fwd_speed_ms > 1.35f;
+    if (pending == 0) {
+        return {is_neutral, is_neutral ? first_gear : held_in, 0};
+    }
+
+    const std::int32_t cur_idx = (held_in >= 0) ? held_in : engaged;
+
+    if (is_neutral) {
+        if (pending > 0) {
+            return {false, first_gear, pending - 1};
+        }
+        if (has_rev && !rev_blocked) {
+            return {false, reverse_gear, 0};
+        }
+        return {true, first_gear, 0};
+    }
+
+    if (has_rev && cur_idx == reverse_gear && pending > 0) {
+        if (pending == 1) {
+            return {true, first_gear, 0};
+        }
+        return {false, first_gear, pending - 2};
+    }
+
+    if (cur_idx >= first_gear && pending < 0) {
+        const std::int32_t steps_to_first = cur_idx - first_gear;
+        const std::int32_t past_first = (-pending) - steps_to_first;
+        if (past_first >= 1) {
+            if (past_first >= 2 && has_rev && !rev_blocked) {
+                return {false, reverse_gear, 0};
+            }
+            return {true, first_gear, 0};
+        }
+    }
+
+    return {false, held_in, pending};
+}
+
 inline bool is_moving_reverse_slam(bool is_parked, std::int32_t pending, std::int32_t engaged, std::int32_t next_gear,
                                    std::int32_t first_gear, std::int32_t reverse_gear, float road_speed_ms) {
     return !is_parked && pending < 0 && next_gear != engaged && reverse_gear >= 0 && engaged >= first_gear &&

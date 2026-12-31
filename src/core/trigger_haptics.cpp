@@ -74,10 +74,27 @@ float mode_gain(TriggerFeedbackMode mode) noexcept {
     return 1.0f;
 }
 
-float rev_mode_gain(TriggerFeedbackMode mode) noexcept {
-    if (mode == TriggerFeedbackMode::Subtle) return 0.65f;
-    if (mode == TriggerFeedbackMode::Strong) return 1.40f;
-    return 1.0f;
+struct RevHapticsProfile {
+    float pre_lo = 0.0f;
+    float pre_hi = 0.0f;
+    float shift_rt_peak = 0.0f;
+    float shift_rt_trough = 0.0f;
+    float shift_grip_hi = 0.0f;
+    float lim_low = 0.0f;
+    float lim_high = 0.0f;
+    float lim_rt = 0.0f;
+};
+
+RevHapticsProfile rev_mode_profile(TriggerFeedbackMode mode) noexcept {
+    if (mode == TriggerFeedbackMode::Subtle) {
+        return {0.04f, 0.10f, 0.58f, 0.05f, 0.08f, 0.38f, 0.50f, 0.62f};
+    }
+    if (mode == TriggerFeedbackMode::Strong) {
+        // Keep pre-warning light (<= 0.19) so crossing into the optimal shift point (1.00)
+        // delivers a dramatic 5x contrast jump instead of clipping everything to saturation.
+        return {0.06f, 0.19f, 1.00f, 0.08f, 0.16f, 0.78f, 0.92f, 1.00f};
+    }
+    return {0.05f, 0.15f, 0.86f, 0.06f, 0.12f, 0.58f, 0.74f, 0.90f};
 }
 
 bool rev_haptics_valid(const RevLimiterHapticsInput& in) noexcept {
@@ -199,75 +216,262 @@ TriggerHapticsOut TriggerHapticsController::step(TriggerFeedbackMode mode, bool 
     return {std::clamp(left * gain, 0.0f, 0.60f), std::clamp(right * gain, 0.0f, 0.60f)};
 }
 
+float compute_gear_shortness(float cur_ratio, float first_ratio, float top_ratio) noexcept {
+    if (!std::isfinite(cur_ratio) || !std::isfinite(first_ratio) || !std::isfinite(top_ratio)) return 0.0f;
+    if (cur_ratio <= 0.01f || first_ratio <= 0.01f || top_ratio <= 0.01f || first_ratio <= top_ratio * 1.05f) {
+        return 0.0f;
+    }
+    const float span = std::log(first_ratio / top_ratio);
+    if (span <= 1e-4f) return 0.0f;
+    return std::clamp(std::log(cur_ratio / top_ratio) / span, 0.0f, 1.0f);
+}
+
+ShiftPointWindow compute_shift_point_window(float top_rpm, float next_gear_ratio_step, bool in_top_gear,
+                                            float rpm_rate_per_sec, float gear_shortness) noexcept {
+    if (!std::isfinite(top_rpm) || top_rpm <= 100.0f) return {};
+    if (in_top_gear) {
+        // Top gear has no next gear: never cue an upshift (only rev-limiter bounce fires at redline).
+        return {top_rpm, top_rpm, top_rpm};
+    }
+
+    float opt_share = 0.990f;
+    if (std::isfinite(next_gear_ratio_step) && next_gear_ratio_step > 0.30f && next_gear_ratio_step < 0.99f) {
+        // Wide drop (1->2, step <= 0.60) revs to 99.5%; close overdrive drop (step >= 0.88) shifts at 98.5%.
+        const float t = std::clamp((next_gear_ratio_step - 0.60f) / (0.88f - 0.60f), 0.0f, 1.0f);
+        opt_share = 0.995f - 0.010f * t;
+    }
+    const float s = std::isfinite(gear_shortness) ? std::clamp(gear_shortness, 0.0f, 1.0f) : 0.0f;
+    // Tall pre-top overdrive gears (s < 0.20, e.g. 6th of 7) naturally stretch ~3-4% further past
+    // lower-gear redline under high-speed inertia before the governor catches; leaves Gears 1-5 untouched.
+    if (s > 0.0f && s < 0.20f) {
+        opt_share += 0.070f * ((0.20f - s) / 0.20f);
+    }
+    const float optimal_rpm = top_rpm * opt_share;
+    const float rate =
+        (std::isfinite(rpm_rate_per_sec) && rpm_rate_per_sec > 0.0f) ? std::min(rpm_rate_per_sec, 9000.0f) : 0.0f;
+
+    // Transmission-agnostic gear-ratio lead scaling:
+    // Short lower gears (s -> 1.0) get up to 380 ms reaction lead (26% max cap) for rapid WOT pulls;
+    // tall higher gears (s -> 0.0) tighten to 110 ms lead (10% max cap, 1.2% floor).
+    const float shift_lead_sec = 0.11f + 0.27f * s;
+    const float pre_lead_sec = 0.26f + 0.26f * s;
+    const float shift_max_frac = 0.10f + 0.16f * s;
+    const float pre_max_frac = 0.14f + 0.16f * s;
+    const float shift_width =
+        std::clamp(std::max(top_rpm * 0.012f, rate * shift_lead_sec), top_rpm * 0.012f, top_rpm * shift_max_frac);
+    const float pre_width =
+        std::clamp(std::max({top_rpm * 0.040f, shift_width + top_rpm * 0.025f, rate * pre_lead_sec}), top_rpm * 0.040f,
+                   top_rpm * pre_max_frac);
+    const float shift_start = std::max(top_rpm * (0.88f - 0.16f * s), optimal_rpm - shift_width);
+    const float pre_start = std::max(top_rpm * (0.82f - 0.16f * s), optimal_rpm - pre_width);
+    return {std::min(pre_start, shift_start), shift_start, optimal_rpm};
+}
+
+namespace {
+
+float median3(float a, float b, float c) noexcept {
+    if (a > b) std::swap(a, b);
+    if (b > c) std::swap(b, c);
+    if (a > b) std::swap(a, b);
+    return b;
+}
+
+float push_rpm_median(float rpm, float& h0, float& h1, float& h2, std::uint8_t& count) noexcept {
+    h0 = h1;
+    h1 = h2;
+    h2 = rpm;
+    if (count < 3u) ++count;
+    return (count >= 3u) ? median3(h0, h1, h2) : rpm;
+}
+
+void update_rpm_kinematics(float rpm_med, float dt_sec, bool settling_gear, float gear_shortness, float& rpm_smooth,
+                           float& prev_rpm_smooth, float& rpm_rate_signed, float& rpm_rate_smooth) noexcept {
+    if (rpm_smooth <= 100.0f) {
+        rpm_smooth = rpm_med;
+        prev_rpm_smooth = rpm_med;
+        rpm_rate_signed = 0.0f;
+        rpm_rate_smooth = 0.0f;
+        return;
+    }
+    // Fast 35 ms RPM smoothing (with 3-sample median pre-filter) keeps position lag tiny.
+    // Slope filter adapts to gear leverage: 80 ms in short 1st gear (locks onto rapid pulls fast)
+    // up to 250 ms in tall overdrive gears (completely rejects road-bump RPM oscillations).
+    const float rpm_alpha = 1.0f - std::exp(-dt_sec / 0.035f);
+    rpm_smooth += (rpm_med - rpm_smooth) * rpm_alpha;
+    const float raw_rate = std::clamp((rpm_smooth - prev_rpm_smooth) / dt_sec, -9000.0f, 9000.0f);
+    prev_rpm_smooth = rpm_smooth;
+    if (settling_gear) {
+        rpm_rate_signed = 0.0f;
+        rpm_rate_smooth = 0.0f;
+        return;
+    }
+    const float s = std::isfinite(gear_shortness) ? std::clamp(gear_shortness, 0.0f, 1.0f) : 0.0f;
+    const float rate_tau = 0.250f - 0.170f * s;
+    const float rate_alpha = 1.0f - std::exp(-dt_sec / rate_tau);
+    rpm_rate_signed += (raw_rate - rpm_rate_signed) * rate_alpha;
+    rpm_rate_smooth = std::max(0.0f, rpm_rate_signed);
+}
+
+float update_effective_ceiling(const RevLimiterHapticsInput& in, float rpm_smooth, float rpm_rate_signed,
+                               float& learned_ceiling_rpm, float& learned_top_rpm) noexcept {
+    const float seed_scale =
+        std::isfinite(in.ceiling_seed_scale) ? std::clamp(in.ceiling_seed_scale, 1.0f, 1.22f) : 1.0f;
+    const float seeded = in.top_rpm * seed_scale;
+    if (learned_top_rpm <= 100.0f || std::fabs(in.top_rpm - learned_top_rpm) > 50.0f) {
+        learned_top_rpm = in.top_rpm;
+        learned_ceiling_rpm = seeded;
+    } else if (seeded > learned_ceiling_rpm) {
+        // Mod-shop / turbo probe resolved after vehicle entry: raise seed immediately.
+        learned_ceiling_rpm = seeded;
+    }
+    const float max_sane = in.top_rpm * 1.22f;
+    // Learn upward only from median-filtered smoothed RPM on throttle (never from transient
+    // single-frame physics spikes or limiter ceiling hits that can overshoot to 1.25x).
+    if (in.raw_rt >= 0.40f && rpm_rate_signed >= -200.0f && rpm_smooth > learned_ceiling_rpm) {
+        learned_ceiling_rpm = std::min(rpm_smooth, max_sane);
+    }
+    return std::max(in.top_rpm, learned_ceiling_rpm);
+}
+
+struct ShiftTargets {
+    float low = 0.0f;
+    float high = 0.0f;
+    float rt = 0.0f;
+    bool snap = false;
+};
+
+ShiftTargets eval_limiter_targets(const RevLimiterHapticsInput& in, const RevHapticsProfile& prof,
+                                  bool stock_at_limiter, float& pulse_phase) noexcept {
+    constexpr float kSoftPulseHz = 7.5f;
+    constexpr float kStockPulseHz = 6.5f;
+
+    if (in.limiter_cutting && in.limiter_mode == RevLimiterMode::Hard) {
+        if (in.limiter_cut_phase) return {0.0f, 0.0f, 0.0f, true};
+        return {prof.lim_low, prof.lim_high, prof.lim_rt, true};
+    }
+    const float hz = (in.limiter_cutting && in.limiter_mode == RevLimiterMode::Soft) ? kSoftPulseHz : kStockPulseHz;
+    if (!in.limiter_cutting && !stock_at_limiter) return {};
+    const bool high_beat = pulse_phase < 0.50f;
+    pulse_phase = std::fmod(pulse_phase + in.dt_sec * hz, 1.0f);
+    if (high_beat) return {prof.lim_low, prof.lim_high, prof.lim_rt, true};
+    return {prof.lim_low * 0.12f, prof.lim_high * 0.12f, prof.lim_rt * 0.10f, true};
+}
+
+ShiftTargets eval_shift_zone_targets(const RevLimiterHapticsInput& in, float eval_rpm, const RevHapticsProfile& prof,
+                                     const ShiftPointWindow& win, bool shift_latched, bool stock_at_limiter,
+                                     float& pulse_phase) noexcept {
+    // 1. Rev limiter bounce (full grips + trigger, synced to Hard / Soft / Stock cut).
+    if (in.limiter_cutting || stock_at_limiter) {
+        return eval_limiter_targets(in, prof, stock_at_limiter, pulse_phase);
+    }
+
+    // 2. Top gear has no upshift: stay completely silent until actual rev-limiter bounce.
+    if (in.in_top_gear) {
+        pulse_phase = 0.0f;
+        return {};
+    }
+
+    // 3. Focused optimal shift-now zone: isolated right-trigger snap-in + crisp 7.5 Hz ERM pulse.
+    if (shift_latched || eval_rpm >= win.shift_start_rpm) {
+        constexpr float kShiftPulseHz = 7.5f;
+        const bool high_beat = pulse_phase < 0.52f;
+        pulse_phase = std::fmod(pulse_phase + in.dt_sec * kShiftPulseHz, 1.0f);
+        const float rt = high_beat ? prof.shift_rt_peak : prof.shift_rt_trough;
+        const float grip_hi = high_beat ? prof.shift_grip_hi : 0.0f;
+        return {0.0f, grip_hi, rt, true};
+    }
+
+    // 4. Subtle trigger-only approach feather (grips completely silent for maximum shift-point contrast).
+    pulse_phase = 0.0f;
+    if (eval_rpm >= win.pre_start_rpm && win.shift_start_rpm > win.pre_start_rpm + 1.0f) {
+        const float u =
+            std::clamp((eval_rpm - win.pre_start_rpm) / (win.shift_start_rpm - win.pre_start_rpm), 0.0f, 1.0f);
+        const float curve = u * u;
+        const float rt = prof.pre_lo + (prof.pre_hi - prof.pre_lo) * curve;
+        return {0.0f, 0.0f, rt, false};
+    }
+    return {};
+}
+
+}  // namespace
+
 GripRumbleOut RevLimiterHapticsState::step(const RevLimiterHapticsInput& in) noexcept {
     if (!rev_haptics_valid(in)) {
         reset();
         return {};
     }
 
-    constexpr float kApproachStart = 0.80f;
-    constexpr float kStockPulseHz = 9.0f;
-    constexpr float kSoftPulseHz = 10.0f;
-
-    const float ref_rpm = (std::isfinite(in.ceiling_rpm) && in.ceiling_rpm > in.top_rpm) ? in.ceiling_rpm : in.top_rpm;
-    const float share = in.rpm / ref_rpm;
-
-    const bool stock_zone = in.limiter_mode == RevLimiterMode::Stock && in.rpm >= in.top_rpm * 0.99f;
-    stock_redline_sec = stock_zone ? std::min(stock_redline_sec + in.dt_sec, 1.0f) : 0.0f;
-    const bool stock_at_limiter = stock_zone && (stock_redline_sec >= 0.03f || in.rpm >= in.top_rpm * 1.015f);
-
-    float target_low = 0.0f;
-    float target_high = 0.0f;
-    float target_rt = 0.0f;
-    bool pulsing = false;
-
-    if (in.limiter_cutting && in.limiter_mode == RevLimiterMode::Hard) {
-        pulsing = true;
-        target_low = in.limiter_cut_phase ? 0.0f : 0.55f;
-        target_high = in.limiter_cut_phase ? 0.0f : 0.72f;
-        target_rt = in.limiter_cut_phase ? 0.0f : 0.90f;
-    } else if (in.limiter_cutting && in.limiter_mode == RevLimiterMode::Soft) {
-        pulsing = true;
-        pulse_phase = std::fmod(pulse_phase + in.dt_sec * kSoftPulseHz, 1.0f);
-        const float wave = 0.5f - 0.5f * std::cos(kTwoPi * pulse_phase);
-        target_low = 0.12f + 0.34f * wave;
-        target_high = 0.20f + 0.50f * wave;
-        target_rt = 0.25f + 0.60f * wave;
-    } else if (stock_at_limiter) {
-        pulsing = true;
-        pulse_phase = std::fmod(pulse_phase + in.dt_sec * kStockPulseHz, 1.0f);
-        const float wave = 0.5f - 0.5f * std::cos(kTwoPi * pulse_phase);
-        target_low = 0.10f + 0.45f * wave;
-        target_high = 0.15f + 0.58f * wave;
-        target_rt = 0.20f + 0.65f * wave;
-    } else if (share >= kApproachStart) {
-        pulse_phase = 0.0f;
-        const float u = std::clamp((share - kApproachStart) / (1.0f - kApproachStart), 0.0f, 1.0f);
-        const float curve = 0.35f * u + 0.65f * u * u;
-        target_low = 0.08f + 0.17f * curve;
-        target_high = 0.14f + 0.28f * curve;
-        target_rt = 0.15f + 0.40f * curve;
-    } else {
-        pulse_phase = 0.0f;
-    }
-
-    const float ramp_resp = (target_high > high) ? 0.030f : 0.045f;
-    const float resp = pulsing ? 0.008f : ramp_resp;
-    const float alpha = 1.0f - std::exp(-in.dt_sec / resp);
-    low += (target_low - low) * alpha;
-    high += (target_high - high) * alpha;
-    right_trigger += (target_rt - right_trigger) * alpha;
-
-    if (low < 0.005f && high < 0.005f && right_trigger < 0.005f) {
+    // On a flat-shift (gear changes while keeping RT pinned), immediately clear the shift hold,
+    // outputs, and RPM filter so the new gear starts crisp with zero carry-over.
+    if (in.gear > 0 && last_gear > 0 && in.gear != last_gear) {
         low = 0.0f;
         high = 0.0f;
         right_trigger = 0.0f;
-        return {};
+        shift_hold_sec = 0.0f;
+        rpm_smooth = 0.0f;
+        prev_rpm_smooth = 0.0f;
+        rpm_rate_signed = 0.0f;
+        rpm_rate_smooth = 0.0f;
+        rpm_hist_count = 0;
+        pulse_phase = 0.0f;
+        const float s = std::isfinite(in.gear_shortness) ? std::clamp(in.gear_shortness, 0.0f, 1.0f) : 0.0f;
+        gear_settle_sec = 0.14f - 0.10f * s;
+    }
+    if (in.gear > 0) last_gear = in.gear;
+    const bool settling_gear = gear_settle_sec > 0.0f;
+    if (settling_gear) gear_settle_sec = std::max(0.0f, gear_settle_sec - in.dt_sec);
+
+    const float rpm_med = push_rpm_median(in.rpm, rpm_h0, rpm_h1, rpm_h2, rpm_hist_count);
+    update_rpm_kinematics(rpm_med, in.dt_sec, settling_gear, in.gear_shortness, rpm_smooth, prev_rpm_smooth,
+                          rpm_rate_signed, rpm_rate_smooth);
+    // First-order phase-lead compensation cancels the 35 ms low-pass lag on fast 1st-4th pulls.
+    const float eval_rpm = std::min(rpm_smooth + rpm_rate_smooth * 0.035f, rpm_med + 150.0f);
+    const float effective_ceil =
+        update_effective_ceiling(in, rpm_smooth, rpm_rate_signed, learned_ceiling_rpm, learned_top_rpm);
+    const ShiftPointWindow win = compute_shift_point_window(effective_ceil, in.next_gear_ratio_step, in.in_top_gear,
+                                                            rpm_rate_smooth, in.gear_shortness);
+
+    // Hold the shift-now cue for 220 ms once entered on throttle so brief physics dips or
+    // acceleration tapering near redline never cause the cue to blip off mid-pull, while
+    // steady cruising below the shift point still settles cleanly back to pre-warning.
+    if (in.in_top_gear) {
+        shift_hold_sec = 0.0f;
+    } else if (eval_rpm >= win.shift_start_rpm && in.raw_rt >= 0.35f) {
+        shift_hold_sec = 0.22f;
+    } else if (shift_hold_sec > 0.0f) {
+        shift_hold_sec = std::max(0.0f, shift_hold_sec - in.dt_sec);
+    }
+    const bool shift_latched = shift_hold_sec > 0.0f;
+
+    const bool stock_zone =
+        in.limiter_mode == RevLimiterMode::Stock && eval_rpm >= effective_ceil * 0.99f && rpm_rate_signed < 200.0f;
+    stock_redline_sec = stock_zone ? std::min(stock_redline_sec + in.dt_sec, 1.0f) : 0.0f;
+    const bool stock_at_limiter = stock_zone && (stock_redline_sec >= 0.04f || eval_rpm >= effective_ceil * 1.01f);
+
+    const RevHapticsProfile prof = rev_mode_profile(in.mode);
+    const ShiftTargets tgt =
+        eval_shift_zone_targets(in, eval_rpm, prof, win, shift_latched, stock_at_limiter, pulse_phase);
+
+    if (tgt.snap) {
+        // Instant attack/release for crisp shift-point snap-in and ERM-motor pulse edges.
+        const float alpha = 1.0f - std::exp(-in.dt_sec / 0.004f);
+        low += (tgt.low - low) * alpha;
+        high += (tgt.high - high) * alpha;
+        right_trigger += (tgt.rt - right_trigger) * alpha;
+    } else {
+        const float resp = (tgt.rt > right_trigger) ? 0.025f : 0.015f;
+        const float alpha = 1.0f - std::exp(-in.dt_sec / resp);
+        low += (tgt.low - low) * alpha;
+        high += (tgt.high - high) * alpha;
+        right_trigger += (tgt.rt - right_trigger) * alpha;
     }
 
-    const float gain = rev_mode_gain(in.mode);
-    return {std::clamp(low * gain, 0.0f, 1.0f), std::clamp(high * gain, 0.0f, 1.0f),
-            std::clamp(right_trigger * gain, 0.0f, 1.0f)};
+    if (low < 0.005f) low = 0.0f;
+    if (high < 0.005f) high = 0.0f;
+    if (right_trigger < 0.005f) right_trigger = 0.0f;
+    if (low == 0.0f && high == 0.0f && right_trigger == 0.0f) return {0.0f, 0.0f, 0.0f, tgt.snap};
+
+    return {std::clamp(low, 0.0f, 1.0f), std::clamp(high, 0.0f, 1.0f), std::clamp(right_trigger, 0.0f, 1.0f), tgt.snap};
 }
 
 }  // namespace mt

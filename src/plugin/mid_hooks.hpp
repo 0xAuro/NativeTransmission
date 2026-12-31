@@ -55,6 +55,7 @@ void mid_hooks_note_manual_shift(std::uint64_t now_ms, bool is_downshift);
 // Sets the active rev-limiter engine torque multiplier (0.0..1.0) applied directly
 // inside the physics-thread engine torque hook (0x519cf90, MIT DriveLab).
 void mid_hooks_set_rev_limiter_torque_mult(float mult);
+float mid_hooks_last_engine_torque();
 
 // Sets continuous native exhaust & engine volume boost in dB (0.0 = stock, up to 8.0 dB).
 // Hooks the continuous mixer at 0x83cad0 (MIT DriveLab), completely separate from Exhaust Dynamics pops.

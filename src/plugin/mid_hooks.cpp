@@ -456,6 +456,7 @@ std::atomic<bool> g_manual_mode_active{false};
 std::atomic<std::uint64_t> g_last_manual_shift_ms{0};
 std::atomic<std::uint64_t> g_last_manual_downshift_ms{0};
 std::atomic<float> g_rev_limiter_torque_mult{1.0f};
+std::atomic<float> g_last_engine_torque{0.0f};
 
 bool is_player_audio_engine_seh(std::uintptr_t engine) noexcept {
     __try {
@@ -585,6 +586,7 @@ float on_engine_torque(std::uintptr_t engine, float speed, float boost) {
     if (g_stopping.load(std::memory_order_acquire) || !heartbeat_fresh() || !(torque > 0.0f)) return torque;
     const std::uintptr_t target_eng = g_target_engine.load(std::memory_order_relaxed);
     if (target_eng == 0u || engine != target_eng) return torque;
+    g_last_engine_torque.store(torque, std::memory_order_relaxed);
     const float mult = g_rev_limiter_torque_mult.load(std::memory_order_relaxed);
     if (mult >= 0.999f) return torque;
     return torque * std::clamp(mult, 0.0f, 1.0f);
@@ -1369,6 +1371,10 @@ void mid_hooks_note_manual_shift(std::uint64_t /*now_ms*/, bool is_downshift) {
 void mid_hooks_set_rev_limiter_torque_mult(float mult) {
     const float clamped = std::isfinite(mult) ? std::clamp(mult, 0.0f, 1.0f) : 1.0f;
     g_rev_limiter_torque_mult.store(clamped, std::memory_order_relaxed);
+}
+
+float mid_hooks_last_engine_torque() {
+    return g_last_engine_torque.load(std::memory_order_relaxed);
 }
 
 void mid_hooks_set_exhaust_volume_db(float db) {
