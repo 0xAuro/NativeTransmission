@@ -1351,7 +1351,7 @@ InVehicle probe(double dt) {
                 g_drift_assist.reset();
                 const auto trig_mode =
                     static_cast<TriggerFeedbackMode>(s.live_trigger_grip_feedback.load(std::memory_order_relaxed));
-                const bool stock_haptics_ok = driver_seat && !service_menu &&
+                const bool stock_haptics_ok = driver_seat && !service_menu && !s.is_paused(now_t) &&
                                               !s.pause_menu_open.load(std::memory_order_relaxed) &&
                                               !host_is_menu_open(g_host) && game_input_focus_allowed();
                 if (stock_haptics_ok && trig_mode != TriggerFeedbackMode::Off) {
@@ -1383,7 +1383,7 @@ InVehicle probe(double dt) {
             {
                 const auto rev_vib_mode =
                     static_cast<TriggerFeedbackMode>(s.live_rev_limiter_vibration.load(std::memory_order_relaxed));
-                const bool rev_vib_ok = driver_seat && !service_menu && engine_on &&
+                const bool rev_vib_ok = driver_seat && !service_menu && engine_on && !s.is_paused(now_t) &&
                                         !s.pause_menu_open.load(std::memory_order_relaxed) &&
                                         !host_is_menu_open(g_host) && game_input_focus_allowed();
                 RevLimiterHapticsInput rhi{};

@@ -960,6 +960,18 @@ bool gameinput_rumble_bridge_update(const SharedState& s, float raw_lt_f, float 
     return true;
 }
 
+void gameinput_rumble_bridge_silence() noexcept {
+    if (!g_haptic_active.exchange(false, std::memory_order_relaxed)) return;
+    g_want_low.store(0.0f);
+    g_want_high.store(0.0f);
+    g_want_lt.store(0.0f);
+    g_want_rt.store(0.0f);
+    g_game_low.store(0.0f);
+    g_game_high.store(0.0f);
+    g_game_lt.store(0.0f);
+    g_game_rt.store(0.0f);
+}
+
 void gameinput_rumble_bridge_shutdown() noexcept {
     void* gi = g_gi_bridge_input.exchange(nullptr, std::memory_order_acq_rel);
     g_gi_bridge_init.store(false, std::memory_order_release);

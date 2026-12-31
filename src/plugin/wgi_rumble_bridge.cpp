@@ -33,6 +33,7 @@ constexpr GUID kIidGamepadStatics = {
 constexpr std::size_t kVtblPutVibration = 7;  // IUnknown(0..2), IInspectable(3..5), get_Vibration(6), put_Vibration(7)
 constexpr std::uint64_t kRescanIntervalMs = 1000u;
 constexpr std::uint64_t kUpdateIntervalMs = 20u;
+constexpr std::uint64_t kWatchdogTimeoutMs = 120u;
 
 PutVibrationFn g_orig_put_vib = nullptr;
 void* g_put_vib_target = nullptr;
@@ -49,6 +50,7 @@ AtomicFloat g_host_lo, g_host_hi, g_host_lt, g_host_rt;
 AtomicFloat g_want_lo, g_want_hi, g_want_lt, g_want_rt;
 std::atomic<bool> g_active{false};
 std::atomic<std::uint64_t> g_last_send_ms{0};
+std::atomic<std::uint64_t> g_last_update_ms{0};
 std::atomic<std::uint64_t> g_last_scan_ms{0};
 
 thread_local bool g_in_our_call = false;
@@ -189,6 +191,7 @@ bool wgi_rumble_bridge_update(float grip_low, float grip_high, float trig_left, 
     g_want_lt.store(lt);
     g_want_rt.store(rt);
     g_active.store(want, std::memory_order_relaxed);
+    if (want) g_last_update_ms.store(now_ms, std::memory_order_relaxed);
 
     if (!want && !was) return true;
 
@@ -217,6 +220,29 @@ bool wgi_rumble_bridge_update(float grip_low, float grip_high, float trig_left, 
     if (want && (lt > 0.001f || rt > 0.001f) && !logged_first.exchange(true, std::memory_order_relaxed)) {
         MT_INFO("haptics: WGI trigger rumble sent (lo=%.2f hi=%.2f lt=%.2f rt=%.2f)", vib.LeftMotor, vib.RightMotor,
                 vib.LeftTrigger, vib.RightTrigger);
+    }
+    return true;
+}
+
+bool wgi_rumble_bridge_watchdog(std::uint64_t now_ms, bool force_silence) noexcept {
+    if (g_stopping.load(std::memory_order_acquire) || !g_active.load(std::memory_order_relaxed)) return false;
+    const std::uint64_t last_upd = g_last_update_ms.load(std::memory_order_relaxed);
+    const bool stale = last_upd != 0u && now_ms >= last_upd && (now_ms - last_upd) >= kWatchdogTimeoutMs;
+    if (!force_silence && !stale) return false;
+
+    g_active.store(false, std::memory_order_relaxed);
+    g_want_lo.store(0.0f);
+    g_want_hi.store(0.0f);
+    g_want_lt.store(0.0f);
+    g_want_rt.store(0.0f);
+    g_host_lo.store(0.0f);
+    g_host_hi.store(0.0f);
+    g_host_lt.store(0.0f);
+    g_host_rt.store(0.0f);
+    if (g_pad != nullptr) {
+        const GamepadVibration zero{};
+        (void)send_vibration(g_pad, zero);
+        g_last_send_ms.store(now_ms, std::memory_order_relaxed);
     }
     return true;
 }
