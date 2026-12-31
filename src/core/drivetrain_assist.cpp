@@ -416,18 +416,23 @@ AssistOutput evaluate_driving_assists(AssistLevel tcs, AssistLevel esc, bool pow
 }
 
 AbsOutput evaluate_abs(AssistLevel level, bool burnout_active, bool handbrake_held, float raw_lt,
-                       float forward_speed_ms, const WheelSpeeds& wheels) noexcept {
+                       float forward_speed_ms, const WheelSpeeds& wheels, float steering_x) noexcept {
     AbsOutput out{};
     if (level == AssistLevel::Off || burnout_active || handbrake_held || !std::isfinite(raw_lt) || raw_lt <= 0.12f ||
         !std::isfinite(forward_speed_ms) || std::fabs(forward_speed_ms) < 3.0f) {
         return out;
     }
 
-    // Keep braking right in RAGE's peak longitudinal tire-grip window so stopping distance stays
-    // crisp (never slower than ABS off) while preventing full wheel lockup and rear kick-outs:
-    //   Sport ABS: 28% peak slip (0.72 roll floor) for aggressive threshold/trail braking
-    //   Full ABS:  22% peak slip (0.78 roll floor) for maximum stopping power + full steering stability
-    const float min_roll = (level == AssistLevel::Sport) ? 0.72f : 0.78f;
+    // Keep straight-line braking in RAGE's peak longitudinal grip window, and dynamically lift
+    // the roll floor when steering (Cornering Brake Control / CBC) so tires keep lateral steering
+    // grip instead of washing out under hard combined braking + turning:
+    //   Sport ABS: 0.78 straight (22% slip) -> 0.85 turning (15% slip)
+    //   Full ABS:  0.82 straight (18% slip) -> 0.89 turning (11% slip)
+    const float abs_steer = std::isfinite(steering_x) ? std::clamp(std::fabs(steering_x), 0.0f, 1.0f) : 0.0f;
+    const float steer_u = std::clamp((abs_steer - 0.15f) / 0.70f, 0.0f, 1.0f);
+    const float cbc_boost = 0.07f * steer_u * steer_u * (3.0f - 2.0f * steer_u);
+    const float base_roll = (level == AssistLevel::Sport) ? 0.78f : 0.82f;
+    const float min_roll = std::clamp(base_roll + cbc_boost, 0.75f, 0.90f);
     const float slip_thresh = 1.0f - min_roll;
     out.armed = true;
     out.min_roll_factor = min_roll;

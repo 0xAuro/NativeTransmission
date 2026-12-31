@@ -615,21 +615,28 @@ TEST_CASE("evaluate_abs prevents brake lockup on both 2-wheel motorbikes and 4-w
     CHECK_FALSE(off.armed);
     CHECK_FALSE(off.active);
 
-    // Full ABS -> armed with peak-grip 0.78 roll floor (22% max slip) and detects rear lockup on the bike!
+    // Full ABS -> armed with straight-line 0.82 roll floor (18% max slip) and detects rear lockup on the bike!
     const auto full_bike = evaluate_abs(AssistLevel::Full, false, false, 0.90f, 20.0f, bike);
     CHECK(full_bike.armed);
     CHECK(full_bike.active);
-    CHECK(full_bike.min_roll_factor == doctest::Approx(0.78f));
+    CHECK(full_bike.min_roll_factor == doctest::Approx(0.82f));
     CHECK(full_bike.worst_slip == doctest::Approx(0.40f));
 
-    // Sport ABS -> armed with 0.72 roll floor (28% max slip): 25% slip does NOT trigger Sport yet, Full does.
-    bike.samples[1].rolling_mps = 15.0f;  // 25% slip
+    // Sport ABS -> armed with 0.78 roll floor (22% max slip): 20% slip does NOT trigger Sport yet, Full does.
+    bike.samples[1].rolling_mps = 16.0f;  // 20% slip
     const auto sport_mild = evaluate_abs(AssistLevel::Sport, false, false, 0.90f, 20.0f, bike);
     CHECK(sport_mild.armed);
     CHECK_FALSE(sport_mild.active);
-    CHECK(sport_mild.min_roll_factor == doctest::Approx(0.72f));
+    CHECK(sport_mild.min_roll_factor == doctest::Approx(0.78f));
     const auto full_mild = evaluate_abs(AssistLevel::Full, false, false, 0.90f, 20.0f, bike);
     CHECK(full_mild.active);
+
+    // Cornering Brake Control (CBC): turning the wheel under braking lifts the roll floor to preserve lateral grip.
+    const auto sport_turn = evaluate_abs(AssistLevel::Sport, false, false, 0.90f, 20.0f, bike, 0.90f);
+    CHECK(sport_turn.min_roll_factor == doctest::Approx(0.85f));
+    CHECK(sport_turn.active);  // 20% slip now triggers Sport CBC so tires keep steering bite
+    const auto full_turn = evaluate_abs(AssistLevel::Full, false, false, 0.90f, 20.0f, bike, -0.90f);
+    CHECK(full_turn.min_roll_factor == doctest::Approx(0.89f));
 
     // Handbrake held -> yields cleanly so drift entries still lock the rear wheels.
     const auto hb = evaluate_abs(AssistLevel::Full, false, true, 0.90f, 20.0f, bike);

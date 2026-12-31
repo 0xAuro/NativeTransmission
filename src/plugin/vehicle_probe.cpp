@@ -1237,7 +1237,7 @@ InVehicle probe(double dt) {
                 const float abs_fwd_spd = speed_vec_ok ? local_vy : (cur_rev_state ? -speed : speed);
                 const auto abs_mode_live = static_cast<AssistLevel>(s.live_abs_mode.load(std::memory_order_relaxed));
                 const AbsOutput abs_out =
-                    evaluate_abs(abs_mode_live, bo.active, abs_hb, eff_brake, abs_fwd_spd, wheels);
+                    evaluate_abs(abs_mode_live, bo.active, abs_hb, eff_brake, abs_fwd_spd, wheels, s.steer_x.load());
                 s.abs_active.store(abs_out.active, std::memory_order_relaxed);
                 if (s.live_log.load(std::memory_order_relaxed) && eff_brake > 0.15f && speed > 3.0f) {
                     static std::uint64_t last_abs_log_ms = 0;
