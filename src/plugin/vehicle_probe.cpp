@@ -1397,6 +1397,8 @@ InVehicle probe(double dt) {
                 rhi.limiter_cutting = s.limiter_cutting.load(std::memory_order_relaxed);
                 rhi.limiter_cut_phase = s.limiter_cut_phase.load(std::memory_order_relaxed);
                 rhi.dt_sec = dt_f;
+                rhi.next_gear_ratio_step = s.next_gear_ratio_step.load();
+                rhi.in_top_gear = s.in_top_gear.load(std::memory_order_relaxed);
                 const GripRumbleOut rev_rumble = g_rev_haptics.step(rhi);
                 s.haptic_rumble_low.store(rev_rumble.low);
                 s.haptic_rumble_high.store(rev_rumble.high);

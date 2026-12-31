@@ -473,13 +473,16 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         (player && is_sane(b) && b.count <= kMaxGears) ? field<const float*>(gearbox, gb::kRatios) : nullptr;
     const bool table_ok = table != nullptr && pointer_ok(reinterpret_cast<std::uintptr_t>(table) & ~std::uintptr_t{7});
 
-    // Compute next-gear projected RPM preview for HUD whenever player gearbox is valid.
+    // Compute next-gear projected RPM preview and live ratio step for HUD & shift-point haptics.
     if (player && table_ok && b.engaged >= b.first && b.engaged + 1 < b.count) {
         const float cur_r = table[b.engaged];
         const float nxt_r = table[b.engaged + 1];
         s.next_gear_rpm.store(compute_next_gear_rpm(speed * kRadPerSecToRpm, cur_r, nxt_r));
+        const float step = (cur_r > 0.01f && nxt_r > 0.01f && nxt_r < cur_r) ? (nxt_r / cur_r) : 0.0f;
+        s.next_gear_ratio_step.store(step);
     } else if (player) {
         s.next_gear_rpm.store(0.0f);
+        s.next_gear_ratio_step.store(0.0f);
     }
 
     if (!act || !table_ok) {

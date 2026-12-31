@@ -76,16 +76,28 @@ struct RevLimiterHapticsInput {
     bool limiter_cutting = false;
     bool limiter_cut_phase = false;
     float dt_sec = 0.0f;
+    float next_gear_ratio_step = 0.0f;  // live next_ratio / cur_ratio in (0, 1); 0 when unknown or top gear
+    bool in_top_gear = false;           // true in highest forward gear (no upshift available)
 };
 
-// Progressive controller grip + right-trigger vibration when approaching redline (80..100% RPM)
-// plus a crisp periodic pulse once the rev limiter is reached (Hard/Soft/Stock).
+// Computes the per-car, per-gear optimal upshift RPM cue from live redline, live next-gear
+// ratio step (next_ratio / cur_ratio), and smoothed RPM climb rate (RPM/sec).
+// Wide gear steps (e.g. 1->2) rev closer to redline; close ratios (e.g. 5->6) shift slightly
+// earlier to stay in peak power; fast RPM climb rates add reaction lead-time. In top gear,
+// returns ref_rpm so only the actual rev limiter pulses.
+float compute_optimal_shift_cue_rpm(float ref_rpm, float next_gear_ratio_step, bool in_top_gear,
+                                    float rpm_rate_per_sec) noexcept;
+
+// Progressive controller grip + right-trigger vibration scaled per car and per gear to the
+// optimal upshift point, followed by a crisp shift-now pulse and Hard/Soft/Stock limiter bounce.
 struct RevLimiterHapticsState {
     float low = 0.0f;
     float high = 0.0f;
     float right_trigger = 0.0f;
     float pulse_phase = 0.0f;
     float stock_redline_sec = 0.0f;
+    float prev_rpm = 0.0f;
+    float rpm_rate_smooth = 0.0f;
 
     GripRumbleOut step(const RevLimiterHapticsInput& in) noexcept;
 
@@ -95,6 +107,8 @@ struct RevLimiterHapticsState {
         right_trigger = 0.0f;
         pulse_phase = 0.0f;
         stock_redline_sec = 0.0f;
+        prev_rpm = 0.0f;
+        rpm_rate_smooth = 0.0f;
     }
 };
 
