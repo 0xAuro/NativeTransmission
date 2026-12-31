@@ -1320,6 +1320,24 @@ InVehicle probe(double dt) {
                 s.haptic_right_trigger.store(hap.right_trigger);
                 const float shift_cut_cap = s.shift_throttle_cut_active.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
                 const float gas_cap = std::min({assist_cap_now, lim_cap, kb_cap, lc_cap, shift_cut_cap});
+                if (s.live_log.load(std::memory_order_relaxed) && (eff_gas >= 0.50f || staged_lc)) {
+                    static std::uint64_t last_drag_log_ms = 0;
+                    if (now_t >= last_drag_log_ms && (now_t - last_drag_log_ms) >= 100u) {
+                        last_drag_log_ms = now_t;
+                        MT_INFO(
+                            "drag-diag: mph=%.1f g=%d rpm=%.0f tq=%.1f gcap=%.2f tcs=%.2f lc=%.2f st=%d lrpm=%.0f "
+                            "lim=%d tcsA=%d escA=%d absA=%d slip=%.2f",
+                            static_cast<double>(speed * 2.2369363f), s.gear.load(std::memory_order_relaxed),
+                            static_cast<double>(s.rpm.load()), static_cast<double>(mid_hooks_last_engine_torque()),
+                            static_cast<double>(gas_cap), static_cast<double>(tcs_cap), static_cast<double>(lc_cap),
+                            staged_lc ? 1 : 0, static_cast<double>(launch_rpm),
+                            s.limiter_cutting.load(std::memory_order_relaxed) ? 1 : 0,
+                            s.tcs_active.load(std::memory_order_relaxed) ? 1 : 0,
+                            s.esc_active.load(std::memory_order_relaxed) ? 1 : 0,
+                            s.abs_active.load(std::memory_order_relaxed) ? 1 : 0,
+                            static_cast<double>(tcs_out.worst_slip));
+                    }
+                }
                 const float ret_floor = (s.manual.load(std::memory_order_relaxed) && !cur_rev_state &&
                                          !rolling_bwd_now && eff_brake <= kBrakeCancelNorm && gas_cap > 0.99f)
                                             ? std::clamp(s.rev_retention_floor.load(), 0.0f, 0.38f)
