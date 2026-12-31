@@ -63,6 +63,7 @@ struct GripRumbleOut {
     float low = 0.0f;            // 0..1.0 low-frequency grip motor demand
     float high = 0.0f;           // 0..1.0 high-frequency grip motor demand
     float right_trigger = 0.0f;  // 0..1.0 right impulse trigger demand (under throttle finger)
+    bool exclusive_rt = false;   // true during shift-now / limiter bounce: preempts slip hum for crisp troughs
 };
 
 struct RevLimiterHapticsInput {

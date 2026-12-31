@@ -223,26 +223,26 @@ ShiftPointWindow compute_shift_point_window(float top_rpm, float next_gear_ratio
         return {top_rpm * 0.92f, top_rpm, top_rpm};
     }
 
-    float opt_share = 0.96f;
+    float opt_share = 0.985f;
     if (std::isfinite(next_gear_ratio_step) && next_gear_ratio_step > 0.30f && next_gear_ratio_step < 0.99f) {
-        // Wide drop (1->2, step <= 0.60) revs to 98.5%; close drop (5->6, step >= 0.88) shifts at 93.0%.
+        // Wide drop (1->2, step <= 0.60) revs to 99.5%; close overdrive drop (step >= 0.88) shifts at 97.0%.
         const float t = std::clamp((next_gear_ratio_step - 0.60f) / (0.88f - 0.60f), 0.0f, 1.0f);
-        opt_share = 0.985f - 0.055f * t;
+        opt_share = 0.995f - 0.025f * t;
     }
     const float optimal_rpm = top_rpm * opt_share;
     const float rate =
         (std::isfinite(rpm_rate_per_sec) && rpm_rate_per_sec > 0.0f) ? std::min(rpm_rate_per_sec, 9000.0f) : 0.0f;
 
-    // Kinematic Time-To-Shift lookahead: 190 ms focused shift-now lead (2.5%..11% of redline)
-    // and 480 ms subtle pre-warning lead (7.5%..20% of redline).
-    constexpr float kShiftLeadSec = 0.19f;
-    constexpr float kPreLeadSec = 0.48f;
+    // Kinematic Time-To-Shift lookahead: 110 ms focused shift-now lead (1.5%..6.5% of redline)
+    // and 300 ms subtle pre-warning lead (5.0%..12.0% of redline).
+    constexpr float kShiftLeadSec = 0.11f;
+    constexpr float kPreLeadSec = 0.30f;
     const float shift_width =
-        std::clamp(std::max(top_rpm * 0.025f, rate * kShiftLeadSec), top_rpm * 0.025f, top_rpm * 0.11f);
-    const float pre_width = std::clamp(std::max({top_rpm * 0.075f, shift_width + top_rpm * 0.04f, rate * kPreLeadSec}),
-                                       top_rpm * 0.075f, top_rpm * 0.20f);
-    const float shift_start = std::max(top_rpm * 0.80f, optimal_rpm - shift_width);
-    const float pre_start = std::max(top_rpm * 0.72f, optimal_rpm - pre_width);
+        std::clamp(std::max(top_rpm * 0.015f, rate * kShiftLeadSec), top_rpm * 0.015f, top_rpm * 0.065f);
+    const float pre_width = std::clamp(std::max({top_rpm * 0.050f, shift_width + top_rpm * 0.030f, rate * kPreLeadSec}),
+                                       top_rpm * 0.050f, top_rpm * 0.120f);
+    const float shift_start = std::max(top_rpm * 0.88f, optimal_rpm - shift_width);
+    const float pre_start = std::max(top_rpm * 0.82f, optimal_rpm - pre_width);
     return {std::min(pre_start, shift_start), shift_start, optimal_rpm};
 }
 
@@ -349,9 +349,9 @@ GripRumbleOut RevLimiterHapticsState::step(const RevLimiterHapticsInput& in) noe
     if (low < 0.005f) low = 0.0f;
     if (high < 0.005f) high = 0.0f;
     if (right_trigger < 0.005f) right_trigger = 0.0f;
-    if (low == 0.0f && high == 0.0f && right_trigger == 0.0f) return {};
+    if (low == 0.0f && high == 0.0f && right_trigger == 0.0f) return {0.0f, 0.0f, 0.0f, tgt.snap};
 
-    return {std::clamp(low, 0.0f, 1.0f), std::clamp(high, 0.0f, 1.0f), std::clamp(right_trigger, 0.0f, 1.0f)};
+    return {std::clamp(low, 0.0f, 1.0f), std::clamp(high, 0.0f, 1.0f), std::clamp(right_trigger, 0.0f, 1.0f), tgt.snap};
 }
 
 }  // namespace mt
