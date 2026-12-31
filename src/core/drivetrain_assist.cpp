@@ -414,6 +414,39 @@ AssistOutput evaluate_driving_assists(AssistLevel tcs, AssistLevel esc, bool pow
     return out;
 }
 
+AbsOutput evaluate_abs(AssistLevel level, bool burnout_active, bool handbrake_held, float raw_lt,
+                       float forward_speed_ms, const WheelSpeeds& wheels) noexcept {
+    AbsOutput out{};
+    if (level == AssistLevel::Off || burnout_active || handbrake_held || !std::isfinite(raw_lt) || raw_lt <= 0.12f ||
+        !std::isfinite(forward_speed_ms) || std::fabs(forward_speed_ms) < 3.0f) {
+        return out;
+    }
+
+    // Sport ABS allows 18% peak braking slip (0.82 roll floor) for trail-braking feel;
+    // Full ABS holds a tight 11% slip window (0.89 roll floor) for maximum lateral & bike stability.
+    const float min_roll = (level == AssistLevel::Sport) ? 0.82f : 0.89f;
+    const float slip_thresh = 1.0f - min_roll;
+    out.armed = true;
+    out.min_roll_factor = min_roll;
+
+    const float abs_fwd = std::fabs(forward_speed_ms);
+    const std::size_t n = std::min<std::size_t>(wheels.sample_count, wheels.samples.size());
+    float worst = 0.0f;
+    for (std::size_t i = 0; i < n; ++i) {
+        const WheelSample& w = wheels.samples[i];
+        if (!w.valid || !w.grounded || !std::isfinite(w.rolling_mps)) continue;
+        const float road = (std::isfinite(w.longitudinal_mps) && std::fabs(w.longitudinal_mps) >= 1.0f)
+                               ? std::fabs(w.longitudinal_mps)
+                               : abs_fwd;
+        const float rolling = std::fabs(w.rolling_mps);
+        const float slip = std::clamp(std::max(0.0f, road - rolling) / std::max(0.5f, road), 0.0f, 1.0f);
+        worst = std::max(worst, slip);
+    }
+    out.worst_slip = worst;
+    out.active = (worst >= slip_thresh);
+    return out;
+}
+
 namespace {
 
 constexpr float kMphPerMps = 2.2369363f;

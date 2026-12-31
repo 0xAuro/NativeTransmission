@@ -1233,11 +1233,22 @@ InVehicle probe(double dt) {
                 }
                 s.on_slope.store(slope_now, std::memory_order_relaxed);
 
+                const bool abs_hb = s.user_handbrake.load(std::memory_order_relaxed) || kb_space_hb;
+                const float abs_fwd_spd = speed_vec_ok ? local_vy : (cur_rev_state ? -speed : speed);
+                const AbsOutput abs_out =
+                    evaluate_abs(static_cast<AssistLevel>(s.live_abs_mode.load(std::memory_order_relaxed)), bo.active,
+                                 abs_hb, eff_brake, abs_fwd_spd, wheels);
+                s.abs_active.store(abs_out.active, std::memory_order_relaxed);
+
                 WheelBrakeCmd wb{};
                 wb.gearbox = ecs.gearbox;
                 wb.engine = ecs.engine;
                 wb.vehicle_speed_ms = speed;
-                if (assist.brake_wheel_mask != 0) {
+                if (abs_out.armed) {
+                    wb.abs_active = true;
+                    wb.abs_min_roll_factor = abs_out.min_roll_factor;
+                    wb.forward_speed_ms = abs_fwd_spd;
+                } else if (assist.brake_wheel_mask != 0) {
                     wb.wheel_mask = assist.brake_wheel_mask;
                     wb.esc_strength = assist.brake_wheel_strength;
                 } else if (free_roll_eligible && speed_vec_ok && std::fabs(local_vy) > 0.04f) {
@@ -1344,6 +1355,7 @@ InVehicle probe(double dt) {
                 s.burnout_active.store(false, std::memory_order_relaxed);
                 s.tcs_active.store(false, std::memory_order_relaxed);
                 s.esc_active.store(false, std::memory_order_relaxed);
+                s.abs_active.store(false, std::memory_order_relaxed);
                 s.drift_assist_active.store(false, std::memory_order_relaxed);
                 s.drift_steer_scale.store(1.0f);
                 s.assist_throttle_cut.store(0.0f);

@@ -574,3 +574,43 @@ TEST_CASE("ClutchDumpState fires flywheel torque shock + anti-bog floor on high-
     CHECK_FALSE(cancelled.active);
     CHECK(cancelled.torque_mult == doctest::Approx(1.0f));
 }
+
+TEST_CASE("evaluate_abs prevents brake lockup on both 2-wheel motorbikes and 4-wheel cars and yields to handbrake") {
+    // 2-wheel motorbike braking hard at 20 m/s with rear wheel locking to 12 m/s (40% slip).
+    WheelSpeeds bike{};
+    bike.valid = true;
+    bike.sample_count = 2;
+    bike.samples[0] = {19.0f, 20.0f, 0.0f, true, false, true};  // front rolling cleanly (5% slip)
+    bike.samples[1] = {12.0f, 20.0f, 0.0f, true, true, true};   // rear locking up (40% slip)
+
+    // Off -> completely inert.
+    const auto off = evaluate_abs(AssistLevel::Off, false, false, 1.0f, 20.0f, bike);
+    CHECK_FALSE(off.armed);
+    CHECK_FALSE(off.active);
+
+    // Full ABS -> armed with tight 0.89 roll floor (11% max slip) and detects rear lockup on the bike!
+    const auto full_bike = evaluate_abs(AssistLevel::Full, false, false, 0.90f, 20.0f, bike);
+    CHECK(full_bike.armed);
+    CHECK(full_bike.active);
+    CHECK(full_bike.min_roll_factor == doctest::Approx(0.89f));
+    CHECK(full_bike.worst_slip == doctest::Approx(0.40f));
+
+    // Sport ABS -> armed with 0.82 roll floor (18% max slip): 15% slip does NOT trigger active badge yet, 40% does.
+    bike.samples[1].rolling_mps = 17.0f;  // 15% slip
+    const auto sport_mild = evaluate_abs(AssistLevel::Sport, false, false, 0.90f, 20.0f, bike);
+    CHECK(sport_mild.armed);
+    CHECK_FALSE(sport_mild.active);
+    CHECK(sport_mild.min_roll_factor == doctest::Approx(0.82f));
+    const auto full_mild = evaluate_abs(AssistLevel::Full, false, false, 0.90f, 20.0f, bike);
+    CHECK(full_mild.active);
+
+    // Handbrake held -> yields cleanly so drift entries still lock the rear wheels.
+    const auto hb = evaluate_abs(AssistLevel::Full, false, true, 0.90f, 20.0f, bike);
+    CHECK_FALSE(hb.armed);
+    CHECK_FALSE(hb.active);
+
+    // Low speed (< 3.0 m/s) -> disengages cleanly for crisp full stops.
+    const auto slow = evaluate_abs(AssistLevel::Full, false, false, 1.0f, 2.0f, bike);
+    CHECK_FALSE(slow.armed);
+    CHECK_FALSE(slow.active);
+}

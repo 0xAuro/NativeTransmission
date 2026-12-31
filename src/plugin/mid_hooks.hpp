@@ -20,6 +20,8 @@ struct WheelBrakeCmd {
     std::uintptr_t engine = 0;
     std::uint8_t wheel_mask = 0;  // bit0=FL, bit1=FR, bit2=RL, bit3=RR
     bool free_roll = false;       // Neutral / Clutch-In free-rolling wheel spin sync
+    bool abs_active = false;      // Per-wheel ABS anti-lockup floor (2-wheel bikes & 4-8 wheel cars)
+    float abs_min_roll_factor = 0.0f;
     float forward_speed_ms = 0.0f;
     float vehicle_speed_ms = 0.0f;
     float esc_strength = 0.0f;  // 0..1

@@ -263,6 +263,38 @@ void on_wheel_brake_seh(std::uintptr_t rsi, const WheelBrakeCmd& cmd) {
             }
             return;
         }
+        if (cmd.abs_active) {
+            if (count < 2 || count > 16) return;
+            const int limit = std::min(count, 8);
+            const float abs_fwd = std::fabs(cmd.forward_speed_ms);
+            if (abs_fwd < 2.5f) return;
+            const float roll_ratio = std::clamp(cmd.abs_min_roll_factor, 0.70f, 0.95f);
+            for (int i = 0; i < limit; ++i) {
+                const std::uintptr_t info = rd<std::uintptr_t>(fixed, 0x2e8 + 8 * static_cast<std::size_t>(i));
+                const std::uintptr_t wheel = rd<std::uintptr_t>(body, 0x1270 + 8 * static_cast<std::size_t>(i));
+                if (!ptr_ok(info) || !ptr_ok(wheel)) continue;
+                const float radius = rd<float>(info, 0x1290);
+                if (!(radius > 0.05f && radius < 4.0f)) continue;
+                if (rd<std::uint32_t>(info, 0xa0) == 0u) continue;
+                const float cur_omega = rd<float>(wheel, 0x14);
+                const float cur_drive = rd<float>(wheel, 0x0c);
+                const float floor_mag = (abs_fwd * roll_ratio) / radius;
+                if (cmd.forward_speed_ms > 0.0f) {
+                    if (cur_omega < floor_mag) {
+                        *reinterpret_cast<float*>(wheel + 0x14) = floor_mag;
+                        if (cur_drive < 0.0f) *reinterpret_cast<float*>(wheel + 0x0c) = 0.0f;
+                        if (info != wheel) *reinterpret_cast<float*>(info + 0x14) = floor_mag;
+                    }
+                } else {
+                    if (cur_omega > -floor_mag) {
+                        *reinterpret_cast<float*>(wheel + 0x14) = -floor_mag;
+                        if (cur_drive > 0.0f) *reinterpret_cast<float*>(wheel + 0x0c) = 0.0f;
+                        if (info != wheel) *reinterpret_cast<float*>(info + 0x14) = -floor_mag;
+                    }
+                }
+            }
+            return;
+        }
         if (count < 4) return;
         for (unsigned i = 0; i < 4; ++i) {
             if ((cmd.wheel_mask & (1u << i)) == 0) continue;
@@ -294,8 +326,8 @@ void on_wheel_brake(SafetyHookContext& ctx) {
     g_brake_lock.clear(std::memory_order_release);
 
     const std::uint64_t now = GetTickCount64();
-    if ((!cmd.free_roll && cmd.wheel_mask == 0) || cmd.gearbox == 0 || cmd.engine == 0 || now < cmd.stamp_ms ||
-        (now - cmd.stamp_ms) > 120u) {
+    if ((!cmd.free_roll && !cmd.abs_active && cmd.wheel_mask == 0) || cmd.gearbox == 0 || cmd.engine == 0 ||
+        now < cmd.stamp_ms || (now - cmd.stamp_ms) > 120u) {
         return;
     }
     on_wheel_brake_seh(ctx.rsi, cmd);
@@ -1394,7 +1426,7 @@ void mid_hooks_set_chassis_physics(bool tyre_heat_on, bool rear_steer_on, std::u
 }
 
 void mid_hooks_set_wheel_brake(const WheelBrakeCmd& cmd) {
-    if ((!cmd.free_roll && cmd.wheel_mask == 0) || cmd.gearbox == 0 || cmd.engine == 0) {
+    if ((!cmd.free_roll && !cmd.abs_active && cmd.wheel_mask == 0) || cmd.gearbox == 0 || cmd.engine == 0) {
         g_brake_active.store(false, std::memory_order_relaxed);
         return;
     }

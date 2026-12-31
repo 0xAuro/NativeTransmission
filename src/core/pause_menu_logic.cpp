@@ -553,6 +553,10 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Stability Control (ESC)", "ELECTRONIC STABILITY CONTROL",
       "Detects oversteer slides and brakes the outer front wheel to stabilize.",
       "Sport: high slip threshold | Full: strict yaw correction.", "", false, false, true}},
+    {PauseRow::AbsMode,
+     {"Anti-Lock Brakes (ABS)", "ANTI-LOCK BRAKES (CARS & BIKES)",
+      "Prevents per-wheel brake lockup on both 4-wheel cars and 2-wheel motorbikes.",
+      "Sport: 18% peak slip (trail-braking) | Full: 11% tight grip. Yields to handbrake.", "", false, false, true}},
     {PauseRow::DriftAssist,
      {"Look-Ahead Drift Assist", "LOOK-AHEAD DRIFT ASSIST",
       "Tracks body slip rate (+0.25s look-ahead) above 25 MPH to keep slides from spinning out.",
@@ -1412,6 +1416,9 @@ bool reset_single_pause_row(Config& cfg, PauseRow row) {
         case PauseRow::EscMode:
             cfg.esc_mode = def.esc_mode;
             return true;
+        case PauseRow::AbsMode:
+            cfg.abs_mode = def.abs_mode;
+            return true;
         case PauseRow::DriftAssist:
             cfg.drift_assist = def.drift_assist;
             return true;
@@ -1621,6 +1628,9 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
         case PauseRow::EscMode:
             cfg.esc_mode = cycle_enum(cfg.esc_mode, dir, 3);
             return true;
+        case PauseRow::AbsMode:
+            cfg.abs_mode = cycle_enum(cfg.abs_mode, dir, 3);
+            return true;
         case PauseRow::DriftAssist:
             cfg.drift_assist = cycle_enum(cfg.drift_assist, dir, 4);
             return true;
@@ -1816,10 +1826,10 @@ std::vector<PauseRow> PauseMenuState::visible_rows() const {
             append_exhaust_rows(cfg, rows);
             break;
         case PauseTab::Assists:
-            rows.insert(rows.end(),
-                        {PauseRow::TcsMode, PauseRow::EscMode, PauseRow::DriftAssist, PauseRow::TriggerGripFeedback,
-                         PauseRow::RevLimiterVibration, PauseRow::PowerSlideProtection, PauseRow::AutoClutchArmed,
-                         PauseRow::AutoSwitchWeaponManual, PauseRow::StallEngine, PauseRow::EngineDamage});
+            rows.insert(rows.end(), {PauseRow::TcsMode, PauseRow::EscMode, PauseRow::AbsMode, PauseRow::DriftAssist,
+                                     PauseRow::TriggerGripFeedback, PauseRow::RevLimiterVibration,
+                                     PauseRow::PowerSlideProtection, PauseRow::AutoClutchArmed,
+                                     PauseRow::AutoSwitchWeaponManual, PauseRow::StallEngine, PauseRow::EngineDamage});
             if (cfg.engine_damage) rows.push_back(PauseRow::EngineDamageScale);
             rows.push_back(PauseRow::TruckRangeSplitter);
             rows.push_back(PauseRow::JakeBrake);
@@ -2097,6 +2107,8 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
             return {static_cast<std::size_t>(cfg.tcs_mode) + 1, 3};
         case PauseRow::EscMode:
             return {static_cast<std::size_t>(cfg.esc_mode) + 1, 3};
+        case PauseRow::AbsMode:
+            return {static_cast<std::size_t>(cfg.abs_mode) + 1, 3};
         case PauseRow::DriftAssist:
             return {static_cast<std::size_t>(cfg.drift_assist) + 1, 4};
         case PauseRow::TriggerGripFeedback:
@@ -2416,6 +2428,8 @@ std::string format_system_label(const Config& cfg, PauseRow row, bool is_gamepad
             return assist_label(cfg.tcs_mode);
         case PauseRow::EscMode:
             return assist_label(cfg.esc_mode);
+        case PauseRow::AbsMode:
+            return assist_label(cfg.abs_mode);
         case PauseRow::DriftAssist:
             return drift_assist_label(cfg.drift_assist);
         case PauseRow::TriggerGripFeedback:
@@ -2561,6 +2575,7 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
 void append_hud_and_system_ini_updates(const Config& c, std::vector<std::pair<std::string_view, std::string>>& u) {
     u.emplace_back("tcs_mode", ini_assist(c.tcs_mode));
     u.emplace_back("esc_mode", ini_assist(c.esc_mode));
+    u.emplace_back("abs_mode", ini_assist(c.abs_mode));
     u.emplace_back("drift_assist", ini_drift_assist(c.drift_assist));
     u.emplace_back("trigger_grip_feedback", ini_trigger_feedback(c.trigger_grip_feedback));
     u.emplace_back("rev_limiter_vibration", ini_trigger_feedback(c.rev_limiter_vibration));

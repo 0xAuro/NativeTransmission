@@ -764,6 +764,7 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         if (s.burnout_active.load(kRelaxed)) w.append_badge("BURNOUT ");
         if (s.tcs_active.load(kRelaxed)) w.append_badge("TCS ");
         if (s.esc_active.load(kRelaxed)) w.append_badge("ESC ");
+        if (s.abs_active.load(kRelaxed)) w.append_badge("ABS ");
         if (s.jake_active.load(kRelaxed)) w.append_badge("JAKE ");
         if (s.kb_soft_active.load(kRelaxed)) w.append_badge("SOFT ");
         if (s.temp_manual_gear.load(kRelaxed) > 0) w.append_badge("D-MAN ");

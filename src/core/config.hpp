@@ -97,6 +97,7 @@ struct Config {
     // Driving assists & heavy trucks
     AssistLevel tcs_mode = AssistLevel::Off;                // traction control: off, sport, full
     AssistLevel esc_mode = AssistLevel::Off;                // electronic stability control: off, sport, full
+    AssistLevel abs_mode = AssistLevel::Off;                // anti-lock brakes (cars & motorbikes): off, sport, full
     DriftAssistLevel drift_assist = DriftAssistLevel::Off;  // look-ahead drift assist: off, light, balanced, strong
     TriggerFeedbackMode trigger_grip_feedback =
         TriggerFeedbackMode::Off;  // controller trigger tire-slip / TCS / ABS haptics: off, subtle, realistic, strong

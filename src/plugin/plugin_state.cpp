@@ -137,6 +137,7 @@ void set_config(const Config& c) {
     g_shared.live_exhaust_smoke.store(static_cast<std::uint8_t>(c.exhaust_smoke), std::memory_order_relaxed);
     g_shared.live_tcs_mode.store(static_cast<std::uint8_t>(c.tcs_mode), std::memory_order_relaxed);
     g_shared.live_esc_mode.store(static_cast<std::uint8_t>(c.esc_mode), std::memory_order_relaxed);
+    g_shared.live_abs_mode.store(static_cast<std::uint8_t>(c.abs_mode), std::memory_order_relaxed);
     g_shared.live_drift_assist.store(static_cast<std::uint8_t>(c.drift_assist), std::memory_order_relaxed);
     g_shared.live_trigger_grip_feedback.store(static_cast<std::uint8_t>(c.trigger_grip_feedback),
                                               std::memory_order_relaxed);

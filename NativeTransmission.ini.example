@@ -139,9 +139,10 @@ exhaust_smoke = off
 
 ; --- Assists, Realism & Heavy Trucks ------------------------------------------
 
-; Traction control (TCS) and Electronic stability control (ESC): off, sport, or full.
+; Traction control (TCS), Electronic stability control (ESC), and Anti-lock brakes (ABS): off, sport, or full.
 tcs_mode = off
 esc_mode = off
+abs_mode = off
 
 ; Look-Ahead Drift Assist: off, light, balanced, or strong.
 drift_assist = off
