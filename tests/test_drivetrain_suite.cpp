@@ -531,3 +531,46 @@ TEST_CASE("compute_exhaust_volume_db applies manual open valves and enforces 8.0
     CHECK(compute_exhaust_volume_db(true, false, false, 8.0f, false, true, true) == doctest::Approx(8.0f));
     CHECK(compute_exhaust_volume_db(true, false, false, 8.0f, true, true, true) == doctest::Approx(8.0f));
 }
+
+TEST_CASE("ClutchDumpState fires flywheel torque shock + anti-bog floor on high-RPM dump and skips gentle takeoffs") {
+    ClutchDumpState d;
+    constexpr float kTopRpm = 8000.0f;
+
+    // 1. Gentle low-RPM takeoff (2000 RPM < 40% redline): must NOT dump (keeps soft progressive bite).
+    (void)d.step(true, true, false, 0.40f, 0.0f, 0.0f, 2000.0f, kTopRpm, 0.016f, 1000u);
+    const auto gentle = d.step(true, false, false, 0.40f, 0.0f, 0.0f, 1800.0f, kTopRpm, 0.016f, 1016u);
+    CHECK_FALSE(gentle.active);
+    CHECK_FALSE(gentle.instant_lockup);
+    CHECK(gentle.torque_mult == doctest::Approx(1.0f));
+    CHECK(gentle.target_engine_rpm == 0.0f);
+
+    // 2. High-RPM standing clutch dump (7200 RPM + WOT): instant lockup, strong torque shock, anti-bog RPM floor.
+    (void)d.step(true, true, false, 1.0f, 0.0f, 0.0f, 7200.0f, kTopRpm, 0.016f, 2000u);
+    const auto hit = d.step(true, false, false, 1.0f, 0.0f, 0.0f, 2500.0f, kTopRpm, 0.016f, 2016u);
+    CHECK(hit.active);
+    CHECK(hit.instant_lockup);
+    CHECK(hit.torque_mult > 1.70f);
+    CHECK(hit.target_engine_rpm > 5000.0f);
+
+    // Decays smoothly over time and expires cleanly after duration (~380 ms).
+    const auto mid = d.step(true, false, false, 1.0f, 0.0f, 5.0f, 4000.0f, kTopRpm, 0.016f, 2200u);
+    CHECK(mid.active);
+    CHECK(mid.torque_mult < hit.torque_mult);
+    CHECK(mid.torque_mult > 1.0f);
+    const auto done = d.step(true, false, false, 1.0f, 0.0f, 12.0f, 5500.0f, kTopRpm, 0.016f, 2450u);
+    CHECK_FALSE(done.active);
+    CHECK(done.torque_mult == doctest::Approx(1.0f));
+
+    // 3. Rolling 2nd-gear clutch-kick (18 m/s): fires torque shock without standing RPM floor.
+    (void)d.step(true, true, false, 1.0f, 0.0f, 18.0f, 6800.0f, kTopRpm, 0.016f, 3000u);
+    const auto kick = d.step(true, false, false, 1.0f, 0.0f, 18.0f, 5000.0f, kTopRpm, 0.016f, 3016u);
+    CHECK(kick.active);
+    CHECK(kick.instant_lockup);
+    CHECK(kick.torque_mult > 1.50f);
+    CHECK(kick.target_engine_rpm == 0.0f);
+
+    // 4. Lifting off throttle or braking cancels an active dump immediately.
+    const auto cancelled = d.step(true, false, false, 0.10f, 0.0f, 18.0f, 5000.0f, kTopRpm, 0.016f, 3050u);
+    CHECK_FALSE(cancelled.active);
+    CHECK(cancelled.torque_mult == doctest::Approx(1.0f));
+}
