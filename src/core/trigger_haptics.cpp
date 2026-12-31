@@ -240,10 +240,15 @@ ShiftPointWindow compute_shift_point_window(float top_rpm, float next_gear_ratio
         const float t = std::clamp((next_gear_ratio_step - 0.60f) / (0.88f - 0.60f), 0.0f, 1.0f);
         opt_share = 0.995f - 0.010f * t;
     }
+    const float s = std::isfinite(gear_shortness) ? std::clamp(gear_shortness, 0.0f, 1.0f) : 0.0f;
+    // Tall pre-top overdrive gears (s < 0.20, e.g. 6th of 7) naturally stretch ~3-4% further past
+    // lower-gear redline under high-speed inertia before the governor catches; leaves Gears 1-5 untouched.
+    if (s > 0.0f && s < 0.20f) {
+        opt_share += 0.070f * ((0.20f - s) / 0.20f);
+    }
     const float optimal_rpm = top_rpm * opt_share;
     const float rate =
         (std::isfinite(rpm_rate_per_sec) && rpm_rate_per_sec > 0.0f) ? std::min(rpm_rate_per_sec, 9000.0f) : 0.0f;
-    const float s = std::isfinite(gear_shortness) ? std::clamp(gear_shortness, 0.0f, 1.0f) : 0.0f;
 
     // Transmission-agnostic gear-ratio lead scaling:
     // Short lower gears (s -> 1.0) get up to 380 ms reaction lead (26% max cap) for rapid WOT pulls;
