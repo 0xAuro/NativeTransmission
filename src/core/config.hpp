@@ -20,7 +20,7 @@ enum class SpeedUnit : std::uint8_t { Kmh, Mph };
 enum class TempUnit : std::uint8_t { Celsius = 0, Fahrenheit = 1 };
 enum class StartMode : std::uint8_t { NativeAuto = 0, RealAuto = 1, Manual = 2 };
 
-enum class StartGear : std::uint8_t { First = 0, Neutral = 1, Park = 2 };
+enum class StartGear : std::uint8_t { First = 0, Neutral = 1, Park = 2, Sport = 3 };
 enum class RevLimiterMode : std::uint8_t { Stock = 0, Soft = 1, Hard = 2 };
 enum class EngineBrakeMode : std::uint8_t { Off = 0, Normal = 1, Strong = 2 };
 enum class LaunchMode : std::uint8_t { Off = 0, Classic = 1, Sport = 2, Aggressive = 3 };
@@ -48,10 +48,11 @@ struct Config {
     bool reverse_lockout_moving = true;            // prevent downshifting from 1st into Reverse while rolling forward
     bool auto_park_service_menu =
         false;  // opt-in: auto-shift into Park when opening a service menu while stopped in Real Auto or Manual
-    StartGear start_gear = StartGear::First;  // gear selected when entering manual mode: first, neutral, park
-    bool require_clutch_to_shift = false;     // manual shift without clutch guard
-    float clutch_bite = 0.35f;                // 0.10..0.90 progressive clutch engagement bite point
-    bool rev_retention = true;                // preserve engine momentum across shifts and launches
+    StartGear start_gear =
+        StartGear::First;                  // gear selected when entering Manual/Real Auto: first, neutral, park, sport
+    bool require_clutch_to_shift = false;  // manual shift without clutch guard
+    float clutch_bite = 0.35f;             // 0.10..0.90 progressive clutch engagement bite point
+    bool rev_retention = true;             // preserve engine momentum across shifts and launches
     RevLimiterMode rev_limiter = RevLimiterMode::Stock;     // stock, soft, hard
     EngineBrakeMode engine_braking = EngineBrakeMode::Off;  // off, normal, strong
     bool auto_fast_shifts = false;                          // quicker shift timing in automatic mode

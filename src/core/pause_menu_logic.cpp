@@ -333,10 +333,10 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "In Real Auto, tap shifts R/N/D, hold Shift Down while stopped for Park (P), and LT only brakes.", "", false,
       true, false}},
     {PauseRow::StartGear,
-     {"Start Gear", "START GEAR (1ST / NEUTRAL / PARK)",
-      "Gear selected when entering Manual or Real Auto: 1st, Neutral (N), or Park (P).",
-      "In Neutral (N) you can rev freely with smooth audio pitch and roll on slopes; press N on keyboard "
-      "anytime.",
+     {"Start Gear", "START GEAR (1ST / NEUTRAL / PARK / SPORT)",
+      "Gear selected when entering Manual or Real Auto: 1st, Neutral (N), Park (P), or Sport (S).",
+      "Sport (S) starts Real Auto directly in Sport mode and automatically falls back to 1st / Drive when Sport "
+      "mode is off or in Manual.",
       "", false, false, true}},
     {PauseRow::RequireClutchToShift,
      {"Require Clutch to Shift", "REQUIRE CLUTCH TO SHIFT",
@@ -1592,7 +1592,7 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
             cfg.start_manual = (cfg.start_mode == StartMode::Manual);
             return true;
         case PauseRow::StartGear:
-            cfg.start_gear = cycle_enum(cfg.start_gear, dir, 3);
+            cfg.start_gear = cycle_enum(cfg.start_gear, dir, 4);
             return true;
         case PauseRow::EngineBraking:
             cfg.engine_braking = cycle_enum(cfg.engine_braking, dir, 3);
@@ -2078,7 +2078,7 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
         case PauseRow::StartManual:
             return {static_cast<std::size_t>(cfg.start_mode) + 1, 3};
         case PauseRow::StartGear:
-            return {static_cast<std::size_t>(cfg.start_gear) + 1, 3};
+            return {static_cast<std::size_t>(cfg.start_gear) + 1, 4};
         case PauseRow::EngineBraking:
             return {static_cast<std::size_t>(cfg.engine_braking) + 1, 3};
         case PauseRow::LaunchControl:
@@ -2289,7 +2289,8 @@ const char* start_mode_label(StartMode m) {
 
 const char* start_gear_label(StartGear g) {
     if (g == StartGear::First) return "1st";
-    return g == StartGear::Neutral ? "Neutral" : "Park";
+    if (g == StartGear::Neutral) return "Neutral";
+    return g == StartGear::Park ? "Park" : "Sport (S)";
 }
 
 const char* engine_brake_label(EngineBrakeMode m) {
@@ -2499,9 +2500,11 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     u.emplace_back("auto_downshift_first", ini_bool(c.auto_downshift_first));
     u.emplace_back("reverse_lockout_moving", ini_bool(c.reverse_lockout_moving));
     u.emplace_back("auto_park_service_menu", ini_bool(c.auto_park_service_menu));
-    u.emplace_back("start_gear", c.start_gear == StartGear::First
-                                     ? "first"
-                                     : (c.start_gear == StartGear::Neutral ? "neutral" : "park"));
+    u.emplace_back(
+        "start_gear",
+        c.start_gear == StartGear::First
+            ? "first"
+            : (c.start_gear == StartGear::Neutral ? "neutral" : (c.start_gear == StartGear::Park ? "park" : "sport")));
     u.emplace_back("require_clutch_to_shift", ini_bool(c.require_clutch_to_shift));
     u.emplace_back("clutch_bite", fmt_fixed2(c.clutch_bite));
     u.emplace_back("rev_retention", ini_bool(c.rev_retention));

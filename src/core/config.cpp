@@ -402,9 +402,9 @@ KeyMatch apply_drivetrain_enum_key(Config& cfg, std::string_view key, std::strin
     }
     if (key == "start_gear") {
         static constexpr std::pair<std::string_view, StartGear> kMap[] = {
-            {"first", StartGear::First},     {"1", StartGear::First},   {"1st", StartGear::First},
-            {"neutral", StartGear::Neutral}, {"n", StartGear::Neutral}, {"park", StartGear::Park},
-            {"p", StartGear::Park},
+            {"first", StartGear::First},     {"1", StartGear::First},     {"1st", StartGear::First},
+            {"neutral", StartGear::Neutral}, {"n", StartGear::Neutral},   {"park", StartGear::Park},
+            {"p", StartGear::Park},          {"sport", StartGear::Sport}, {"s", StartGear::Sport},
         };
         return parse_enum_table(cfg.start_gear, v, kMap);
     }
@@ -701,7 +701,8 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Automatically shift into Park when opening a gas station or service menu while stopped (Real Auto / Manual).\n"
      "auto_park_service_menu = false"},
     {"start_gear",
-     "; Gear selected when entering manual mode: first, neutral, or park.\n"
+     "; Gear selected when entering Manual or Real Auto: first, neutral, park, or sport (falls back to 1st/Drive if "
+     "Sport mode is off).\n"
      "start_gear = first"},
     {"require_clutch_to_shift",
      "; Refuse manual gear shifts unless the clutch is held.\n"
