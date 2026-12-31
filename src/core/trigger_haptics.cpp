@@ -216,8 +216,18 @@ TriggerHapticsOut TriggerHapticsController::step(TriggerFeedbackMode mode, bool 
     return {std::clamp(left * gain, 0.0f, 0.60f), std::clamp(right * gain, 0.0f, 0.60f)};
 }
 
+float compute_gear_shortness(float cur_ratio, float first_ratio, float top_ratio) noexcept {
+    if (!std::isfinite(cur_ratio) || !std::isfinite(first_ratio) || !std::isfinite(top_ratio)) return 0.0f;
+    if (cur_ratio <= 0.01f || first_ratio <= 0.01f || top_ratio <= 0.01f || first_ratio <= top_ratio * 1.05f) {
+        return 0.0f;
+    }
+    const float span = std::log(first_ratio / top_ratio);
+    if (span <= 1e-4f) return 0.0f;
+    return std::clamp(std::log(cur_ratio / top_ratio) / span, 0.0f, 1.0f);
+}
+
 ShiftPointWindow compute_shift_point_window(float top_rpm, float next_gear_ratio_step, bool in_top_gear,
-                                            float rpm_rate_per_sec) noexcept {
+                                            float rpm_rate_per_sec, float gear_shortness) noexcept {
     if (!std::isfinite(top_rpm) || top_rpm <= 100.0f) return {};
     if (in_top_gear) {
         return {top_rpm * 0.92f, top_rpm, top_rpm};
@@ -232,19 +242,22 @@ ShiftPointWindow compute_shift_point_window(float top_rpm, float next_gear_ratio
     const float optimal_rpm = top_rpm * opt_share;
     const float rate =
         (std::isfinite(rpm_rate_per_sec) && rpm_rate_per_sec > 0.0f) ? std::min(rpm_rate_per_sec, 9000.0f) : 0.0f;
+    const float s = std::isfinite(gear_shortness) ? std::clamp(gear_shortness, 0.0f, 1.0f) : 0.0f;
 
-    // Kinematic Time-To-Shift lookahead: 180 ms focused shift-now lead (1.5%..18.0% of redline)
-    // and 360 ms subtle pre-warning lead (5.0%..22.0% of redline).
-    // Fast lower gears (1-3, 3000-7500 RPM/s) get a clean ~180 ms reaction window before redline,
-    // while slow high gears (5-6, <800 RPM/s) stay razor-tight at the 1.5% floor.
-    constexpr float kShiftLeadSec = 0.18f;
-    constexpr float kPreLeadSec = 0.36f;
+    // Transmission-agnostic gear-ratio lead scaling:
+    // Short lower gears (s -> 1.0) get up to 300 ms reaction lead (24% max cap) for rapid WOT pulls;
+    // tall higher gears (s -> 0.0) tighten to 150 ms lead (12% max cap, 1.5% floor).
+    const float shift_lead_sec = 0.15f + 0.15f * s;
+    const float pre_lead_sec = 0.32f + 0.18f * s;
+    const float shift_max_frac = 0.12f + 0.12f * s;
+    const float pre_max_frac = 0.16f + 0.12f * s;
     const float shift_width =
-        std::clamp(std::max(top_rpm * 0.015f, rate * kShiftLeadSec), top_rpm * 0.015f, top_rpm * 0.180f);
-    const float pre_width = std::clamp(std::max({top_rpm * 0.050f, shift_width + top_rpm * 0.030f, rate * kPreLeadSec}),
-                                       top_rpm * 0.050f, top_rpm * 0.220f);
-    const float shift_start = std::max(top_rpm * 0.78f, optimal_rpm - shift_width);
-    const float pre_start = std::max(top_rpm * 0.72f, optimal_rpm - pre_width);
+        std::clamp(std::max(top_rpm * 0.015f, rate * shift_lead_sec), top_rpm * 0.015f, top_rpm * shift_max_frac);
+    const float pre_width =
+        std::clamp(std::max({top_rpm * 0.050f, shift_width + top_rpm * 0.030f, rate * pre_lead_sec}), top_rpm * 0.050f,
+                   top_rpm * pre_max_frac);
+    const float shift_start = std::max(top_rpm * (0.84f - 0.10f * s), optimal_rpm - shift_width);
+    const float pre_start = std::max(top_rpm * (0.78f - 0.10f * s), optimal_rpm - pre_width);
     return {std::min(pre_start, shift_start), shift_start, optimal_rpm};
 }
 
@@ -401,8 +414,8 @@ GripRumbleOut RevLimiterHapticsState::step(const RevLimiterHapticsInput& in) noe
     const float eval_rpm = std::min(rpm_smooth + rpm_rate_smooth * 0.035f, rpm_med + 150.0f);
     const float effective_ceil =
         update_effective_ceiling(in, rpm_smooth, rpm_rate_signed, learned_ceiling_rpm, learned_top_rpm);
-    const ShiftPointWindow win =
-        compute_shift_point_window(effective_ceil, in.next_gear_ratio_step, in.in_top_gear, rpm_rate_smooth);
+    const ShiftPointWindow win = compute_shift_point_window(effective_ceil, in.next_gear_ratio_step, in.in_top_gear,
+                                                            rpm_rate_smooth, in.gear_shortness);
 
     // Hold the shift-now cue for 220 ms once entered on throttle so brief physics dips or
     // acceleration tapering near redline never cause the cue to blip off mid-pull, while

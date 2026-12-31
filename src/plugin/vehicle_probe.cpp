@@ -1398,6 +1398,7 @@ InVehicle probe(double dt) {
                 rhi.limiter_cut_phase = s.limiter_cut_phase.load(std::memory_order_relaxed);
                 rhi.dt_sec = dt_f;
                 rhi.next_gear_ratio_step = s.next_gear_ratio_step.load();
+                rhi.gear_shortness = s.gear_ratio_shortness.load();
                 rhi.in_top_gear = s.in_top_gear.load(std::memory_order_relaxed);
                 rhi.gear = s.gear.load(std::memory_order_relaxed);
                 const bool has_turbo = resolve_turbo_fitted(g_cached_veh_factory_turbo, g_cached_veh_induction_modded);
@@ -1418,8 +1419,9 @@ InVehicle probe(double dt) {
                     if (now_t >= last_shift_log_ms && (now_t - last_shift_log_ms) >= 75u) {
                         last_shift_log_ms = now_t;
                         const float eff_ceil = std::max(rhi.top_rpm, g_rev_haptics.learned_ceiling_rpm);
-                        const ShiftPointWindow win = compute_shift_point_window(
-                            eff_ceil, rhi.next_gear_ratio_step, rhi.in_top_gear, g_rev_haptics.rpm_rate_smooth);
+                        const ShiftPointWindow win =
+                            compute_shift_point_window(eff_ceil, rhi.next_gear_ratio_step, rhi.in_top_gear,
+                                                       g_rev_haptics.rpm_rate_smooth, rhi.gear_shortness);
                         MT_INFO(
                             "haptics-shift: g=%d rpm=%.0f sm=%.0f top=%.0f ceil=%.0f tq=%.1f rate=%.0f step=%.3f "
                             "pre=%.0f shift=%.0f opt=%.0f rt=%.2f excl=%d cut=%d",

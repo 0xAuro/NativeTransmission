@@ -225,10 +225,22 @@ TEST_CASE("compute_shift_point_window adapts to gear ratio step, acceleration ra
     // Slow pull keeps shift-now zone razor-tight (1.5% = 120 RPM below optimal).
     CHECK(wide.optimal_rpm - wide.shift_start_rpm == doctest::Approx(kRedline * 0.015f));
 
-    // Fast pull (4500 RPM/s, e.g. 2nd gear WOT) opens shift-now zone ~180 ms ahead (~810 RPM lead).
-    const auto fast = compute_shift_point_window(kRedline, 0.58f, false, 4500.0f);
-    CHECK(fast.shift_start_rpm < wide.shift_start_rpm - 600.0f);
-    CHECK(fast.optimal_rpm - fast.shift_start_rpm == doctest::Approx(4500.0f * 0.18f));
+    // Fast pull (4500 RPM/s) scales lead dynamically with transmission-agnostic gear_shortness:
+    // tall gear (shortness=0.0) uses 150 ms lead; short 1st gear (shortness=1.0) uses 300 ms lead.
+    const auto fast_tall = compute_shift_point_window(kRedline, 0.58f, false, 4500.0f, 0.0f);
+    const auto fast_short = compute_shift_point_window(kRedline, 0.58f, false, 4500.0f, 1.0f);
+    CHECK(fast_tall.optimal_rpm - fast_tall.shift_start_rpm == doctest::Approx(4500.0f * 0.15f));
+    CHECK(fast_short.optimal_rpm - fast_short.shift_start_rpm == doctest::Approx(4500.0f * 0.30f));
+    CHECK(fast_short.shift_start_rpm < fast_tall.shift_start_rpm - 500.0f);
+
+    // Log-normalized gear shortness is 1.0 in 1st gear, 0.0 in top gear, and invariant to final-drive scaling.
+    CHECK(compute_gear_shortness(3.40f, 3.40f, 0.72f) == doctest::Approx(1.0f));
+    CHECK(compute_gear_shortness(0.72f, 3.40f, 0.72f) == doctest::Approx(0.0f));
+    const float g3 = compute_gear_shortness(1.73f, 3.40f, 0.72f);
+    const float g3_scaled = compute_gear_shortness(1.73f * 1.5f, 3.40f * 1.5f, 0.72f * 1.5f);
+    CHECK(g3 > 0.45f);
+    CHECK(g3 < 0.65f);
+    CHECK(g3 == doctest::Approx(g3_scaled));
 
     // Top gear (no next gear) never cues an early shift; ramps only above 92% into redline.
     const auto top = compute_shift_point_window(kRedline, 0.88f, true, 4000.0f);
