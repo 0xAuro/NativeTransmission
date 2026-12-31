@@ -21,6 +21,7 @@
 #include "plugin/host_log.hpp"
 #include "plugin/mid_hooks.hpp"
 #include "plugin/plugin_state.hpp"
+#include "plugin/sdl_rumble_bridge.hpp"
 #include "plugin/vehicle_ecs.hpp"
 #include "plugin/vise_util.hpp"
 
@@ -152,6 +153,15 @@ void pad_stop_control_shake() {
 
 void update_pad_shake(const SharedState& s, float low, float high, std::uint64_t now_t) {
     if (s.direct_rumble_backend.load(std::memory_order_relaxed)) {
+        if (g_pad_shake_active) {
+            pad_stop_control_shake();
+            g_pad_shake_active = false;
+        }
+        return;
+    }
+    const float hlt = s.haptic_left_trigger.load();
+    const float hrt = s.haptic_right_trigger.load();
+    if (sdl_rumble_bridge_update(low, high, hlt, hrt, now_t)) {
         if (g_pad_shake_active) {
             pad_stop_control_shake();
             g_pad_shake_active = false;
@@ -1721,6 +1731,7 @@ void vehicle_probe_install(const vise_host_api_v1* host) {
 void vehicle_probe_shutdown(const vise_host_api_v1* host) {
     // Note: during host shutdown (state_ == stopping), invoke_native returns VISE_ERR_UNAVAILABLE,
     // so release_brake_hold() best-efforts when available and clears all local state cleanly.
+    sdl_rumble_bridge_shutdown();
     release_brake_hold();
     g_cached_veh_lo = 0;
     g_cached_veh_hi = 0;
