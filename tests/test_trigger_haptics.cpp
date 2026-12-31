@@ -225,10 +225,10 @@ TEST_CASE("compute_shift_point_window adapts to gear ratio step, acceleration ra
     // Slow pull keeps shift-now zone razor-tight (1.5% = 120 RPM below optimal).
     CHECK(wide.optimal_rpm - wide.shift_start_rpm == doctest::Approx(kRedline * 0.015f));
 
-    // Fast pull (4500 RPM/s, e.g. 1st gear WOT) opens shift-now zone ~110 ms ahead (~495 RPM lead).
+    // Fast pull (4500 RPM/s, e.g. 1st gear WOT) opens shift-now zone ~160 ms ahead (~720 RPM lead).
     const auto fast = compute_shift_point_window(kRedline, 0.58f, false, 4500.0f);
-    CHECK(fast.shift_start_rpm < wide.shift_start_rpm - 300.0f);
-    CHECK(fast.optimal_rpm - fast.shift_start_rpm == doctest::Approx(4500.0f * 0.11f));
+    CHECK(fast.shift_start_rpm < wide.shift_start_rpm - 500.0f);
+    CHECK(fast.optimal_rpm - fast.shift_start_rpm == doctest::Approx(4500.0f * 0.16f));
 
     // Top gear (no next gear) never cues an early shift; ramps only above 92% into redline.
     const auto top = compute_shift_point_window(kRedline, 0.88f, true, 4000.0f);
@@ -321,4 +321,33 @@ TEST_CASE("RevLimiterHapticsState rejects RPM jitter and self-calibrates true re
     in.rpm = 5000.0f;
     (void)h.step(in);
     CHECK(h.learned_ceiling_rpm == doctest::Approx(6500.0f * 1.18f));
+}
+
+TEST_CASE("RevLimiterHapticsState phase-lead compensation cues fast 1st-4th gear pulls before redline") {
+    RevLimiterHapticsState h;
+    RevLimiterHapticsInput in{};
+    in.mode = TriggerFeedbackMode::Strong;
+    in.limiter_mode = RevLimiterMode::Hard;
+    in.permitted = true;
+    in.top_rpm = 8500.0f;
+    in.ceiling_seed_scale = 1.18f;  // 10,030 RPM seeded ceiling (modded/turbo supercar)
+    in.next_gear_ratio_step = 0.72f;
+    in.raw_rt = 1.0f;
+    in.dt_sec = 0.016f;
+
+    // Fast 4500 RPM/s pull from 6000 RPM up to 10,000 RPM (~0.89s).
+    float first_cue_rpm = 0.0f;
+    for (int i = 0; i < 60; ++i) {
+        in.rpm = 6000.0f + static_cast<float>(i) * (4500.0f * in.dt_sec);
+        const auto out = h.step(in);
+        if (out.exclusive_rt && first_cue_rpm == 0.0f) {
+            first_cue_rpm = in.rpm;
+            CHECK(out.right_trigger > 0.85f);
+            break;
+        }
+    }
+    // Must trigger well before hitting the 10,030 RPM redline (at least 400 RPM of lead)
+    // instead of lagging past redline behind the 75 ms low-pass filter.
+    CHECK(first_cue_rpm > 8800.0f);
+    CHECK(first_cue_rpm < 9600.0f);
 }
