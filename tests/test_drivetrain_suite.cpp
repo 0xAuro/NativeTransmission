@@ -22,11 +22,13 @@ TEST_CASE("LaunchController stages at adaptive RPM and ramps on release") {
     CHECK(staged.staged);
     CHECK(staged.ready);
     CHECK(staged.spool_audio);
-    CHECK(staged.throttle_cap < 0.5f);
+    CHECK(staged.throttle_cap == doctest::Approx(1.0f));
+    CHECK(staged.stage_torque_cap < 0.5f);
 
     const auto released =
         lc.step(LaunchMode::Sport, 0.55f, true, true, false, false, 1.0f, 0.9f, 0.0f, false, 4000.0f, 7000.0f, 1050);
     CHECK_FALSE(released.staged);
+    CHECK(released.stage_torque_cap == doctest::Approx(1.0f));
     CHECK(released.throttle_cap >= 0.72f);
     CHECK(released.throttle_cap < 1.0f);
 
@@ -111,25 +113,27 @@ TEST_CASE("RevLimiter, EngineBraking, ClutchBite, AutoTempManual, and BoostTrack
     CHECK_FALSE(rl.step(RevLimiterMode::Soft, 6990.0f, 7000.0f, 1.0f, 1000).cutting);
     CHECK_FALSE(rl.step(RevLimiterMode::Soft, 7150.0f, 7000.0f, 1.0f, 1010).cutting);
     CHECK_FALSE(rl.step(RevLimiterMode::Soft, 7400.0f, 7000.0f, 1.0f, 1020).cutting);
-    const auto soft = rl.step(RevLimiterMode::Soft, 7400.0f, 7000.0f, 1.0f, 1065);
+    // Single-frame 50 RPM bump/wheelspin jitter must NOT prematurely cut power mid-pull!
+    CHECK_FALSE(rl.step(RevLimiterMode::Soft, 7350.0f, 7000.0f, 1.0f, 1050).cutting);
+    const auto soft = rl.step(RevLimiterMode::Soft, 7400.0f, 7000.0f, 1.0f, 1170);
     CHECK(soft.cutting);
     CHECK(soft.throttle_mult < 1.0f);
     CHECK(soft.throttle_mult >= 0.15f);
     CHECK(soft.target_rpm < 0.0f);
     rl.reset();
-    // Hard limiter: never cuts while climbing; once RPM peaks/plateaus past top_rpm, pulses
+    // Hard limiter: never cuts while climbing; once RPM genuinely plateaus (>= 140 ms) past top_rpm, pulses
     // engine torque 0.0 <-> 1.0 at the captured peak with exhaust pop on recovery.
     CHECK_FALSE(rl.step(RevLimiterMode::Hard, 7100.0f, 7000.0f, 1.0f, 2000).cutting);
     CHECK_FALSE(rl.step(RevLimiterMode::Hard, 7350.0f, 7000.0f, 1.0f, 2015).cutting);
-    const auto hard1 = rl.step(RevLimiterMode::Hard, 7350.0f, 7000.0f, 1.0f, 2060);
+    const auto hard1 = rl.step(RevLimiterMode::Hard, 7350.0f, 7000.0f, 1.0f, 2160);
     CHECK(hard1.cutting);
     CHECK(hard1.throttle_mult == doctest::Approx(0.0f));
     CHECK(hard1.target_rpm < 0.0f);
-    const auto hard2 = rl.step(RevLimiterMode::Hard, 7020.0f, 7000.0f, 1.0f, 2120);
+    const auto hard2 = rl.step(RevLimiterMode::Hard, 7020.0f, 7000.0f, 1.0f, 2220);
     CHECK(hard2.pop_trigger);
     CHECK(hard2.throttle_mult == doctest::Approx(1.0f));
     CHECK(hard2.target_rpm < 0.0f);
-    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6200.0f, 7000.0f, 1.0f, 2200).cutting);
+    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6200.0f, 7000.0f, 1.0f, 2300).cutting);
 
     const auto jake_hi = evaluate_engine_braking(EngineBrakeMode::Off, true, true, true, false, false, false, false,
                                                  0.0f, 0.0f, 20.0f, 3500.0f, 5000.0f, 130);
@@ -370,13 +374,14 @@ TEST_CASE("LaunchController supports HandbrakeGas (A+RT) trigger and forgiving r
     out = lc.step(LaunchMode::Sport, 0.55f, true, true, false, false, 2.0f, 0.50f, 0.0f, false, 3500.0f, 7000.0f, 200u,
                   LaunchTrigger::HandbrakeGas, true);
     CHECK(out.staged);
-    // Stays staged across slight wheel-twitch speed up to 3.5 m/s once staged, and cuts
-    // throttle to 0% once at/above Launch Target RPM so unloaded revs hold cleanly.
+    // Stays staged across slight wheel-twitch speed up to 3.5 m/s once staged, keeps throttle at 100%
+    // so turbo boost stays spooled on the line, and cuts delivered staging torque to 0% at/above 101% target RPM.
     out = lc.step(LaunchMode::Sport, 0.55f, true, true, false, false, 3.0f, 0.50f, 0.0f, false, 3900.0f, 7000.0f, 300u,
                   LaunchTrigger::HandbrakeGas, true);
     CHECK(out.staged);
     CHECK(out.ready);
-    CHECK(out.throttle_cap == doctest::Approx(0.0f));
+    CHECK(out.throttle_cap == doctest::Approx(1.0f));
+    CHECK(out.stage_torque_cap == doctest::Approx(0.0f));
     CHECK(out.target_engine_rpm > 0.0f);
     CHECK(out.target_engine_rpm <= 8000.0f * 0.55f + 1.0f);
 
@@ -473,6 +478,28 @@ TEST_CASE("TractionControlState evaluates grounded driven-wheel slip with 20 MPH
     const auto bo = tcs.step(AssistLevel::Full, true, 1.0f, make_wheels(15.0f, 25.0f, true), 0.016f);
     CHECK_FALSE(bo.active);
     CHECK(bo.throttle_scale == doctest::Approx(1.0f));
+
+    // Sport TCS: completely exempt at 22 MPH (9.8 m/s), smooth partial fade-in at 35 MPH (15.6 m/s),
+    // and never cuts below 0.45 floor even under heavy 60% wheelspin at 50 MPH (22.4 m/s).
+    TractionControlState sport;
+    const auto s22 = sport.step(AssistLevel::Sport, false, 1.0f, make_wheels(9.8f, 20.0f), 0.016f);
+    CHECK_FALSE(s22.active);
+    CHECK(s22.throttle_scale == doctest::Approx(1.0f));
+
+    TcsOutput s35{};
+    for (int i = 0; i < 20; ++i) {
+        s35 = sport.step(AssistLevel::Sport, false, 1.0f, make_wheels(15.6f, 31.2f), 0.016f);  // 50% slip at 35 mph
+    }
+    CHECK(s35.active);
+    CHECK(s35.throttle_scale > 0.70f);  // smooth partial authority (~0.50), no sudden launch bog!
+
+    TcsOutput s50{};
+    for (int i = 0; i < 30; ++i) {
+        s50 = sport.step(AssistLevel::Sport, false, 1.0f, make_wheels(22.4f, 56.0f), 0.016f);  // 60% slip at 50 mph
+    }
+    CHECK(s50.active);
+    CHECK(s50.throttle_scale >= 0.45f);
+    CHECK(s50.throttle_scale < 0.65f);
 }
 
 TEST_CASE("DriftAssistState uses look-ahead slip angle and always passes counter-steering 100%") {
@@ -588,21 +615,28 @@ TEST_CASE("evaluate_abs prevents brake lockup on both 2-wheel motorbikes and 4-w
     CHECK_FALSE(off.armed);
     CHECK_FALSE(off.active);
 
-    // Full ABS -> armed with peak-grip 0.78 roll floor (22% max slip) and detects rear lockup on the bike!
+    // Full ABS -> armed with straight-line 0.82 roll floor (18% max slip) and detects rear lockup on the bike!
     const auto full_bike = evaluate_abs(AssistLevel::Full, false, false, 0.90f, 20.0f, bike);
     CHECK(full_bike.armed);
     CHECK(full_bike.active);
-    CHECK(full_bike.min_roll_factor == doctest::Approx(0.78f));
+    CHECK(full_bike.min_roll_factor == doctest::Approx(0.82f));
     CHECK(full_bike.worst_slip == doctest::Approx(0.40f));
 
-    // Sport ABS -> armed with 0.72 roll floor (28% max slip): 25% slip does NOT trigger Sport yet, Full does.
-    bike.samples[1].rolling_mps = 15.0f;  // 25% slip
+    // Sport ABS -> armed with 0.78 roll floor (22% max slip): 20% slip does NOT trigger Sport yet, Full does.
+    bike.samples[1].rolling_mps = 16.0f;  // 20% slip
     const auto sport_mild = evaluate_abs(AssistLevel::Sport, false, false, 0.90f, 20.0f, bike);
     CHECK(sport_mild.armed);
     CHECK_FALSE(sport_mild.active);
-    CHECK(sport_mild.min_roll_factor == doctest::Approx(0.72f));
+    CHECK(sport_mild.min_roll_factor == doctest::Approx(0.78f));
     const auto full_mild = evaluate_abs(AssistLevel::Full, false, false, 0.90f, 20.0f, bike);
     CHECK(full_mild.active);
+
+    // Cornering Brake Control (CBC): turning the wheel under braking lifts the roll floor to preserve lateral grip.
+    const auto sport_turn = evaluate_abs(AssistLevel::Sport, false, false, 0.90f, 20.0f, bike, 0.90f);
+    CHECK(sport_turn.min_roll_factor == doctest::Approx(0.85f));
+    CHECK(sport_turn.active);  // 20% slip now triggers Sport CBC so tires keep steering bite
+    const auto full_turn = evaluate_abs(AssistLevel::Full, false, false, 0.90f, 20.0f, bike, -0.90f);
+    CHECK(full_turn.min_roll_factor == doctest::Approx(0.89f));
 
     // Handbrake held -> yields cleanly so drift entries still lock the rear wheels.
     const auto hb = evaluate_abs(AssistLevel::Full, false, true, 0.90f, 20.0f, bike);

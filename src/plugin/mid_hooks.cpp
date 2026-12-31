@@ -274,11 +274,11 @@ void on_wheel_brake_seh(std::uintptr_t rsi, const WheelBrakeCmd& cmd) {
             const int limit = std::min(count, 8);
             const float abs_fwd = std::fabs(cmd.forward_speed_ms);
             if (abs_fwd < 2.5f) return;
-            // Real-world ~14 Hz ABS hydraulic modulation (+/-0.03 around peak-grip roll ratio)
-            // keeps tires right at peak braking friction while preventing full wheel lockup.
+            // Real-world ~14 Hz ABS hydraulic modulation (+/-0.02 around peak-grip / CBC roll ratio)
+            // keeps tires at peak braking friction while preserving lateral steering grip.
             const bool high_phase = ((cmd.stamp_ms / 36u) % 2u) == 0u;
-            const float pulse = high_phase ? 0.03f : -0.03f;
-            const float base_roll = std::clamp(cmd.abs_min_roll_factor + pulse, 0.65f, 0.86f);
+            const float pulse = high_phase ? 0.02f : -0.02f;
+            const float base_roll = std::clamp(cmd.abs_min_roll_factor + pulse, 0.72f, 0.91f);
             float min_lin = 999.0f;
             std::uint32_t clamped_now = 0u;
             for (int i = 0; i < limit; ++i) {
@@ -290,7 +290,7 @@ void on_wheel_brake_seh(std::uintptr_t rsi, const WheelBrakeCmd& cmd) {
                 if (rd<std::uint32_t>(info, 0xa0) == 0u) continue;
                 // Slightly higher rear-wheel roll floor (EBD bias) keeps the tail planted under panic braking.
                 const bool is_rear = (count == 2) ? (i == 1) : (i >= 2);
-                const float roll_ratio = std::clamp(base_roll + (is_rear ? 0.03f : 0.0f), 0.65f, 0.88f);
+                const float roll_ratio = std::clamp(base_roll + (is_rear ? 0.03f : 0.0f), 0.72f, 0.93f);
                 const float cur_omega = rd<float>(wheel, 0x14);
                 const float cur_drive = rd<float>(wheel, 0x0c);
                 min_lin = std::min(min_lin, std::fabs(cur_omega * radius));

@@ -77,8 +77,11 @@ struct LaunchOutput {
     bool staged = false;
     bool ready = false;
     bool spool_audio = false;
-    float throttle_cap = 1.0f;  // 0..1 cap during staging or controlled launch ramp
-    float target_rpm = 0.0f;    // > 0 when holding staging RPM
+    float throttle_cap =
+        1.0f;  // 0..1 cap during controlled post-release launch ramp (kept 1.0 while staging for full boost)
+    float stage_torque_cap =
+        1.0f;  // 0..1 engine torque cap during staging (holds car planted while throttle keeps turbo spooled)
+    float target_rpm = 0.0f;  // > 0 when holding staging RPM
     float target_engine_rpm =
         -1.0f;  // >= 0: write directly to engine angular velocity (2-step bounce / anti-bog floor)
 };
@@ -266,10 +269,11 @@ struct AbsOutput {
     float worst_slip = 0.0f;       // worst grounded wheel braking slip in [0, 1]
 };
 
-// Evaluates per-wheel braking slip for both 2-wheel motorbikes and 4+ wheel cars.
+// Evaluates per-wheel braking slip for both 2-wheel motorbikes and 4+ wheel cars, with Cornering
+// Brake Control (CBC) that raises the wheel-roll floor while steering to preserve lateral grip.
 // Disengages cleanly below 3.0 m/s (~6.7 mph) for crisp full stops and yields when handbrake is held.
 AbsOutput evaluate_abs(AssistLevel level, bool burnout_active, bool handbrake_held, float raw_lt,
-                       float forward_speed_ms, const WheelSpeeds& wheels) noexcept;
+                       float forward_speed_ms, const WheelSpeeds& wheels, float steering_x = 0.0f) noexcept;
 
 // Signed body slip angle in degrees from local vehicle velocity (local_vx = right, local_vy = forward).
 // Positive when travelling to the right of the nose (matching right-stick/steer sign); 0 when reversing.

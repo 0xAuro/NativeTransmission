@@ -19,9 +19,10 @@ LaunchProfile launch_profile(LaunchMode mode) noexcept {
     return {900u, 0.70f, 150.0f, 300.0f, 10.0f, 0.85f};
 }
 
-float launch_stage_throttle_cap(float rpm, float target) noexcept {
-    // Drivetrain stays preloaded against the handbrake during staging (matching Native Auto's
-    // zero-bog launch); taper throttle smoothly into target RPM and cut to 0% above 101%.
+float launch_stage_torque_cap(float rpm, float target) noexcept {
+    // Keep throttle at 100% during staging so RAGE's turbocharger spools to full boost on the line,
+    // and cap delivered engine torque (via 0x519cf90) instead so the car stays planted against the
+    // handbrake without creeping or spinning tires before release.
     if (rpm >= target * 1.01f) return 0.0f;
     if (rpm >= target * 0.96f) return 0.15f;
     if (rpm >= target * 0.88f) return 0.45f;
@@ -133,7 +134,8 @@ LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_s
         out.target_engine_rpm = launch_stage_engine_rpm(stage_seed_rpm, idle_rpm, target, top_rpm, elapsed);
         out.ready = std::max(rpm, out.target_engine_rpm) >= target * 0.88f;
         out.spool_audio = turbo_spool && out.ready;
-        out.throttle_cap = launch_stage_throttle_cap(rpm, target);
+        out.throttle_cap = 1.0f;
+        out.stage_torque_cap = launch_stage_torque_cap(rpm, target);
         return out;
     }
 
@@ -189,19 +191,18 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
 
     // While accelerating past ENGINE_MAX (top_rpm), let the engine pull freely just like Stock
     // (where inertia/boost naturally climbs past top_rpm up to ~120% before the stock governor
-    // catches). Engage Soft/Hard only once RPM actually peaks (plateaus >= 40 ms or dips below
-    // peak_rpm - 25) or hits the 1.25x safety ceiling.
+    // catches). Engage Soft/Hard only once RPM genuinely plateaus (>= 140 ms without a new peak,
+    // ignoring single-frame bump/wheelspin RPM jitter) or hits the 1.25x safety ceiling.
     if (!limiter_engaged) {
         if (rpm < top_rpm) return out;
-        if (peak_rpm <= 0.0f || rpm > peak_rpm + 15.0f) {
+        if (peak_rpm <= 0.0f || rpm > peak_rpm + 25.0f) {
             peak_rpm = rpm;
             peak_seen_ms = now_ms;
             return out;
         }
-        const bool plateaued = (now_ms >= peak_seen_ms && (now_ms - peak_seen_ms) >= 40u);
-        const bool peaked_and_dipped = (rpm < peak_rpm - 25.0f);
+        const bool plateaued = (now_ms >= peak_seen_ms && (now_ms - peak_seen_ms) >= 140u);
         const bool hit_ceiling = (rpm >= top_rpm * 1.25f);
-        if (!plateaued && !peaked_and_dipped && !hit_ceiling) return out;
+        if (!plateaued && !hit_ceiling) return out;
         limiter_engaged = true;
         ceiling_rpm = std::max(peak_rpm, top_rpm);
         cut_phase = false;
@@ -415,18 +416,23 @@ AssistOutput evaluate_driving_assists(AssistLevel tcs, AssistLevel esc, bool pow
 }
 
 AbsOutput evaluate_abs(AssistLevel level, bool burnout_active, bool handbrake_held, float raw_lt,
-                       float forward_speed_ms, const WheelSpeeds& wheels) noexcept {
+                       float forward_speed_ms, const WheelSpeeds& wheels, float steering_x) noexcept {
     AbsOutput out{};
     if (level == AssistLevel::Off || burnout_active || handbrake_held || !std::isfinite(raw_lt) || raw_lt <= 0.12f ||
         !std::isfinite(forward_speed_ms) || std::fabs(forward_speed_ms) < 3.0f) {
         return out;
     }
 
-    // Keep braking right in RAGE's peak longitudinal tire-grip window so stopping distance stays
-    // crisp (never slower than ABS off) while preventing full wheel lockup and rear kick-outs:
-    //   Sport ABS: 28% peak slip (0.72 roll floor) for aggressive threshold/trail braking
-    //   Full ABS:  22% peak slip (0.78 roll floor) for maximum stopping power + full steering stability
-    const float min_roll = (level == AssistLevel::Sport) ? 0.72f : 0.78f;
+    // Keep straight-line braking in RAGE's peak longitudinal grip window, and dynamically lift
+    // the roll floor when steering (Cornering Brake Control / CBC) so tires keep lateral steering
+    // grip instead of washing out under hard combined braking + turning:
+    //   Sport ABS: 0.78 straight (22% slip) -> 0.85 turning (15% slip)
+    //   Full ABS:  0.82 straight (18% slip) -> 0.89 turning (11% slip)
+    const float abs_steer = std::isfinite(steering_x) ? std::clamp(std::fabs(steering_x), 0.0f, 1.0f) : 0.0f;
+    const float steer_u = std::clamp((abs_steer - 0.15f) / 0.70f, 0.0f, 1.0f);
+    const float cbc_boost = 0.07f * steer_u * steer_u * (3.0f - 2.0f * steer_u);
+    const float base_roll = (level == AssistLevel::Sport) ? 0.78f : 0.82f;
+    const float min_roll = std::clamp(base_roll + cbc_boost, 0.75f, 0.90f);
     const float slip_thresh = 1.0f - min_roll;
     out.armed = true;
     out.min_roll_factor = min_roll;
@@ -501,19 +507,33 @@ TcsOutput TractionControlState::step(AssistLevel level, bool burnout_active, flo
         reset();
         return out;
     }
-    // Standing-launch exemption below 20 MPH so launches never bog artificially.
-    if (min_driven_speed * kMphPerMps < 20.0f) {
+    // Smooth speed-based launch fade-in (replaces abrupt step-in wall at 20 mph):
+    //   Full TCS:  exempt below 15 mph, smooth fade-in 15..25 mph, 14% slip target, 0.15 floor
+    //   Sport TCS: exempt below 25 mph, smooth fade-in 25..45 mph, 32% slip target, 0.45 floor
+    //              so high-power launches never suddenly bog when crossing 20 mph.
+    const bool is_sport = (level == AssistLevel::Sport);
+    const float mph = min_driven_speed * kMphPerMps;
+    const float fade_lo = is_sport ? 25.0f : 15.0f;
+    const float fade_hi = is_sport ? 45.0f : 25.0f;
+    if (mph < fade_lo) {
         reset();
         return out;
     }
+    const float u = std::clamp((mph - fade_lo) / (fade_hi - fade_lo), 0.0f, 1.0f);
+    const float authority = u * u * (3.0f - 2.0f * u);
 
-    const float target = (level == AssistLevel::Sport) ? 0.28f : 0.14f;
+    const float target = is_sport ? 0.32f : 0.14f;
+    const float gain = is_sport ? 2.4f : 4.0f;
+    const float min_scale = is_sport ? 0.45f : 0.15f;
     const float error = worst_slip - target;
-    const float goal = (error <= 0.0f) ? 1.0f : std::max(0.0f, 1.0f - error * 4.0f);
-    const float response = (goal < scale) ? 0.03f : 0.28f;
+    const float raw_goal = (error <= 0.0f) ? 1.0f : std::max(min_scale, 1.0f - error * gain);
+    const float goal = 1.0f - authority * (1.0f - raw_goal);
+    const float attack = is_sport ? 0.07f : 0.035f;
+    const float release = is_sport ? 0.24f : 0.28f;
+    const float response = (goal < scale) ? attack : release;
     scale += (goal - scale) * (1.0f - std::exp(-dt_sec / response));
     if (scale > 0.999f && goal >= 1.0f) scale = 1.0f;
-    scale = std::clamp(scale, 0.0f, 1.0f);
+    scale = std::clamp(scale, min_scale, 1.0f);
     out.throttle_scale = scale;
     out.active = scale < 0.97f;
     return out;
