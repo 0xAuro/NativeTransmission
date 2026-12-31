@@ -1397,44 +1397,7 @@ InVehicle probe(double dt) {
                 s.yield_gear_lock.store(false, std::memory_order_relaxed);
                 s.on_slope.store(false, std::memory_order_relaxed);
                 g_coast_rpm_cap = 0.0f;
-                const auto stock_abs_mode = static_cast<AssistLevel>(s.live_abs_mode.load(std::memory_order_relaxed));
-                if (driver_seat && !service_menu && stock_abs_mode != AssistLevel::Off) {
-                    const bool kb_hb = !host_is_menu_open(g_host) && game_input_focus_allowed() &&
-                                       (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0;
-                    const bool abs_hb = s.user_handbrake.load(std::memory_order_relaxed) || kb_hb;
-                    const float abs_fwd_spd = speed_vec_ok ? local_vy : speed;
-                    const WheelSpeeds stock_wheels = mid_hooks_poll_wheels();
-                    const AbsOutput abs_out =
-                        evaluate_abs(stock_abs_mode, false, abs_hb, eff_brake, abs_fwd_spd, stock_wheels);
-                    s.abs_active.store(abs_out.active, std::memory_order_relaxed);
-                    WheelBrakeCmd wb{};
-                    wb.gearbox = ecs.gearbox;
-                    wb.engine = ecs.engine;
-                    wb.vehicle_speed_ms = speed;
-                    if (abs_out.armed) {
-                        wb.abs_active = true;
-                        wb.abs_min_roll_factor = abs_out.min_roll_factor;
-                        wb.forward_speed_ms = abs_fwd_spd;
-                    }
-                    mid_hooks_set_wheel_brake(wb);
-                    if (s.live_log.load(std::memory_order_relaxed) && eff_brake > 0.15f && speed > 3.0f) {
-                        static std::uint64_t last_stock_abs_log_ms = 0;
-                        if (now_t >= last_stock_abs_log_ms && (now_t - last_stock_abs_log_ms) >= 100u) {
-                            last_stock_abs_log_ms = now_t;
-                            const AbsDiagSnapshot diag = mid_hooks_take_abs_diag();
-                            MT_INFO(
-                                "abs-diag(auto): mode=%d armed=%d act=%d fwd=%.1f brk=%.2f hits=%u clamp=%u n=%d "
-                                "min_w=%.2f slip=%.2f w_cnt=%u",
-                                static_cast<int>(stock_abs_mode), abs_out.armed ? 1 : 0, abs_out.active ? 1 : 0,
-                                static_cast<double>(abs_fwd_spd), static_cast<double>(eff_brake), diag.hook_hits,
-                                diag.clamped_wheels, diag.wheel_count, static_cast<double>(diag.min_omega_mps),
-                                static_cast<double>(abs_out.worst_slip),
-                                static_cast<unsigned>(stock_wheels.sample_count));
-                        }
-                    }
-                } else {
-                    mid_hooks_set_wheel_brake({});
-                }
+                mid_hooks_set_wheel_brake({});
                 if (g_gas_override_active) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey, eff_gas, 1);
                     g_gas_override_active = false;
