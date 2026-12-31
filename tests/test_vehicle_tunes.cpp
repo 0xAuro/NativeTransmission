@@ -67,10 +67,19 @@ TEST_CASE("VehicleTuneCache records valid baselines once and tracks stock restor
     REQUIRE(b2 == b1);
     CHECK(b2->stock_tq == doctest::Approx(420.0f));
 
-    CHECK_FALSE(cache.needs_restore(80636076u, 11u, 22u));
-    cache.mark_tuned(80636076u);
-    CHECK(cache.needs_restore(80636076u, 11u, 22u));
+    CHECK_FALSE(cache.needs_restore(80636076u, 5u, 11u, 22u));
+    cache.mark_tuned(80636076u, 5u);
+    CHECK(cache.needs_restore(80636076u, 5u, 11u, 22u));
     cache.mark_restored(11u, 22u);
-    CHECK_FALSE(cache.needs_restore(80636076u, 11u, 22u));
-    CHECK(cache.needs_restore(80636076u, 33u, 44u));
+    CHECK_FALSE(cache.needs_restore(80636076u, 5u, 11u, 22u));
+    CHECK(cache.needs_restore(80636076u, 5u, 33u, 44u));
+
+    // Upgrading transmission in mod shop (e.g. 5-slot -> 6-slot adding a gear) records a fresh baseline
+    // keyed on (joaat, count) so the newly added top gear is never left unscaled.
+    const std::array<float, 6> upgraded = {-3.0f, 3.3f, 2.2f, 1.5f, 1.1f, 0.85f};
+    const auto* b3 = cache.record_or_get(80636076u, upgraded.data(), upgraded.size(), 420.0f);
+    REQUIRE(b3 != nullptr);
+    REQUIRE(b3 != b1);
+    CHECK(b3->count == 6u);
+    CHECK(b3->stock_ratios[5] == doctest::Approx(0.85f));
 }

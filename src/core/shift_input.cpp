@@ -1,5 +1,7 @@
 #include "core/shift_input.hpp"
 
+#include "core/pad.hpp"
+
 namespace mt {
 
 using namespace shift_timing;
@@ -131,8 +133,15 @@ ShiftOutput ShiftInput::update(std::uint32_t buttons, std::uint64_t now, const S
     out.buttons = buttons;
     const std::array<std::uint32_t, 2> masks = {keys_.up, keys_.down};
     const bool hands_off = keys_.hands_off != 0 && (buttons & keys_.hands_off) != 0;
+    // Holding D-Pad Up in a vehicle opens NPC/passenger dialogue prompts: give the game priority
+    // so pressing X/B/A/Y responds to the conversation instead of shifting gears (unless UP itself
+    // is explicitly bound as a shift or clutch button).
+    const bool dpad_up_free =
+        (keys_.up & button::kUp) == 0u && (keys_.down & button::kUp) == 0u && (keys_.clutch & button::kUp) == 0u;
+    const bool talk_hold = dpad_up_free && (buttons & button::kUp) != 0u;
+    const bool pass_through = hands_off || talk_hold;
 
-    if (!ctx.driving || hands_off || ctx.phone_open) {
+    if (!ctx.driving || pass_through || ctx.phone_open) {
         for (std::size_t i = 0; i < 2; ++i) {
             state_[i] = {(buttons & masks[i]) ? Key::Passed : Key::Up, 0, 0};
         }
@@ -145,7 +154,7 @@ ShiftOutput ShiftInput::update(std::uint32_t buttons, std::uint64_t now, const S
 
     // In manual, in a car, the clutch button is the clutch's alone, held or not
     // (never intercepted in Real Auto, and bypassed while armed or while the phone is open).
-    const bool ours = keys_.clutch != 0 && ctx.manual && ctx.clutch_active && ctx.in_car && !hands_off &&
+    const bool ours = keys_.clutch != 0 && ctx.manual && ctx.clutch_active && ctx.in_car && !pass_through &&
                       !ctx.clutch_bypass && !ctx.phone_open;
     out.clutch = ours && (buttons & keys_.clutch) != 0;
     if (ours) out.buttons &= ~keys_.clutch;

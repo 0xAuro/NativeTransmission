@@ -177,38 +177,57 @@ BurnoutOutput evaluate_burnout(bool parked, bool neutral, bool in_reverse, float
 RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm, float raw_rt, std::uint64_t now_ms) {
     RevLimiterOutput out{};
     if (mode == RevLimiterMode::Stock || top_rpm <= 100.0f || raw_rt < 0.20f) {
+        reset();
+        return out;
+    }
+
+    // Drop cleanly out of limiter state as soon as the driver upshifts or revs fall well below redline.
+    if (rpm < top_rpm * 0.93f) {
+        reset();
+        return out;
+    }
+
+    // While accelerating past ENGINE_MAX (top_rpm), let the engine pull freely just like Stock
+    // (where inertia/boost naturally climbs past top_rpm up to ~120% before the stock governor
+    // catches). Engage Soft/Hard only once RPM actually peaks (plateaus >= 40 ms or dips below
+    // peak_rpm - 25) or hits the 1.25x safety ceiling.
+    if (!limiter_engaged) {
+        if (rpm < top_rpm) return out;
+        if (peak_rpm <= 0.0f || rpm > peak_rpm + 15.0f) {
+            peak_rpm = rpm;
+            peak_seen_ms = now_ms;
+            return out;
+        }
+        const bool plateaued = (now_ms >= peak_seen_ms && (now_ms - peak_seen_ms) >= 40u);
+        const bool peaked_and_dipped = (rpm < peak_rpm - 25.0f);
+        const bool hit_ceiling = (rpm >= top_rpm * 1.25f);
+        if (!plateaued && !peaked_and_dipped && !hit_ceiling) return out;
+        limiter_engaged = true;
+        ceiling_rpm = std::max(peak_rpm, top_rpm);
         cut_phase = false;
-        pinned_since_ms = 0;
-        return out;
+        next_bounce_ms = 0;
     }
+
     if (mode == RevLimiterMode::Soft) {
-        pinned_since_ms = 0;
-        // Soft limiter: bound actual overshoot directly at redline (engine angular velocity)
-        // without ever cutting the gas pedal, so upshifting stays 100% smooth and responsive.
-        if (rpm > top_rpm) {
-            out.cutting = true;
-            out.target_rpm = top_rpm;
-        }
+        // Soft limiter: smoothly taper engine torque right at the captured peak RPM (0x519cf90)
+        // with zero bounce and zero early power loss.
+        const float over = std::clamp((rpm - ceiling_rpm * 0.985f) / (ceiling_rpm * 0.03f), 0.0f, 1.0f);
+        out.cutting = true;
+        out.throttle_mult = 1.0f - 0.85f * over;
+        out.target_rpm = -1.0f;
         return out;
     }
-    // Hard limiter: directly bounce engine angular velocity between 100% and 93% redline
-    // (55 ms dip / 45 ms recovery) with exhaust pops, while keeping the gas pedal 100% alive
-    // so shifting up at redline never hits a dead pedal or lurches.
-    const float share = rpm / top_rpm;
-    if (share < 0.99f) {
-        if (share < 0.92f) {
-            cut_phase = false;
-            pinned_since_ms = 0;
-        }
-        return out;
-    }
+
+    // Hard limiter: crisp rhythmic ignition/torque cut right at the captured peak RPM
+    // (55 ms 0% torque cut / 45 ms 100% torque recovery with exhaust pop via 0x519cf90).
     if (now_ms >= next_bounce_ms) {
         cut_phase = !cut_phase;
         next_bounce_ms = now_ms + (cut_phase ? 55u : 45u);
         if (!cut_phase) out.pop_trigger = true;
     }
     out.cutting = true;
-    out.target_rpm = cut_phase ? (top_rpm * 0.93f) : top_rpm;
+    out.throttle_mult = cut_phase ? 0.0f : 1.0f;
+    out.target_rpm = -1.0f;
     return out;
 }
 
@@ -317,7 +336,7 @@ AssistOutput evaluate_driving_assists(AssistLevel tcs, AssistLevel esc, bool pow
     apply_tcs_assist(tcs, road_speed_ms, raw_rt, wheels, out);
     apply_esc_assist(esc, road_speed_ms, abs_angle, lateral_vel, out);
 
-    if (power_slide_protect && road_speed_ms >= 6.0f && abs_angle >= 18.0f) {
+    if (power_slide_protect && raw_rt >= 0.15f && road_speed_ms >= 6.0f && abs_angle >= 18.0f) {
         out.yield_gear_lock = true;
         out.throttle_cap = std::min(out.throttle_cap, 0.45f);
     }

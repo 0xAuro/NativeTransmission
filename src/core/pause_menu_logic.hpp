@@ -48,6 +48,7 @@ enum class PauseRow : std::size_t {
     CreepStrength,
     ShiftThrottleCut,
     ShiftThrottleCutMs,
+    FastManualShifts,
     EngineBraking,
     AutoBrakeLights,
 

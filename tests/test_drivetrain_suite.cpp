@@ -106,22 +106,30 @@ TEST_CASE("KinematicsTracker and DragTimerState compute drift angle, G-forces, a
 TEST_CASE("RevLimiter, EngineBraking, ClutchBite, AutoTempManual, and BoostTracker cover all branches") {
     RevLimiter rl;
     CHECK_FALSE(rl.step(RevLimiterMode::Stock, 7500.0f, 7000.0f, 1.0f, 1000).cutting);
-    // Soft limiter: bounds overshoot directly at redline without cutting gas throttle.
-    CHECK_FALSE(rl.step(RevLimiterMode::Soft, 6950.0f, 7000.0f, 1.0f, 1000).cutting);
-    const auto soft = rl.step(RevLimiterMode::Soft, 7250.0f, 7000.0f, 1.0f, 1000);
+    // Soft limiter: lets the engine pull freely past top_rpm while still climbing (matching Stock),
+    // then smoothly tapers torque right at the captured peak once RPM plateaus/peaks.
+    CHECK_FALSE(rl.step(RevLimiterMode::Soft, 6990.0f, 7000.0f, 1.0f, 1000).cutting);
+    CHECK_FALSE(rl.step(RevLimiterMode::Soft, 7150.0f, 7000.0f, 1.0f, 1010).cutting);
+    CHECK_FALSE(rl.step(RevLimiterMode::Soft, 7400.0f, 7000.0f, 1.0f, 1020).cutting);
+    const auto soft = rl.step(RevLimiterMode::Soft, 7400.0f, 7000.0f, 1.0f, 1065);
     CHECK(soft.cutting);
-    CHECK(soft.throttle_mult == doctest::Approx(1.0f));
-    CHECK(soft.target_rpm == doctest::Approx(7000.0f));
-    // Hard limiter: bounces engine RPM directly between 93% and 100% redline with pops, never cutting throttle.
-    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6800.0f, 7000.0f, 1.0f, 1000).cutting);
-    const auto hard1 = rl.step(RevLimiterMode::Hard, 6950.0f, 7000.0f, 1.0f, 1000);
+    CHECK(soft.throttle_mult < 1.0f);
+    CHECK(soft.throttle_mult >= 0.15f);
+    CHECK(soft.target_rpm < 0.0f);
+    rl.reset();
+    // Hard limiter: never cuts while climbing; once RPM peaks/plateaus past top_rpm, pulses
+    // engine torque 0.0 <-> 1.0 at the captured peak with exhaust pop on recovery.
+    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 7100.0f, 7000.0f, 1.0f, 2000).cutting);
+    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 7350.0f, 7000.0f, 1.0f, 2015).cutting);
+    const auto hard1 = rl.step(RevLimiterMode::Hard, 7350.0f, 7000.0f, 1.0f, 2060);
     CHECK(hard1.cutting);
-    CHECK(hard1.throttle_mult == doctest::Approx(1.0f));
-    CHECK(hard1.target_rpm == doctest::Approx(7000.0f * 0.93f));
-    const auto hard2 = rl.step(RevLimiterMode::Hard, 6950.0f, 7000.0f, 1.0f, 1060);
+    CHECK(hard1.throttle_mult == doctest::Approx(0.0f));
+    CHECK(hard1.target_rpm < 0.0f);
+    const auto hard2 = rl.step(RevLimiterMode::Hard, 7020.0f, 7000.0f, 1.0f, 2120);
     CHECK(hard2.pop_trigger);
-    CHECK(hard2.target_rpm == doctest::Approx(7000.0f));
-    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6200.0f, 7000.0f, 1.0f, 1200).cutting);
+    CHECK(hard2.throttle_mult == doctest::Approx(1.0f));
+    CHECK(hard2.target_rpm < 0.0f);
+    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6200.0f, 7000.0f, 1.0f, 2200).cutting);
 
     const auto jake_hi = evaluate_engine_braking(EngineBrakeMode::Off, true, true, true, false, false, false, false,
                                                  0.0f, 0.0f, 20.0f, 3500.0f, 5000.0f, 130);

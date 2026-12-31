@@ -47,11 +47,12 @@ public:
     static constexpr std::size_t kCapacity = 64;
     static constexpr std::size_t kRestoredCap = 32;
 
-    const VehicleTuneBaseline* find(std::uint32_t joaat) const noexcept;
+    const VehicleTuneBaseline* find(std::uint32_t joaat, std::uint32_t count = 0u) const noexcept;
     const VehicleTuneBaseline* record_or_get(std::uint32_t joaat, const float* ratios, std::size_t count,
                                              float torque) noexcept;
-    void mark_tuned(std::uint32_t joaat) noexcept;
-    bool needs_restore(std::uint32_t joaat, std::uint64_t veh_lo, std::uint64_t veh_hi) const noexcept;
+    void mark_tuned(std::uint32_t joaat, std::uint32_t count = 0u) noexcept;
+    bool needs_restore(std::uint32_t joaat, std::uint32_t count, std::uint64_t veh_lo,
+                       std::uint64_t veh_hi) const noexcept;
     void mark_restored(std::uint64_t veh_lo, std::uint64_t veh_hi) noexcept;
     void clear_restored() noexcept;
 

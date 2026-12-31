@@ -181,6 +181,7 @@ struct Config {
     float creep_strength = 1.0f;                // multiplier (0.2..2.0) for idle creep pull
     bool shift_throttle_cut = true;             // brief throttle cut on upshifts for crisp rev drop
     std::uint32_t shift_throttle_cut_ms = 120;  // upshift throttle cut duration in ms (20..500)
+    bool fast_manual_shifts = false;            // instant DCT/sequential gear snap on manual shifts
     bool auto_clutch_when_armed = true;         // return clutch button (LB) to game when driver holds a weapon
     bool auto_switch_weapon_manual = false;     // temporarily switch Manual -> Native Auto while armed in a vehicle
     bool stall_engine = false;                  // opt-in: stall engine if lugged to a stop in 2nd+ gear without clutch

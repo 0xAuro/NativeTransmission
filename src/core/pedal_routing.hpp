@@ -42,11 +42,12 @@ inline constexpr float kStallHoldSec = 0.6f;
 
 // Engine wear tuning (scaled by config.engine_damage_scale).
 // Title build 1.0.2.1 GET/SET_VEHICLE_ENGINE_HEALTH uses normalized [0.0..1.0] (1.0 = pristine).
-inline constexpr float kEngineDamageFloor = 0.10f;         // 10% floor: smoking/struggling, never explodes at 0.0
-inline constexpr float kRedlineGraceSec = 4.0f;            // sustained lower-gear limiter hold before wear begins
-inline constexpr float kUnloadedRedlineGraceSec = 3.0f;    // neutral/park/clutch/handbrake rev-bomb grace
-inline constexpr float kOverRevGraceSec = 0.35f;           // mechanical over-rev (> 114% top_rpm) grace
-inline constexpr float kMechanicalOverRevShare = 1.14f;    // > 114% of nominal top_rpm = true mechanical overspin
+inline constexpr float kEngineDamageFloor = 0.10f;       // 10% floor: smoking/struggling, never explodes at 0.0
+inline constexpr float kRedlineGraceSec = 4.0f;          // sustained lower-gear limiter hold before wear begins
+inline constexpr float kUnloadedRedlineGraceSec = 3.0f;  // neutral/park/clutch/handbrake rev-bomb grace
+inline constexpr float kOverRevGraceSec = 0.35f;         // mechanical over-rev (> 122% top_rpm) grace
+inline constexpr float kMechanicalOverRevShare =
+    1.22f;  // > 122% of nominal top_rpm = true mechanical overspin (Stock pulls reach ~120%)
 inline constexpr float kRedlineWearMinThrottle = 0.35f;    // must actually be on gas (coasting/engine-braking is safe)
 inline constexpr float kRedlineBasePerSec = 0.004f;        // 0.4%/sec at scale 1.0 (~4% per 10s on limiter)
 inline constexpr float kMoneyShiftBase = 0.010f;           // 1.0% one-shot hit for an over-revving downshift
@@ -188,13 +189,14 @@ inline TriggerOut route_manual_triggers(std::int16_t raw_lt, std::int16_t raw_rt
         return {0, eff_rt};
     }
     if (in_reverse) {
-        const std::int16_t light_floor = braking ? kReverseLightBrakeLt : kReverseLightLt;
-        const std::int16_t idle_floor = (!braking && creep_trigger > light_floor) ? creep_trigger : light_floor;
+        // Respect idle_creep / clutch: never inject a hidden LT floor when creep_trigger is 0,
+        // otherwise Reverse creeps backwards even when Idle Creep is disabled.
+        const std::int16_t idle_floor = (!braking && !clutch && creep_trigger > 0) ? creep_trigger : std::int16_t{0};
         const std::int16_t rev_lt = eff_rt > idle_floor ? eff_rt : idle_floor;
         if (braking) {
             if (moving_bwd) return {std::int16_t{0}, raw_lt};
             if (moving_fwd) return {raw_lt, std::int16_t{0}};
-            return {rev_lt, std::int16_t{0}};
+            return {eff_rt, std::int16_t{0}};
         }
         return {rev_lt, std::int16_t{0}};
     }

@@ -36,18 +36,19 @@ inline constexpr std::array<std::uint8_t, 10> kPadSetTriggerPrologue = {0x56, 0x
 
 // ---- Gearbox fields (offsets from the gearbox pointer) -----------------------
 namespace gearbox {
-inline constexpr std::uint32_t kRatios = 0x28;        // ptr to f32 per gear index
-inline constexpr std::uint32_t kDriveState = 0x50;    // i32: 0 full, 1/2 full unless no torque, 3 none, 4 x clutch
-inline constexpr std::uint32_t kClutchNow = 0x58;     // f32
-inline constexpr std::uint32_t kClutchTarget = 0x60;  // f32
-inline constexpr std::uint32_t kFinalDrive = 0x78;    // f32
-inline constexpr std::uint32_t kEngaged = 0xc4;       // i32
-inline constexpr std::uint32_t kWanted = 0xcc;        // i32
-inline constexpr std::uint32_t kCount = 0xd4;         // i32
-inline constexpr std::uint32_t kHighest = 0xd8;       // i32
-inline constexpr std::uint32_t kLowest = 0xdc;        // i32
-inline constexpr std::uint32_t kReverse = 0xe4;       // i32, -1 = none
-inline constexpr std::uint32_t kFirst = 0xe8;         // i32
+inline constexpr std::uint32_t kRatios = 0x28;         // ptr to f32 per gear index
+inline constexpr std::uint32_t kDriveState = 0x50;     // i32: 0 full, 1/2 full unless no torque, 3 none, 4 x clutch
+inline constexpr std::uint32_t kClutchNow = 0x58;      // f32
+inline constexpr std::uint32_t kClutchTarget = 0x60;   // f32
+inline constexpr std::uint32_t kShiftProgress = 0x70;  // f32 (0 = not shifting; reset when rejecting spurious target)
+inline constexpr std::uint32_t kFinalDrive = 0x78;     // f32
+inline constexpr std::uint32_t kEngaged = 0xc4;        // i32
+inline constexpr std::uint32_t kWanted = 0xcc;         // i32
+inline constexpr std::uint32_t kCount = 0xd4;          // i32
+inline constexpr std::uint32_t kHighest = 0xd8;        // i32
+inline constexpr std::uint32_t kLowest = 0xdc;         // i32
+inline constexpr std::uint32_t kReverse = 0xe4;        // i32, -1 = none
+inline constexpr std::uint32_t kFirst = 0xe8;          // i32
 
 inline constexpr std::int32_t kDriveStateNone = 3;    // no torque to the wheels (the clutch)
 inline constexpr std::int32_t kDriveStateClutch = 4;  // wheel torque scaled by kClutchNow
@@ -64,6 +65,7 @@ inline constexpr std::uint64_t kPedalWriteRva = 0x05299A50;      // (ctrl, actio
 inline constexpr std::uint64_t kAudioCompRva = 0x0506C3D0;       // audio owner component
 inline constexpr std::uint64_t kAudioVoiceFindRva = 0x04DD9C70;  // find audio voice by joaat
 inline constexpr std::uint64_t kExhaustEventRva = 0x008407B0;    // trigger native exhaust audio event
+inline constexpr std::uint64_t kGearShiftSoundRva = 0x00F91560;  // play native mechanical gear/clutch shift sound
 inline constexpr std::uint64_t kOutsideTempRva = 0x0AB46358;     // f32 ambient temperature (C)
 inline constexpr std::uint64_t kVoltageRunRva = 0x06178C1C;      // f32 alternator voltage
 inline constexpr std::uint64_t kVoltageOffRva = 0x06178C0C;      // f32 battery voltage
@@ -76,6 +78,8 @@ inline constexpr std::uint64_t kAudioMixMidRva = 0x0500604C;        // vehicle a
 inline constexpr std::uint64_t kAudioInitAddEnvIdRva = 0x052B3020;  // void (audSoundInitParams*, u32 id)
 inline constexpr std::uint64_t kWheelReadMidRva = 0x05198ABF;       // per-wheel speed telemetry
 inline constexpr std::uint64_t kWheelBrakeMidRva = 0x051911F8;      // per-wheel brake / line-lock / ESC
+inline constexpr std::uint64_t kGearboxWantedClampMidRva = 0x0519AE0A;  // clamp auto-shift wanted write to [lo, hi]
+inline constexpr std::uint64_t kEngineTorqueRva = 0x0519CF90;  // float (engine, speed, boost) torque (MIT DriveLab)
 inline constexpr std::uint64_t kTyrePrepareRva = 0x05191270;   // tyre solver prep (wheel + 0xbe0 grip, MIT DriveLab)
 inline constexpr std::uint64_t kSteerWheelsRva = 0x05135CA0;   // wheel steer step (wheel + 0x12bc angle, MIT DriveLab)
 inline constexpr std::uint64_t kDashboardMidRva = 0x03D3D80E;  // 51-float dashboard publish

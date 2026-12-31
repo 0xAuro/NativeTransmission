@@ -111,6 +111,7 @@ KeyMatch apply_bool_key(Config& cfg, std::string_view key, std::string_view valu
         {"auto_brake_lights", &Config::auto_brake_lights},
         {"idle_creep", &Config::idle_creep},
         {"shift_throttle_cut", &Config::shift_throttle_cut},
+        {"fast_manual_shifts", &Config::fast_manual_shifts},
         {"auto_clutch_when_armed", &Config::auto_clutch_when_armed},
         {"auto_switch_weapon_manual", &Config::auto_switch_weapon_manual},
         {"stall_engine", &Config::stall_engine},
@@ -1005,6 +1006,9 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"shift_throttle_cut_ms",
      "; Upshift throttle cut duration in milliseconds (20 to 500; hot-reloads live).\n"
      "shift_throttle_cut_ms = 120"},
+    {"fast_manual_shifts",
+     "; Instant sequential/DCT gear snap on manual shifts (skips the default shift delay).\n"
+     "fast_manual_shifts = false"},
     {"auto_clutch_when_armed",
      "; Automatically return the clutch button (LB) to the game when armed in a vehicle.\n"
      "auto_clutch_when_armed = true"},

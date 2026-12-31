@@ -17,7 +17,9 @@
 #include "core/player_detect.hpp"
 #include "core/telemetry_logic.hpp"
 #include "plugin/host_log.hpp"
+#include "plugin/mid_hooks.hpp"
 #include "plugin/plugin_state.hpp"
+#include "plugin/vehicle_ecs.hpp"
 
 namespace mt::plugin {
 namespace {
@@ -72,6 +74,10 @@ std::atomic<std::int32_t> g_shift_target_idx{-1};
 std::atomic_flag g_final_drive_lock = ATOMIC_FLAG_INIT;
 std::atomic<std::uintptr_t> g_stock_final_box{0};
 float g_stock_final_val = 0.0f;
+std::atomic_flag g_limits_lock = ATOMIC_FLAG_INIT;
+std::atomic<std::uintptr_t> g_latched_limits_box{0};
+std::int32_t g_latched_stock_hi = 0;
+std::int32_t g_latched_stock_lo = 0;
 
 float step_dt_seconds() noexcept {
     LARGE_INTEGER now_qpc{};
@@ -163,6 +169,61 @@ void restore_drive_entry_safe(std::uintptr_t key, const SavedDriveEntry& entry) 
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
+}
+
+void restore_limits_safe(std::uintptr_t box, std::int32_t hi, std::int32_t lo) {
+    if (!pointer_ok(box)) return;
+    __try {
+        void* gearbox = reinterpret_cast<void*>(box);
+        set_field<std::int32_t>(gearbox, gb::kHighest, hi);
+        set_field<std::int32_t>(gearbox, gb::kLowest, lo);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+void restore_latched_limits(std::uintptr_t expected_box, bool restore_to_mem) {
+    while (g_limits_lock.test_and_set(std::memory_order_acquire)) {
+        _mm_pause();
+    }
+    std::uintptr_t prev_box = 0;
+    std::int32_t prev_hi = 0;
+    std::int32_t prev_lo = 0;
+    const std::uintptr_t cur_box = g_latched_limits_box.load(kRelaxed);
+    if (cur_box != 0 && (expected_box == 0 || cur_box == expected_box)) {
+        prev_box = cur_box;
+        prev_hi = g_latched_stock_hi;
+        prev_lo = g_latched_stock_lo;
+        g_latched_limits_box.store(0, kRelaxed);
+        g_latched_stock_hi = 0;
+        g_latched_stock_lo = 0;
+    }
+    g_limits_lock.clear(std::memory_order_release);
+    if (restore_to_mem && prev_box != 0) restore_limits_safe(prev_box, prev_hi, prev_lo);
+}
+
+void latch_manual_limits(void* gearbox, std::uintptr_t key, std::int32_t stock_hi, std::int32_t stock_lo,
+                         GearLimits limits) {
+    while (g_limits_lock.test_and_set(std::memory_order_acquire)) {
+        _mm_pause();
+    }
+    std::uintptr_t old_box = 0;
+    std::int32_t old_hi = 0;
+    std::int32_t old_lo = 0;
+    const std::uintptr_t cur_box = g_latched_limits_box.load(kRelaxed);
+    if (cur_box != key) {
+        if (cur_box != 0) {
+            old_box = cur_box;
+            old_hi = g_latched_stock_hi;
+            old_lo = g_latched_stock_lo;
+        }
+        g_latched_limits_box.store(key, kRelaxed);
+        g_latched_stock_hi = stock_hi;
+        g_latched_stock_lo = stock_lo;
+    }
+    g_limits_lock.clear(std::memory_order_release);
+    if (old_box != 0) restore_limits_safe(old_box, old_hi, old_lo);
+    set_field<std::int32_t>(gearbox, gb::kHighest, limits.highest);
+    set_field<std::int32_t>(gearbox, gb::kLowest, limits.lowest);
 }
 
 void clear_stock_final_drive(std::uintptr_t expected_box, bool restore_to_mem) {
@@ -260,6 +321,10 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         (s.vehicle() == InVehicle::No || !s.manual.load(kRelaxed) || (fast_ecs_box != 0 && key != fast_ecs_box))) {
         clear_stock_final_drive(key, true);
     }
+    if (g_latched_limits_box.load(kRelaxed) == key &&
+        (s.vehicle() == InVehicle::No || !s.manual.load(kRelaxed) || (fast_ecs_box != 0 && key != fast_ecs_box))) {
+        restore_latched_limits(key, true);
+    }
     if (fast_ecs_box != 0 && key != fast_ecs_box) {
         g_original(gearbox, throttle, idle, top, speed, a6, a7, a8, a9, a10, a11, a12, a13, a14);
         return;
@@ -271,10 +336,20 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
 
     note_thread();
 
-    const GearboxView b{field<std::int32_t>(gearbox, gb::kEngaged), field<std::int32_t>(gearbox, gb::kWanted),
-                        field<std::int32_t>(gearbox, gb::kCount),   field<std::int32_t>(gearbox, gb::kHighest),
-                        field<std::int32_t>(gearbox, gb::kLowest),  field<std::int32_t>(gearbox, gb::kReverse),
-                        field<std::int32_t>(gearbox, gb::kFirst),   field<float>(gearbox, gb::kFinalDrive)};
+    GearboxView b{field<std::int32_t>(gearbox, gb::kEngaged), field<std::int32_t>(gearbox, gb::kWanted),
+                  field<std::int32_t>(gearbox, gb::kCount),   field<std::int32_t>(gearbox, gb::kHighest),
+                  field<std::int32_t>(gearbox, gb::kLowest),  field<std::int32_t>(gearbox, gb::kReverse),
+                  field<std::int32_t>(gearbox, gb::kFirst),   field<float>(gearbox, gb::kFinalDrive)};
+    if (g_latched_limits_box.load(kRelaxed) == key) {
+        while (g_limits_lock.test_and_set(std::memory_order_acquire)) {
+            _mm_pause();
+        }
+        if (g_latched_limits_box.load(kRelaxed) == key) {
+            b.highest = g_latched_stock_hi;
+            b.lowest = g_latched_stock_lo;
+        }
+        g_limits_lock.clear(std::memory_order_release);
+    }
     const EngineReading e{throttle, idle, top, speed};
     const std::uint64_t now = now_ms();
 
@@ -451,6 +526,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     const bool passenger = !s.is_driver.load(kRelaxed);
     if (player && (s.in_shop_or_cutscene.load(kRelaxed) || passenger)) {
         clear_stock_final_drive(key, true);
+        restore_latched_limits(key, true);
         if (passenger) {
             s.gear.store(driver_gear(b), kRelaxed);
             s.launch_staged.store(false, kRelaxed);
@@ -481,7 +557,12 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     }
 
     if (!act || !table_ok) {
-        if (player) clear_stock_final_drive(key, true);
+        if (player) {
+            clear_stock_final_drive(key, true);
+            restore_latched_limits(key, true);
+            mid_hooks_set_manual_mode(false);
+            s.shift_throttle_cut_active.store(false, kRelaxed);
+        }
         float auto_throttle = throttle;
         bool auto_limits_patched = false;
         std::int32_t saved_lo = b.lowest, saved_hi = b.highest;
@@ -633,12 +714,11 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                         const RevLimiterOutput rl =
                             g_limiter.step(static_cast<RevLimiterMode>(s.live_rev_limiter.load(kRelaxed)),
                                            speed * kRadPerSecToRpm, top * kRadPerSecToRpm, drv_gas, now);
-                        s.limiter_throttle_cut.store(rl.cutting ? std::clamp(1.0f - rl.throttle_mult, 0.0f, 1.0f)
-                                                                : 0.0f);
+                        s.limiter_throttle_cut.store(0.0f);
                         s.limiter_target_rpm.store(rl.target_rpm > 0.0f ? rl.target_rpm : 0.0f);
+                        mid_hooks_set_rev_limiter_torque_mult(rl.cutting ? rl.throttle_mult : 1.0f);
                         g_last_rl_cutting.store(rl.cutting, kRelaxed);
                         g_last_rl_mult.store(rl.cutting ? rl.throttle_mult : 1.0f);
-                        if (rl.cutting) auto_throttle *= rl.throttle_mult;
                         if (rl.pop_trigger) s.exhaust_pop_seq.fetch_add(1, kRelaxed);
                     } else {
                         g_limiter.reset();
@@ -646,6 +726,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                         g_last_rl_mult.store(1.0f);
                         s.limiter_throttle_cut.store(0.0f);
                         s.limiter_target_rpm.store(0.0f);
+                        mid_hooks_set_rev_limiter_torque_mult(1.0f);
                     }
                     g_ctrl_busy.clear(std::memory_order_release);
                 } else if (g_last_rl_cutting.load(kRelaxed)) {
@@ -782,11 +863,13 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     std::int32_t pending = park_step.pending;
     s.parked.store(is_parked, kRelaxed);
 
+    mid_hooks_set_manual_mode(true);
     // Auto-downshift back to 1st gear when braking to a sudden stop in 2nd+ gear (opt-in).
     if (!is_parked && !is_neutral && s.live_auto_downshift_first.load(kRelaxed) && drv_brk > kBrakeCancelNorm &&
         s.road_speed.load() <= 1.2f && held_in > b.first) {
         held_in = b.first;
         pending = 0;
+        mid_hooks_note_manual_shift(now, true);
     }
 
     // Reverse lockout while moving forward (> ~3 mph): prevents panic-braking downshifts
@@ -805,6 +888,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                              : decide(b_eff, held_in, pending, s.live_over_rev_limit.load(),
                                       std::span<const float>(ratios.data(), static_cast<std::size_t>(b.count)), e);
     if (!is_parked && pending != 0 && c.gear != b.engaged) {
+        mid_hooks_note_manual_shift(now, c.gear < b.engaged);
         g_shift_req_ms.store(now, kRelaxed);
         g_shift_target_idx.store(c.gear, kRelaxed);
         if (!g_ctrl_busy.test_and_set(std::memory_order_acquire)) {
@@ -883,6 +967,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     // throttle cut, during the tiny clutch-coast nudge (so engine idles while rolling in neutral),
     // or while stopped/idle in reverse when not creeping.
     const bool shift_cut = now < g_throttle_cut_until_ms.load(kRelaxed);
+    s.shift_throttle_cut_active.store(shift_cut, kRelaxed);
     const bool clutch_held = s.clutch.load(kRelaxed);
     const bool bike_walk_reverse = !use_rev && !is_parked && !is_neutral && !clutch_held && raw_brake_only &&
                                    (s.road_speed.load() <= 2.5f || fwd_spd_manual < -kStoppedSpeedMs);
@@ -936,11 +1021,11 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
 
         const RevLimiterOutput rl = g_limiter.step(static_cast<RevLimiterMode>(s.live_rev_limiter.load(kRelaxed)),
                                                    engine_rpm, max_rpm, drv_gas, now);
-        s.limiter_throttle_cut.store(rl.cutting ? std::clamp(1.0f - rl.throttle_mult, 0.0f, 1.0f) : 0.0f);
+        s.limiter_throttle_cut.store(0.0f);
         s.limiter_target_rpm.store(rl.target_rpm > 0.0f ? rl.target_rpm : 0.0f);
+        mid_hooks_set_rev_limiter_torque_mult(rl.cutting ? rl.throttle_mult : 1.0f);
         g_last_rl_cutting.store(rl.cutting, kRelaxed);
         g_last_rl_mult.store(rl.cutting ? rl.throttle_mult : 1.0f);
-        if (rl.cutting) effective_throttle *= rl.throttle_mult;
         if (rl.pop_trigger) s.exhaust_pop_seq.fetch_add(1, kRelaxed);
 
         g_ctrl_busy.clear(std::memory_order_release);
@@ -958,10 +1043,23 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     apply_truck_final_drive(gearbox, key, truck_mult);
 
     const bool yield_lock = (!is_parked && !in_rev && s.yield_gear_lock.load(kRelaxed)) || bike_walk_reverse;
+    const bool holding_engaged_gear = !is_parked && !is_neutral && !in_rev && !yield_lock && c.gear == b.engaged;
     if (!yield_lock) {
         const GearLimits limits = limits_for(b, c.gear);
-        set_field<std::int32_t>(gearbox, gb::kHighest, limits.highest);
-        set_field<std::int32_t>(gearbox, gb::kLowest, limits.lowest);
+        latch_manual_limits(gearbox, key, b.highest, b.lowest, limits);
+        if (holding_engaged_gear && b.wanted != c.gear) {
+            // Reject spurious game-requested downshift targets (e.g. during emergency braking)
+            // before the step so the gearbox never fires a phantom downshift sound.
+            set_field<std::int32_t>(gearbox, gb::kWanted, c.gear);
+            set_field<float>(gearbox, gb::kShiftProgress, 0.0f);
+        } else if (!is_parked && !is_neutral && !in_rev && c.gear != b.engaged &&
+                   s.live_fast_manual_shifts.load(kRelaxed)) {
+            // Fast Manual Shifts: snap engaged + wanted immediately (matching Sport Mode).
+            set_field<std::int32_t>(gearbox, gb::kEngaged, c.gear);
+            set_field<std::int32_t>(gearbox, gb::kWanted, c.gear);
+        }
+    } else {
+        restore_latched_limits(key, true);
     }
     if (in_rev) {
         set_field<std::int32_t>(gearbox, gb::kEngaged, b.reverse);
@@ -984,12 +1082,12 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                                 b.lowest,
                                 b.reverse,
                                 b.first};
+        if (holding_engaged_gear && after.engaged == c.gear && after.wanted != c.gear) {
+            set_field<std::int32_t>(gearbox, gb::kWanted, c.gear);
+            set_field<float>(gearbox, gb::kShiftProgress, 0.0f);
+        }
         s.gear.store(driver_gear(after), kRelaxed);
         s.in_top_gear.store(after.engaged >= after.count - 1, kRelaxed);
-    }
-    if (!yield_lock) {
-        set_field<std::int32_t>(gearbox, gb::kHighest, b.highest);
-        set_field<std::int32_t>(gearbox, gb::kLowest, b.lowest);
     }
     // Decouple drivetrain when clutch is held, when in Neutral or Park, when stopped and holding
     // the brake, or when braking backward motion in a forward gear. Keep the drivetrain preloaded
@@ -1106,6 +1204,7 @@ void gearbox_shutdown(const vise_host_api_v1* host) {
         if (recent) restore_drive_entry_safe(key, entry);
     });
     clear_stock_final_drive(0, recent);
+    restore_latched_limits(0, recent);
     g_auto_fast_settle_ms.store(0, kRelaxed);
     g_shift_req_ms.store(0, kRelaxed);
     g_shift_target_idx.store(-1, kRelaxed);
