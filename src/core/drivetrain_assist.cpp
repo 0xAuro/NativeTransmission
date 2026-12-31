@@ -501,19 +501,33 @@ TcsOutput TractionControlState::step(AssistLevel level, bool burnout_active, flo
         reset();
         return out;
     }
-    // Standing-launch exemption below 20 MPH so launches never bog artificially.
-    if (min_driven_speed * kMphPerMps < 20.0f) {
+    // Smooth speed-based launch fade-in (replaces abrupt step-in wall at 20 mph):
+    //   Full TCS:  exempt below 15 mph, smooth fade-in 15..25 mph, 14% slip target, 0.15 floor
+    //   Sport TCS: exempt below 25 mph, smooth fade-in 25..45 mph, 32% slip target, 0.45 floor
+    //              so high-power launches never suddenly bog when crossing 20 mph.
+    const bool is_sport = (level == AssistLevel::Sport);
+    const float mph = min_driven_speed * kMphPerMps;
+    const float fade_lo = is_sport ? 25.0f : 15.0f;
+    const float fade_hi = is_sport ? 45.0f : 25.0f;
+    if (mph < fade_lo) {
         reset();
         return out;
     }
+    const float u = std::clamp((mph - fade_lo) / (fade_hi - fade_lo), 0.0f, 1.0f);
+    const float authority = u * u * (3.0f - 2.0f * u);
 
-    const float target = (level == AssistLevel::Sport) ? 0.28f : 0.14f;
+    const float target = is_sport ? 0.32f : 0.14f;
+    const float gain = is_sport ? 2.4f : 4.0f;
+    const float min_scale = is_sport ? 0.45f : 0.15f;
     const float error = worst_slip - target;
-    const float goal = (error <= 0.0f) ? 1.0f : std::max(0.0f, 1.0f - error * 4.0f);
-    const float response = (goal < scale) ? 0.03f : 0.28f;
+    const float raw_goal = (error <= 0.0f) ? 1.0f : std::max(min_scale, 1.0f - error * gain);
+    const float goal = 1.0f - authority * (1.0f - raw_goal);
+    const float attack = is_sport ? 0.07f : 0.035f;
+    const float release = is_sport ? 0.24f : 0.28f;
+    const float response = (goal < scale) ? attack : release;
     scale += (goal - scale) * (1.0f - std::exp(-dt_sec / response));
     if (scale > 0.999f && goal >= 1.0f) scale = 1.0f;
-    scale = std::clamp(scale, 0.0f, 1.0f);
+    scale = std::clamp(scale, min_scale, 1.0f);
     out.throttle_scale = scale;
     out.active = scale < 0.97f;
     return out;

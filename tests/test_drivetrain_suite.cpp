@@ -473,6 +473,28 @@ TEST_CASE("TractionControlState evaluates grounded driven-wheel slip with 20 MPH
     const auto bo = tcs.step(AssistLevel::Full, true, 1.0f, make_wheels(15.0f, 25.0f, true), 0.016f);
     CHECK_FALSE(bo.active);
     CHECK(bo.throttle_scale == doctest::Approx(1.0f));
+
+    // Sport TCS: completely exempt at 22 MPH (9.8 m/s), smooth partial fade-in at 35 MPH (15.6 m/s),
+    // and never cuts below 0.45 floor even under heavy 60% wheelspin at 50 MPH (22.4 m/s).
+    TractionControlState sport;
+    const auto s22 = sport.step(AssistLevel::Sport, false, 1.0f, make_wheels(9.8f, 20.0f), 0.016f);
+    CHECK_FALSE(s22.active);
+    CHECK(s22.throttle_scale == doctest::Approx(1.0f));
+
+    TcsOutput s35{};
+    for (int i = 0; i < 20; ++i) {
+        s35 = sport.step(AssistLevel::Sport, false, 1.0f, make_wheels(15.6f, 31.2f), 0.016f);  // 50% slip at 35 mph
+    }
+    CHECK(s35.active);
+    CHECK(s35.throttle_scale > 0.70f);  // smooth partial authority (~0.50), no sudden launch bog!
+
+    TcsOutput s50{};
+    for (int i = 0; i < 30; ++i) {
+        s50 = sport.step(AssistLevel::Sport, false, 1.0f, make_wheels(22.4f, 56.0f), 0.016f);  // 60% slip at 50 mph
+    }
+    CHECK(s50.active);
+    CHECK(s50.throttle_scale >= 0.45f);
+    CHECK(s50.throttle_scale < 0.65f);
 }
 
 TEST_CASE("DriftAssistState uses look-ahead slip angle and always passes counter-steering 100%") {
