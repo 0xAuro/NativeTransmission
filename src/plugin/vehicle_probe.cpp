@@ -19,6 +19,7 @@
 #include "plugin/exhaust_fx.hpp"
 #include "plugin/game_prompt.hpp"
 #include "plugin/host_log.hpp"
+#include "plugin/input_gameinput.hpp"
 #include "plugin/mid_hooks.hpp"
 #include "plugin/plugin_state.hpp"
 #include "plugin/sdl_rumble_bridge.hpp"
@@ -161,7 +162,8 @@ void update_pad_shake(const SharedState& s, float low, float high, std::uint64_t
     }
     const float hlt = s.haptic_left_trigger.load();
     const float hrt = s.haptic_right_trigger.load();
-    if (sdl_rumble_bridge_update(low, high, hlt, hrt, now_t)) {
+    if (sdl_rumble_bridge_update(low, high, hlt, hrt, now_t) ||
+        gameinput_rumble_bridge_update(s, s.lt.load(), s.rt.load(), now_t)) {
         if (g_pad_shake_active) {
             pad_stop_control_shake();
             g_pad_shake_active = false;
@@ -1732,6 +1734,7 @@ void vehicle_probe_shutdown(const vise_host_api_v1* host) {
     // Note: during host shutdown (state_ == stopping), invoke_native returns VISE_ERR_UNAVAILABLE,
     // so release_brake_hold() best-efforts when available and clears all local state cleanly.
     sdl_rumble_bridge_shutdown();
+    gameinput_rumble_bridge_shutdown();
     release_brake_hold();
     g_cached_veh_lo = 0;
     g_cached_veh_hi = 0;
