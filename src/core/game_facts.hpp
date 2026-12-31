@@ -65,7 +65,7 @@ inline constexpr std::uint64_t kPedalWriteRva = 0x05299A50;      // (ctrl, actio
 inline constexpr std::uint64_t kAudioCompRva = 0x0506C3D0;       // audio owner component
 inline constexpr std::uint64_t kAudioVoiceFindRva = 0x04DD9C70;  // find audio voice by joaat
 inline constexpr std::uint64_t kExhaustEventRva = 0x008407B0;    // trigger native exhaust audio event
-inline constexpr std::uint64_t kMechShiftSoundRva = 0x0083FF90;  // trigger native mechanical gear/shift audio event
+inline constexpr std::uint64_t kGearShiftSoundRva = 0x00F91560;  // play native mechanical gear/clutch shift sound
 inline constexpr std::uint64_t kOutsideTempRva = 0x0AB46358;     // f32 ambient temperature (C)
 inline constexpr std::uint64_t kVoltageRunRva = 0x06178C1C;      // f32 alternator voltage
 inline constexpr std::uint64_t kVoltageOffRva = 0x06178C0C;      // f32 battery voltage
@@ -102,8 +102,6 @@ inline constexpr std::uint32_t kExhaustPopHash = 0x5F6B9093u;
 inline constexpr std::uint32_t kExhaustLiftHash = 0xD09AE492u;
 inline constexpr std::uint32_t kExhaustCrackleHash = 0x4F40F76Cu;
 inline constexpr std::uint32_t kExhaustDownshiftHash = 0x5BBB19E3u;
-inline constexpr std::uint32_t kMechDownshiftHash = 0x84000321u;
-inline constexpr std::uint32_t kMechUpshiftHash = 0x9EDF8C0Au;
 inline constexpr std::uint32_t kTurboVoiceHash = 0x63CB9F3Eu;  // joaat("turbo")
 }  // namespace ecs
 
