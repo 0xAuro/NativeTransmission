@@ -653,9 +653,10 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                         s.limiter_cutting.store(rl.cutting, kRelaxed);
                         s.limiter_cut_phase.store(rl.cut_phase, kRelaxed);
                         s.limiter_ceiling_rpm.store(rl.ceiling_rpm);
-                        mid_hooks_set_rev_limiter_torque_mult(rl.cutting ? rl.throttle_mult : 1.0f);
+                        const float lim_mult = rl.cutting ? rl.throttle_mult : 1.0f;
+                        mid_hooks_set_rev_limiter_torque_mult(lim_mult * lc.stage_torque_cap);
                         g_last_rl_cutting.store(rl.cutting, kRelaxed);
-                        g_last_rl_mult.store(rl.cutting ? rl.throttle_mult : 1.0f);
+                        g_last_rl_mult.store(lim_mult);
                         if (rl.pop_trigger) s.exhaust_pop_seq.fetch_add(1, kRelaxed);
                     } else {
                         g_limiter.reset();
@@ -967,7 +968,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         s.limiter_cut_phase.store(rl.cut_phase, kRelaxed);
         s.limiter_ceiling_rpm.store(rl.ceiling_rpm);
         const float lim_mult = rl.cutting ? rl.throttle_mult : 1.0f;
-        const float combined_mult = lim_mult * (dump.active ? dump.torque_mult : 1.0f);
+        const float combined_mult = lim_mult * lc.stage_torque_cap * (dump.active ? dump.torque_mult : 1.0f);
         mid_hooks_set_rev_limiter_torque_mult(combined_mult);
         g_last_rl_cutting.store(rl.cutting, kRelaxed);
         g_last_rl_mult.store(lim_mult);

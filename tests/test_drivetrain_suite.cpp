@@ -22,11 +22,13 @@ TEST_CASE("LaunchController stages at adaptive RPM and ramps on release") {
     CHECK(staged.staged);
     CHECK(staged.ready);
     CHECK(staged.spool_audio);
-    CHECK(staged.throttle_cap < 0.5f);
+    CHECK(staged.throttle_cap == doctest::Approx(1.0f));
+    CHECK(staged.stage_torque_cap < 0.5f);
 
     const auto released =
         lc.step(LaunchMode::Sport, 0.55f, true, true, false, false, 1.0f, 0.9f, 0.0f, false, 4000.0f, 7000.0f, 1050);
     CHECK_FALSE(released.staged);
+    CHECK(released.stage_torque_cap == doctest::Approx(1.0f));
     CHECK(released.throttle_cap >= 0.72f);
     CHECK(released.throttle_cap < 1.0f);
 
@@ -372,13 +374,14 @@ TEST_CASE("LaunchController supports HandbrakeGas (A+RT) trigger and forgiving r
     out = lc.step(LaunchMode::Sport, 0.55f, true, true, false, false, 2.0f, 0.50f, 0.0f, false, 3500.0f, 7000.0f, 200u,
                   LaunchTrigger::HandbrakeGas, true);
     CHECK(out.staged);
-    // Stays staged across slight wheel-twitch speed up to 3.5 m/s once staged, and cuts
-    // throttle to 0% once at/above Launch Target RPM so unloaded revs hold cleanly.
+    // Stays staged across slight wheel-twitch speed up to 3.5 m/s once staged, keeps throttle at 100%
+    // so turbo boost stays spooled on the line, and cuts delivered staging torque to 0% at/above 101% target RPM.
     out = lc.step(LaunchMode::Sport, 0.55f, true, true, false, false, 3.0f, 0.50f, 0.0f, false, 3900.0f, 7000.0f, 300u,
                   LaunchTrigger::HandbrakeGas, true);
     CHECK(out.staged);
     CHECK(out.ready);
-    CHECK(out.throttle_cap == doctest::Approx(0.0f));
+    CHECK(out.throttle_cap == doctest::Approx(1.0f));
+    CHECK(out.stage_torque_cap == doctest::Approx(0.0f));
     CHECK(out.target_engine_rpm > 0.0f);
     CHECK(out.target_engine_rpm <= 8000.0f * 0.55f + 1.0f);
 

@@ -19,9 +19,10 @@ LaunchProfile launch_profile(LaunchMode mode) noexcept {
     return {900u, 0.70f, 150.0f, 300.0f, 10.0f, 0.85f};
 }
 
-float launch_stage_throttle_cap(float rpm, float target) noexcept {
-    // Drivetrain stays preloaded against the handbrake during staging (matching Native Auto's
-    // zero-bog launch); taper throttle smoothly into target RPM and cut to 0% above 101%.
+float launch_stage_torque_cap(float rpm, float target) noexcept {
+    // Keep throttle at 100% during staging so RAGE's turbocharger spools to full boost on the line,
+    // and cap delivered engine torque (via 0x519cf90) instead so the car stays planted against the
+    // handbrake without creeping or spinning tires before release.
     if (rpm >= target * 1.01f) return 0.0f;
     if (rpm >= target * 0.96f) return 0.15f;
     if (rpm >= target * 0.88f) return 0.45f;
@@ -133,7 +134,8 @@ LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_s
         out.target_engine_rpm = launch_stage_engine_rpm(stage_seed_rpm, idle_rpm, target, top_rpm, elapsed);
         out.ready = std::max(rpm, out.target_engine_rpm) >= target * 0.88f;
         out.spool_audio = turbo_spool && out.ready;
-        out.throttle_cap = launch_stage_throttle_cap(rpm, target);
+        out.throttle_cap = 1.0f;
+        out.stage_torque_cap = launch_stage_torque_cap(rpm, target);
         return out;
     }
 

@@ -77,8 +77,11 @@ struct LaunchOutput {
     bool staged = false;
     bool ready = false;
     bool spool_audio = false;
-    float throttle_cap = 1.0f;  // 0..1 cap during staging or controlled launch ramp
-    float target_rpm = 0.0f;    // > 0 when holding staging RPM
+    float throttle_cap =
+        1.0f;  // 0..1 cap during controlled post-release launch ramp (kept 1.0 while staging for full boost)
+    float stage_torque_cap =
+        1.0f;  // 0..1 engine torque cap during staging (holds car planted while throttle keeps turbo spooled)
+    float target_rpm = 0.0f;  // > 0 when holding staging RPM
     float target_engine_rpm =
         -1.0f;  // >= 0: write directly to engine angular velocity (2-step bounce / anti-bog floor)
 };
