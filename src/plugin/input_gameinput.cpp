@@ -567,6 +567,12 @@ void apply_gi_trigger_haptics(void* reading, const SharedState& s, std::uint64_t
             g_in_our_rumble = true;
             fn(dev, &p);
             g_in_our_rumble = false;
+            static std::atomic<bool> logged_first_gi{false};
+            if (want_now && !logged_first_gi.exchange(true, std::memory_order_relaxed)) {
+                MT_INFO("haptics: GameInput rumble sent (lo=%.2f hi=%.2f lt=%.2f rt=%.2f)",
+                        static_cast<double>(p.low_frequency), static_cast<double>(p.high_frequency),
+                        static_cast<double>(p.left_trigger), static_cast<double>(p.right_trigger));
+            }
         }
         if (dev_vtbl != nullptr && dev_vtbl[kVtblRelease] != nullptr) {
             reinterpret_cast<ReleaseFn>(dev_vtbl[kVtblRelease])(dev);

@@ -97,7 +97,7 @@ TEST_CASE("TriggerHapticsController respects Off/Subtle/Realistic/Strong scaling
     CHECK(paused.left_trigger == 0.0f);
 }
 
-TEST_CASE("RevLimiterHapticsState ramps progressively near redline and stays silent below 88%") {
+TEST_CASE("RevLimiterHapticsState ramps progressively near redline and stays silent below 80%") {
     RevLimiterHapticsState h;
     RevLimiterHapticsInput in{};
     in.mode = TriggerFeedbackMode::Realistic;
@@ -107,25 +107,25 @@ TEST_CASE("RevLimiterHapticsState ramps progressively near redline and stays sil
     in.raw_rt = 1.0f;
     in.dt_sec = 0.016f;
 
-    // Below 88% (6800 RPM = 85%) -> silent.
-    in.rpm = 6800.0f;
+    // Below 80% (6000 RPM = 75%) -> silent.
+    in.rpm = 6000.0f;
     const auto low_rpm = h.step(in);
     CHECK(low_rpm.low == 0.0f);
     CHECK(low_rpm.high == 0.0f);
 
-    // 92% RPM (7360 RPM) -> gentle progressive hum.
-    in.rpm = 7360.0f;
+    // 86% RPM (6880 RPM) -> noticeable progressive hum above motor spin-up floor.
+    in.rpm = 6880.0f;
     GripRumbleOut mid{};
     for (int i = 0; i < 15; ++i) mid = h.step(in);
-    CHECK(mid.high > 0.02f);
-    CHECK(mid.low > 0.01f);
+    CHECK(mid.high > 0.14f);
+    CHECK(mid.low > 0.08f);
 
-    // 99% RPM (7920 RPM) -> clearly stronger than 92%.
+    // 99% RPM (7920 RPM) -> clearly stronger than 86%.
     in.rpm = 7920.0f;
     GripRumbleOut near_red{};
     for (int i = 0; i < 15; ++i) near_red = h.step(in);
-    CHECK(near_red.high > mid.high * 2.5f);
-    CHECK(near_red.low > mid.low * 2.5f);
+    CHECK(near_red.high > mid.high * 1.8f);
+    CHECK(near_red.low > mid.low * 1.8f);
 }
 
 TEST_CASE("RevLimiterHapticsState pulses on Hard, Soft, and Stock limiters and respects scaling/suppression") {

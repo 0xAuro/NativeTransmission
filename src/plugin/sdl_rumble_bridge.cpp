@@ -194,22 +194,31 @@ bool sdl_rumble_bridge_update(float grip_low, float grip_high, float trig_left, 
     g_want_rt.store(rt16, std::memory_order_relaxed);
     g_trig_active.store(want_trig, std::memory_order_relaxed);
 
-    if (!want_grip && !was_grip && !want_trig && !was_trig) return true;
+    if (!want_grip && !was_grip && !want_trig && !was_trig)
+        return g_last_pad.load(std::memory_order_relaxed) != nullptr;
 
     void* pad = resolve_active_gamepad();
-    if (pad == nullptr) return true;
+    if (pad == nullptr) return false;
 
+    static std::atomic<bool> logged_first_grip{false};
+    bool ok = false;
     if (g_orig_grip != nullptr && (want_grip || was_grip)) {
         const std::uint64_t last = g_last_grip_ms.load(std::memory_order_relaxed);
-        if (!want_grip || !was_grip || (now_ms >= last && (now_ms - last) >= 25u)) {
+        if (!want_grip || !was_grip || (now_ms >= last && (now_ms - last) >= 20u)) {
             const std::uint16_t out_lo = want_grip ? std::max(g_game_lo.load(std::memory_order_relaxed), lo16)
                                                    : g_game_lo.load(std::memory_order_relaxed);
             const std::uint16_t out_hi = want_grip ? std::max(g_game_hi.load(std::memory_order_relaxed), hi16)
                                                    : g_game_hi.load(std::memory_order_relaxed);
             g_in_our_call = true;
-            (void)g_orig_grip(pad, out_lo, out_hi, want_grip ? 80u : 0u);
+            ok = g_orig_grip(pad, out_lo, out_hi, want_grip ? 80u : 0u);
             g_in_our_call = false;
             g_last_grip_ms.store(now_ms, std::memory_order_relaxed);
+            if (want_grip && !logged_first_grip.exchange(true, std::memory_order_relaxed)) {
+                MT_INFO("haptics: SDL3 grip rumble sent (ok=%d lo=%u hi=%u)", ok ? 1 : 0, static_cast<unsigned>(out_lo),
+                        static_cast<unsigned>(out_hi));
+            }
+        } else {
+            ok = true;
         }
     }
 
@@ -221,13 +230,16 @@ bool sdl_rumble_bridge_update(float grip_low, float grip_high, float trig_left, 
             const std::uint16_t out_rt = want_trig ? std::max(g_game_rt.load(std::memory_order_relaxed), rt16)
                                                    : g_game_rt.load(std::memory_order_relaxed);
             g_in_our_call = true;
-            (void)g_orig_trig(pad, out_lt, out_rt, want_trig ? 120u : 0u);
+            const bool tok = g_orig_trig(pad, out_lt, out_rt, want_trig ? 120u : 0u);
             g_in_our_call = false;
             g_last_trig_ms.store(now_ms, std::memory_order_relaxed);
+            ok = ok || tok;
+        } else {
+            ok = true;
         }
     }
 
-    return true;
+    return ok;
 }
 
 void sdl_rumble_bridge_shutdown() noexcept {

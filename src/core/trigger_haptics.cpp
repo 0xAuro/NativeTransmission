@@ -205,16 +205,16 @@ GripRumbleOut RevLimiterHapticsState::step(const RevLimiterHapticsInput& in) noe
         return {};
     }
 
-    constexpr float kApproachStart = 0.88f;
+    constexpr float kApproachStart = 0.80f;
     constexpr float kStockPulseHz = 9.0f;
-    constexpr float kSoftPulseHz = 11.0f;
+    constexpr float kSoftPulseHz = 10.0f;
 
     const float ref_rpm = (std::isfinite(in.ceiling_rpm) && in.ceiling_rpm > in.top_rpm) ? in.ceiling_rpm : in.top_rpm;
     const float share = in.rpm / ref_rpm;
 
-    const bool stock_zone = in.limiter_mode == RevLimiterMode::Stock && in.rpm >= in.top_rpm * 0.995f;
+    const bool stock_zone = in.limiter_mode == RevLimiterMode::Stock && in.rpm >= in.top_rpm * 0.99f;
     stock_redline_sec = stock_zone ? std::min(stock_redline_sec + in.dt_sec, 1.0f) : 0.0f;
-    const bool stock_at_limiter = stock_zone && (stock_redline_sec >= 0.04f || in.rpm >= in.top_rpm * 1.02f);
+    const bool stock_at_limiter = stock_zone && (stock_redline_sec >= 0.03f || in.rpm >= in.top_rpm * 1.015f);
 
     float target_low = 0.0f;
     float target_high = 0.0f;
@@ -222,32 +222,32 @@ GripRumbleOut RevLimiterHapticsState::step(const RevLimiterHapticsInput& in) noe
 
     if (in.limiter_cutting && in.limiter_mode == RevLimiterMode::Hard) {
         pulsing = true;
-        target_low = in.limiter_cut_phase ? 0.08f : 0.52f;
-        target_high = in.limiter_cut_phase ? 0.12f : 0.72f;
+        target_low = in.limiter_cut_phase ? 0.0f : 0.72f;
+        target_high = in.limiter_cut_phase ? 0.0f : 0.92f;
     } else if (in.limiter_cutting && in.limiter_mode == RevLimiterMode::Soft) {
         pulsing = true;
         pulse_phase = std::fmod(pulse_phase + in.dt_sec * kSoftPulseHz, 1.0f);
         const float wave = 0.5f - 0.5f * std::cos(kTwoPi * pulse_phase);
-        target_low = 0.20f + 0.18f * wave;
-        target_high = 0.36f + 0.28f * wave;
+        target_low = 0.15f + 0.40f * wave;
+        target_high = 0.25f + 0.60f * wave;
     } else if (stock_at_limiter) {
         pulsing = true;
         pulse_phase = std::fmod(pulse_phase + in.dt_sec * kStockPulseHz, 1.0f);
         const float wave = 0.5f - 0.5f * std::cos(kTwoPi * pulse_phase);
-        target_low = 0.18f + 0.26f * wave;
-        target_high = 0.30f + 0.30f * wave;
+        target_low = 0.10f + 0.55f * wave;
+        target_high = 0.15f + 0.70f * wave;
     } else if (share >= kApproachStart) {
         pulse_phase = 0.0f;
         const float u = std::clamp((share - kApproachStart) / (1.0f - kApproachStart), 0.0f, 1.0f);
-        const float curve = u * u;
-        target_low = 0.14f * curve;
-        target_high = 0.28f * curve;
+        const float curve = 0.35f * u + 0.65f * u * u;
+        target_low = 0.08f + 0.26f * curve;
+        target_high = 0.14f + 0.38f * curve;
     } else {
         pulse_phase = 0.0f;
     }
 
-    const float ramp_resp = (target_high > high) ? 0.035f : 0.055f;
-    const float resp = pulsing ? 0.012f : ramp_resp;
+    const float ramp_resp = (target_high > high) ? 0.030f : 0.045f;
+    const float resp = pulsing ? 0.008f : ramp_resp;
     const float alpha = 1.0f - std::exp(-in.dt_sec / resp);
     low += (target_low - low) * alpha;
     high += (target_high - high) * alpha;
