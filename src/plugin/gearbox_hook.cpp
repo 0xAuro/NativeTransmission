@@ -904,9 +904,11 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         g_shift_req_ms.store(0, kRelaxed);
         g_shift_target_idx.store(-1, kRelaxed);
     }
-    if (!is_parked && pending > 0 && c.gear > b.engaged && s.live_shift_throttle_cut.load(kRelaxed)) {
-        g_throttle_cut_until_ms.store(now + static_cast<std::uint64_t>(s.live_shift_throttle_cut_ms.load(kRelaxed)),
-                                      kRelaxed);
+    const bool fast_manual = s.live_fast_manual_shifts.load(kRelaxed);
+    const bool shift_cut_enabled = s.live_shift_throttle_cut.load(kRelaxed);
+    const std::uint32_t shift_cut_ms = s.live_shift_throttle_cut_ms.load(kRelaxed);
+    if (!is_parked && pending > 0 && c.gear > b.engaged && !fast_manual && shift_cut_enabled) {
+        g_throttle_cut_until_ms.store(now + static_cast<std::uint64_t>(shift_cut_ms), kRelaxed);
     }
     if (c.refused > 0) s.refused.fetch_add(static_cast<std::uint32_t>(c.refused), kRelaxed);
     const bool dmg_on = s.live_engine_damage.load(kRelaxed) && !s.is_electric.load(kRelaxed);
@@ -966,7 +968,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     // Suppress engine revving while only the brake pedal (LT/S) is held, during brief upshift
     // throttle cut, during the tiny clutch-coast nudge (so engine idles while rolling in neutral),
     // or while stopped/idle in reverse when not creeping.
-    const bool shift_cut = now < g_throttle_cut_until_ms.load(kRelaxed);
+    const bool shift_cut = !fast_manual && now < g_throttle_cut_until_ms.load(kRelaxed);
     s.shift_throttle_cut_active.store(shift_cut, kRelaxed);
     const bool clutch_held = s.clutch.load(kRelaxed);
     const bool bike_walk_reverse = !use_rev && !is_parked && !is_neutral && !clutch_held && raw_brake_only &&
@@ -1052,9 +1054,11 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
             // before the step so the gearbox never fires a phantom downshift sound.
             set_field<std::int32_t>(gearbox, gb::kWanted, c.gear);
             set_field<float>(gearbox, gb::kShiftProgress, 0.0f);
-        } else if (!is_parked && !is_neutral && !in_rev && c.gear != b.engaged &&
-                   s.live_fast_manual_shifts.load(kRelaxed)) {
-            // Fast Manual Shifts: snap engaged + wanted immediately (matching Sport Mode).
+        } else if (!is_parked && !is_neutral && !in_rev &&
+                   should_snap_manual_shift(fast_manual, shift_cut_enabled, shift_cut_ms, b.engaged, c.gear,
+                                            g_shift_req_ms.load(kRelaxed), now)) {
+            // Fast Manual Shifts (instant) or Shift Cut Duration expiry (bypasses stock ~150-250 ms
+            // mechanical shift pause once the configured throttle-cut duration has elapsed).
             set_field<std::int32_t>(gearbox, gb::kEngaged, c.gear);
             set_field<std::int32_t>(gearbox, gb::kWanted, c.gear);
         }

@@ -101,4 +101,14 @@ struct GearLimits {
 // forward gears lock out reverse so braking only holds the brakes.
 GearLimits limits_for(const GearboxView& b, std::int32_t gear);
 
+// Returns true when a manual gear change should snap `gb::kEngaged` and `gb::kWanted`
+// directly to `target_gear` instead of waiting out the game's built-in ~150-250 ms
+// mechanical shift pause:
+//   - Always true when `fast_manual_shifts` is On (overrides Shift Throttle Cut).
+//   - On manual upshifts with `shift_throttle_cut` On, snaps once `shift_cut_ms` has
+//     elapsed since `shift_req_ms`, so short durations (e.g. 20 ms) complete promptly.
+bool should_snap_manual_shift(bool fast_manual_shifts, bool shift_throttle_cut, std::uint32_t shift_cut_ms,
+                              std::int32_t engaged_gear, std::int32_t target_gear, std::uint64_t shift_req_ms,
+                              std::uint64_t now_ms) noexcept;
+
 }  // namespace mt
