@@ -576,6 +576,12 @@ void apply_gi_trigger_haptics(void* reading, const SharedState& s, std::uint64_t
                         static_cast<double>(p.low_frequency), static_cast<double>(p.high_frequency),
                         static_cast<double>(p.left_trigger), static_cast<double>(p.right_trigger));
             }
+            static std::atomic<bool> logged_first_redline{false};
+            if (rhi > 0.30f && !logged_first_redline.exchange(true, std::memory_order_relaxed)) {
+                MT_INFO("haptics: GameInput redline sent (lo=%.2f hi=%.2f rt=%.2f hooked=%d)",
+                        static_cast<double>(p.low_frequency), static_cast<double>(p.high_frequency),
+                        static_cast<double>(p.right_trigger), g_rumble_hooked.load(std::memory_order_relaxed) ? 1 : 0);
+            }
         }
         if (dev_vtbl != nullptr && dev_vtbl[kVtblRelease] != nullptr) {
             reinterpret_cast<ReleaseFn>(dev_vtbl[kVtblRelease])(dev);
