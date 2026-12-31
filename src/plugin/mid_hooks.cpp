@@ -42,6 +42,7 @@ SafetyHookMid g_dash_hook;
 SafetyHookMid g_mix_hook;
 SafetyHookMid g_exhaust_reverb_hook;
 SafetyHookInline g_exhaust_event_hook;
+SafetyHookInline g_mech_shift_hook;
 SafetyHookInline g_exhaust_vol_hook;
 SafetyHookInline g_engine_torque_hook;
 SafetyHookInline g_tyre_heat_hook;
@@ -451,6 +452,7 @@ std::atomic<float> g_player_enclosure{0.0f};
 std::atomic<std::uint8_t> g_reverb_mode{1u};  // 0=Off, 1=Subtle, 2=Realistic, 3=Loud
 std::atomic<float> g_exhaust_vol_db{0.0f};    // 0.0..8.0 dB continuous native exhaust/engine volume gain
 std::atomic<bool> g_manual_mode_active{false};
+std::atomic<std::uint64_t> g_last_manual_shift_ms{0};
 std::atomic<std::uint64_t> g_last_manual_downshift_ms{0};
 std::atomic<float> g_rev_limiter_torque_mult{1.0f};
 
@@ -488,6 +490,32 @@ void on_exhaust_event(std::uintptr_t engine, std::uint32_t event_hash, std::uint
         }
     }
     g_exhaust_event_hook.call<void>(engine, event_hash, init);
+}
+
+bool mech_shift_layout_ok() {
+    if (!mid_code_ok(game::ecs::kMechShiftSoundRva, 16u)) return false;
+    __try {
+        return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kMechShiftSoundRva),
+                           "\x41\x57\x41\x56\x41\x55\x41\x54\x56\x57\x55\x53\x48\x83\xec\x48", 16) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void on_mech_shift_sound(std::uintptr_t engine, std::uint32_t sound_hash) {
+    InflightGuard guard;
+    if (!g_stopping.load(std::memory_order_acquire) && g_manual_mode_active.load(std::memory_order_relaxed) &&
+        is_player_audio_engine_seh(engine)) {
+        const std::uint64_t now = GetTickCount64();
+        if (sound_hash == game::ecs::kMechDownshiftHash) {
+            const std::uint64_t last_ds = g_last_manual_downshift_ms.load(std::memory_order_relaxed);
+            if (last_ds == 0u || now < last_ds || (now - last_ds) > 400u) return;
+        } else if (sound_hash == game::ecs::kMechUpshiftHash) {
+            const std::uint64_t last_sh = g_last_manual_shift_ms.load(std::memory_order_relaxed);
+            if (last_sh == 0u || now < last_sh || (now - last_sh) > 400u) return;
+        }
+    }
+    g_mech_shift_hook.call<void>(engine, sound_hash);
 }
 
 bool engine_torque_layout_ok() {
@@ -1067,7 +1095,7 @@ void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
                         ? 1
                         : 0;
     }
-    int ok_ev = 0, ok_vol = 0, ok_tq = 0, ok_tyre = 0, ok_rear = 0;
+    int ok_ev = 0, ok_mech = 0, ok_vol = 0, ok_tq = 0, ok_tyre = 0, ok_rear = 0;
     if (exhaust_event_layout_ok()) {
         auto res = safetyhook::InlineHook::create(reinterpret_cast<void*>(g_base + game::ecs::kExhaustEventRva),
                                                   reinterpret_cast<void*>(&on_exhaust_event));
@@ -1076,6 +1104,16 @@ void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
             ok_ev = 1;
         } else {
             MT_WARN("mid_hooks: inline hook exhaust_event failed");
+        }
+    }
+    if (mech_shift_layout_ok()) {
+        auto res = safetyhook::InlineHook::create(reinterpret_cast<void*>(g_base + game::ecs::kMechShiftSoundRva),
+                                                  reinterpret_cast<void*>(&on_mech_shift_sound));
+        if (res) {
+            g_mech_shift_hook = std::move(*res);
+            ok_mech = 1;
+        } else {
+            MT_WARN("mid_hooks: inline hook mech_shift failed");
         }
     }
     if (exhaust_vol_layout_ok()) {
@@ -1160,10 +1198,10 @@ void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
         }
     }
     MT_INFO(
-        "mid_hooks: wheel=%d brake=%d rpm=%d turbo=%d dash=%d mix=%d reverb=%d ev=%d vol=%d tq=%d tyre=%d rear=%d "
-        "ctrl=%d list=%d",
-        ok_wheel, ok_brake, ok_rpm, ok_turbo, ok_dash, ok_mix, ok_reverb, ok_ev, ok_vol, ok_tq, ok_tyre, ok_rear,
-        ok_ctrl, ok_list);
+        "mid_hooks: wheel=%d brake=%d rpm=%d turbo=%d dash=%d mix=%d reverb=%d ev=%d mech=%d vol=%d tq=%d tyre=%d "
+        "rear=%d ctrl=%d list=%d",
+        ok_wheel, ok_brake, ok_rpm, ok_turbo, ok_dash, ok_mix, ok_reverb, ok_ev, ok_mech, ok_vol, ok_tq, ok_tyre,
+        ok_rear, ok_ctrl, ok_list);
 }
 
 void mid_hooks_remove() {
@@ -1188,7 +1226,7 @@ void mid_hooks_remove() {
     while (g_inflight.load(std::memory_order_acquire) != 0u && GetTickCount64() < deadline) {
         Sleep(1);
     }
-    const std::uintptr_t targets[15] = {
+    const std::uintptr_t targets[16] = {
         g_wheel_hook ? g_wheel_hook.target_address() : 0u,
         g_brake_hook ? g_brake_hook.target_address() : 0u,
         g_rpm_hook ? g_rpm_hook.target_address() : 0u,
@@ -1197,6 +1235,7 @@ void mid_hooks_remove() {
         g_mix_hook ? g_mix_hook.target_address() : 0u,
         g_exhaust_reverb_hook ? g_exhaust_reverb_hook.target_address() : 0u,
         g_exhaust_event_hook ? g_exhaust_event_hook.target_address() : 0u,
+        g_mech_shift_hook ? g_mech_shift_hook.target_address() : 0u,
         g_exhaust_vol_hook ? g_exhaust_vol_hook.target_address() : 0u,
         g_engine_torque_hook ? g_engine_torque_hook.target_address() : 0u,
         g_tyre_heat_hook ? g_tyre_heat_hook.target_address() : 0u,
@@ -1214,6 +1253,7 @@ void mid_hooks_remove() {
         g_mix_hook.reset();
         g_exhaust_reverb_hook.reset();
         g_exhaust_event_hook.reset();
+        g_mech_shift_hook.reset();
         g_exhaust_vol_hook.reset();
         g_engine_torque_hook.reset();
         g_tyre_heat_hook.reset();
@@ -1262,8 +1302,9 @@ void mid_hooks_set_manual_mode(bool manual_active) {
     g_manual_mode_active.store(manual_active, std::memory_order_relaxed);
 }
 
-void mid_hooks_note_manual_downshift(std::uint64_t now_ms) {
-    g_last_manual_downshift_ms.store(now_ms, std::memory_order_relaxed);
+void mid_hooks_note_manual_shift(std::uint64_t now_ms, bool is_downshift) {
+    g_last_manual_shift_ms.store(now_ms, std::memory_order_relaxed);
+    if (is_downshift) g_last_manual_downshift_ms.store(now_ms, std::memory_order_relaxed);
 }
 
 void mid_hooks_set_rev_limiter_torque_mult(float mult) {

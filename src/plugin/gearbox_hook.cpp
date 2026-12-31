@@ -869,7 +869,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         s.road_speed.load() <= 1.2f && held_in > b.first) {
         held_in = b.first;
         pending = 0;
-        mid_hooks_note_manual_downshift(now);
+        mid_hooks_note_manual_shift(now, true);
     }
 
     // Reverse lockout while moving forward (> ~3 mph): prevents panic-braking downshifts
@@ -888,7 +888,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                              : decide(b_eff, held_in, pending, s.live_over_rev_limit.load(),
                                       std::span<const float>(ratios.data(), static_cast<std::size_t>(b.count)), e);
     if (!is_parked && pending != 0 && c.gear != b.engaged) {
-        if (c.gear < b.engaged) mid_hooks_note_manual_downshift(now);
+        mid_hooks_note_manual_shift(now, c.gear < b.engaged);
         g_shift_req_ms.store(now, kRelaxed);
         g_shift_target_idx.store(c.gear, kRelaxed);
         if (!g_ctrl_busy.test_and_set(std::memory_order_acquire)) {

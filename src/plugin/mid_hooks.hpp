@@ -46,10 +46,11 @@ void mid_hooks_set_enclosure(float enclosure);
 // Sets the tunnel reverb preset (0 = Off, 1 = Subtle, 2 = Realistic, 3 = Loud).
 void mid_hooks_set_reverb_mode(std::uint8_t mode);
 
-// Tracks Manual mode and recent real manual downshifts so phantom game downshift
-// audio events (0x5BBB19E3) fired during hard/emergency braking are dropped cleanly.
+// Tracks Manual mode and recent real manual shifts/downshifts so phantom game downshift
+// audio events (0x5BBB19E3 via 0x8407b0, 0x84000321/0x9EDF8C0A via 0x83ff90) fired during
+// hard/emergency braking are dropped cleanly.
 void mid_hooks_set_manual_mode(bool manual_active);
-void mid_hooks_note_manual_downshift(std::uint64_t now_ms);
+void mid_hooks_note_manual_shift(std::uint64_t now_ms, bool is_downshift);
 
 // Sets the active rev-limiter engine torque multiplier (0.0..1.0) applied directly
 // inside the physics-thread engine torque hook (0x519cf90, MIT DriveLab).
