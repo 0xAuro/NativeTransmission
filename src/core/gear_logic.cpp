@@ -49,4 +49,14 @@ GearLimits limits_for(const GearboxView& b, std::int32_t gear) {
     return {gear, gear};
 }
 
+bool should_snap_manual_shift(bool fast_manual_shifts, bool shift_throttle_cut, std::uint32_t shift_cut_ms,
+                              std::int32_t engaged_gear, std::int32_t target_gear, std::uint64_t shift_req_ms,
+                              std::uint64_t now_ms) noexcept {
+    if (target_gear == engaged_gear) return false;
+    if (fast_manual_shifts) return true;
+    if (!shift_throttle_cut || target_gear <= engaged_gear) return false;
+    if (shift_req_ms == 0u || now_ms < shift_req_ms) return false;
+    return (now_ms - shift_req_ms) >= static_cast<std::uint64_t>(shift_cut_ms);
+}
+
 }  // namespace mt

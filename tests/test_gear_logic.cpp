@@ -185,3 +185,28 @@ TEST_CASE("gear_logic rejects non-finite engine speeds and gear ratios cleanly")
     b.final_drive = 3.73f;
     CHECK(is_sane(b));
 }
+
+TEST_CASE("should_snap_manual_shift handles Fast Manual Shifts and Shift Cut Duration expiry") {
+    // No gear change -> never snaps.
+    CHECK_FALSE(should_snap_manual_shift(true, true, 20u, 3, 3, 1000u, 1000u));
+
+    // Fast Manual Shifts always snaps immediately on both upshifts and downshifts,
+    // regardless of Shift Throttle Cut state or elapsed time.
+    CHECK(should_snap_manual_shift(true, true, 120u, 2, 3, 1000u, 1000u));
+    CHECK(should_snap_manual_shift(true, false, 120u, 4, 3, 1000u, 1000u));
+
+    // Fast Manual Off + Shift Throttle Cut Off -> never snaps (keeps stock transition).
+    CHECK_FALSE(should_snap_manual_shift(false, false, 20u, 2, 3, 1000u, 1500u));
+
+    // Fast Manual Off + Shift Throttle Cut On (20 ms) -> waits during cut, snaps at 20 ms
+    // so short durations bypass the game's built-in ~150-250 ms mechanical shift pause.
+    CHECK_FALSE(should_snap_manual_shift(false, true, 20u, 2, 3, 1000u, 1019u));
+    CHECK(should_snap_manual_shift(false, true, 20u, 2, 3, 1000u, 1020u));
+    CHECK(should_snap_manual_shift(false, true, 20u, 2, 3, 1000u, 1035u));
+
+    // Shift Throttle Cut only applies to upshifts; downshifts keep stock timing unless Fast Manual is On.
+    CHECK_FALSE(should_snap_manual_shift(false, true, 20u, 4, 3, 1000u, 1050u));
+    // Missing or future request timestamp does not snap.
+    CHECK_FALSE(should_snap_manual_shift(false, true, 20u, 2, 3, 0u, 1050u));
+    CHECK_FALSE(should_snap_manual_shift(false, true, 20u, 2, 3, 1100u, 1050u));
+}
