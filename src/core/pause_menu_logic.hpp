@@ -90,6 +90,7 @@ enum class PauseRow : std::size_t {
     EscMode,
     DriftAssist,
     TriggerGripFeedback,
+    RevLimiterVibration,
     PowerSlideProtection,
     AutoClutchArmed,
     AutoSwitchWeaponManual,

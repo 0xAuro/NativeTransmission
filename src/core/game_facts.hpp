@@ -179,6 +179,10 @@ inline constexpr std::uint64_t kUiPromptSetPriority = 0x2F2E9D7635DB0AD7ull;    
 inline constexpr std::uint64_t kSetVehicleControlInputFloat = 0x67ECBD982B3D09A5ull;
 // VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE (veh_lo, veh_hi, u32 slot_hash) -> u32 item_hash
 inline constexpr std::uint64_t kGetCurrentModItemInSlotOnVehicle = 0x5F92584040AFFA8Bull;
+// PAD::SET_CONTROL_SHAKE (i32 pad_index, i32 duration_ms, i32 frequency_0_255) -> void
+inline constexpr std::uint64_t kPadSetControlShake = 0xECA72F2AB74C7793ull;
+// PAD::STOP_CONTROL_SHAKE (i32 pad_index) -> void
+inline constexpr std::uint64_t kPadStopControlShake = 0xA1732372C73E95CFull;
 }  // namespace native
 
 // ---- Verified CVehicleModComponent drivetrain slot hashes (1.0.2.1) ----------

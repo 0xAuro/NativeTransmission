@@ -345,6 +345,9 @@ struct SharedState {
     AtomicFloat free_rev_norm;                           // 0..1 normalized free-rev audio RPM pitch
     AtomicFloat limiter_throttle_cut;                    // 0..1 active rev-limiter fuel cut (0 = none, 1 = full cut)
     AtomicFloat limiter_target_rpm;                      // > 0: direct engine RPM cap/bounce target (no dead-pedal cut)
+    std::atomic<bool> limiter_cutting{false};            // true while Soft/Hard rev limiter is actively engaged
+    std::atomic<bool> limiter_cut_phase{false};          // true during Hard limiter fuel-cut trough (false on burst)
+    AtomicFloat limiter_ceiling_rpm;                     // > 0: captured rev-limiter peak RPM while engaged
     std::atomic<bool> shift_throttle_cut_active{false};  // brief upshift gas-pedal cut in Manual mode
     AtomicFloat launch_throttle_cut;   // 0..1 active Launch Control staging/ramp throttle cut (0 = none, 1 = full cut)
     AtomicFloat launch_target_rpm;     // > 0: direct engine RPM target for 2-step staging / post-launch anti-bog floor
@@ -355,8 +358,11 @@ struct SharedState {
     AtomicFloat driven_wheel_slip;     // 0..1 worst grounded driven-wheel slip ratio (for TCS & trigger haptics)
     AtomicFloat haptic_left_trigger;   // 0..0.60 ABS / brake-lockup trigger vibration demand
     AtomicFloat haptic_right_trigger;  // 0..0.60 tire-slip / TCS beat trigger vibration demand
-    AtomicFloat boost_psi;             // current turbo boost (PSI)
-    AtomicFloat boost_peak_psi;        // session peak boost (PSI)
+    AtomicFloat haptic_rumble_low;     // 0..1.00 low-frequency grip motor demand (rev limiter vibration)
+    AtomicFloat haptic_rumble_high;    // 0..1.00 high-frequency grip motor demand (rev limiter vibration)
+    std::atomic<bool> direct_rumble_backend{false};  // true when GameInput/SDL3 drives grip motors directly
+    AtomicFloat boost_psi;                           // current turbo boost (PSI)
+    AtomicFloat boost_peak_psi;                      // session peak boost (PSI)
     std::atomic<bool> turbo_fitted{false};
     std::atomic<bool> drivetrain_modded{false};
     AtomicFloat fuel_level;                       // current fuel level
@@ -475,6 +481,7 @@ struct SharedState {
     std::atomic<std::uint8_t> live_esc_mode{0};
     std::atomic<std::uint8_t> live_drift_assist{0};
     std::atomic<std::uint8_t> live_trigger_grip_feedback{0};
+    std::atomic<std::uint8_t> live_rev_limiter_vibration{0};
     std::atomic<bool> live_power_slide_protection{false};
     std::atomic<std::uint8_t> live_truck_range_splitter{0};
     std::atomic<bool> live_jake_brake{false};
@@ -578,6 +585,9 @@ struct SharedState {
         creep_torque_scale.store(0.0f);
         limiter_throttle_cut.store(0.0f);
         limiter_target_rpm.store(0.0f);
+        limiter_cutting.store(false, std::memory_order_relaxed);
+        limiter_cut_phase.store(false, std::memory_order_relaxed);
+        limiter_ceiling_rpm.store(0.0f);
         shift_throttle_cut_active.store(false, std::memory_order_relaxed);
         launch_throttle_cut.store(0.0f);
         launch_target_rpm.store(0.0f);
@@ -596,6 +606,8 @@ struct SharedState {
         driven_wheel_slip.store(0.0f);
         haptic_left_trigger.store(0.0f);
         haptic_right_trigger.store(0.0f);
+        haptic_rumble_low.store(0.0f);
+        haptic_rumble_high.store(0.0f);
         yield_gear_lock.store(false, std::memory_order_relaxed);
         jake_active.store(false, std::memory_order_relaxed);
         temp_manual_gear.store(0, std::memory_order_relaxed);

@@ -682,6 +682,8 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return static_cast<std::int32_t>(c.drift_assist);
         case PauseRow::TriggerGripFeedback:
             return static_cast<std::int32_t>(c.trigger_grip_feedback);
+        case PauseRow::RevLimiterVibration:
+            return static_cast<std::int32_t>(c.rev_limiter_vibration);
         case PauseRow::PowerSlideProtection:
             return c.power_slide_protection ? 1 : 0;
         case PauseRow::AutoClutchArmed:
@@ -1009,6 +1011,9 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             return false;
         case PauseRow::TriggerGripFeedback:
             c.trigger_grip_feedback = static_cast<TriggerFeedbackMode>(std::clamp(iv, 0, 3));
+            return false;
+        case PauseRow::RevLimiterVibration:
+            c.rev_limiter_vibration = static_cast<TriggerFeedbackMode>(std::clamp(iv, 0, 3));
             return false;
         case PauseRow::PowerSlideProtection:
             c.power_slide_protection = (iv != 0);
@@ -1366,11 +1371,12 @@ constexpr std::array<RowSpec, 22> kTabExhaust = {
     list_spec(PauseRow::ExhaustSmoke, kExhaustSmokeOpts),
 };
 
-constexpr std::array<RowSpec, 14> kTabAssists = {
+constexpr std::array<RowSpec, 15> kTabAssists = {
     list_spec(PauseRow::TcsMode, kAssistLevelOpts),
     list_spec(PauseRow::EscMode, kAssistLevelOpts),
     list_spec(PauseRow::DriftAssist, kDriftAssistOpts),
     list_spec(PauseRow::TriggerGripFeedback, kTriggerFeedbackOpts),
+    list_spec(PauseRow::RevLimiterVibration, kTriggerFeedbackOpts),
     bool_spec(PauseRow::PowerSlideProtection),
     bool_spec(PauseRow::AutoClutchArmed),
     bool_spec(PauseRow::AutoSwitchWeaponManual),

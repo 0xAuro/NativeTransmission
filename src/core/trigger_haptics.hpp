@@ -59,4 +59,43 @@ struct TriggerHapticsController {
     }
 };
 
+struct GripRumbleOut {
+    float low = 0.0f;            // 0..1.0 low-frequency grip motor demand
+    float high = 0.0f;           // 0..1.0 high-frequency grip motor demand
+    float right_trigger = 0.0f;  // 0..1.0 right impulse trigger demand (under throttle finger)
+};
+
+struct RevLimiterHapticsInput {
+    TriggerFeedbackMode mode = TriggerFeedbackMode::Off;
+    RevLimiterMode limiter_mode = RevLimiterMode::Stock;
+    bool permitted = false;
+    float rpm = 0.0f;
+    float top_rpm = 0.0f;
+    float ceiling_rpm = 0.0f;
+    float raw_rt = 0.0f;
+    bool limiter_cutting = false;
+    bool limiter_cut_phase = false;
+    float dt_sec = 0.0f;
+};
+
+// Progressive controller grip + right-trigger vibration when approaching redline (80..100% RPM)
+// plus a crisp periodic pulse once the rev limiter is reached (Hard/Soft/Stock).
+struct RevLimiterHapticsState {
+    float low = 0.0f;
+    float high = 0.0f;
+    float right_trigger = 0.0f;
+    float pulse_phase = 0.0f;
+    float stock_redline_sec = 0.0f;
+
+    GripRumbleOut step(const RevLimiterHapticsInput& in) noexcept;
+
+    void reset() noexcept {
+        low = 0.0f;
+        high = 0.0f;
+        right_trigger = 0.0f;
+        pulse_phase = 0.0f;
+        stock_redline_sec = 0.0f;
+    }
+};
+
 }  // namespace mt

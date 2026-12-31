@@ -22,12 +22,17 @@ namespace {
 using GetButtonFn = bool (*)(void* gamepad, int button);
 using GetAxisFn = std::int16_t (*)(void* gamepad, int axis);
 using RumbleTriggersFn = bool (*)(void* gamepad, std::uint16_t left, std::uint16_t right, std::uint32_t duration_ms);
+using RumbleGamepadFn = bool (*)(void* gamepad, std::uint16_t low_freq, std::uint16_t high_freq,
+                                 std::uint32_t duration_ms);
 
 GetButtonFn g_button_original = nullptr;
 GetAxisFn g_axis_original = nullptr;
 RumbleTriggersFn g_rumble_triggers = nullptr;
+RumbleGamepadFn g_rumble_gamepad = nullptr;
 std::atomic<bool> g_sdl_haptic_active{false};
 std::atomic<std::uint64_t> g_sdl_last_rumble_ms{0};
+std::atomic<bool> g_sdl_grip_active{false};
+std::atomic<std::uint64_t> g_sdl_last_grip_ms{0};
 void* g_button_target = nullptr;
 void* g_axis_target = nullptr;
 bool g_hooked = false;
@@ -197,12 +202,15 @@ std::int16_t axis_detour(void* gamepad, int axis) {
         clamp_sdl_trigger(axis == kSdlAxisRightTrigger ? v : g_axis_original(gamepad, kSdlAxisRightTrigger));
     const PadTriggerResult tr = route_pad_triggers(s, now, raw_lt, raw_rt);
     if (g_rumble_triggers != nullptr && axis == kSdlAxisRightTrigger) {
-        const bool allow = s.live_trigger_grip_feedback.load(std::memory_order_relaxed) != 0u &&
-                           !s.pause_menu_open.load(std::memory_order_relaxed) && !s.is_paused(now) &&
-                           !s.in_service_menu.load(std::memory_order_relaxed) &&
-                           s.is_driver.load(std::memory_order_relaxed) && game_input_focus_allowed();
-        const float hl = (allow && raw_lt > 3276) ? std::clamp(s.haptic_left_trigger.load(), 0.0f, 0.6f) : 0.0f;
-        const float hr = (allow && raw_rt > 3276) ? std::clamp(s.haptic_right_trigger.load(), 0.0f, 0.6f) : 0.0f;
+        const bool base_ok = !s.pause_menu_open.load(std::memory_order_relaxed) && !s.is_paused(now) &&
+                             !s.in_service_menu.load(std::memory_order_relaxed) &&
+                             s.is_driver.load(std::memory_order_relaxed) && game_input_focus_allowed();
+        const bool trig_ok = base_ok && s.live_trigger_grip_feedback.load(std::memory_order_relaxed) != 0u;
+        const bool rev_ok = base_ok && s.live_rev_limiter_vibration.load(std::memory_order_relaxed) != 0u;
+        const float hl = (trig_ok && raw_lt > 3276) ? std::clamp(s.haptic_left_trigger.load(), 0.0f, 0.6f) : 0.0f;
+        const float hr = ((trig_ok || rev_ok) && raw_rt > 3276)
+                             ? std::clamp(s.haptic_right_trigger.load(), 0.0f, rev_ok ? 1.0f : 0.6f)
+                             : 0.0f;
         const bool want_now = hl > 0.001f || hr > 0.001f;
         const bool was_active = g_sdl_haptic_active.load(std::memory_order_relaxed);
         const std::uint64_t last = g_sdl_last_rumble_ms.load(std::memory_order_relaxed);
@@ -216,6 +224,28 @@ std::int16_t axis_detour(void* gamepad, int axis) {
             g_rumble_triggers(gamepad, 0u, 0u, 0u);
             g_sdl_haptic_active.store(false, std::memory_order_relaxed);
             g_sdl_last_rumble_ms.store(now, std::memory_order_relaxed);
+        }
+    }
+    if (g_rumble_gamepad != nullptr && axis == kSdlAxisRightTrigger) {
+        const bool allow = s.live_rev_limiter_vibration.load(std::memory_order_relaxed) != 0u &&
+                           !s.pause_menu_open.load(std::memory_order_relaxed) && !s.is_paused(now) &&
+                           !s.in_service_menu.load(std::memory_order_relaxed) &&
+                           s.is_driver.load(std::memory_order_relaxed) && game_input_focus_allowed();
+        const float rlo = (allow && raw_rt > 3276) ? std::clamp(s.haptic_rumble_low.load(), 0.0f, 1.0f) : 0.0f;
+        const float rhi = (allow && raw_rt > 3276) ? std::clamp(s.haptic_rumble_high.load(), 0.0f, 1.0f) : 0.0f;
+        const bool want_now = rlo > 0.001f || rhi > 0.001f;
+        const bool was_active = g_sdl_grip_active.load(std::memory_order_relaxed);
+        const std::uint64_t last = g_sdl_last_grip_ms.load(std::memory_order_relaxed);
+        if (want_now && (!was_active || (now >= last && (now - last) >= 25u))) {
+            const auto lo16 = static_cast<std::uint16_t>(std::lround(rlo * 65535.0f));
+            const auto hi16 = static_cast<std::uint16_t>(std::lround(rhi * 65535.0f));
+            g_rumble_gamepad(gamepad, lo16, hi16, 80u);
+            g_sdl_grip_active.store(true, std::memory_order_relaxed);
+            g_sdl_last_grip_ms.store(now, std::memory_order_relaxed);
+        } else if (!want_now && was_active) {
+            g_rumble_gamepad(gamepad, 0u, 0u, 0u);
+            g_sdl_grip_active.store(false, std::memory_order_relaxed);
+            g_sdl_last_grip_ms.store(now, std::memory_order_relaxed);
         }
     }
     if (!tr.remapped) {
@@ -246,6 +276,7 @@ InstallResult Sdl3InputSource::install() {
     g_button_target = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GetGamepadButton"));
     g_axis_target = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GetGamepadAxis"));
     g_rumble_triggers = reinterpret_cast<RumbleTriggersFn>(GetProcAddress(sdl, "SDL_RumbleGamepadTriggers"));
+    g_rumble_gamepad = reinterpret_cast<RumbleGamepadFn>(GetProcAddress(sdl, "SDL_RumbleGamepad"));
     if (g_button_target == nullptr || g_axis_target == nullptr) {
         MT_WARN("input: SDL3.dll has no SDL_GetGamepadButton/Axis");
         return InstallResult::Failed;
@@ -283,6 +314,7 @@ InstallResult Sdl3InputSource::install() {
         return InstallResult::Failed;
     }
     g_hooked = true;
+    shared().direct_rumble_backend.store(g_rumble_gamepad != nullptr, std::memory_order_relaxed);
     return InstallResult::Installed;
 }
 
@@ -310,6 +342,8 @@ void Sdl3InputSource::uninstall() {
         MT_WARN("input: SDL3 hooks left pinned as pass-through during teardown");
     }
     g_hooked = false;
+    g_sdl_grip_active.store(false, std::memory_order_relaxed);
+    shared().direct_rumble_backend.store(false, std::memory_order_relaxed);
     g_pad_owner.reset();
     shared().set_pad_clutch(false);
 }

@@ -74,6 +74,18 @@ float mode_gain(TriggerFeedbackMode mode) noexcept {
     return 1.0f;
 }
 
+float rev_mode_gain(TriggerFeedbackMode mode) noexcept {
+    if (mode == TriggerFeedbackMode::Subtle) return 0.65f;
+    if (mode == TriggerFeedbackMode::Strong) return 1.40f;
+    return 1.0f;
+}
+
+bool rev_haptics_valid(const RevLimiterHapticsInput& in) noexcept {
+    return in.mode != TriggerFeedbackMode::Off && in.permitted && std::isfinite(in.dt_sec) && in.dt_sec > 0.0f &&
+           in.dt_sec <= 0.2f && std::isfinite(in.rpm) && std::isfinite(in.top_rpm) && in.top_rpm > 100.0f &&
+           std::isfinite(in.raw_rt) && in.raw_rt >= 0.12f;
+}
+
 }  // namespace
 
 float RightSlipFeedbackState::step(const WheelSpeeds& wheels, float throttle, float dt_sec, bool permitted) noexcept {
@@ -185,6 +197,77 @@ TriggerHapticsOut TriggerHapticsController::step(TriggerFeedbackMode mode, bool 
     }
     const float left = left_brake.step(wheels, raw_lt, dt_sec, true);
     return {std::clamp(left * gain, 0.0f, 0.60f), std::clamp(right * gain, 0.0f, 0.60f)};
+}
+
+GripRumbleOut RevLimiterHapticsState::step(const RevLimiterHapticsInput& in) noexcept {
+    if (!rev_haptics_valid(in)) {
+        reset();
+        return {};
+    }
+
+    constexpr float kApproachStart = 0.80f;
+    constexpr float kStockPulseHz = 9.0f;
+    constexpr float kSoftPulseHz = 10.0f;
+
+    const float ref_rpm = (std::isfinite(in.ceiling_rpm) && in.ceiling_rpm > in.top_rpm) ? in.ceiling_rpm : in.top_rpm;
+    const float share = in.rpm / ref_rpm;
+
+    const bool stock_zone = in.limiter_mode == RevLimiterMode::Stock && in.rpm >= in.top_rpm * 0.99f;
+    stock_redline_sec = stock_zone ? std::min(stock_redline_sec + in.dt_sec, 1.0f) : 0.0f;
+    const bool stock_at_limiter = stock_zone && (stock_redline_sec >= 0.03f || in.rpm >= in.top_rpm * 1.015f);
+
+    float target_low = 0.0f;
+    float target_high = 0.0f;
+    float target_rt = 0.0f;
+    bool pulsing = false;
+
+    if (in.limiter_cutting && in.limiter_mode == RevLimiterMode::Hard) {
+        pulsing = true;
+        target_low = in.limiter_cut_phase ? 0.0f : 0.55f;
+        target_high = in.limiter_cut_phase ? 0.0f : 0.72f;
+        target_rt = in.limiter_cut_phase ? 0.0f : 0.90f;
+    } else if (in.limiter_cutting && in.limiter_mode == RevLimiterMode::Soft) {
+        pulsing = true;
+        pulse_phase = std::fmod(pulse_phase + in.dt_sec * kSoftPulseHz, 1.0f);
+        const float wave = 0.5f - 0.5f * std::cos(kTwoPi * pulse_phase);
+        target_low = 0.12f + 0.34f * wave;
+        target_high = 0.20f + 0.50f * wave;
+        target_rt = 0.25f + 0.60f * wave;
+    } else if (stock_at_limiter) {
+        pulsing = true;
+        pulse_phase = std::fmod(pulse_phase + in.dt_sec * kStockPulseHz, 1.0f);
+        const float wave = 0.5f - 0.5f * std::cos(kTwoPi * pulse_phase);
+        target_low = 0.10f + 0.45f * wave;
+        target_high = 0.15f + 0.58f * wave;
+        target_rt = 0.20f + 0.65f * wave;
+    } else if (share >= kApproachStart) {
+        pulse_phase = 0.0f;
+        const float u = std::clamp((share - kApproachStart) / (1.0f - kApproachStart), 0.0f, 1.0f);
+        const float curve = 0.35f * u + 0.65f * u * u;
+        target_low = 0.08f + 0.17f * curve;
+        target_high = 0.14f + 0.28f * curve;
+        target_rt = 0.15f + 0.40f * curve;
+    } else {
+        pulse_phase = 0.0f;
+    }
+
+    const float ramp_resp = (target_high > high) ? 0.030f : 0.045f;
+    const float resp = pulsing ? 0.008f : ramp_resp;
+    const float alpha = 1.0f - std::exp(-in.dt_sec / resp);
+    low += (target_low - low) * alpha;
+    high += (target_high - high) * alpha;
+    right_trigger += (target_rt - right_trigger) * alpha;
+
+    if (low < 0.005f && high < 0.005f && right_trigger < 0.005f) {
+        low = 0.0f;
+        high = 0.0f;
+        right_trigger = 0.0f;
+        return {};
+    }
+
+    const float gain = rev_mode_gain(in.mode);
+    return {std::clamp(low * gain, 0.0f, 1.0f), std::clamp(high * gain, 0.0f, 1.0f),
+            std::clamp(right_trigger * gain, 0.0f, 1.0f)};
 }
 
 }  // namespace mt

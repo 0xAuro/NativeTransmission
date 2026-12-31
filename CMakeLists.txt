@@ -166,6 +166,8 @@ if(WIN32)
         src/plugin/native_settings_page.cpp
         src/plugin/pause_menu.cpp
         src/plugin/plugin_state.cpp
+        src/plugin/sdl_rumble_bridge.cpp
+        src/plugin/wgi_rumble_bridge.cpp
         src/plugin/update_check.cpp
         src/plugin/vehicle_ecs.cpp
         src/plugin/vehicle_probe.cpp)

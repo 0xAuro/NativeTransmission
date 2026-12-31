@@ -98,6 +98,8 @@ struct Config {
     DriftAssistLevel drift_assist = DriftAssistLevel::Off;  // look-ahead drift assist: off, light, balanced, strong
     TriggerFeedbackMode trigger_grip_feedback =
         TriggerFeedbackMode::Off;  // controller trigger tire-slip / TCS / ABS haptics: off, subtle, realistic, strong
+    TriggerFeedbackMode rev_limiter_vibration =
+        TriggerFeedbackMode::Off;  // controller grip vibration near/at rev limiter: off, subtle, realistic, strong
     bool power_slide_protection = false;              // yield gear lock & trim torque during high-angle slides
     TruckMode truck_range_splitter = TruckMode::Off;  // heavy truck range & splitter: off, auto, always
     bool jake_brake = false;                          // heavy truck engine retarder braking

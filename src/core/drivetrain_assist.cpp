@@ -213,8 +213,10 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
         // with zero bounce and zero early power loss.
         const float over = std::clamp((rpm - ceiling_rpm * 0.985f) / (ceiling_rpm * 0.03f), 0.0f, 1.0f);
         out.cutting = true;
+        out.cut_phase = false;
         out.throttle_mult = 1.0f - 0.85f * over;
         out.target_rpm = -1.0f;
+        out.ceiling_rpm = ceiling_rpm;
         return out;
     }
 
@@ -226,8 +228,10 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
         if (!cut_phase) out.pop_trigger = true;
     }
     out.cutting = true;
+    out.cut_phase = cut_phase;
     out.throttle_mult = cut_phase ? 0.0f : 1.0f;
     out.target_rpm = -1.0f;
+    out.ceiling_rpm = ceiling_rpm;
     return out;
 }
 

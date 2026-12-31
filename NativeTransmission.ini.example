@@ -145,6 +145,9 @@ drift_assist = off
 ; Controller trigger grip feedback (tire-slip hum, TCS beat, ABS pulse): off, subtle, realistic, or strong.
 trigger_grip_feedback = off
 
+; Controller grip vibration when approaching and hitting the rev limiter: off, subtle, realistic, or strong.
+rev_limiter_vibration = off
+
 ; Yield gear lock and trim torque during uncontrolled power slides.
 power_slide_protection = false
 

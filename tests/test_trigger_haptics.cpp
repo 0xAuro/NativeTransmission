@@ -96,3 +96,105 @@ TEST_CASE("TriggerHapticsController respects Off/Subtle/Realistic/Strong scaling
     CHECK(paused.right_trigger == 0.0f);
     CHECK(paused.left_trigger == 0.0f);
 }
+
+TEST_CASE("RevLimiterHapticsState ramps progressively near redline and stays silent below 80%") {
+    RevLimiterHapticsState h;
+    RevLimiterHapticsInput in{};
+    in.mode = TriggerFeedbackMode::Realistic;
+    in.limiter_mode = RevLimiterMode::Hard;
+    in.permitted = true;
+    in.top_rpm = 8000.0f;
+    in.raw_rt = 1.0f;
+    in.dt_sec = 0.016f;
+
+    // Below 80% (6000 RPM = 75%) -> silent.
+    in.rpm = 6000.0f;
+    const auto low_rpm = h.step(in);
+    CHECK(low_rpm.low == 0.0f);
+    CHECK(low_rpm.high == 0.0f);
+
+    // 86% RPM (6880 RPM) -> noticeable progressive hum above motor spin-up floor.
+    in.rpm = 6880.0f;
+    GripRumbleOut mid{};
+    for (int i = 0; i < 15; ++i) mid = h.step(in);
+    CHECK(mid.high > 0.14f);
+    CHECK(mid.low > 0.08f);
+
+    // 99% RPM (7920 RPM) -> clearly stronger than 86%.
+    in.rpm = 7920.0f;
+    GripRumbleOut near_red{};
+    for (int i = 0; i < 15; ++i) near_red = h.step(in);
+    CHECK(near_red.high > mid.high * 1.8f);
+    CHECK(near_red.low > mid.low * 1.8f);
+}
+
+TEST_CASE("RevLimiterHapticsState pulses on Hard, Soft, and Stock limiters and respects scaling/suppression") {
+    // Hard limiter syncs directly to cut_phase (burst vs trough).
+    RevLimiterHapticsState hard;
+    RevLimiterHapticsInput in{};
+    in.mode = TriggerFeedbackMode::Realistic;
+    in.limiter_mode = RevLimiterMode::Hard;
+    in.permitted = true;
+    in.rpm = 8200.0f;
+    in.top_rpm = 8000.0f;
+    in.ceiling_rpm = 8200.0f;
+    in.raw_rt = 1.0f;
+    in.limiter_cutting = true;
+    in.dt_sec = 0.016f;
+
+    in.limiter_cut_phase = false;
+    GripRumbleOut burst{};
+    for (int i = 0; i < 6; ++i) burst = hard.step(in);
+    in.limiter_cut_phase = true;
+    GripRumbleOut trough{};
+    for (int i = 0; i < 6; ++i) trough = hard.step(in);
+    CHECK(burst.high > 0.60f);
+    CHECK(burst.low > 0.40f);
+    CHECK(burst.right_trigger > 0.65f);
+    CHECK(trough.high < burst.high * 0.35f);
+    CHECK(trough.right_trigger < burst.right_trigger * 0.35f);
+
+    // Soft limiter oscillates periodically at 11 Hz.
+    RevLimiterHapticsState soft;
+    in.limiter_mode = RevLimiterMode::Soft;
+    in.limiter_cut_phase = false;
+    float soft_min = 1.0f;
+    float soft_max = 0.0f;
+    for (int i = 0; i < 20; ++i) {
+        const auto o = soft.step(in);
+        if (i >= 4) {
+            soft_min = std::min(soft_min, o.high);
+            soft_max = std::max(soft_max, o.high);
+        }
+    }
+    CHECK(soft_max > 0.50f);
+    CHECK(soft_min < soft_max - 0.12f);
+
+    // Stock limiter pulses periodically once redline is reached/held.
+    RevLimiterHapticsState stock;
+    in.limiter_mode = RevLimiterMode::Stock;
+    in.limiter_cutting = false;
+    in.ceiling_rpm = 0.0f;
+    in.rpm = 8100.0f;
+    float stock_min = 1.0f;
+    float stock_max = 0.0f;
+    for (int i = 0; i < 25; ++i) {
+        const auto o = stock.step(in);
+        if (i >= 6) {
+            stock_min = std::min(stock_min, o.high);
+            stock_max = std::max(stock_max, o.high);
+        }
+    }
+    CHECK(stock_max > 0.45f);
+    CHECK(stock_min < stock_max - 0.10f);
+
+    // Off, unpermitted, or off-throttle immediately clears rumble to zero.
+    in.mode = TriggerFeedbackMode::Off;
+    CHECK(hard.step(in).high == 0.0f);
+    in.mode = TriggerFeedbackMode::Strong;
+    in.permitted = false;
+    CHECK(soft.step(in).high == 0.0f);
+    in.permitted = true;
+    in.raw_rt = 0.05f;
+    CHECK(stock.step(in).high == 0.0f);
+}

@@ -557,6 +557,10 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Trigger Grip Feedback", "CONTROLLER TRIGGER GRIP FEEDBACK",
       "Sends tire-slip hum, 7.5 Hz TCS beat, and 7.5 Hz ABS lockup pulse to impulse triggers.",
       "Supports Xbox impulse triggers via GameInput/SDL3 without wiping native rumble.", "", false, false, true}},
+    {PauseRow::RevLimiterVibration,
+     {"Rev Limiter Vibration", "REV LIMITER CONTROLLER VIBRATION",
+      "Progressive grip rumble approaching redline (88-100% RPM) with a periodic pulse at the limiter.",
+      "Uses grip motors so it works on Xbox, PlayStation, and Steam controllers.", "", false, false, true}},
     {PauseRow::PowerSlideProtection,
      {"Power-Slide Protection", "POWER-SLIDE PROTECTION",
       "Yields gear lock and trims torque during deep uncontrolled slides.",
@@ -1409,6 +1413,9 @@ bool reset_single_pause_row(Config& cfg, PauseRow row) {
         case PauseRow::TriggerGripFeedback:
             cfg.trigger_grip_feedback = def.trigger_grip_feedback;
             return true;
+        case PauseRow::RevLimiterVibration:
+            cfg.rev_limiter_vibration = def.rev_limiter_vibration;
+            return true;
         case PauseRow::TruckRangeSplitter:
             cfg.truck_range_splitter = def.truck_range_splitter;
             return true;
@@ -1615,6 +1622,9 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
         case PauseRow::TriggerGripFeedback:
             cfg.trigger_grip_feedback = cycle_enum(cfg.trigger_grip_feedback, dir, 4);
             return true;
+        case PauseRow::RevLimiterVibration:
+            cfg.rev_limiter_vibration = cycle_enum(cfg.rev_limiter_vibration, dir, 4);
+            return true;
         case PauseRow::TruckRangeSplitter:
             cfg.truck_range_splitter = cycle_enum(cfg.truck_range_splitter, dir, 3);
             return true;
@@ -1803,8 +1813,8 @@ std::vector<PauseRow> PauseMenuState::visible_rows() const {
         case PauseTab::Assists:
             rows.insert(rows.end(),
                         {PauseRow::TcsMode, PauseRow::EscMode, PauseRow::DriftAssist, PauseRow::TriggerGripFeedback,
-                         PauseRow::PowerSlideProtection, PauseRow::AutoClutchArmed, PauseRow::AutoSwitchWeaponManual,
-                         PauseRow::StallEngine, PauseRow::EngineDamage});
+                         PauseRow::RevLimiterVibration, PauseRow::PowerSlideProtection, PauseRow::AutoClutchArmed,
+                         PauseRow::AutoSwitchWeaponManual, PauseRow::StallEngine, PauseRow::EngineDamage});
             if (cfg.engine_damage) rows.push_back(PauseRow::EngineDamageScale);
             rows.push_back(PauseRow::TruckRangeSplitter);
             rows.push_back(PauseRow::JakeBrake);
@@ -2086,6 +2096,8 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
             return {static_cast<std::size_t>(cfg.drift_assist) + 1, 4};
         case PauseRow::TriggerGripFeedback:
             return {static_cast<std::size_t>(cfg.trigger_grip_feedback) + 1, 4};
+        case PauseRow::RevLimiterVibration:
+            return {static_cast<std::size_t>(cfg.rev_limiter_vibration) + 1, 4};
         case PauseRow::TruckRangeSplitter:
             return {static_cast<std::size_t>(cfg.truck_range_splitter) + 1, 3};
         case PauseRow::SpeedUnit:
@@ -2402,6 +2414,8 @@ std::string format_system_label(const Config& cfg, PauseRow row, bool is_gamepad
             return drift_assist_label(cfg.drift_assist);
         case PauseRow::TriggerGripFeedback:
             return trigger_feedback_label(cfg.trigger_grip_feedback);
+        case PauseRow::RevLimiterVibration:
+            return trigger_feedback_label(cfg.rev_limiter_vibration);
         case PauseRow::EngineDamageScale:
             return fmt_fixed1(cfg.engine_damage_scale) + "x";
         case PauseRow::PlaneThrottlePreset:
@@ -2540,6 +2554,7 @@ void append_hud_and_system_ini_updates(const Config& c, std::vector<std::pair<st
     u.emplace_back("esc_mode", ini_assist(c.esc_mode));
     u.emplace_back("drift_assist", ini_drift_assist(c.drift_assist));
     u.emplace_back("trigger_grip_feedback", ini_trigger_feedback(c.trigger_grip_feedback));
+    u.emplace_back("rev_limiter_vibration", ini_trigger_feedback(c.rev_limiter_vibration));
     u.emplace_back("power_slide_protection", ini_bool(c.power_slide_protection));
     u.emplace_back("truck_range_splitter", c.truck_range_splitter == TruckMode::Off
                                                ? "off"

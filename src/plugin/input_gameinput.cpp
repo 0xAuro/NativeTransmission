@@ -74,8 +74,12 @@ SetRumbleStateFn g_orig_set_rumble = nullptr;
 void* g_set_rumble_target = nullptr;
 std::atomic<bool> g_rumble_hooked{false};
 std::atomic<bool> g_haptic_active{false};
+std::atomic<std::uintptr_t> g_gi_img_base{0};
+std::atomic<std::size_t> g_gi_img_size{0};
+std::atomic<bool> g_gi_bridge_init{false};
+std::atomic<void*> g_gi_bridge_input{nullptr};
 AtomicFloat g_game_low, g_game_high, g_game_lt, g_game_rt;
-AtomicFloat g_want_lt, g_want_rt;
+AtomicFloat g_want_low, g_want_high, g_want_lt, g_want_rt;
 std::atomic<std::uint64_t> g_last_rumble_ms{0};
 thread_local bool g_in_our_rumble = false;
 GetKeyCountFn g_orig_key_count = nullptr;
@@ -500,6 +504,8 @@ void WINAPI set_rumble_detour(void* dev, const GameInputRumbleParams* params) {
     g_game_rt.store(std::clamp(params->right_trigger, 0.0f, 1.0f));
     if (g_haptic_active.load(std::memory_order_relaxed)) {
         GameInputRumbleParams merged = *params;
+        merged.low_frequency = std::max(merged.low_frequency, g_want_low.load());
+        merged.high_frequency = std::max(merged.high_frequency, g_want_high.load());
         merged.left_trigger = std::max(merged.left_trigger, g_want_lt.load());
         merged.right_trigger = std::max(merged.right_trigger, g_want_rt.load());
         g_orig_set_rumble(dev, &merged);
@@ -511,13 +517,19 @@ void WINAPI set_rumble_detour(void* dev, const GameInputRumbleParams* params) {
 void apply_gi_trigger_haptics(void* reading, const SharedState& s, std::uint64_t now, float raw_lt_f,
                               float raw_rt_f) noexcept {
     if (reading == nullptr) return;
-    const bool allow = s.live_trigger_grip_feedback.load(std::memory_order_relaxed) != 0u &&
-                       !s.pause_menu_open.load(std::memory_order_relaxed) && !s.is_paused(now) &&
-                       !s.in_service_menu.load(std::memory_order_relaxed) &&
-                       s.is_driver.load(std::memory_order_relaxed) && game_input_focus_allowed();
-    const float hl = (allow && raw_lt_f > 0.1f) ? std::clamp(s.haptic_left_trigger.load(), 0.0f, 0.6f) : 0.0f;
-    const float hr = (allow && raw_rt_f > 0.1f) ? std::clamp(s.haptic_right_trigger.load(), 0.0f, 0.6f) : 0.0f;
-    const bool want_now = hl > 0.001f || hr > 0.001f;
+    const bool base_allow = !s.pause_menu_open.load(std::memory_order_relaxed) && !s.is_paused(now) &&
+                            !s.in_service_menu.load(std::memory_order_relaxed) &&
+                            s.is_driver.load(std::memory_order_relaxed) && game_input_focus_allowed();
+    const bool trig_allow = base_allow && s.live_trigger_grip_feedback.load(std::memory_order_relaxed) != 0u;
+    const bool grip_allow = base_allow && s.live_rev_limiter_vibration.load(std::memory_order_relaxed) != 0u;
+    const float hl = (trig_allow && raw_lt_f > 0.1f) ? std::clamp(s.haptic_left_trigger.load(), 0.0f, 0.6f) : 0.0f;
+    const float hr_cap = grip_allow ? 1.0f : 0.6f;
+    const float hr = ((trig_allow || grip_allow) && raw_rt_f > 0.1f)
+                         ? std::clamp(s.haptic_right_trigger.load(), 0.0f, hr_cap)
+                         : 0.0f;
+    const float rlo = (grip_allow && raw_rt_f > 0.1f) ? std::clamp(s.haptic_rumble_low.load(), 0.0f, 1.0f) : 0.0f;
+    const float rhi = (grip_allow && raw_rt_f > 0.1f) ? std::clamp(s.haptic_rumble_high.load(), 0.0f, 1.0f) : 0.0f;
+    const bool want_now = hl > 0.001f || hr > 0.001f || rlo > 0.001f || rhi > 0.001f;
     const bool was_active = g_haptic_active.load(std::memory_order_relaxed);
     if (!want_now && !was_active) return;
 
@@ -544,18 +556,32 @@ void apply_gi_trigger_haptics(void* reading, const SharedState& s, std::uint64_t
             SetRumbleStateFn fn = g_orig_set_rumble != nullptr
                                       ? g_orig_set_rumble
                                       : reinterpret_cast<SetRumbleStateFn>(dev_vtbl[kVtblDeviceSetRumbleState]);
+            g_want_low.store(rlo);
+            g_want_high.store(rhi);
             g_want_lt.store(hl);
             g_want_rt.store(hr);
             g_haptic_active.store(want_now, std::memory_order_relaxed);
             g_last_rumble_ms.store(now, std::memory_order_relaxed);
             GameInputRumbleParams p{};
-            p.low_frequency = g_game_low.load();
-            p.high_frequency = g_game_high.load();
+            p.low_frequency = want_now ? std::max(g_game_low.load(), rlo) : g_game_low.load();
+            p.high_frequency = want_now ? std::max(g_game_high.load(), rhi) : g_game_high.load();
             p.left_trigger = want_now ? std::max(g_game_lt.load(), hl) : g_game_lt.load();
             p.right_trigger = want_now ? std::max(g_game_rt.load(), hr) : g_game_rt.load();
             g_in_our_rumble = true;
             fn(dev, &p);
             g_in_our_rumble = false;
+            static std::atomic<bool> logged_first_gi{false};
+            if (want_now && !logged_first_gi.exchange(true, std::memory_order_relaxed)) {
+                MT_INFO("haptics: GameInput rumble sent (lo=%.2f hi=%.2f lt=%.2f rt=%.2f)",
+                        static_cast<double>(p.low_frequency), static_cast<double>(p.high_frequency),
+                        static_cast<double>(p.left_trigger), static_cast<double>(p.right_trigger));
+            }
+            static std::atomic<bool> logged_first_redline{false};
+            if (rhi > 0.30f && !logged_first_redline.exchange(true, std::memory_order_relaxed)) {
+                MT_INFO("haptics: GameInput redline sent (lo=%.2f hi=%.2f rt=%.2f hooked=%d)",
+                        static_cast<double>(p.low_frequency), static_cast<double>(p.high_frequency),
+                        static_cast<double>(p.right_trigger), g_rumble_hooked.load(std::memory_order_relaxed) ? 1 : 0);
+            }
         }
         if (dev_vtbl != nullptr && dev_vtbl[kVtblRelease] != nullptr) {
             reinterpret_cast<ReleaseFn>(dev_vtbl[kVtblRelease])(dev);
@@ -765,6 +791,7 @@ InstallResult GameInputInputSource::install() {
     }
     const bool kb_hooked = install_key_hooks(targets.key_count, targets.key_state);
     g_hooked = true;
+    shared().direct_rumble_backend.store(true, std::memory_order_relaxed);
     MT_INFO("input: GameInput resolved via %s (keyboard pedal hook=%d)", create_origin_, kb_hooked ? 1 : 0);
     return InstallResult::Installed;
 }
@@ -867,8 +894,98 @@ void GameInputInputSource::uninstall() {
     g_kb_hooked = false;
     g_rumble_hooked.store(false, std::memory_order_release);
     g_haptic_active.store(false, std::memory_order_relaxed);
+    shared().direct_rumble_backend.store(false, std::memory_order_relaxed);
     g_device_owner.reset();
     shared().set_pad_clutch(false);
+}
+
+void gameinput_rumble_bridge_set_image(std::uintptr_t base, std::size_t size) noexcept {
+    g_gi_img_base.store(base, std::memory_order_release);
+    g_gi_img_size.store(size, std::memory_order_release);
+}
+
+namespace {
+
+void try_init_gi_bridge() noexcept {
+    if (g_gi_bridge_init.load(std::memory_order_acquire)) return;
+    const std::uintptr_t base = g_gi_img_base.load(std::memory_order_acquire);
+    const std::size_t size = g_gi_img_size.load(std::memory_order_acquire);
+    const char* origin = "unknown";
+    const GameInputCreateFn create_fn = resolve_gameinput_create(base, size, &origin);
+    g_gi_bridge_init.store(true, std::memory_order_release);
+    if (create_fn == nullptr) return;
+    pin_self_module();
+    const MH_STATUS mh_st = MH_Initialize();
+    if (mh_st != MH_OK && mh_st != MH_ERROR_ALREADY_INITIALIZED) return;
+    void* gi = nullptr;
+    __try {
+        if (SUCCEEDED(create_fn(&gi)) && gi != nullptr) {
+            g_gi_bridge_input.store(gi, std::memory_order_release);
+            MT_INFO("haptics: GameInput rumble bridge active via %s", origin);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_gi_bridge_input.store(nullptr, std::memory_order_release);
+    }
+}
+
+void step_gi_bridge_reading(void* gi, const SharedState& s, float raw_lt_f, float raw_rt_f,
+                            std::uint64_t now) noexcept {
+    __try {
+        auto** vtbl = *reinterpret_cast<void***>(gi);
+        if (vtbl == nullptr || vtbl[kVtblGetCurrentReading] == nullptr) return;
+        void* reading = nullptr;
+        const HRESULT hr = reinterpret_cast<GetCurrentReadingFn>(vtbl[kVtblGetCurrentReading])(
+            gi, kGameInputKindGamepad, nullptr, &reading);
+        if (SUCCEEDED(hr) && reading != nullptr) {
+            apply_gi_trigger_haptics(reading, s, now, raw_lt_f, raw_rt_f);
+            auto** r_vtbl = *reinterpret_cast<void***>(reading);
+            if (r_vtbl != nullptr && r_vtbl[kVtblRelease] != nullptr) {
+                reinterpret_cast<ReleaseFn>(r_vtbl[kVtblRelease])(reading);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+}
+
+}  // namespace
+
+bool gameinput_rumble_bridge_update(const SharedState& s, float raw_lt_f, float raw_rt_f,
+                                    std::uint64_t now_ms) noexcept {
+    if (g_hooked || g_stopping.load(std::memory_order_acquire)) return false;
+    if (!g_gi_bridge_init.load(std::memory_order_acquire)) try_init_gi_bridge();
+    void* gi = g_gi_bridge_input.load(std::memory_order_acquire);
+    if (gi == nullptr) return false;
+    step_gi_bridge_reading(gi, s, raw_lt_f, raw_rt_f, now_ms);
+    return true;
+}
+
+void gameinput_rumble_bridge_shutdown() noexcept {
+    void* gi = g_gi_bridge_input.exchange(nullptr, std::memory_order_acq_rel);
+    g_gi_bridge_init.store(false, std::memory_order_release);
+    if (!g_hooked && g_set_rumble_target != nullptr) {
+        g_stopping.store(true, std::memory_order_release);
+        MH_DisableHook(g_set_rumble_target);
+        drain_inflight();
+        if (g_inflight.load(std::memory_order_acquire) == 0u) {
+            MH_RemoveHook(g_set_rumble_target);
+            g_set_rumble_target = nullptr;
+        } else {
+            minhook_hooks_retained().store(true, std::memory_order_release);
+        }
+        g_rumble_hooked.store(false, std::memory_order_release);
+        g_haptic_active.store(false, std::memory_order_relaxed);
+    }
+    if (gi != nullptr) {
+        __try {
+            auto** vtbl = *reinterpret_cast<void***>(gi);
+            if (vtbl != nullptr && vtbl[kVtblRelease] != nullptr) {
+                reinterpret_cast<ReleaseFn>(vtbl[kVtblRelease])(gi);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            // Ignore COM teardown faults during process shutdown.
+        }
+    }
 }
 
 }  // namespace mt::plugin
