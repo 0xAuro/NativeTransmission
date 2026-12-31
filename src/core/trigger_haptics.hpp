@@ -80,6 +80,7 @@ struct RevLimiterHapticsInput {
     float next_gear_ratio_step = 0.0f;  // live next_ratio / cur_ratio in (0, 1); 0 when unknown or top gear
     bool in_top_gear = false;           // true in highest forward gear (no upshift available)
     float ceiling_seed_scale = 1.0f;    // Frame-1 ceiling seed multiplier (1.0 stock NA, 1.10 modded/turbo, 1.18 both)
+    int gear = 0;                       // current engaged gear (0 if unknown); resets shift latch on gear change
 };
 
 struct ShiftPointWindow {
@@ -112,7 +113,13 @@ struct RevLimiterHapticsState {
     float rpm_smooth = 0.0f;
     float prev_rpm_smooth = 0.0f;
     float rpm_rate_signed = 0.0f;
-    float rpm_rate_smooth = 0.0f;      // positive climb rate (RPM/sec) derived from signed smoothed derivative
+    float rpm_rate_smooth = 0.0f;  // positive climb rate (RPM/sec) derived from signed smoothed derivative
+    float rpm_h0 = 0.0f;           // 3-sample history for lag-free median spike/dip rejection
+    float rpm_h1 = 0.0f;
+    float rpm_h2 = 0.0f;
+    std::uint8_t rpm_hist_count = 0;
+    float shift_hold_sec = 0.0f;  // 350 ms hold timer preventing shift-cue dropouts across dips/rate tapers
+    int last_gear = 0;
     float learned_ceiling_rpm = 0.0f;  // self-calibrated true rev ceiling for the current vehicle
     float learned_top_rpm = 0.0f;      // nominal top_rpm for which learned_ceiling_rpm was captured
 
@@ -130,6 +137,12 @@ struct RevLimiterHapticsState {
         prev_rpm_smooth = 0.0f;
         rpm_rate_signed = 0.0f;
         rpm_rate_smooth = 0.0f;
+        rpm_h0 = 0.0f;
+        rpm_h1 = 0.0f;
+        rpm_h2 = 0.0f;
+        rpm_hist_count = 0;
+        shift_hold_sec = 0.0f;
+        last_gear = 0;
     }
 
     // Full reset when exiting or switching vehicles (clears learned rev ceiling).

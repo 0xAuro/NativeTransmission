@@ -1399,6 +1399,7 @@ InVehicle probe(double dt) {
                 rhi.dt_sec = dt_f;
                 rhi.next_gear_ratio_step = s.next_gear_ratio_step.load();
                 rhi.in_top_gear = s.in_top_gear.load(std::memory_order_relaxed);
+                rhi.gear = s.gear.load(std::memory_order_relaxed);
                 const bool has_turbo = resolve_turbo_fitted(g_cached_veh_factory_turbo, g_cached_veh_induction_modded);
                 rhi.ceiling_seed_scale = (g_cached_veh_engine_modded && has_turbo)
                                              ? 1.18f

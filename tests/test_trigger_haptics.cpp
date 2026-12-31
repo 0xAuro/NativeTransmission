@@ -225,10 +225,10 @@ TEST_CASE("compute_shift_point_window adapts to gear ratio step, acceleration ra
     // Slow pull keeps shift-now zone razor-tight (1.5% = 120 RPM below optimal).
     CHECK(wide.optimal_rpm - wide.shift_start_rpm == doctest::Approx(kRedline * 0.015f));
 
-    // Fast pull (4500 RPM/s, e.g. 1st gear WOT) opens shift-now zone ~160 ms ahead (~720 RPM lead).
+    // Fast pull (4500 RPM/s, e.g. 2nd gear WOT) opens shift-now zone ~220 ms ahead (~990 RPM lead).
     const auto fast = compute_shift_point_window(kRedline, 0.58f, false, 4500.0f);
-    CHECK(fast.shift_start_rpm < wide.shift_start_rpm - 500.0f);
-    CHECK(fast.optimal_rpm - fast.shift_start_rpm == doctest::Approx(4500.0f * 0.16f));
+    CHECK(fast.shift_start_rpm < wide.shift_start_rpm - 700.0f);
+    CHECK(fast.optimal_rpm - fast.shift_start_rpm == doctest::Approx(4500.0f * 0.22f));
 
     // Top gear (no next gear) never cues an early shift; ramps only above 92% into redline.
     const auto top = compute_shift_point_window(kRedline, 0.88f, true, 4000.0f);
@@ -347,7 +347,49 @@ TEST_CASE("RevLimiterHapticsState phase-lead compensation cues fast 1st-4th gear
         }
     }
     // Must trigger well before hitting the 10,030 RPM redline (at least 400 RPM of lead)
-    // instead of lagging past redline behind the 75 ms low-pass filter.
-    CHECK(first_cue_rpm > 8800.0f);
-    CHECK(first_cue_rpm < 9600.0f);
+    // instead of lagging past redline behind the low-pass filter.
+    CHECK(first_cue_rpm > 8500.0f);
+    CHECK(first_cue_rpm < 9500.0f);
+}
+
+TEST_CASE("RevLimiterHapticsState latches shift cue across brief dips/rate tapers and clears on flat-shift") {
+    RevLimiterHapticsState h;
+    RevLimiterHapticsInput in{};
+    in.mode = TriggerFeedbackMode::Strong;
+    in.limiter_mode = RevLimiterMode::Hard;
+    in.permitted = true;
+    in.top_rpm = 8500.0f;
+    in.ceiling_seed_scale = 1.18f;
+    in.next_gear_ratio_step = 0.772f;
+    in.raw_rt = 1.0f;
+    in.dt_sec = 0.016f;
+    in.gear = 4;
+
+    // Pull in 4th gear until shift cue latches.
+    bool latched = false;
+    for (int i = 0; i < 60; ++i) {
+        in.rpm = 7500.0f + static_cast<float>(i) * 55.0f;
+        const auto out = h.step(in);
+        if (out.exclusive_rt) {
+            latched = true;
+            break;
+        }
+    }
+    CHECK(latched);
+
+    // Rate tapers to 0 near top of gear AND a 1-frame 7700 RPM physics glitch occurs:
+    // shift cue MUST stay latched (no disappearing blip!).
+    in.rpm = 7700.0f;
+    CHECK(h.step(in).exclusive_rt);
+    in.rpm = 9900.0f;
+    for (int i = 0; i < 10; ++i) {
+        CHECK(h.step(in).exclusive_rt);
+    }
+
+    // Flat-shift into 5th gear (RT still pinned at 1.0, RPM drops to 7800): must immediately unlatch.
+    in.gear = 5;
+    in.rpm = 7800.0f;
+    const auto after_shift = h.step(in);
+    CHECK_FALSE(after_shift.exclusive_rt);
+    CHECK(after_shift.right_trigger < 0.05f);
 }
