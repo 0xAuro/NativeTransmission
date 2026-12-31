@@ -202,12 +202,15 @@ std::int16_t axis_detour(void* gamepad, int axis) {
         clamp_sdl_trigger(axis == kSdlAxisRightTrigger ? v : g_axis_original(gamepad, kSdlAxisRightTrigger));
     const PadTriggerResult tr = route_pad_triggers(s, now, raw_lt, raw_rt);
     if (g_rumble_triggers != nullptr && axis == kSdlAxisRightTrigger) {
-        const bool allow = s.live_trigger_grip_feedback.load(std::memory_order_relaxed) != 0u &&
-                           !s.pause_menu_open.load(std::memory_order_relaxed) && !s.is_paused(now) &&
-                           !s.in_service_menu.load(std::memory_order_relaxed) &&
-                           s.is_driver.load(std::memory_order_relaxed) && game_input_focus_allowed();
-        const float hl = (allow && raw_lt > 3276) ? std::clamp(s.haptic_left_trigger.load(), 0.0f, 0.6f) : 0.0f;
-        const float hr = (allow && raw_rt > 3276) ? std::clamp(s.haptic_right_trigger.load(), 0.0f, 0.6f) : 0.0f;
+        const bool base_ok = !s.pause_menu_open.load(std::memory_order_relaxed) && !s.is_paused(now) &&
+                             !s.in_service_menu.load(std::memory_order_relaxed) &&
+                             s.is_driver.load(std::memory_order_relaxed) && game_input_focus_allowed();
+        const bool trig_ok = base_ok && s.live_trigger_grip_feedback.load(std::memory_order_relaxed) != 0u;
+        const bool rev_ok = base_ok && s.live_rev_limiter_vibration.load(std::memory_order_relaxed) != 0u;
+        const float hl = (trig_ok && raw_lt > 3276) ? std::clamp(s.haptic_left_trigger.load(), 0.0f, 0.6f) : 0.0f;
+        const float hr = ((trig_ok || rev_ok) && raw_rt > 3276)
+                             ? std::clamp(s.haptic_right_trigger.load(), 0.0f, rev_ok ? 1.0f : 0.6f)
+                             : 0.0f;
         const bool want_now = hl > 0.001f || hr > 0.001f;
         const bool was_active = g_sdl_haptic_active.load(std::memory_order_relaxed);
         const std::uint64_t last = g_sdl_last_rumble_ms.load(std::memory_order_relaxed);

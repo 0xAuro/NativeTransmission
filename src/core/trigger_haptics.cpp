@@ -218,30 +218,35 @@ GripRumbleOut RevLimiterHapticsState::step(const RevLimiterHapticsInput& in) noe
 
     float target_low = 0.0f;
     float target_high = 0.0f;
+    float target_rt = 0.0f;
     bool pulsing = false;
 
     if (in.limiter_cutting && in.limiter_mode == RevLimiterMode::Hard) {
         pulsing = true;
         target_low = in.limiter_cut_phase ? 0.0f : 0.72f;
         target_high = in.limiter_cut_phase ? 0.0f : 0.92f;
+        target_rt = in.limiter_cut_phase ? 0.0f : 0.85f;
     } else if (in.limiter_cutting && in.limiter_mode == RevLimiterMode::Soft) {
         pulsing = true;
         pulse_phase = std::fmod(pulse_phase + in.dt_sec * kSoftPulseHz, 1.0f);
         const float wave = 0.5f - 0.5f * std::cos(kTwoPi * pulse_phase);
         target_low = 0.15f + 0.40f * wave;
         target_high = 0.25f + 0.60f * wave;
+        target_rt = 0.20f + 0.55f * wave;
     } else if (stock_at_limiter) {
         pulsing = true;
         pulse_phase = std::fmod(pulse_phase + in.dt_sec * kStockPulseHz, 1.0f);
         const float wave = 0.5f - 0.5f * std::cos(kTwoPi * pulse_phase);
         target_low = 0.10f + 0.55f * wave;
         target_high = 0.15f + 0.70f * wave;
+        target_rt = 0.15f + 0.65f * wave;
     } else if (share >= kApproachStart) {
         pulse_phase = 0.0f;
         const float u = std::clamp((share - kApproachStart) / (1.0f - kApproachStart), 0.0f, 1.0f);
         const float curve = 0.35f * u + 0.65f * u * u;
         target_low = 0.08f + 0.26f * curve;
         target_high = 0.14f + 0.38f * curve;
+        target_rt = 0.12f + 0.36f * curve;
     } else {
         pulse_phase = 0.0f;
     }
@@ -251,15 +256,18 @@ GripRumbleOut RevLimiterHapticsState::step(const RevLimiterHapticsInput& in) noe
     const float alpha = 1.0f - std::exp(-in.dt_sec / resp);
     low += (target_low - low) * alpha;
     high += (target_high - high) * alpha;
+    right_trigger += (target_rt - right_trigger) * alpha;
 
-    if (low < 0.005f && high < 0.005f) {
+    if (low < 0.005f && high < 0.005f && right_trigger < 0.005f) {
         low = 0.0f;
         high = 0.0f;
+        right_trigger = 0.0f;
         return {};
     }
 
     const float gain = rev_mode_gain(in.mode);
-    return {std::clamp(low * gain, 0.0f, 1.0f), std::clamp(high * gain, 0.0f, 1.0f)};
+    return {std::clamp(low * gain, 0.0f, 1.0f), std::clamp(high * gain, 0.0f, 1.0f),
+            std::clamp(right_trigger * gain, 0.0f, 1.0f)};
 }
 
 }  // namespace mt

@@ -150,7 +150,9 @@ TEST_CASE("RevLimiterHapticsState pulses on Hard, Soft, and Stock limiters and r
     for (int i = 0; i < 6; ++i) trough = hard.step(in);
     CHECK(burst.high > 0.60f);
     CHECK(burst.low > 0.40f);
+    CHECK(burst.right_trigger > 0.65f);
     CHECK(trough.high < burst.high * 0.35f);
+    CHECK(trough.right_trigger < burst.right_trigger * 0.35f);
 
     // Soft limiter oscillates periodically at 11 Hz.
     RevLimiterHapticsState soft;

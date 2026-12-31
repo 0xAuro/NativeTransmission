@@ -523,7 +523,10 @@ void apply_gi_trigger_haptics(void* reading, const SharedState& s, std::uint64_t
     const bool trig_allow = base_allow && s.live_trigger_grip_feedback.load(std::memory_order_relaxed) != 0u;
     const bool grip_allow = base_allow && s.live_rev_limiter_vibration.load(std::memory_order_relaxed) != 0u;
     const float hl = (trig_allow && raw_lt_f > 0.1f) ? std::clamp(s.haptic_left_trigger.load(), 0.0f, 0.6f) : 0.0f;
-    const float hr = (trig_allow && raw_rt_f > 0.1f) ? std::clamp(s.haptic_right_trigger.load(), 0.0f, 0.6f) : 0.0f;
+    const float hr_cap = grip_allow ? 1.0f : 0.6f;
+    const float hr = ((trig_allow || grip_allow) && raw_rt_f > 0.1f)
+                         ? std::clamp(s.haptic_right_trigger.load(), 0.0f, hr_cap)
+                         : 0.0f;
     const float rlo = (grip_allow && raw_rt_f > 0.1f) ? std::clamp(s.haptic_rumble_low.load(), 0.0f, 1.0f) : 0.0f;
     const float rhi = (grip_allow && raw_rt_f > 0.1f) ? std::clamp(s.haptic_rumble_high.load(), 0.0f, 1.0f) : 0.0f;
     const bool want_now = hl > 0.001f || hr > 0.001f || rlo > 0.001f || rhi > 0.001f;

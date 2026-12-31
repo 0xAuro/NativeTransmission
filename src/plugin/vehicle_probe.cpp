@@ -1384,6 +1384,9 @@ InVehicle probe(double dt) {
                 const GripRumbleOut rev_rumble = g_rev_haptics.step(rhi);
                 s.haptic_rumble_low.store(rev_rumble.low);
                 s.haptic_rumble_high.store(rev_rumble.high);
+                if (rev_rumble.right_trigger > 0.001f) {
+                    s.haptic_right_trigger.store(std::max(s.haptic_right_trigger.load(), rev_rumble.right_trigger));
+                }
                 update_pad_shake(s, rev_rumble.low, rev_rumble.high, now_t);
             }
 
