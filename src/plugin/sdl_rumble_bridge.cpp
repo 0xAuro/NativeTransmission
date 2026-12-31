@@ -19,10 +19,23 @@ using GetGamepadsFn = std::uint32_t* (*)(int* count);
 using GetGamepadFromIdFn = void* (*)(std::uint32_t instance_id);
 using SdlFreeFn = void (*)(void* mem);
 
+struct XInputVibration {
+    std::uint16_t left_motor_speed;
+    std::uint16_t right_motor_speed;
+};
+using XInputSetStateFn = DWORD(WINAPI*)(DWORD user_index, XInputVibration* vibration);
+
 RumbleFn g_orig_grip = nullptr;
 RumbleFn g_orig_trig = nullptr;
+XInputSetStateFn g_orig_xinput = nullptr;
 void* g_grip_target = nullptr;
 void* g_trig_target = nullptr;
+void* g_xinput_target = nullptr;
+std::atomic<DWORD> g_xinput_user{0};
+std::atomic<std::uint16_t> g_xinput_game_lo{0};
+std::atomic<std::uint16_t> g_xinput_game_hi{0};
+std::atomic<bool> g_xinput_active{false};
+std::atomic<std::uint64_t> g_last_xinput_ms{0};
 GetGamepadsFn g_get_gamepads = nullptr;
 GetGamepadFromIdFn g_get_gamepad_from_id = nullptr;
 SdlFreeFn g_sdl_free = nullptr;
@@ -92,18 +105,42 @@ bool trig_detour(void* gamepad, std::uint16_t lt, std::uint16_t rt, std::uint32_
     return g_orig_trig(gamepad, lt, rt, duration_ms);
 }
 
+DWORD WINAPI xinput_detour(DWORD user_index, XInputVibration* vib) {
+    InflightGuard guard;
+    if (g_orig_xinput == nullptr) return ERROR_DEVICE_NOT_CONNECTED;
+    if (g_stopping.load(std::memory_order_acquire) || g_in_our_call || vib == nullptr) {
+        return g_orig_xinput(user_index, vib);
+    }
+    g_xinput_user.store(user_index, std::memory_order_relaxed);
+    g_xinput_game_lo.store(vib->left_motor_speed, std::memory_order_relaxed);
+    g_xinput_game_hi.store(vib->right_motor_speed, std::memory_order_relaxed);
+    if (g_grip_active.load(std::memory_order_relaxed)) {
+        XInputVibration merged{};
+        merged.left_motor_speed = std::max(vib->left_motor_speed, g_want_lo.load(std::memory_order_relaxed));
+        merged.right_motor_speed = std::max(vib->right_motor_speed, g_want_hi.load(std::memory_order_relaxed));
+        return g_orig_xinput(user_index, &merged);
+    }
+    return g_orig_xinput(user_index, vib);
+}
+
 void try_init_sdl_rumble() noexcept {
     if (g_initialized.load(std::memory_order_acquire)) return;
     HMODULE sdl = GetModuleHandleW(L"SDL3.dll");
-    if (sdl == nullptr) return;
+    HMODULE xinp = GetModuleHandleW(L"xinput1_4.dll");
+    if (xinp == nullptr) xinp = GetModuleHandleW(L"xinput1_3.dll");
+    if (sdl == nullptr && xinp == nullptr) return;
 
-    auto* grip_fn = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_RumbleGamepad"));
-    auto* trig_fn = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_RumbleGamepadTriggers"));
-    g_get_gamepads = reinterpret_cast<GetGamepadsFn>(GetProcAddress(sdl, "SDL_GetGamepads"));
-    g_get_gamepad_from_id = reinterpret_cast<GetGamepadFromIdFn>(GetProcAddress(sdl, "SDL_GetGamepadFromID"));
-    g_sdl_free = reinterpret_cast<SdlFreeFn>(GetProcAddress(sdl, "SDL_free"));
+    void* grip_fn = (sdl != nullptr) ? reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_RumbleGamepad")) : nullptr;
+    void* trig_fn =
+        (sdl != nullptr) ? reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_RumbleGamepadTriggers")) : nullptr;
+    void* xinp_fn = (xinp != nullptr) ? reinterpret_cast<void*>(GetProcAddress(xinp, "XInputSetState")) : nullptr;
+    if (sdl != nullptr) {
+        g_get_gamepads = reinterpret_cast<GetGamepadsFn>(GetProcAddress(sdl, "SDL_GetGamepads"));
+        g_get_gamepad_from_id = reinterpret_cast<GetGamepadFromIdFn>(GetProcAddress(sdl, "SDL_GetGamepadFromID"));
+        g_sdl_free = reinterpret_cast<SdlFreeFn>(GetProcAddress(sdl, "SDL_free"));
+    }
 
-    if (grip_fn == nullptr && trig_fn == nullptr) {
+    if (grip_fn == nullptr && trig_fn == nullptr && xinp_fn == nullptr) {
         g_initialized.store(true, std::memory_order_release);
         return;
     }
@@ -139,12 +176,23 @@ void try_init_sdl_rumble() noexcept {
             any_ok = true;
         }
     }
+    if (xinp_fn != nullptr) {
+        if (MH_CreateHook(xinp_fn, reinterpret_cast<void*>(&xinput_detour), reinterpret_cast<void**>(&g_orig_xinput)) ==
+                MH_OK &&
+            MH_EnableHook(xinp_fn) == MH_OK) {
+            g_xinput_target = xinp_fn;
+            any_ok = true;
+        } else {
+            g_orig_xinput = reinterpret_cast<XInputSetStateFn>(xinp_fn);
+            any_ok = true;
+        }
+    }
 
     g_available.store(any_ok, std::memory_order_release);
     g_initialized.store(true, std::memory_order_release);
     if (any_ok) {
-        MT_INFO("haptics: SDL3 rumble bridge active (grip_hook=%d trig_hook=%d)", g_grip_target != nullptr ? 1 : 0,
-                g_trig_target != nullptr ? 1 : 0);
+        MT_INFO("haptics: rumble bridge active (sdl_grip=%d sdl_trig=%d xinput=%d)", g_grip_target != nullptr ? 1 : 0,
+                g_trig_target != nullptr ? 1 : 0, g_xinput_target != nullptr ? 1 : 0);
     }
 }
 
@@ -194,14 +242,42 @@ bool sdl_rumble_bridge_update(float grip_low, float grip_high, float trig_left, 
     g_want_rt.store(rt16, std::memory_order_relaxed);
     g_trig_active.store(want_trig, std::memory_order_relaxed);
 
-    if (!want_grip && !was_grip && !want_trig && !was_trig)
-        return g_last_pad.load(std::memory_order_relaxed) != nullptr;
+    if (!want_grip && !was_grip && !want_trig && !was_trig) {
+        return g_last_pad.load(std::memory_order_relaxed) != nullptr || g_xinput_active.load(std::memory_order_relaxed);
+    }
+
+    bool ok = false;
+    if (g_orig_xinput != nullptr && (want_grip || was_grip)) {
+        const std::uint64_t last_x = g_last_xinput_ms.load(std::memory_order_relaxed);
+        if (!want_grip || !was_grip || (now_ms >= last_x && (now_ms - last_x) >= 20u)) {
+            XInputVibration vib{};
+            vib.left_motor_speed = want_grip ? std::max(g_xinput_game_lo.load(std::memory_order_relaxed), lo16)
+                                             : g_xinput_game_lo.load(std::memory_order_relaxed);
+            vib.right_motor_speed = want_grip ? std::max(g_xinput_game_hi.load(std::memory_order_relaxed), hi16)
+                                              : g_xinput_game_hi.load(std::memory_order_relaxed);
+            g_in_our_call = true;
+            const DWORD rc = g_orig_xinput(g_xinput_user.load(std::memory_order_relaxed), &vib);
+            g_in_our_call = false;
+            g_last_xinput_ms.store(now_ms, std::memory_order_relaxed);
+            if (rc == ERROR_SUCCESS) {
+                ok = true;
+                g_xinput_active.store(want_grip, std::memory_order_relaxed);
+                static std::atomic<bool> logged_first_xinput{false};
+                if (want_grip && !logged_first_xinput.exchange(true, std::memory_order_relaxed)) {
+                    MT_INFO("haptics: XInput grip rumble sent (user=%lu lo=%u hi=%u)",
+                            static_cast<unsigned long>(g_xinput_user.load(std::memory_order_relaxed)),
+                            static_cast<unsigned>(vib.left_motor_speed), static_cast<unsigned>(vib.right_motor_speed));
+                }
+            }
+        } else {
+            ok = true;
+        }
+    }
 
     void* pad = resolve_active_gamepad();
-    if (pad == nullptr) return false;
+    if (pad == nullptr) return ok;
 
     static std::atomic<bool> logged_first_grip{false};
-    bool ok = false;
     if (g_orig_grip != nullptr && (want_grip || was_grip)) {
         const std::uint64_t last = g_last_grip_ms.load(std::memory_order_relaxed);
         if (!want_grip || !was_grip || (now_ms >= last && (now_ms - last) >= 20u)) {
@@ -249,6 +325,7 @@ void sdl_rumble_bridge_shutdown() noexcept {
     g_trig_active.store(false, std::memory_order_relaxed);
     if (g_grip_target != nullptr) MH_DisableHook(g_grip_target);
     if (g_trig_target != nullptr) MH_DisableHook(g_trig_target);
+    if (g_xinput_target != nullptr) MH_DisableHook(g_xinput_target);
     const std::uint64_t deadline = GetTickCount64() + 500u;
     while (g_inflight.load(std::memory_order_acquire) != 0u && GetTickCount64() < deadline) {
         Sleep(1);
@@ -262,9 +339,14 @@ void sdl_rumble_bridge_shutdown() noexcept {
             MH_RemoveHook(g_trig_target);
             g_trig_target = nullptr;
         }
+        if (g_xinput_target != nullptr) {
+            MH_RemoveHook(g_xinput_target);
+            g_xinput_target = nullptr;
+        }
     } else {
         minhook_hooks_retained().store(true, std::memory_order_release);
     }
+    g_xinput_active.store(false, std::memory_order_relaxed);
     g_available.store(false, std::memory_order_release);
     g_initialized.store(false, std::memory_order_release);
     g_last_pad.store(nullptr, std::memory_order_relaxed);

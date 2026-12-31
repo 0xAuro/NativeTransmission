@@ -162,11 +162,12 @@ void update_pad_shake(const SharedState& s, float low, float high, std::uint64_t
     }
     const float hlt = s.haptic_left_trigger.load();
     const float hrt = s.haptic_right_trigger.load();
-    // Prefer GameInput first whenever the game's IAT exposes GameInputCreate: hooking
-    // IGameInputDevice::SetRumbleState prevents the host's HLE rumble loop from overwriting
-    // our vibration on the next frame. Fall back to SDL3 or native PAD shake otherwise.
-    if (gameinput_rumble_bridge_update(s, s.lt.load(), s.rt.load(), now_t) ||
-        sdl_rumble_bridge_update(low, high, hlt, hrt, now_t)) {
+    // Run both the GameInput IAT merge hook and the SDL3/XInput merge hook (all use idempotent
+    // std::max merging against native game rumble so whichever API the host actually routes to
+    // the physical controller receives our feedback without getting overwritten on the next frame).
+    const bool gi_ok = gameinput_rumble_bridge_update(s, s.lt.load(), s.rt.load(), now_t);
+    const bool sdl_xinp_ok = sdl_rumble_bridge_update(low, high, hlt, hrt, now_t);
+    if (gi_ok || sdl_xinp_ok) {
         if (g_pad_shake_active) {
             pad_stop_control_shake();
             g_pad_shake_active = false;
