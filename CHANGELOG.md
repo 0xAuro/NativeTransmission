@@ -5,6 +5,22 @@ All notable changes to NativeTransmission will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1](https://github.com/0xAuro/NativeTransmission/compare/v0.9.0...v0.9.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* add opt-in Fast Manual Shifts toggle under Transmission -&gt; Shift & Coast Feel for instant sequential/DCT-style manual shifts (overrides Shift Throttle Cut) ([00d5b51](https://github.com/0xAuro/NativeTransmission/commit/00d5b516ee5b362e7462c71d12c64c78da444367))
+* allow choosing Off, A, or R3 for Hands-Off Mode Switch (migrating existing On configs to A so it no longer conflicts with world markers) ([e042a73](https://github.com/0xAuro/NativeTransmission/commit/e042a739172c4a8271ab6f00f072521b69ae935c))
+* make Shift Cut Duration control actual upshift completion time so short durations (e.g. 20 ms) snap into gear smoothly without waiting on the stock shift delay, and ensure Fast Manual Shifts cleanly overrides Shift Throttle Cut ([e55da4d](https://github.com/0xAuro/NativeTransmission/commit/e55da4dc890eb963a41b0d5f41486e39084c09e4))
+* make Shift Throttle Cut properly cut throttle during manual upshifts so toggling it or adjusting its duration works as expected ([00d5b51](https://github.com/0xAuro/NativeTransmission/commit/00d5b516ee5b362e7462c71d12c64c78da444367))
+* rescale all gears cleanly when upgrading a vehicle's transmission in the mod shop (fixes top gear becoming shorter than lower gears on cars like the Infernus) ([00d5b51](https://github.com/0xAuro/NativeTransmission/commit/00d5b516ee5b362e7462c71d12c64c78da444367))
+* silence phantom downshift sounds and rev bounces during hard or emergency braking in Manual mode ([00d5b51](https://github.com/0xAuro/NativeTransmission/commit/00d5b516ee5b362e7462c71d12c64c78da444367))
+* simplify controller Gauge Cycle to an On/Off toggle fixed to B and automatically migrate old INI bindings back to B ([e042a73](https://github.com/0xAuro/NativeTransmission/commit/e042a739172c4a8271ab6f00f072521b69ae935c))
+* Soft and Hard rev limiters now let each car pull all the way to its true peak RPM before tapering smoothly or bouncing cleanly ([00d5b51](https://github.com/0xAuro/NativeTransmission/commit/00d5b516ee5b362e7462c71d12c64c78da444367))
+* stop Reverse gear from creeping when Idle Creep is disabled or the clutch is held ([00d5b51](https://github.com/0xAuro/NativeTransmission/commit/00d5b516ee5b362e7462c71d12c64c78da444367))
+* suppress manual shifting while holding D-Pad Up in a vehicle to talk to NPCs or passengers ([00d5b51](https://github.com/0xAuro/NativeTransmission/commit/00d5b516ee5b362e7462c71d12c64c78da444367))
+
 ## [0.9.0](https://github.com/0xAuro/NativeTransmission/compare/v0.8.0...v0.9.0) (2026-12-29)
 
 
