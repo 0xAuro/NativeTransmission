@@ -270,16 +270,23 @@ void update_rpm_kinematics(float rpm, float dt_sec, float& rpm_smooth, float& pr
 
 float update_effective_ceiling(const RevLimiterHapticsInput& in, float rpm_smooth, float rpm_rate_signed,
                                float& learned_ceiling_rpm, float& learned_top_rpm) noexcept {
+    const float seed_scale =
+        std::isfinite(in.ceiling_seed_scale) ? std::clamp(in.ceiling_seed_scale, 1.0f, 1.25f) : 1.0f;
+    const float seeded = in.top_rpm * seed_scale;
     if (learned_top_rpm <= 100.0f || std::fabs(in.top_rpm - learned_top_rpm) > 50.0f) {
         learned_top_rpm = in.top_rpm;
-        learned_ceiling_rpm = in.top_rpm;
+        learned_ceiling_rpm = seeded;
+    } else if (seeded > learned_ceiling_rpm) {
+        // Mod-shop / turbo probe resolved after vehicle entry: raise seed immediately.
+        learned_ceiling_rpm = seeded;
     }
     const float max_sane = in.top_rpm * 1.25f;
-    if (std::isfinite(in.ceiling_rpm) && in.ceiling_rpm > learned_ceiling_rpm) {
+    const bool snap_limiter = in.limiter_cutting && in.ceiling_rpm >= in.top_rpm;
+    if (std::isfinite(in.ceiling_rpm) && (snap_limiter || in.ceiling_rpm > learned_ceiling_rpm)) {
         learned_ceiling_rpm = std::min(in.ceiling_rpm, max_sane);
     }
-    // Upgraded/boosted/tuned cars pull past nominal top_rpm (up to ~1.25x). Learn the true
-    // smooth ceiling while pulling on throttle (ignore downshift over-rev deceleration).
+    // Upgraded/boosted/tuned cars pull past nominal top_rpm (up to ~1.25x). Refine upward
+    // while pulling on throttle (ignore downshift over-rev deceleration).
     if (in.raw_rt >= 0.40f && rpm_rate_signed >= -200.0f && rpm_smooth > learned_ceiling_rpm) {
         learned_ceiling_rpm = std::min(rpm_smooth, max_sane);
     }

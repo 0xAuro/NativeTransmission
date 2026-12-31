@@ -79,6 +79,7 @@ struct RevLimiterHapticsInput {
     float dt_sec = 0.0f;
     float next_gear_ratio_step = 0.0f;  // live next_ratio / cur_ratio in (0, 1); 0 when unknown or top gear
     bool in_top_gear = false;           // true in highest forward gear (no upshift available)
+    float ceiling_seed_scale = 1.0f;    // Frame-1 ceiling seed multiplier (1.0 stock NA, 1.10 modded/turbo, 1.18 both)
 };
 
 struct ShiftPointWindow {

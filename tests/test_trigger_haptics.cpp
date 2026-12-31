@@ -314,9 +314,11 @@ TEST_CASE("RevLimiterHapticsState rejects RPM jitter and self-calibrates true re
     CHECK_FALSE(sixth.exclusive_rt);
     CHECK(sixth.right_trigger == 0.0f);
 
-    // 4. Switching to a different car (different top_rpm) resets the learned ceiling cleanly.
+    // 4. Switching to a different car (different top_rpm) resets the learned ceiling cleanly
+    //    and immediately honors the new vehicle's Frame-1 ceiling_seed_scale.
     in.top_rpm = 6500.0f;
+    in.ceiling_seed_scale = 1.18f;
     in.rpm = 5000.0f;
     (void)h.step(in);
-    CHECK(h.learned_ceiling_rpm == doctest::Approx(6500.0f));
+    CHECK(h.learned_ceiling_rpm == doctest::Approx(6500.0f * 1.18f));
 }
