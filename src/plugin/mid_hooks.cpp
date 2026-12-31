@@ -588,8 +588,8 @@ float on_engine_torque(std::uintptr_t engine, float speed, float boost) {
     if (target_eng == 0u || engine != target_eng) return torque;
     g_last_engine_torque.store(torque, std::memory_order_relaxed);
     const float mult = g_rev_limiter_torque_mult.load(std::memory_order_relaxed);
-    if (mult >= 0.999f) return torque;
-    return torque * std::clamp(mult, 0.0f, 1.0f);
+    if (std::fabs(mult - 1.0f) <= 0.001f) return torque;
+    return torque * std::clamp(mult, 0.0f, 2.0f);
 }
 
 // ---- 7b. Continuous Native Exhaust & Engine Volume Gain (0x83cad0, MIT DriveLab) ----
@@ -1369,7 +1369,7 @@ void mid_hooks_note_manual_shift(std::uint64_t /*now_ms*/, bool is_downshift) {
 }
 
 void mid_hooks_set_rev_limiter_torque_mult(float mult) {
-    const float clamped = std::isfinite(mult) ? std::clamp(mult, 0.0f, 1.0f) : 1.0f;
+    const float clamped = std::isfinite(mult) ? std::clamp(mult, 0.0f, 2.0f) : 1.0f;
     g_rev_limiter_torque_mult.store(clamped, std::memory_order_relaxed);
 }
 

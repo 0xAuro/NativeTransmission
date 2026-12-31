@@ -1258,13 +1258,16 @@ InVehicle probe(double dt) {
                 const float bwd_rev_rpm = step_backward_free_rev_rpm(bwd_free_rev, eff_gas, s.rpm.load(),
                                                                      s.idle_rpm.load(), s.top_rpm.load(), dt_f);
                 const float launch_rpm = s.launch_target_rpm.load();
+                const float dump_rpm = s.clutch_dump_target_rpm.load();
                 const float lim_target_rpm = s.limiter_target_rpm.load();
                 const float idle_clamp_rpm = (coast_cap > 0.0f && s.rpm.load() > coast_cap) ? coast_cap : 0.0f;
                 const float direct_rpm =
                     (launch_rpm > 0.0f)
                         ? launch_rpm
-                        : ((lim_target_rpm > 0.0f) ? lim_target_rpm
-                                                   : ((bwd_rev_rpm > 0.0f) ? bwd_rev_rpm : idle_clamp_rpm));
+                        : ((dump_rpm > 0.0f)
+                               ? dump_rpm
+                               : ((lim_target_rpm > 0.0f) ? lim_target_rpm
+                                                          : ((bwd_rev_rpm > 0.0f) ? bwd_rev_rpm : idle_clamp_rpm)));
                 if (!ecs.is_electric && direct_rpm > 0.0f) {
                     ecs_set_engine_rpm(ecs.engine, direct_rpm);
                 }
@@ -1612,7 +1615,7 @@ InVehicle probe(double dt) {
             g_handbrake_active = false;
             set_vehicle_flag(native::kSetVehicleHandbrake, veh_lo, veh_hi, false);
         }
-    } else if (want_auto_brake_lights) {
+    } else if (want_auto_brake_lights || (has_veh && controlled_in_car && !service_menu && lt_held)) {
         if ((g_brake_hold_active || g_handbrake_active || g_auto_brake_lights_active) &&
             (g_brake_veh_lo != veh_lo || g_brake_veh_hi != veh_hi)) {
             release_brake_hold();

@@ -349,10 +349,11 @@ struct SharedState {
     std::atomic<bool> limiter_cut_phase{false};          // true during Hard limiter fuel-cut trough (false on burst)
     AtomicFloat limiter_ceiling_rpm;                     // > 0: captured rev-limiter peak RPM while engaged
     std::atomic<bool> shift_throttle_cut_active{false};  // brief upshift gas-pedal cut in Manual mode
-    AtomicFloat launch_throttle_cut;   // 0..1 active Launch Control staging/ramp throttle cut (0 = none, 1 = full cut)
-    AtomicFloat launch_target_rpm;     // > 0: direct engine RPM target for 2-step staging / post-launch anti-bog floor
-    AtomicFloat rev_retention_floor;   // 0..0.38 Manual-mode rev-retention throttle floor during shifts/clutch catch
-    AtomicFloat steer_x;               // -1..+1 live steering input (+1 = right) from controller
+    AtomicFloat launch_throttle_cut;  // 0..1 active Launch Control staging/ramp throttle cut (0 = none, 1 = full cut)
+    AtomicFloat launch_target_rpm;    // > 0: direct engine RPM target for 2-step staging / post-launch anti-bog floor
+    AtomicFloat clutch_dump_target_rpm;  // > 0: anti-bog RPM floor during standing clutch dump
+    AtomicFloat rev_retention_floor;     // 0..0.38 Manual-mode rev-retention throttle floor during shifts/clutch catch
+    AtomicFloat steer_x;                 // -1..+1 live steering input (+1 = right) from controller
     AtomicFloat drift_steer_scale;     // 0.45..1.00 Look-Ahead Drift Assist steering scale (1.0 when counter-steering)
     AtomicFloat assist_throttle_cut;   // 0..1 combined TCS / ESC / Drift Assist throttle cut for pad triggers
     AtomicFloat driven_wheel_slip;     // 0..1 worst grounded driven-wheel slip ratio (for TCS & trigger haptics)
@@ -594,6 +595,7 @@ struct SharedState {
         shift_throttle_cut_active.store(false, std::memory_order_relaxed);
         launch_throttle_cut.store(0.0f);
         launch_target_rpm.store(0.0f);
+        clutch_dump_target_rpm.store(0.0f);
         rev_retention_floor.store(0.0f);
         free_rev_norm.store(0.0f);
         launch_staged.store(false, std::memory_order_relaxed);

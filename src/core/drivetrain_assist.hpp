@@ -190,6 +190,37 @@ struct ClutchBiteState {
     }
 };
 
+// ---- Clutch Dumping (Flywheel Kinetic-Energy Launch / Drift Clutch-Kick) -----
+struct ClutchDumpOutput {
+    bool active = false;
+    bool instant_lockup = false;     // snaps clutch engagement to 1.0 (bypasses soft progressive slip)
+    float torque_mult = 1.0f;        // 1.0..1.85 temporary flywheel-shock torque multiplier
+    float target_engine_rpm = 0.0f;  // >0 anti-bog RPM floor during low-speed standing clutch dump
+};
+
+struct ClutchDumpState {
+    bool was_decoupled = false;
+    float peak_decoupled_rpm = 0.0f;
+    bool active = false;
+    float dump_intensity = 0.0f;
+    float dump_peak_rpm = 0.0f;
+    std::uint64_t started_ms = 0;
+    std::uint64_t duration_ms = 0;
+
+    ClutchDumpOutput step(bool permitted, bool decoupled, bool parked, float raw_rt, float raw_lt, float road_speed_ms,
+                          float engine_rpm, float top_rpm, float dt_sec, std::uint64_t now_ms) noexcept;
+
+    void reset() noexcept {
+        was_decoupled = false;
+        peak_decoupled_rpm = 0.0f;
+        active = false;
+        dump_intensity = 0.0f;
+        dump_peak_rpm = 0.0f;
+        started_ms = 0;
+        duration_ms = 0;
+    }
+};
+
 // ---- Traction Control (TCS / ASR) & ESC / Look-Ahead Drift Assist -----------
 struct WheelSample {
     float rolling_mps = 0.0f;       // omega * radius (m/s)

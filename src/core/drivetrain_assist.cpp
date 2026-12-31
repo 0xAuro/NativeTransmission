@@ -330,6 +330,73 @@ float ClutchBiteState::rev_retention_throttle_floor(bool rev_retention, bool clu
     return std::clamp(0.08f + 0.30f * frac, 0.0f, 0.38f);
 }
 
+ClutchDumpOutput ClutchDumpState::step(bool permitted, bool decoupled, bool parked, float raw_rt, float raw_lt,
+                                       float road_speed_ms, float engine_rpm, float top_rpm, float dt_sec,
+                                       std::uint64_t now_ms) noexcept {
+    ClutchDumpOutput out{};
+    if (!permitted || parked || top_rpm <= 100.0f || !std::isfinite(engine_rpm) || !std::isfinite(raw_rt) ||
+        !std::isfinite(raw_lt)) {
+        reset();
+        return out;
+    }
+
+    const float dt = std::clamp(std::isfinite(dt_sec) ? dt_sec : 0.016f, 0.001f, 0.1f);
+    if (decoupled) {
+        active = false;
+        was_decoupled = true;
+        // Track flywheel energy while revving with clutch held or in Neutral; decay gently if driver lifts.
+        const float decayed = std::max(0.0f, peak_decoupled_rpm - top_rpm * 0.65f * dt);
+        peak_decoupled_rpm = std::max(engine_rpm, decayed);
+        return out;
+    }
+
+    // Coupling transition (clutch released or shifted N -> 1/R): check for a high-RPM clutch dump.
+    if (was_decoupled) {
+        was_decoupled = false;
+        const float min_rpm = top_rpm * 0.40f;
+        const bool dump_eligible =
+            raw_rt >= 0.35f && raw_lt < 0.25f && road_speed_ms <= 28.0f && peak_decoupled_rpm >= min_rpm;
+        if (dump_eligible) {
+            const float rpm_frac = std::clamp((peak_decoupled_rpm - min_rpm) / (top_rpm * 0.45f), 0.15f, 1.0f);
+            const float thr_frac = std::clamp((raw_rt - 0.25f) / 0.65f, 0.25f, 1.0f);
+            dump_intensity = std::clamp(rpm_frac * thr_frac, 0.15f, 1.0f);
+            dump_peak_rpm = std::min(peak_decoupled_rpm, top_rpm * 1.05f);
+            started_ms = now_ms;
+            duration_ms = static_cast<std::uint64_t>(180.0f + 200.0f * dump_intensity);
+            active = true;
+        }
+        peak_decoupled_rpm = 0.0f;
+    }
+
+    if (!active) return out;
+    if (raw_rt < 0.25f || raw_lt >= 0.25f || now_ms < started_ms || (now_ms - started_ms) >= duration_ms) {
+        active = false;
+        return out;
+    }
+
+    const float u =
+        static_cast<float>(now_ms - started_ms) / static_cast<float>(std::max<std::uint64_t>(1u, duration_ms));
+    const float decay = std::pow(std::max(0.0f, 1.0f - u), 1.5f);
+    out.active = true;
+    out.instant_lockup = true;
+    out.torque_mult = 1.0f + 0.85f * dump_intensity * decay;
+
+    // Anti-bog RPM floor during standing / low-speed clutch dumps so RAGE transfers flywheel
+    // momentum into wheelspin instead of dragging the engine straight down to idle.
+    if (road_speed_ms < 14.0f) {
+        const float idle_rpm = std::min(850.0f, top_rpm * 0.15f);
+        const float speed_t = std::clamp((road_speed_ms - 8.0f) / 6.0f, 0.0f, 1.0f);
+        const float fade = std::max(u, speed_t);
+        const float smooth_fade = fade * fade * (3.0f - 2.0f * fade);
+        const float peak = std::min(dump_peak_rpm * 0.86f, top_rpm * 0.96f);
+        const float floor_rpm = peak - (peak - idle_rpm) * smooth_fade;
+        if (engine_rpm < floor_rpm) {
+            out.target_engine_rpm = floor_rpm;
+        }
+    }
+    return out;
+}
+
 AssistOutput evaluate_driving_assists(AssistLevel tcs, AssistLevel esc, bool power_slide_protect, bool burnout_active,
                                       float road_speed_ms, float raw_rt, float drift_angle_deg, float lateral_vel,
                                       const WheelSpeeds& wheels) {

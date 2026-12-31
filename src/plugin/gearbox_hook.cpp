@@ -63,6 +63,7 @@ std::atomic_flag g_ctrl_busy = ATOMIC_FLAG_INIT;
 LaunchController g_launch;
 RevLimiter g_limiter;
 ClutchBiteState g_clutch_bite;
+ClutchDumpState g_clutch_dump;
 AutoTempManual g_temp_manual;
 std::int64_t g_last_step_qpc = 0;
 std::int64_t g_qpc_freq = 0;
@@ -918,9 +919,16 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
 
         const float engine_rpm = speed * kRadPerSecToRpm;
         const float max_rpm = top * kRadPerSecToRpm;
+        const ClutchDumpOutput dump =
+            g_clutch_dump.step(!s.is_electric.load(kRelaxed) && !s.stalled.load(kRelaxed), clutch_held || is_neutral,
+                               is_parked, drv_gas, drv_brk, s.road_speed.load(), engine_rpm, max_rpm, dt_s, now);
         g_clutch_bite.step(clutch_held, is_neutral || is_parked, s.live_clutch_bite.load(),
                            s.live_rev_retention.load(kRelaxed), drv_gas, engine_rpm, max_rpm, dt_s);
+        if (dump.instant_lockup) {
+            g_clutch_bite.engagement = 1.0f;
+        }
         s.free_rev_norm.store(g_clutch_bite.free_rev_norm);
+        s.clutch_dump_target_rpm.store(dump.target_engine_rpm > 0.0f ? dump.target_engine_rpm : 0.0f);
         clutch_slip = g_clutch_bite.clutch_slip_scale();
         g_last_clutch_slip.store(clutch_slip);
 
@@ -956,9 +964,11 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         s.limiter_cutting.store(rl.cutting, kRelaxed);
         s.limiter_cut_phase.store(rl.cut_phase, kRelaxed);
         s.limiter_ceiling_rpm.store(rl.ceiling_rpm);
-        mid_hooks_set_rev_limiter_torque_mult(rl.cutting ? rl.throttle_mult : 1.0f);
+        const float lim_mult = rl.cutting ? rl.throttle_mult : 1.0f;
+        const float combined_mult = lim_mult * (dump.active ? dump.torque_mult : 1.0f);
+        mid_hooks_set_rev_limiter_torque_mult(combined_mult);
         g_last_rl_cutting.store(rl.cutting, kRelaxed);
-        g_last_rl_mult.store(rl.cutting ? rl.throttle_mult : 1.0f);
+        g_last_rl_mult.store(lim_mult);
         if (rl.pop_trigger) s.exhaust_pop_seq.fetch_add(1, kRelaxed);
 
         g_ctrl_busy.clear(std::memory_order_release);
@@ -1152,6 +1162,7 @@ void gearbox_shutdown(const vise_host_api_v1* host) {
         g_launch.reset();
         g_limiter.reset();
         g_clutch_bite.reset();
+        g_clutch_dump.reset();
         g_temp_manual.reset();
         g_last_step_qpc = 0;
         g_ctrl_busy.clear(std::memory_order_release);
