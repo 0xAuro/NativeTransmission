@@ -111,4 +111,15 @@ bool should_snap_manual_shift(bool fast_manual_shifts, bool shift_throttle_cut, 
                               std::int32_t engaged_gear, std::int32_t target_gear, std::uint64_t shift_req_ms,
                               std::uint64_t now_ms) noexcept;
 
+// Returns true when forward gear ratios in [first, count) are valid finite positive numbers
+// but fail strict monotonic decrease (i.e. some lower gear is longer than or equal to a higher
+// gear, such as when a transmission upgrade appends gears without shortening the old top gear).
+bool has_non_monotonic_forward_ratios(std::span<const float> ratios, std::int32_t first, std::int32_t count) noexcept;
+
+// Repairs a non-monotonic forward gear ratio array in-place using a smooth geometric bridge
+// from the last healthy lower gear down to the tallest top-gear ratio (preserving untouched
+// lower gears and top speed). Returns true iff ratios were modified; leaves healthy or
+// non-positive/corrupt tables untouched.
+bool repair_non_monotonic_forward_ratios(std::span<float> ratios, std::int32_t first, std::int32_t count) noexcept;
+
 }  // namespace mt

@@ -76,6 +76,61 @@ std::atomic<std::int32_t> g_shift_target_idx{-1};
 std::atomic_flag g_final_drive_lock = ATOMIC_FLAG_INIT;
 std::atomic<std::uintptr_t> g_stock_final_box{0};
 float g_stock_final_val = 0.0f;
+std::atomic<std::uintptr_t> g_unwritable_ratio_table{0};
+
+bool write_repaired_ratios_safe(float* table, const std::array<float, kMaxGears>& repaired, std::int32_t first,
+                                std::int32_t count) noexcept {
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(table, &mbi, sizeof(mbi)) == 0 || mbi.State != MEM_COMMIT) return false;
+    const DWORD prot = mbi.Protect & 0xFFu;
+    const bool writable = (prot == PAGE_READWRITE || prot == PAGE_EXECUTE_READWRITE || prot == PAGE_WRITECOPY ||
+                           prot == PAGE_EXECUTE_WRITECOPY) &&
+                          (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0;
+    if (!writable) return false;
+    __try {
+        for (std::int32_t i = first; i < count; ++i) {
+            table[i] = repaired[static_cast<std::size_t>(i)];
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void maybe_repair_non_monotonic_ratios(const GearboxView& b, float* table) {
+    const auto count_sz = static_cast<std::size_t>(b.count);
+    if (!has_non_monotonic_forward_ratios(std::span<const float>(table, count_sz), b.first, b.count)) return;
+    const auto table_addr = reinterpret_cast<std::uintptr_t>(table);
+    if (g_unwritable_ratio_table.load(kRelaxed) == table_addr) return;
+
+    std::array<float, kMaxGears> orig{};
+    std::array<float, kMaxGears> fixed{};
+    std::copy_n(table, b.count, orig.begin());
+    fixed = orig;
+    if (!repair_non_monotonic_forward_ratios(std::span<float>(fixed.data(), count_sz), b.first, b.count)) return;
+
+    if (!write_repaired_ratios_safe(table, fixed, b.first, b.count)) {
+        g_unwritable_ratio_table.store(table_addr, kRelaxed);
+        return;
+    }
+    char before_buf[128]{};
+    char after_buf[128]{};
+    int bp = 0, ap = 0;
+    for (std::int32_t i = b.first; i < b.count; ++i) {
+        const auto idx = static_cast<std::size_t>(i);
+        const char* sep = (i == b.first) ? "" : ",";
+        if (bp < static_cast<int>(sizeof(before_buf)) - 12) {
+            bp += std::snprintf(before_buf + bp, sizeof(before_buf) - static_cast<std::size_t>(bp), "%s%.2f", sep,
+                                static_cast<double>(orig[idx]));
+        }
+        if (ap < static_cast<int>(sizeof(after_buf)) - 12) {
+            ap += std::snprintf(after_buf + ap, sizeof(after_buf) - static_cast<std::size_t>(ap), "%s%.2f", sep,
+                                static_cast<double>(fixed[idx]));
+        }
+    }
+    MT_INFO("gearbox: repaired non-monotonic forward ratios (%d fwd): [%s] -> [%s]", b.count - b.first, before_buf,
+            after_buf);
+}
 
 float step_dt_seconds() noexcept {
     LARGE_INTEGER now_qpc{};
@@ -471,9 +526,11 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
 
     const bool act = player && s.player.load(kRelaxed) == key && s.input_ready.load(kRelaxed) &&
                      s.manual.load(kRelaxed) && s.vehicle() != InVehicle::No && is_sane(b) && b.count <= kMaxGears;
-    const auto* table =
-        (player && is_sane(b) && b.count <= kMaxGears) ? field<const float*>(gearbox, gb::kRatios) : nullptr;
+    auto* table = (player && is_sane(b) && b.count <= kMaxGears) ? field<float*>(gearbox, gb::kRatios) : nullptr;
     const bool table_ok = table != nullptr && pointer_ok(reinterpret_cast<std::uintptr_t>(table) & ~std::uintptr_t{7});
+    if (player && table_ok) {
+        maybe_repair_non_monotonic_ratios(b, table);
+    }
 
     // Compute next-gear projected RPM preview, live ratio step, gear leverage, total drive ratio, and shortness.
     if (player && table_ok && b.engaged >= b.first && b.engaged < b.count) {
@@ -1176,6 +1233,7 @@ void gearbox_shutdown(const vise_host_api_v1* host) {
         if (recent) restore_drive_entry_safe(key, entry);
     });
     clear_stock_final_drive(0, recent);
+    g_unwritable_ratio_table.store(0, kRelaxed);
     g_auto_fast_settle_ms.store(0, kRelaxed);
     g_shift_req_ms.store(0, kRelaxed);
     g_shift_target_idx.store(-1, kRelaxed);
