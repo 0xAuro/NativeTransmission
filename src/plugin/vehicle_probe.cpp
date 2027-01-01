@@ -49,6 +49,8 @@ bool g_logged_ctrl_cal = false;
 bool g_brake_hold_active = false;
 bool g_handbrake_active = false;
 bool g_auto_brake_lights_active = false;
+bool g_rev_light_active = false;
+std::uint32_t g_rev_light_ecs_id = 0;
 bool g_gas_override_active = false;
 bool g_brake_override_active = false;
 std::uint64_t g_brake_veh_lo = 0;
@@ -724,6 +726,15 @@ void release_brake_hold() {
     g_brake_veh_hi = 0;
 }
 
+void release_reverse_light_override() {
+    if (!g_rev_light_active) return;
+    if (g_rev_light_ecs_id != 0u) {
+        ecs_set_reverse_light_override(g_rev_light_ecs_id, false);
+    }
+    g_rev_light_active = false;
+    g_rev_light_ecs_id = 0u;
+}
+
 // Applies a pedal control input. Prefers the verified 45 ms ECS write when available
 // so pedal overrides stay smooth between script ticks, and falls back to the verified
 // VEHICLE::_SET_VEHICLE_CONTROL_INPUT_FLOAT native when ECS offsets are unavailable.
@@ -747,6 +758,7 @@ void write_vehicle_pedal(std::uint64_t veh_lo, std::uint64_t veh_hi, std::uintpt
 InVehicle probe(double dt) {
     auto clear_vehicle_probe_state = [] {
         release_brake_hold();
+        release_reverse_light_override();
         g_cached_veh_lo = 0;
         g_cached_veh_hi = 0;
         g_cached_veh_is_land = true;
@@ -1723,7 +1735,8 @@ InVehicle probe(double dt) {
 
     const bool want_auto_brake_lights =
         has_veh && driver_seat && !user_hb_held && !s.neutral_gear.load(std::memory_order_relaxed) &&
-        !s.parked.load(std::memory_order_relaxed) &&
+        !s.parked.load(std::memory_order_relaxed) && !s.in_reverse.load(std::memory_order_relaxed) &&
+        !(controlled_in_car && s.live_idle_creep.load(std::memory_order_relaxed)) &&
         should_hold_auto_brake_lights(s.live_auto_brake_lights.load(std::memory_order_relaxed),
                                       in_veh == InVehicle::Yes, s.manual.load(std::memory_order_relaxed), engine_on,
                                       g_auto_brake_lights_active, speed, driver_gas, driver_brake,
@@ -1798,6 +1811,28 @@ InVehicle probe(double dt) {
         }
     }
     s.brake_hold_active.store(g_brake_hold_active, std::memory_order_relaxed);
+
+    // Keep reverse backup lamps solidly illuminated in Manual & Real Auto whenever Reverse gear
+    // is selected (even while braking, stopped, or between idle-creep pulses). Native Auto stays
+    // 100% vanilla by releasing any override immediately.
+    const bool want_reverse_lights = should_hold_reverse_lights(
+        controlled_in_car, has_veh && in_veh == InVehicle::Yes, driver_seat, engine_on,
+        s.in_reverse.load(std::memory_order_relaxed), s.parked.load(std::memory_order_relaxed),
+        s.neutral_gear.load(std::memory_order_relaxed));
+    const std::uint32_t rev_ecs_id = (g_cached_ecs_info.valid && g_cached_ecs_lo == veh_lo && g_cached_ecs_hi == veh_hi)
+                                         ? g_cached_ecs_info.ecs_id
+                                         : 0u;
+    if (want_reverse_lights && rev_ecs_id != 0u) {
+        if (g_rev_light_active && g_rev_light_ecs_id != rev_ecs_id) {
+            release_reverse_light_override();
+        }
+        if (ecs_set_reverse_light_override(rev_ecs_id, true)) {
+            g_rev_light_active = true;
+            g_rev_light_ecs_id = rev_ecs_id;
+        }
+    } else if (g_rev_light_active) {
+        release_reverse_light_override();
+    }
 
     // Car-aware engine wear from intentional sustained redlining, unloaded rev-bombing,
     // mechanical over-revving, and bad downshifts (manual mode only; normal top-gear driving
@@ -1947,6 +1982,7 @@ void vehicle_probe_shutdown(const vise_host_api_v1* host) {
     wgi_rumble_bridge_shutdown();
     gameinput_rumble_bridge_shutdown();
     release_brake_hold();
+    release_reverse_light_override();
     g_cached_veh_lo = 0;
     g_cached_veh_hi = 0;
     g_cached_veh_is_land = true;

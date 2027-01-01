@@ -779,6 +779,22 @@ TEST_CASE("should_hold_auto_brake_lights illuminates when stopped in automatic m
     CHECK_FALSE(should_hold_auto_brake_lights(true, true, false, false, true, 0.0f, 0.0f, 0.0f, 0.0f));
 }
 
+TEST_CASE("should_hold_reverse_lights keeps backup lamps lit in Manual and Real Auto reverse") {
+    // Active whenever in Reverse in a controlled mode with engine running.
+    CHECK(should_hold_reverse_lights(true, true, true, true, true, false, false));
+
+    // Never interferes with Native Auto (controlled_mode == false).
+    CHECK_FALSE(should_hold_reverse_lights(false, true, true, true, true, false, false));
+
+    // Releases when out of vehicle, not driver, engine off, not in reverse, parked, or in neutral.
+    CHECK_FALSE(should_hold_reverse_lights(true, false, true, true, true, false, false));
+    CHECK_FALSE(should_hold_reverse_lights(true, true, false, true, true, false, false));
+    CHECK_FALSE(should_hold_reverse_lights(true, true, true, false, true, false, false));
+    CHECK_FALSE(should_hold_reverse_lights(true, true, true, true, false, false, false));
+    CHECK_FALSE(should_hold_reverse_lights(true, true, true, true, true, true, false));
+    CHECK_FALSE(should_hold_reverse_lights(true, true, true, true, true, false, true));
+}
+
 TEST_CASE("resolve_display_gear avoids Neutral and stale Park in automatic mode and before lock-on") {
     // Automatic mode maps Neutral (0) and stale Park (-2) to 1st even when driving is true.
     CHECK(resolve_display_gear(false, false, false, false, 0) == 1);

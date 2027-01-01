@@ -56,19 +56,23 @@ inline constexpr std::int32_t kDriveStateClutch = 4;  // wheel torque scaled by 
 
 // ---- ECS component accessors & mid-function hook RVAs (1.0.2.1, MIT Kerosene) ----
 namespace ecs {
-inline constexpr std::uint64_t kVehicleResolveRva = 0x00D35050;  // CVehicle* (const guid16*)
-inline constexpr std::uint64_t kElectricCheckRva = 0x00575280;   // electric powertrain check
-inline constexpr std::uint64_t kTransCompRva = 0x05056860;       // trans component (+0x10 = gearbox)
-inline constexpr std::uint64_t kEngineCompRva = 0x050572A0;      // engine component (+0xf0 = engine array)
-inline constexpr std::uint64_t kControlCompRva = 0x04EC2D10;     // vehicle control component
-inline constexpr std::uint64_t kPedalWriteRva = 0x05299A50;      // (ctrl, action, float[2], count, duration_ms)
-inline constexpr std::uint64_t kAudioCompRva = 0x0506C3D0;       // audio owner component
-inline constexpr std::uint64_t kAudioVoiceFindRva = 0x04DD9C70;  // find audio voice by joaat
-inline constexpr std::uint64_t kExhaustEventRva = 0x008407B0;    // trigger native exhaust audio event
-inline constexpr std::uint64_t kGearShiftSoundRva = 0x00F91560;  // play native mechanical gear/clutch shift sound
-inline constexpr std::uint64_t kOutsideTempRva = 0x0AB46358;     // f32 ambient temperature (C)
-inline constexpr std::uint64_t kVoltageRunRva = 0x06178C1C;      // f32 alternator voltage
-inline constexpr std::uint64_t kVoltageOffRva = 0x06178C0C;      // f32 battery voltage
+inline constexpr std::uint64_t kVehicleResolveRva = 0x00D35050;    // CVehicle* (const guid16*)
+inline constexpr std::uint64_t kElectricCheckRva = 0x00575280;     // electric powertrain check
+inline constexpr std::uint64_t kTransCompRva = 0x05056860;         // trans component (+0x10 = gearbox)
+inline constexpr std::uint64_t kEngineCompRva = 0x050572A0;        // engine component (+0xf0 = engine array)
+inline constexpr std::uint64_t kControlCompRva = 0x04EC2D10;       // vehicle control component
+inline constexpr std::uint64_t kLightsCompRva = 0x04E9DBE0;        // vehicle lights component (CVehicleLights)
+inline constexpr std::uint64_t kLightsSetChannelRva = 0x019B8E40;  // (comp, &key, prio, on, 0, 0, &scratch)
+inline constexpr std::uint32_t kLightKeyReverse = 0x6AD8E078u;     // reverse backup lamps channel key
+inline constexpr std::uint8_t kLightPrioScript = 4u;               // script-override priority (matches brake lights)
+inline constexpr std::uint64_t kPedalWriteRva = 0x05299A50;        // (ctrl, action, float[2], count, duration_ms)
+inline constexpr std::uint64_t kAudioCompRva = 0x0506C3D0;         // audio owner component
+inline constexpr std::uint64_t kAudioVoiceFindRva = 0x04DD9C70;    // find audio voice by joaat
+inline constexpr std::uint64_t kExhaustEventRva = 0x008407B0;      // trigger native exhaust audio event
+inline constexpr std::uint64_t kGearShiftSoundRva = 0x00F91560;    // play native mechanical gear/clutch shift sound
+inline constexpr std::uint64_t kOutsideTempRva = 0x0AB46358;       // f32 ambient temperature (C)
+inline constexpr std::uint64_t kVoltageRunRva = 0x06178C1C;        // f32 alternator voltage
+inline constexpr std::uint64_t kVoltageOffRva = 0x06178C0C;        // f32 battery voltage
 
 // Mid-function hook sites (verified against byte signatures before patching).
 inline constexpr std::uint64_t kAudioRpmMidRva = 0x0083EA47;        // free-rev neutral audio RPM pitch

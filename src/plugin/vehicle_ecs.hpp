@@ -84,4 +84,8 @@ enum class ControlState : std::uint8_t { Unknown = 0, Enabled = 1, Disabled = 2 
 // unavailable or the hash is not present in CControl's action table.
 ControlState ecs_query_control_state(std::uint32_t action_hash);
 
+// Forces or releases the reverse backup lamps on the vehicle's ECS lights component
+// so reverse lights stay solidly lit in Reverse even while braking or creeping.
+bool ecs_set_reverse_light_override(std::uint32_t ecs_id, bool on);
+
 }  // namespace mt::plugin

@@ -569,4 +569,9 @@ inline bool should_hold_auto_brake_lights(bool enabled, bool in_vehicle, bool ma
     return road_speed_ms <= thresh;
 }
 
+inline bool should_hold_reverse_lights(bool controlled_mode, bool in_vehicle, bool driver_seat, bool engine_on,
+                                       bool in_reverse, bool parked, bool neutral) noexcept {
+    return controlled_mode && in_vehicle && driver_seat && engine_on && in_reverse && !parked && !neutral;
+}
+
 }  // namespace mt
