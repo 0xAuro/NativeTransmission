@@ -863,6 +863,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         b_eff.reverse < b_eff.first) {
         init_held = b_eff.reverse;
     }
+    const bool was_in_rev = s.in_reverse.load(kRelaxed);
     const ParkStep park_step = step_park_state(s.parked.load(kRelaxed), init_held, raw_pending, req_park,
                                                s.road_speed.load(), b_eff.first, b_eff.reverse);
     const bool is_parked = park_step.parked;
@@ -915,9 +916,16 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     if (c.refused > 0) s.refused.fetch_add(static_cast<std::uint32_t>(c.refused), kRelaxed);
     const bool dmg_on = s.live_engine_damage.load(kRelaxed) && !s.is_electric.load(kRelaxed);
     const float dmg_scale = s.live_engine_damage_scale.load();
-    const bool moving_rev_slam =
-        is_moving_reverse_slam(is_parked, pending, b.engaged, c.gear, b_eff.first, b_eff.reverse, fwd_spd_manual);
-    if (!is_parked && dmg_on && dmg_scale > 0.0f && pending < 0) {
+    // step_manual_neutral consumes pending into held_in = reverse_gear when shifting Neutral -> Reverse
+    // (or double-downshifting past 1st) with reverse_lockout_moving = false. Preserve raw_pending so
+    // slamming Reverse while rolling forward still triggers moving-reverse gear-grind damage.
+    const bool entered_rev_from_downshift = !is_parked && !is_neutral && !was_in_rev && raw_pending < 0 &&
+                                            b_eff.reverse >= 0 && b_eff.reverse < b_eff.first &&
+                                            c.gear == b_eff.reverse;
+    const std::int32_t shift_dmg_pending = (entered_rev_from_downshift && pending == 0) ? raw_pending : pending;
+    const bool moving_rev_slam = is_moving_reverse_slam(is_parked, shift_dmg_pending, b.engaged, c.gear, b_eff.first,
+                                                        b_eff.reverse, fwd_spd_manual);
+    if (!is_parked && dmg_on && dmg_scale > 0.0f && shift_dmg_pending < 0) {
         const float scale = dmg_scale;
         float dmg_norm = 0.0f;
         if (c.refused > 0) {

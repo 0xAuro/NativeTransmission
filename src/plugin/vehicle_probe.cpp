@@ -68,7 +68,7 @@ bool g_cached_veh_induction_modded = false;
 std::uint64_t g_last_mod_probe_ms = 0;
 std::uint64_t g_last_veh_lo = 0;
 std::uint64_t g_last_veh_hi = 0;
-float g_redline_sec = 0.0f;
+RedlineWearState g_redline_wear{};
 float g_accum_damage_hp = 0.0f;
 float g_stall_sec = 0.0f;
 float g_coast_rpm_cap = 0.0f;
@@ -714,7 +714,7 @@ InVehicle probe(double dt) {
         g_cached_veh_induction_modded = false;
         g_last_mod_probe_ms = 0;
         shared().in_plane.store(false, std::memory_order_relaxed);
-        g_redline_sec = 0.0f;
+        g_redline_wear.reset();
         g_accum_damage_hp = 0.0f;
         reset_vehicle_caches();
     };
@@ -1793,17 +1793,18 @@ InVehicle probe(double dt) {
         wear_in.is_electric = s.is_electric.load(std::memory_order_relaxed);
         wear_in.soft_limiter = (lim_mode == RevLimiterMode::Soft);
         wear_in.hard_limiter = (lim_mode == RevLimiterMode::Hard);
-        wear_in.limiter_cutting = s.limiter_throttle_cut.load() > 0.001f;
+        wear_in.limiter_cutting = s.limiter_cutting.load(std::memory_order_relaxed);
         wear_in.in_top_gear = s.in_top_gear.load(std::memory_order_relaxed);
         wear_in.unloaded = s.parked.load(std::memory_order_relaxed) || s.neutral_gear.load(std::memory_order_relaxed) ||
                            s.clutch.load(std::memory_order_relaxed) || (user_hb_held && speed <= 0.5f);
+        wear_in.gear = s.gear.load(std::memory_order_relaxed);
         wear_in.scale = s.live_engine_damage_scale.load();
         wear_in.rpm = s.rpm.load();
         wear_in.top_rpm = s.top_rpm.load();
         wear_in.throttle = eff_gas;
         wear_in.coolant_temp_c = s.coolant_temp_c.load();
         wear_in.dt_sec = dt_f;
-        const RedlineWearResult redline_res = evaluate_redline_wear(wear_in, g_redline_sec);
+        const RedlineWearResult redline_res = evaluate_redline_wear(wear_in, g_redline_wear);
         g_accum_damage_hp += redline_res.damage_hp;
         g_accum_damage_hp += static_cast<float>(shift_u) * 1e-6f;
         if (g_accum_damage_hp >= 0.001f) {
@@ -1834,7 +1835,7 @@ InVehicle probe(double dt) {
         if (!manual_in_car || !dmg_enabled) {
             s.pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
         }
-        g_redline_sec = 0.0f;
+        g_redline_wear.reset();
         g_accum_damage_hp = 0.0f;
     }
 

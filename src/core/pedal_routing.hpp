@@ -43,13 +43,15 @@ inline constexpr float kStallHoldSec = 0.6f;
 // Engine wear tuning (scaled by config.engine_damage_scale).
 // Title build 1.0.2.1 GET/SET_VEHICLE_ENGINE_HEALTH uses normalized [0.0..1.0] (1.0 = pristine).
 inline constexpr float kEngineDamageFloor = 0.10f;       // 10% floor: smoking/struggling, never explodes at 0.0
-inline constexpr float kRedlineGraceSec = 4.0f;          // sustained lower-gear limiter hold before wear begins
-inline constexpr float kUnloadedRedlineGraceSec = 3.0f;  // neutral/park/clutch/handbrake rev-bomb grace
+inline constexpr float kRedlineGraceSec = 3.0f;          // sustained lower-gear peak/limiter hold before wear begins
+inline constexpr float kUnloadedRedlineGraceSec = 2.5f;  // neutral/park/clutch/handbrake rev-bomb grace
 inline constexpr float kOverRevGraceSec = 0.35f;         // mechanical over-rev (> 122% top_rpm) grace
+inline constexpr float kRedlinePlateauShare = 0.86f;     // redzone floor for dynamic gear-peak plateau detection
+inline constexpr float kRedlinePlateauHoldSec = 0.45f;   // RPM must stop climbing this long to count as pinned at peak
 inline constexpr float kMechanicalOverRevShare =
     1.22f;  // > 122% of nominal top_rpm = true mechanical overspin (Stock pulls reach ~120%)
 inline constexpr float kRedlineWearMinThrottle = 0.35f;    // must actually be on gas (coasting/engine-braking is safe)
-inline constexpr float kRedlineBasePerSec = 0.004f;        // 0.4%/sec at scale 1.0 (~4% per 10s on limiter)
+inline constexpr float kRedlineBasePerSec = 0.010f;        // 1.0%/sec at scale 1.0 after grace
 inline constexpr float kMoneyShiftBase = 0.010f;           // 1.0% one-shot hit for an over-revving downshift
 inline constexpr float kRefusedShift = 0.002f;             // 0.2% light grind hit for slamming a refused downshift
 inline constexpr float kReverseShiftDamageSpeedMs = 2.2f;  // > ~5 mph forward when shifting into Reverse deals damage
@@ -70,12 +72,27 @@ struct RedlineWearInput {
     bool limiter_cutting = false;
     bool in_top_gear = false;
     bool unloaded = false;  // Park, Neutral, clutch held, or stopped with handbrake
+    std::int32_t gear = 0;  // current driver gear (resets peak-plateau tracking on gear change)
     float scale = 1.0f;
     float rpm = 0.0f;
     float top_rpm = 0.0f;
     float throttle = 0.0f;         // raw driver throttle 0..1
     float coolant_temp_c = 90.0f;  // ECS coolant temp C (NaN = unknown -> 1.0x)
     float dt_sec = 0.0f;
+};
+
+struct RedlineWearState {
+    float timer_sec = 0.0f;
+    float plateau_peak_rpm = 0.0f;
+    float plateau_hold_sec = 0.0f;
+    std::int32_t last_gear = -99;
+
+    void reset() noexcept {
+        timer_sec = 0.0f;
+        plateau_peak_rpm = 0.0f;
+        plateau_hold_sec = 0.0f;
+        last_gear = -99;
+    }
 };
 
 struct RedlineWearResult {
@@ -85,7 +102,7 @@ struct RedlineWearResult {
 
 // Car-by-car redline wear threshold derived from each vehicle's actual top_rpm:
 // low-revving diesels/trucks (<= 5500 RPM) sit at 97.0%, high-revving sports/supercars
-// (>= 8500 RPM) scale smoothly up to 98.5%. Hard rev-limiter mode bounces at 100.0%.
+// (>= 8500 RPM) scale smoothly up to 98.5%. Hard rev-limiter mode bounces at 99.5%.
 inline float redline_wear_threshold_for(float top_rpm, bool hard_limiter) {
     if (hard_limiter) return 0.995f;
     const float t = std::clamp((top_rpm - 5500.0f) / 3000.0f, 0.0f, 1.0f);
@@ -99,42 +116,80 @@ inline float redline_thermal_multiplier(float coolant_temp_c) {
     return 1.0f + 0.5f * t;
 }
 
-inline RedlineWearResult evaluate_redline_wear(const RedlineWearInput& in, float& redline_timer_sec) {
+inline RedlineWearResult evaluate_redline_wear(const RedlineWearInput& in, RedlineWearState& state) {
     if (!in.enabled || in.is_electric || !(in.scale > 0.0f) || !(in.top_rpm > 100.0f) || !(in.dt_sec > 0.0f)) {
-        redline_timer_sec = 0.0f;
+        state.reset();
         return {};
     }
     const float share = in.rpm / in.top_rpm;
     const float thermal = redline_thermal_multiplier(in.coolant_temp_c);
 
     if (share > kMechanicalOverRevShare) {
-        redline_timer_sec += in.dt_sec;
-        if (redline_timer_sec <= kOverRevGraceSec) return {};
+        state.timer_sec += in.dt_sec;
+        if (state.timer_sec <= kOverRevGraceSec) return {};
         const float over_mult = std::clamp(1.5f + (share - kMechanicalOverRevShare) * 5.0f, 1.5f, 3.0f);
         return {kRedlineBasePerSec * in.scale * over_mult * thermal * in.dt_sec, RedlineWearCause::MechanicalOverRev};
     }
 
+    auto clear_plateau = [&]() {
+        state.plateau_peak_rpm = 0.0f;
+        state.plateau_hold_sec = 0.0f;
+    };
+
     auto cool_down = [&]() -> RedlineWearResult {
-        redline_timer_sec -= in.dt_sec * 2.5f;
-        if (redline_timer_sec < 0.0f) redline_timer_sec = 0.0f;
+        clear_plateau();
+        state.timer_sec -= in.dt_sec * 2.5f;
+        if (state.timer_sec < 0.0f) state.timer_sec = 0.0f;
         return {};
     };
 
-    if (in.soft_limiter || (in.in_top_gear && !in.unloaded) || in.throttle < kRedlineWearMinThrottle) {
+    if (in.gear != state.last_gear) {
+        clear_plateau();
+        state.last_gear = in.gear;
+    }
+
+    if ((in.in_top_gear && !in.unloaded) || in.throttle < kRedlineWearMinThrottle) {
         return cool_down();
     }
 
+    // Dynamic peak-of-gear plateau detector: catches cars whose stock governor or custom tune
+    // caps below nominal top_rpm (e.g. 8,500 RPM on a 9,500 RPM dial) while staying 100% silent
+    // when RPM is still climbing for a normal upshift.
+    bool at_peak_plateau = false;
+    if (share >= kRedlinePlateauShare) {
+        if (state.plateau_peak_rpm <= 0.0f || in.rpm > state.plateau_peak_rpm + 45.0f) {
+            state.plateau_peak_rpm = in.rpm;
+            state.plateau_hold_sec = 0.0f;
+        } else if (in.rpm >= state.plateau_peak_rpm * 0.94f) {
+            state.plateau_hold_sec += in.dt_sec;
+            at_peak_plateau = (state.plateau_hold_sec >= kRedlinePlateauHoldSec);
+        } else {
+            state.plateau_peak_rpm = in.rpm;
+            state.plateau_hold_sec = 0.0f;
+        }
+    } else {
+        clear_plateau();
+    }
+
     const float threshold = redline_wear_threshold_for(in.top_rpm, in.hard_limiter);
-    const bool at_redline = share >= threshold || (in.hard_limiter && in.limiter_cutting && share >= 0.985f);
-    if (!at_redline) return cool_down();
+    const bool at_redline = share >= threshold || (in.limiter_cutting && share >= 0.85f) || at_peak_plateau;
+    if (!at_redline) {
+        state.timer_sec -= in.dt_sec * 2.5f;
+        if (state.timer_sec < 0.0f) state.timer_sec = 0.0f;
+        return {};
+    }
 
     const float grace = in.unloaded ? kUnloadedRedlineGraceSec : kRedlineGraceSec;
-    redline_timer_sec += in.dt_sec;
-    if (redline_timer_sec <= grace) return {};
+    state.timer_sec += in.dt_sec;
+    if (state.timer_sec <= grace) return {};
 
-    const float rate_mult = in.unloaded ? 1.15f : 1.0f;
+    // Sustained abuse past grace ramps smoothly up to 1.6x after 10s of continuous redline hold.
+    const float over_grace_sec = state.timer_sec - grace;
+    const float fatigue_mult = 1.0f + 0.6f * std::clamp(over_grace_sec / 10.0f, 0.0f, 1.0f);
+    const float limiter_mult = in.soft_limiter ? 0.55f : (in.hard_limiter ? 1.15f : 1.0f);
+    const float mode_mult = in.unloaded ? 1.15f : 1.0f;
     const RedlineWearCause cause = in.unloaded ? RedlineWearCause::UnloadedRev : RedlineWearCause::SustainedRedline;
-    return {kRedlineBasePerSec * in.scale * rate_mult * thermal * in.dt_sec, cause};
+    return {kRedlineBasePerSec * in.scale * mode_mult * limiter_mult * fatigue_mult * thermal * in.dt_sec, cause};
 }
 
 inline float compute_reverse_slam_damage_hp(bool enabled, float scale, float road_speed_ms) {

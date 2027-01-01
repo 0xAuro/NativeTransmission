@@ -607,7 +607,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Clamped at 10% health floor so the vehicle never explodes.", "", false, true, false}},
     {PauseRow::EngineDamageScale,
      {"Engine Wear Scale", "ENGINE WEAR SCALE", "Multiplier for engine wear rate (0.1x gentle to 5.0x punishing).",
-      "Default 1.0x (~0.4% per second on limiter after 2.5s grace).", "", true, false, false, true}},
+      "Default 1.0x (~1.0% per second pinned at gear peak after 3.0s grace).", "", true, false, false, true}},
     {PauseRow::TruckRangeSplitter,
      {"Range & Splitter", "HEAVY TRUCK RANGE & SPLITTER",
       "Press L for Low/High Range (1.55x hill-climb torque) and K for Splitter Lo/Hi half-steps.",
