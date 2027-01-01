@@ -71,6 +71,7 @@ float g_accum_damage_hp = 0.0f;
 float g_stall_sec = 0.0f;
 float g_coast_rpm_cap = 0.0f;
 
+HoldWithGrace g_phone_grace;
 HoldWithGrace g_struggle_grace;
 KinematicsTracker g_kinematics;
 BoostTracker g_boost;
@@ -936,15 +937,19 @@ InVehicle probe(double dt) {
         s.in_reverse.store(false, std::memory_order_relaxed);
     }
 
-    bool phone_open = false;
+    bool raw_phone_open = false;
     if (in_veh == InVehicle::Yes) {
         if (g_last_phone_ms == 0 || now_t >= g_last_phone_ms + 80u) {
             g_last_phone_ms = now_t;
             g_cached_phone_open = is_ped_using_phone(lo, hi);
         }
-        phone_open = g_cached_phone_open;
+        raw_phone_open = g_cached_phone_open;
     }
+    const bool phone_open = g_phone_grace.update(now_t, raw_phone_open, 350u);
     s.phone_open.store(phone_open, std::memory_order_relaxed);
+    if (phone_open) {
+        s.pending.store(0, std::memory_order_relaxed);
+    }
     if (phone_open != g_last_phone_open) {
         if (s.live_log.load(std::memory_order_relaxed)) {
             MT_INFO("vehicle probe: phone open: %s", phone_open ? "yes" : "no");
@@ -1906,6 +1911,7 @@ void vehicle_probe_shutdown(const vise_host_api_v1* host) {
     shared().in_vehicle.store(static_cast<std::int8_t>(InVehicle::Unknown), std::memory_order_relaxed);
     shared().screen_hidden.store(false, std::memory_order_relaxed);
     shared().phone_open.store(false, std::memory_order_relaxed);
+    g_phone_grace.reset();
     g_last_phone_open = false;
 }
 
