@@ -458,7 +458,6 @@ struct SharedState {
     std::atomic<bool> live_auto_temp_manual{false};
     std::atomic<bool> live_auto_hold_gear{false};
     std::atomic<bool> live_auto_sport_mode{false};
-    std::atomic<bool> live_real_world_tunes{false};
     std::atomic<bool> live_tyre_heat{false};
     std::atomic<std::uint8_t> live_brake_heat_fade{0};
     std::atomic<std::uint8_t> live_brake_fade_feedback{2};

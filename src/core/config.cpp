@@ -85,7 +85,6 @@ KeyMatch apply_bool_key(Config& cfg, std::string_view key, std::string_view valu
         {"auto_fast_shifts", &Config::auto_fast_shifts},
         {"auto_temp_manual", &Config::auto_temp_manual},
         {"auto_sport_mode", &Config::auto_sport_mode},
-        {"real_world_tunes", &Config::real_world_tunes},
         {"tyre_heat", &Config::tyre_heat},
         {"rear_wheel_steering", &Config::rear_wheel_steering},
         {"launch_turbo_spool", &Config::launch_turbo_spool},
@@ -769,10 +768,6 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Append Sport (S) mode after Drive in Real Auto (P R N D S).\n"
      "; S enables fast shifts, powerband hold on coast, and open exhaust valves.\n"
      "auto_sport_mode = false"},
-    {"real_world_tunes",
-     "; Real-world powerband & gearing tunes for 176 vehicles (MIT DriveLab).\n"
-     "; Restores stock automatically in mod shops or when toggled false.\n"
-     "real_world_tunes = false"},
     {"tyre_heat",
      "; Tyre heat simulation: sustained wheelspin & hard sliding warms tyres and reduces grip up to 15% (MIT "
      "DriveLab).\n"

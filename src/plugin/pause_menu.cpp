@@ -1481,6 +1481,7 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
         if (g_open.load(std::memory_order_acquire)) {
             g_state.view_w = vw;
             g_state.view_h = vh;
+            g_state.drivelab_detected = shared().drivelab_detected.load(std::memory_order_relaxed);
             const std::size_t prev_tab = g_state.active_tab;
             const bool prev_layout = g_state.hud_layout_mode;
             if (auto pad_act = g_pad_poller.poll()) {

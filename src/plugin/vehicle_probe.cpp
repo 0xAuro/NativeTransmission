@@ -16,7 +16,6 @@
 #include "core/telemetry_logic.hpp"
 #include "core/trigger_haptics.hpp"
 #include "core/vehicle_filter.hpp"
-#include "core/vehicle_tunes.hpp"
 #include "plugin/exhaust_fx.hpp"
 #include "plugin/game_prompt.hpp"
 #include "plugin/host_log.hpp"
@@ -87,8 +86,6 @@ TriggerHapticsController g_haptics;
 RevLimiterHapticsState g_rev_haptics;
 bool g_pad_shake_active = false;
 std::uint64_t g_last_pad_shake_ms = 0;
-VehicleTuneCache g_tune_cache;
-std::uint64_t g_last_tune_ms = 0;
 std::uint64_t g_last_fuel_ms = 0;
 std::uint32_t g_seen_pop_seq = 0;
 bool g_last_jake_pulse = false;
@@ -128,7 +125,6 @@ void reset_vehicle_caches() {
     g_cached_ecs_info = {};
     g_last_eng_probe_ms = 0;
     g_last_enclosure_ms = 0;
-    g_last_tune_ms = 0;
     mid_hooks_set_enclosure(0.0f);
     g_gas_override_active = false;
     g_brake_override_active = false;
@@ -463,57 +459,6 @@ bool is_land_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t v
     g_cached_veh_induction_modded = false;
     g_last_mod_probe_ms = 0;
     return res.eligible;
-}
-
-void update_vehicle_tune(std::uint64_t veh_lo, std::uint64_t veh_hi, float speed_ms, bool enabled, bool service_menu,
-                         bool verbose_log, std::uint64_t now_t) {
-    if (veh_lo == 0u && veh_hi == 0u) return;
-    if (g_last_tune_ms != 0u && now_t < g_last_tune_ms + 100u) return;
-    g_last_tune_ms = now_t;
-
-    // Always resolve fresh ECS pointers + CModelInfo 32-bit JOAAT hash before writing so
-    // shop/component rebuilds never alias stale memory (ENTITY::GET_ENTITY_MODEL returns 64-bit
-    // MurmurHash3, whereas CModelInfo+0x68 holds the exact 32-bit JOAAT key).
-    const EcsVehicleInfo fresh = ecs_inspect_vehicle(veh_lo, veh_hi);
-    if (!fresh.valid || fresh.model_joaat == 0u) return;
-    const std::uint32_t model_joaat = fresh.model_joaat;
-    const auto* spec = find_vehicle_tune(model_joaat);
-    if (!spec) return;
-
-    const EcsTuneSnapshot snap = ecs_read_tune_snapshot(fresh);
-    if (!snap.valid) return;
-
-    if (!enabled || service_menu) {
-        if (g_tune_cache.needs_restore(model_joaat, snap.count, veh_lo, veh_hi)) {
-            if (const auto* base = g_tune_cache.find(model_joaat, snap.count)) {
-                if (ecs_write_tune_values(fresh, snap, base->stock_ratios.data(), base->count, base->stock_tq)) {
-                    g_tune_cache.mark_restored(veh_lo, veh_hi);
-                    MT_INFO("vehicle_tunes: restored stock spec for 0x%08X (tq=%.0f)", model_joaat, base->stock_tq);
-                }
-            }
-        }
-        return;
-    }
-
-    const auto* base = g_tune_cache.record_or_get(model_joaat, snap.ratios, snap.count, snap.torque);
-    if (!base || base->count == 0u) return;
-
-    std::array<float, kMaxTuneGears> tuned_ratios{};
-    const std::size_t n = compute_tuned_ratios(base->stock_ratios.data(), base->count, *spec, tuned_ratios.data());
-    if (n == 0u) return;
-    const float mph = speed_ms * 2.2369363f;
-    const float mult = eval_tune_torque_mult(*spec, mph, base->stock_ratios.data(), base->count, snap.engaged == 0);
-    const float target_tq = base->stock_tq * mult;
-    const bool first_time = !base->tuned_this_session;
-    if (ecs_write_tune_values(fresh, snap, tuned_ratios.data(), static_cast<std::uint32_t>(n), target_tq)) {
-        g_tune_cache.mark_tuned(model_joaat, snap.count);
-        if (first_time || verbose_log) {
-            if (first_time) {
-                MT_INFO("vehicle_tunes: applied 0x%08X (gears=%u tq %.0f -> %.0f gear_scale=%.3f)", model_joaat,
-                        base->count, base->stock_tq, target_tq, spec->gear_scale);
-            }
-        }
-    }
 }
 
 void set_vehicle_flag(std::uint64_t hash, std::uint64_t veh_lo, std::uint64_t veh_hi, bool on) {
@@ -1200,10 +1145,6 @@ InVehicle probe(double dt) {
                 update_vehicle_enclosure(veh_lo, veh_hi, now_t);
             } else {
                 mid_hooks_set_enclosure(0.0f);
-            }
-            if (driver_seat) {
-                update_vehicle_tune(veh_lo, veh_hi, speed, s.live_real_world_tunes.load(std::memory_order_relaxed),
-                                    service_menu, s.live_log.load(std::memory_order_relaxed), now_t);
             }
             const bool chassis_ok = driver_seat && !service_menu;
             const float chassis_slide_deg =
