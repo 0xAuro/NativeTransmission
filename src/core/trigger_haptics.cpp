@@ -212,15 +212,30 @@ TriggerHapticsOut TriggerHapticsController::step(TriggerFeedbackMode mode, bool 
     if (tcs_active && tcs_scale < 0.97f && raw_rt > 0.1f) {
         right = tcs_intervention_beat(right, tcs_scale, clock_sec);
     }
-    float left = left_brake.step(wheels, raw_lt, dt_sec, true);
+    float left_out = std::clamp(left_brake.step(wheels, raw_lt, dt_sec, true) * gain, 0.0f, 0.60f);
     if (std::isfinite(brake_fade_judder) && brake_fade_judder > 0.02f && std::isfinite(raw_lt) && raw_lt > 0.15f) {
-        // Subtle 18 Hz hot-rotor brake judder layered under the left trigger during hard overheated braking.
-        const float wave = 0.5f + 0.5f * std::cos(kTwoPi * static_cast<float>(std::fmod(clock_sec * 18.0, 1.0)));
-        const float judder_amp =
-            std::clamp(brake_fade_judder, 0.0f, 1.0f) * std::clamp((raw_lt - 0.15f) / 0.85f, 0.0f, 1.0f) * 0.18f;
-        left = std::max(left, judder_amp * (0.35f + 0.65f * wave));
+        // Distinct ~2.4 Hz thick heartbeat-like thump (~140 ms solid poke, ~275 ms clear trough)
+        // on the left trigger so the driver unmistakably feels deteriorated brake fade under the finger.
+        const auto u = static_cast<float>(std::fmod(clock_sec * 2.4, 1.0));
+        float env = 0.0f;
+        if (u < 0.34f) {
+            if (u < 0.05f) {
+                env = u / 0.05f;
+            } else if (u > 0.29f) {
+                env = (0.34f - u) / 0.05f;
+            } else {
+                env = 1.0f;
+            }
+        }
+        const float fade_mode_peak =
+            (mode == TriggerFeedbackMode::Strong) ? 0.96f : ((mode == TriggerFeedbackMode::Realistic) ? 0.66f : 0.34f);
+        const float pedal = std::clamp((raw_lt - 0.15f) / 0.85f, 0.0f, 1.0f);
+        const float intensity = std::clamp(brake_fade_judder, 0.0f, 1.0f);
+        const float fade_pulse = fade_mode_peak * (0.45f + 0.55f * intensity) * pedal * env;
+        // During active fade, let the crisp heartbeat trough breathe cleanly so each poke stands out.
+        left_out = (env > 0.05f) ? std::max(left_out, fade_pulse) : (left_out * 0.35f);
     }
-    return {std::clamp(left * gain, 0.0f, 0.60f), std::clamp(right * gain, 0.0f, 0.60f)};
+    return {std::clamp(left_out, 0.0f, 1.0f), std::clamp(right * gain, 0.0f, 0.60f)};
 }
 
 float compute_gear_shortness(float cur_ratio, float first_ratio, float top_ratio) noexcept {

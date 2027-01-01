@@ -401,7 +401,7 @@ TEST_CASE("RevLimiterHapticsState latches shift cue across brief dips/rate taper
     CHECK(after_shift.right_trigger < 0.05f);
 }
 
-TEST_CASE("TriggerHapticsController layers hot-rotor brake judder on left trigger while braking") {
+TEST_CASE("TriggerHapticsController layers distinct heartbeat brake-fade pulse on left trigger while braking") {
     TriggerHapticsController ctrl;
     WheelSpeeds ws{};
     ws.valid = true;
@@ -411,11 +411,17 @@ TEST_CASE("TriggerHapticsController layers hot-rotor brake judder on left trigge
     }
 
     // Off the brake: hot rotors alone must not vibrate the left trigger.
-    const auto coast = ctrl.step(TriggerFeedbackMode::Realistic, true, ws, 0.0f, 0.0f, false, 1.0f, 0.016f, 0.9f);
+    const auto coast = ctrl.step(TriggerFeedbackMode::Strong, true, ws, 0.0f, 0.0f, false, 1.0f, 0.016f, 0.9f);
     CHECK(coast.left_trigger == doctest::Approx(0.0f));
 
-    // Hard braking with overheated rotors (even with zero wheel lockup): subtle left-trigger judder fires.
-    const auto hot_brk = ctrl.step(TriggerFeedbackMode::Realistic, true, ws, 0.0f, 0.9f, false, 1.0f, 0.016f, 0.9f);
-    CHECK(hot_brk.left_trigger > 0.03f);
-    CHECK(hot_brk.left_trigger < 0.30f);
+    // Hard braking in Strong mode with overheated rotors: distinct strong peak and clean silent trough.
+    float peak = 0.0f;
+    float trough = 1.0f;
+    for (int i = 0; i < 30; ++i) {
+        const auto out = ctrl.step(TriggerFeedbackMode::Strong, true, ws, 0.0f, 1.0f, false, 1.0f, 0.02f, 1.0f);
+        peak = std::max(peak, out.left_trigger);
+        trough = std::min(trough, out.left_trigger);
+    }
+    CHECK(peak >= 0.90f);
+    CHECK(trough == doctest::Approx(0.0f));
 }
