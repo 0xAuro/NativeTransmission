@@ -1041,7 +1041,7 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"auto_switch_phone_manual",
      "; Automatically switch Manual -> Native Auto while using the phone or on a call,\n"
      "; and restore Manual cleanly when the phone closes.\n"
-     "auto_switch_phone_manual = false"},
+     "auto_switch_phone_manual = true"},
     {"stall_engine",
      "; Opt-in: stall the engine when lugging to a stop in 2nd+ gear without clutch.\n"
      "stall_engine = false"},

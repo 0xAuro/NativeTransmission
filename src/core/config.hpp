@@ -190,7 +190,7 @@ struct Config {
     bool fast_manual_shifts = false;            // instant DCT/sequential gear snap on manual shifts
     bool auto_clutch_when_armed = true;         // return clutch button (LB) to game when driver holds a weapon
     bool auto_switch_weapon_manual = false;     // temporarily switch Manual -> Native Auto while armed in a vehicle
-    bool auto_switch_phone_manual = false;      // temporarily switch Manual -> Native Auto while using phone / on call
+    bool auto_switch_phone_manual = true;       // temporarily switch Manual -> Native Auto while using phone / on call
     bool stall_engine = false;                  // opt-in: stall engine if lugged to a stop in 2nd+ gear without clutch
     bool engine_damage = true;                  // light engine wear from sustained redlining and bad downshifts
     float engine_damage_scale = 1.0f;           // multiplier (0.1..5.0); 1.0 is light/realistic wear
