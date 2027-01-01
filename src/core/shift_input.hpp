@@ -27,6 +27,7 @@ inline constexpr std::uint64_t kPulseMs = 60;       // how long a held-back tap 
 inline constexpr std::uint64_t kViewOpenMs = 300;   // hands-off held this long: the game's blur is full and its
                                                     // buttons show (timed in game), so ours does too
 inline constexpr std::uint64_t kParkHoldMs = 1200;  // shift-down held this long in manual: engage Park (P)
+inline constexpr std::uint64_t kTalkGraceMs = 250;  // post-release grace after holding D-Pad Up for NPC dialogue
 }  // namespace shift_timing
 
 struct ShiftKeys {
@@ -87,7 +88,8 @@ private:
         std::uint64_t pulse_until = 0;  // automatic: give the game the tap until then (0 = none)
     };
 
-    void update_shift_buttons(std::uint32_t buttons, std::uint64_t now, const ShiftContext& ctx, ShiftOutput& out);
+    void update_shift_buttons(std::uint32_t buttons, std::uint64_t now, const ShiftContext& ctx,
+                              std::uint32_t yield_mask, ShiftOutput& out);
     static void step_single_shift_button(KeyState& s, std::uint32_t mask, std::int32_t dir, bool down,
                                          bool suppress_shift, std::uint64_t now, ShiftOutput& out);
     void update_park_hold(std::uint32_t buttons, std::uint64_t now, const ShiftContext& ctx, ShiftOutput& out);
@@ -98,8 +100,9 @@ private:
     std::array<KeyState, 2> state_{};    // [0] up, [1] down
     std::uint64_t hands_off_since_ = 0;  // when hands-off was pressed
     bool hands_off_was_down_ = false;
-    bool gauge_was_down_ = false;  // the gauge button, last reading
-    bool gauge_ours_ = false;      // its press showed/hid the gauge: hidden from the game until let go
+    std::uint64_t talk_grace_until_ = 0;  // D-Pad Up NPC dialogue post-release grace deadline
+    bool gauge_was_down_ = false;         // the gauge button, last reading
+    bool gauge_ours_ = false;             // its press showed/hid the gauge: hidden from the game until let go
     bool mode_switch_was_down_ = false;
     bool mode_switch_ours_ = false;
     std::uint64_t down_hold_since_ = 0;

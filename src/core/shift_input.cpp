@@ -7,16 +7,24 @@ namespace mt {
 using namespace shift_timing;
 
 void ShiftInput::update_shift_buttons(std::uint32_t buttons, std::uint64_t now, const ShiftContext& ctx,
-                                      ShiftOutput& out) {
+                                      std::uint32_t yield_mask, ShiftOutput& out) {
     const std::array<std::uint32_t, 2> masks = {keys_.up, keys_.down};
+    const std::array<bool, 2> yielded = {(masks[0] & yield_mask) != 0u, (masks[1] & yield_mask) != 0u};
+    // Any shift button yielded to an active NPC dialogue prompt passes straight through to the
+    // game without shifting, toggling mode, or triggering Park hold.
+    for (std::size_t i = 0; i < 2; ++i) {
+        if (yielded[i]) {
+            state_[i] = {(buttons & masks[i]) ? Key::Passed : Key::Up, 0, 0};
+        }
+    }
     // Newly pressed: deciding.
     for (std::size_t i = 0; i < 2; ++i) {
-        if ((buttons & masks[i]) && state_[i].key == Key::Up) {
+        if (!yielded[i] && (buttons & masks[i]) && state_[i].key == Key::Up) {
             state_[i] = {Key::Deciding, now, state_[i].pulse_until};
         }
     }
     // Both deciding, close together: the switch.
-    if (state_[0].key == Key::Deciding && state_[1].key == Key::Deciding) {
+    if (!yielded[0] && !yielded[1] && state_[0].key == Key::Deciding && state_[1].key == Key::Deciding) {
         const auto a = state_[0].since;
         const auto b = state_[1].since;
         if ((a > b ? a - b : b - a) <= kTogetherMs) {
@@ -28,6 +36,7 @@ void ShiftInput::update_shift_buttons(std::uint32_t buttons, std::uint64_t now, 
     // belong exclusively to the gearbox so X/B never leak to the game (door hit, headlight modes, etc.).
     const bool suppress_shift = (ctx.manual || ctx.temp_manual) && !ctx.clutch_bypass;
     for (std::size_t i = 0; i < 2; ++i) {
+        if (yielded[i]) continue;
         const std::int32_t dir = i == 0 ? 1 : -1;
         const bool down = (buttons & masks[i]) != 0;
         step_single_shift_button(state_[i], masks[i], dir, down, suppress_shift, now, out);
@@ -66,6 +75,7 @@ void ShiftInput::reset() {
     state_ = {};
     hands_off_since_ = 0;
     hands_off_was_down_ = false;
+    talk_grace_until_ = 0;
     gauge_was_down_ = false;
     gauge_ours_ = false;
     mode_switch_was_down_ = false;
@@ -133,29 +143,36 @@ ShiftOutput ShiftInput::update(std::uint32_t buttons, std::uint64_t now, const S
     out.buttons = buttons;
     const std::array<std::uint32_t, 2> masks = {keys_.up, keys_.down};
     const bool hands_off = keys_.hands_off != 0 && (buttons & keys_.hands_off) != 0;
-    // Holding D-Pad Up in a vehicle opens NPC/passenger dialogue prompts: give the game priority
-    // so pressing X/B/A/Y responds to the conversation instead of shifting gears (unless UP itself
-    // is explicitly bound as a shift or clutch button).
+    // Holding D-Pad Up in a vehicle opens NPC/passenger dialogue prompts (Greet A / Provoke X / etc.):
+    // yield conflicting face buttons (A/B/X/Y) to the game with a short post-release grace so players
+    // never accidentally shift gears when responding, while non-conflicting paddles (e.g. RB/LB) keep working.
     const bool dpad_up_free =
         (keys_.up & button::kUp) == 0u && (keys_.down & button::kUp) == 0u && (keys_.clutch & button::kUp) == 0u;
-    const bool talk_hold = dpad_up_free && (buttons & button::kUp) != 0u;
-    const bool pass_through = hands_off || talk_hold;
+    const bool talk_raw = dpad_up_free && (buttons & button::kUp) != 0u;
+    if (talk_raw) {
+        talk_grace_until_ = now + kTalkGraceMs;
+    }
+    const bool talk_active = talk_raw || (talk_grace_until_ != 0u && now < talk_grace_until_);
+    if (!talk_active) talk_grace_until_ = 0u;
+    constexpr std::uint32_t kDialogueButtons = button::kA | button::kB | button::kX | button::kY;
+    const std::uint32_t dialogue_yield = talk_active ? kDialogueButtons : 0u;
 
-    if (!ctx.driving || pass_through || ctx.phone_open) {
+    if (!ctx.driving || hands_off || ctx.phone_open) {
         for (std::size_t i = 0; i < 2; ++i) {
             state_[i] = {(buttons & masks[i]) ? Key::Passed : Key::Up, 0, 0};
         }
         down_hold_active_ = false;
         down_park_fired_ = false;
     } else {
-        update_shift_buttons(buttons, now, ctx, out);
+        update_shift_buttons(buttons, now, ctx, dialogue_yield, out);
         update_park_hold(buttons, now, ctx, out);
     }
 
     // In manual, in a car, the clutch button is the clutch's alone, held or not
-    // (never intercepted in Real Auto, and bypassed while armed or while the phone is open).
-    const bool ours = keys_.clutch != 0 && ctx.manual && ctx.clutch_active && ctx.in_car && !pass_through &&
-                      !ctx.clutch_bypass && !ctx.phone_open;
+    // (never intercepted in Real Auto, and bypassed while armed, holding hands-off, or phone open).
+    const bool clutch_yielded = (keys_.clutch & dialogue_yield) != 0u;
+    const bool ours = keys_.clutch != 0 && ctx.manual && ctx.clutch_active && ctx.in_car && !hands_off &&
+                      !clutch_yielded && !ctx.clutch_bypass && !ctx.phone_open;
     out.clutch = ours && (buttons & keys_.clutch) != 0;
     if (ours) out.buttons &= ~keys_.clutch;
 

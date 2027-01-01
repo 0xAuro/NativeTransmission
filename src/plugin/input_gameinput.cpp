@@ -124,7 +124,10 @@ void apply_gi_bindings(const Config& c) {
             ? c.hands_off_mode_switch
             : 0u;
     g_shift = ShiftInput(ShiftKeys{up, down, clutch, c.hands_off, gauge, gauge_elsewhere, mode_switch});
-    g_watched.store(up | down | clutch | c.hands_off | gauge | mode_switch, std::memory_order_relaxed);
+    // Always include button::kUp when pad shifting/clutch is active so ShiftInput can observe
+    // D-Pad Up holds for NPC/passenger dialogue priority without ever consuming D-Pad Up itself.
+    const std::uint32_t talk_watch = (up | down | clutch) != 0u ? button::kUp : 0u;
+    g_watched.store(up | down | clutch | c.hands_off | gauge | mode_switch | talk_watch, std::memory_order_relaxed);
     g_hands_off.store(c.hands_off, std::memory_order_relaxed);
     g_out.store(0, std::memory_order_relaxed);
 }
