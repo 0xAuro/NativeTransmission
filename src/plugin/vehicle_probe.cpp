@@ -1382,8 +1382,10 @@ InVehicle probe(double dt) {
                                    has_per_wheel ? tcs_out.active : assist.tcs_active, tcs_cap, dt_f);
                 s.haptic_left_trigger.store(hap.left_trigger);
                 s.haptic_right_trigger.store(hap.right_trigger);
-                const float shift_cut_cap = s.shift_throttle_cut_active.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
-                const float gas_cap = std::min({assist_cap_now, lim_cap, kb_cap, lc_cap, shift_cut_cap});
+                // Never zero kPedalGasKey during manual shift_cut: shift torque cut runs on the
+                // engine torque hook (0x519cf90) so RAGE keeps seeing the driver's gas pedal and
+                // never cancels active NOS or falls back to honking the vehicle horn across shifts.
+                const float gas_cap = std::min({assist_cap_now, lim_cap, kb_cap, lc_cap});
                 if (s.live_log.load(std::memory_order_relaxed) && (eff_gas >= 0.50f || staged_lc)) {
                     static std::uint64_t last_drag_log_ms = 0;
                     if (now_t >= last_drag_log_ms && (now_t - last_drag_log_ms) >= 100u) {

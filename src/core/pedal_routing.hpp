@@ -412,6 +412,15 @@ inline bool should_apply_gas_cap(float gas_cap, float driver_gas) {
     return gas_cap < 0.99f && driver_gas > gas_cap;
 }
 
+// Combines physics-thread engine torque multipliers in Manual mode (0x519cf90).
+// Manual upshift throttle cut is applied here (fuel/ignition cut) rather than zeroing
+// the game's gas pedal (kPedalGasKey) so active NOS never cuts off or falls back to horn.
+inline float compute_manual_engine_torque_mult(float limiter_mult, float launch_stage_torque_cap, bool shift_cut,
+                                               float clutch_dump_mult) noexcept {
+    if (shift_cut) return 0.0f;
+    return std::clamp(limiter_mult * launch_stage_torque_cap * clutch_dump_mult, 0.0f, 2.0f);
+}
+
 // Minimum vehicle pitch |sin(theta)| to treat terrain as a genuine hill/slope (~2.5 deg).
 inline constexpr float kSlopeGradeMinSin = 0.044f;
 

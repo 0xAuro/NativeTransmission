@@ -174,6 +174,11 @@ TEST_CASE("RevLimiter, EngineBraking, ClutchBite, AutoTempManual, and BoostTrack
     CHECK(auto_d_off.wheel_drag_slip == doctest::Approx(0.0f));
     CHECK(auto_d_on.wheel_drag_slip > 0.0f);
 
+    // Manual upshift cut zeroes engine torque via 0x519cf90 without zeroing kPedalGasKey (keeps NOS alive).
+    CHECK(compute_manual_engine_torque_mult(1.0f, 1.0f, true, 1.0f) == doctest::Approx(0.0f));
+    CHECK(compute_manual_engine_torque_mult(1.0f, 1.0f, false, 1.5f) == doctest::Approx(1.5f));
+    CHECK(compute_manual_engine_torque_mult(0.5f, 0.4f, false, 1.0f) == doctest::Approx(0.2f));
+
     // Clutch Bite Point: lower bite point (0.10) catches much faster than high bite point (0.90).
     ClutchBiteState snappy, smooth;
     snappy.step(true, false, 0.10f, true, 0.5f, 4500.0f, 7000.0f, 0.10f);
