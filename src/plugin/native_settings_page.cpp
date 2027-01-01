@@ -182,7 +182,8 @@ constexpr std::array<const char*, 4> kTriggerFeedbackOpts = {"Off", "Subtle", "R
 constexpr std::array<const char*, 3> kTruckModeOpts = {"Off", "Auto", "Always"};
 constexpr std::array<const char*, 2> kSpeedUnitOpts = {"KM/H", "MPH"};
 constexpr std::array<const char*, 3> kHudStartOpts = {"Full", "Minimal", "Off"};
-constexpr std::array<const char*, 3> kHudThemeOpts = {"Classic", "Modern", "Minimal"};
+constexpr std::array<const char*, 7> kHudThemeOpts = {"Classic", "Modern", "Minimal", "Sport",
+                                                      "Retro",   "Tach",   "Cyber"};
 constexpr std::array<const char*, 8> kHudColorOpts = {"Pink",  "White", "Cyan", "Red",
                                                       "Amber", "Green", "Blue", "Purple"};
 constexpr std::array<const char*, 5> kHudFontOpts = {"Classic", "Modern", "Digital", "Bold", "Custom"};
@@ -415,7 +416,7 @@ struct NativeWidgetPosSpec {
     const char* section;
 };
 
-constexpr std::array<NativeWidgetPosSpec, 12> kNativeWidgetPos = {{
+constexpr std::array<NativeWidgetPosSpec, 13> kNativeWidgetPos = {{
     {PauseRow::PosSpeedMode, PauseRow::PosSpeedX, PauseRow::PosSpeedY, &Config::hud_speed_x, &Config::hud_speed_y,
      &HudLayout::speed, HudLayoutHighlight::Speed, "SPEEDOMETER"},
     {PauseRow::PosSpeedUnitMode, PauseRow::PosSpeedUnitX, PauseRow::PosSpeedUnitY, &Config::hud_speed_unit_x,
@@ -426,6 +427,8 @@ constexpr std::array<NativeWidgetPosSpec, 12> kNativeWidgetPos = {{
      &HudLayout::pedals, HudLayoutHighlight::Pedals, "PEDAL BARS"},
     {PauseRow::PosBadgesMode, PauseRow::PosBadgesX, PauseRow::PosBadgesY, &Config::hud_badges_x, &Config::hud_badges_y,
      &HudLayout::badges, HudLayoutHighlight::Badges, "STATUS BADGES"},
+    {PauseRow::PosTelemetryMode, PauseRow::PosTelemetryX, PauseRow::PosTelemetryY, &Config::hud_telemetry_x,
+     &Config::hud_telemetry_y, &HudLayout::telemetry_stack, HudLayoutHighlight::TelemetryWidgets, "TELEMETRY STACK"},
     {PauseRow::PosBoostMode, PauseRow::PosBoostX, PauseRow::PosBoostY, &Config::hud_boost_x, &Config::hud_boost_y,
      &HudLayout::boost, HudLayoutHighlight::Boost, "BOOST GAUGE"},
     {PauseRow::PosFuelMode, PauseRow::PosFuelX, PauseRow::PosFuelY, &Config::hud_fuel_x, &Config::hud_fuel_y,
@@ -1106,7 +1109,7 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             c.hud_start_mode = idx_to_hud_start(iv);
             return false;
         case PauseRow::HudThemeRow:
-            c.hud_theme = static_cast<HudTheme>(std::clamp(iv, 0, 2));
+            c.hud_theme = static_cast<HudTheme>(std::clamp(iv, 0, 6));
             return false;
         case PauseRow::HudAccentColorRow:
             c.hud_accent_color = static_cast<HudColorPreset>(std::clamp(iv, 0, 7));
@@ -1500,7 +1503,7 @@ constexpr std::array<RowSpec, 25> kTabHud = {
     bool_spec(PauseRow::HudDragTimers, true, HudLayoutHighlight::Drag),
 };
 
-constexpr std::array<RowSpec, 51> kTabHudLayout = {
+constexpr std::array<RowSpec, 54> kTabHudLayout = {
     float_spec(PauseRow::PosCoreX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Core, "CORE GAUGE",
                "Core Position X (%)"),
     float_spec(PauseRow::PosCoreY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Core, "", "Core Position Y (%)"),
@@ -1535,6 +1538,12 @@ constexpr std::array<RowSpec, 51> kTabHudLayout = {
     float_spec(PauseRow::PosBadgesY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Badges, "", "Status Badges Y (%)"),
     float_spec(PauseRow::PosBadgesScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Badges, "",
                "Status Badges Size (x)"),
+    bool_spec(PauseRow::PosTelemetryMode, true, HudLayoutHighlight::TelemetryWidgets, "TELEMETRY STACK",
+              "Custom Position"),
+    float_spec(PauseRow::PosTelemetryX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::TelemetryWidgets, "",
+               "Telemetry Stack X (%)"),
+    float_spec(PauseRow::PosTelemetryY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::TelemetryWidgets, "",
+               "Telemetry Stack Y (%)"),
     bool_spec(PauseRow::PosBoostMode, true, HudLayoutHighlight::Boost, "BOOST GAUGE", "Custom Position"),
     float_spec(PauseRow::PosBoostX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Boost, "", "Boost Gauge X (%)"),
     float_spec(PauseRow::PosBoostY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Boost, "", "Boost Gauge Y (%)"),

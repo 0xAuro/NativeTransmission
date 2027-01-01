@@ -637,7 +637,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Hold D-Pad Down + B (or 0 on keyboard) to cycle anytime.", "", false, false, true}},
     {PauseRow::HudThemeRow,
      {"HUD Design", "HUD VISUAL DESIGN",
-      "Choose Classic (circular dial), Modern (glowing arc cluster), or Minimal (compact bar).",
+      "Choose Classic, Modern, Minimal, Sport (GT3), Retro (80s), Tach (Supercar), or Cyber.",
       "Updates live in the HUD preview below.", "APPEARANCE", false, false, true}},
     {PauseRow::HudAccentColorRow,
      {"Accent Color", "HUD ACCENT COLOR",
@@ -799,6 +799,19 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::PosBadgesY,
      {"Status Badges Y", "STATUS BADGES Y (PIXELS)",
       "Vertical position of the status badge strip in pixels, clamped inside window.",
+      "D-Pad Left/Right steps 10 px; Hold A + D-Pad Left/Right steps 50 px.", "", false, false, true, true}},
+    {PauseRow::PosTelemetryMode,
+     {"Telemetry Stack Placement", "COLLECTIVE TELEMETRY STACK PLACEMENT",
+      "Auto flows all telemetry cards beside the dial and pushes them aside if you move the speedometer.",
+      "Switch to Custom to move Boost, Fuel, Preview, Sensors, Drift, G-Force, and Drag together.", "TELEMETRY STACK",
+      false, false, true}},
+    {PauseRow::PosTelemetryX,
+     {"Telemetry Stack X", "TELEMETRY STACK X (PIXELS)",
+      "Moves every Auto-placed telemetry card together horizontally without breaking their stack.",
+      "D-Pad Left/Right steps 10 px; Hold A + D-Pad Left/Right steps 50 px.", "", false, false, true, true}},
+    {PauseRow::PosTelemetryY,
+     {"Telemetry Stack Y", "TELEMETRY STACK Y (PIXELS)",
+      "Moves every Auto-placed telemetry card together vertically without breaking their stack.",
       "D-Pad Left/Right steps 10 px; Hold A + D-Pad Left/Right steps 50 px.", "", false, false, true, true}},
     {PauseRow::PosBoostMode,
      {"Boost Gauge Placement", "BOOST GAUGE PLACEMENT",
@@ -1028,6 +1041,8 @@ bool is_pixel_stepper_row(PauseRow row) {
         case PauseRow::PosPedalsY:
         case PauseRow::PosBadgesX:
         case PauseRow::PosBadgesY:
+        case PauseRow::PosTelemetryX:
+        case PauseRow::PosTelemetryY:
         case PauseRow::PosBoostX:
         case PauseRow::PosBoostY:
         case PauseRow::PosFuelX:
@@ -1100,6 +1115,8 @@ constexpr WidgetPosDescriptor kWidgetPosTable[] = {
      &Config::hud_pedals_x, &Config::hud_pedals_y, &HudLayout::pedals, 12.0f},
     {PauseRow::PosBadgesMode, PauseRow::PosBadgesX, PauseRow::PosBadgesY, PauseRow::PosBadgesScale,
      &Config::hud_badges_x, &Config::hud_badges_y, &HudLayout::badges, 8.0f},
+    {PauseRow::PosTelemetryMode, PauseRow::PosTelemetryX, PauseRow::PosTelemetryY, PauseRow::HudWidgetScale,
+     &Config::hud_telemetry_x, &Config::hud_telemetry_y, &HudLayout::telemetry_stack, 16.0f},
     {PauseRow::PosBoostMode, PauseRow::PosBoostX, PauseRow::PosBoostY, PauseRow::PosBoostScale, &Config::hud_boost_x,
      &Config::hud_boost_y, &HudLayout::boost, 16.0f},
     {PauseRow::PosFuelMode, PauseRow::PosFuelX, PauseRow::PosFuelY, PauseRow::PosFuelScale, &Config::hud_fuel_x,
@@ -1777,7 +1794,7 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
             cfg.hud_start_mode = cycle_enum(cfg.hud_start_mode, dir, 3);
             return true;
         case PauseRow::HudThemeRow:
-            cfg.hud_theme = cycle_enum(cfg.hud_theme, dir, 3);
+            cfg.hud_theme = cycle_enum(cfg.hud_theme, dir, 7);
             return true;
         case PauseRow::HudAccentColorRow:
             cfg.hud_accent_color = cycle_enum(cfg.hud_accent_color, dir, 8);
@@ -2278,7 +2295,7 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
         case PauseRow::HudStartMode:
             return {static_cast<std::size_t>(cfg.hud_start_mode) + 1, 3};
         case PauseRow::HudThemeRow:
-            return {static_cast<std::size_t>(cfg.hud_theme) + 1, 3};
+            return {static_cast<std::size_t>(cfg.hud_theme) + 1, 7};
         case PauseRow::HudAccentColorRow:
             return {static_cast<std::size_t>(cfg.hud_accent_color) + 1, 8};
         case PauseRow::HudNeedleColorRow:
@@ -2625,13 +2642,13 @@ std::optional<std::string> format_binding_label(const Config& cfg, PauseRow row,
 }
 
 std::optional<std::string> format_hud_style_label(const Config& cfg, PauseRow row) {
-    static constexpr const char* kThemes[3] = {"Classic", "Modern", "Minimal"};
+    static constexpr const char* kThemes[7] = {"Classic", "Modern", "Minimal", "Sport", "Retro", "Tach", "Cyber"};
     static constexpr const char* kCols[8] = {"Pink", "White", "Cyan", "Red", "Amber", "Green", "Blue", "Purple"};
     static constexpr const char* kFonts[5] = {"Classic", "Modern", "Digital", "Bold", "Custom"};
     static constexpr const char* kBCols[7] = {"Match Accent", "Pink", "White", "Cyan", "Amber", "Red", "Green"};
     switch (row) {
         case PauseRow::HudThemeRow:
-            return kThemes[std::min<std::size_t>(static_cast<std::size_t>(cfg.hud_theme), 2u)];
+            return kThemes[std::min<std::size_t>(static_cast<std::size_t>(cfg.hud_theme), 6u)];
         case PauseRow::HudAccentColorRow:
             return kCols[std::min<std::size_t>(static_cast<std::size_t>(cfg.hud_accent_color), 7u)];
         case PauseRow::HudNeedleColorRow:
@@ -2828,7 +2845,7 @@ void append_hud_and_system_ini_updates(const Config& c, std::vector<std::pair<st
     u.emplace_back("hud_shift_preview", ini_bool(c.hud_shift_preview));
     u.emplace_back("hud_drag_timers", ini_bool(c.hud_drag_timers));
     {
-        static constexpr const char* kThemes[3] = {"classic", "modern", "minimal"};
+        static constexpr const char* kThemes[7] = {"classic", "modern", "minimal", "sport", "retro", "tach", "cyber"};
         static constexpr const char* kCols[8] = {"pink", "white", "cyan", "red", "amber", "green", "blue", "purple"};
         static constexpr const char* kBCols[7] = {"match_accent", "pink", "white", "cyan", "amber", "red", "green"};
         static constexpr const char* kFonts[5] = {"classic", "modern", "digital", "bold", "custom"};
@@ -2838,7 +2855,7 @@ void append_hud_and_system_ini_updates(const Config& c, std::vector<std::pair<st
         const auto xi = static_cast<std::size_t>(c.hud_text_color);
         const auto fi = static_cast<std::size_t>(c.hud_font);
         const auto bi = static_cast<std::size_t>(c.hud_badge_color);
-        u.emplace_back("hud_theme", kThemes[ti < 3u ? ti : 0u]);
+        u.emplace_back("hud_theme", kThemes[ti < 7u ? ti : 1u]);
         u.emplace_back("hud_accent_color", kCols[ai < 8u ? ai : 0u]);
         u.emplace_back("hud_needle_color", kCols[ni < 8u ? ni : 1u]);
         u.emplace_back("hud_text_color", kCols[xi < 8u ? xi : 1u]);
@@ -2882,6 +2899,7 @@ void append_pos_and_binding_ini_updates(const Config& c, std::vector<std::pair<s
         {"hud_shift_light_x", "hud_shift_light_y", &Config::hud_shift_light_x, &Config::hud_shift_light_y},
         {"hud_pedals_x", "hud_pedals_y", &Config::hud_pedals_x, &Config::hud_pedals_y},
         {"hud_badges_x", "hud_badges_y", &Config::hud_badges_x, &Config::hud_badges_y},
+        {"hud_telemetry_x", "hud_telemetry_y", &Config::hud_telemetry_x, &Config::hud_telemetry_y},
         {"hud_boost_x", "hud_boost_y", &Config::hud_boost_x, &Config::hud_boost_y},
         {"hud_fuel_x", "hud_fuel_y", &Config::hud_fuel_x, &Config::hud_fuel_y},
         {"hud_preview_x", "hud_preview_y", &Config::hud_preview_x, &Config::hud_preview_y},

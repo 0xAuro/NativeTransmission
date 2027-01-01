@@ -223,6 +223,8 @@ KeyMatch apply_widget_pos_key(Config& cfg, std::string_view key, std::string_vie
         {"hud_gforce_y", &Config::hud_gforce_y},
         {"hud_drag_x", &Config::hud_drag_x},
         {"hud_drag_y", &Config::hud_drag_y},
+        {"hud_telemetry_x", &Config::hud_telemetry_x},
+        {"hud_telemetry_y", &Config::hud_telemetry_y},
     };
     for (const auto& f : kPosFields) {
         if (key != f.name) continue;
@@ -598,9 +600,9 @@ KeyMatch apply_misc_enum_key(Config& cfg, std::string_view key, std::string_view
 KeyMatch apply_hud_enum_key(Config& cfg, std::string_view key, std::string_view v) {
     if (key == "hud_theme") {
         static constexpr std::pair<std::string_view, HudTheme> kMap[] = {
-            {"classic", HudTheme::Classic},
-            {"modern", HudTheme::Modern},
-            {"minimal", HudTheme::Minimal},
+            {"classic", HudTheme::Classic}, {"modern", HudTheme::Modern}, {"minimal", HudTheme::Minimal},
+            {"sport", HudTheme::Sport},     {"retro", HudTheme::Retro},   {"tach", HudTheme::Tach},
+            {"cyber", HudTheme::Cyber},
         };
         return parse_enum_table(cfg.hud_theme, v, kMap);
     }
@@ -990,6 +992,12 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"hud_badges_y",
      "; Custom Y position (% of screen height, 0..100) for Status Badge Strip, or auto.\n"
      "hud_badges_y = auto"},
+    {"hud_telemetry_x",
+     "; Custom X position (% of screen width, 0..100) for the collective Telemetry Stack, or auto.\n"
+     "hud_telemetry_x = auto"},
+    {"hud_telemetry_y",
+     "; Custom Y position (% of screen height, 0..100) for the collective Telemetry Stack, or auto.\n"
+     "hud_telemetry_y = auto"},
     {"hud_boost_x",
      "; Custom X position (% of screen width, 0..100) for Boost Gauge, or auto.\n"
      "hud_boost_x = auto"},
@@ -1040,16 +1048,16 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "hud_speed_scale = 1.00"},
     {"hud_speed_unit_scale",
      "; Individual scale multiplier (0.50..2.50) for Speed Unit label (MPH / KM/H).\n"
-     "hud_speed_unit_scale = 1.00"},
+     "hud_speed_unit_scale = 1.45"},
     {"hud_shift_light_scale",
      "; Individual scale multiplier (0.50..2.50) for Shift Light LED bar.\n"
-     "hud_shift_light_scale = 1.00"},
+     "hud_shift_light_scale = 1.10"},
     {"hud_pedals_scale",
      "; Individual scale multiplier (0.50..2.50) for Live Pedal Bars.\n"
-     "hud_pedals_scale = 1.00"},
+     "hud_pedals_scale = 1.10"},
     {"hud_badges_scale",
      "; Individual scale multiplier (0.50..2.50) for Status Badge Strip.\n"
-     "hud_badges_scale = 1.00"},
+     "hud_badges_scale = 1.20"},
     {"hud_boost_scale",
      "; Individual scale multiplier (0.50..2.50) for Boost Gauge.\n"
      "hud_boost_scale = 1.00"},
@@ -1067,7 +1075,7 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "hud_drift_scale = 1.00"},
     {"hud_gforce_scale",
      "; Individual scale multiplier (0.50..2.50) for G-Force Globe.\n"
-     "hud_gforce_scale = 1.00"},
+     "hud_gforce_scale = 1.10"},
     {"hud_drag_scale",
      "; Individual scale multiplier (0.50..2.50) for Drag & Accel Timers.\n"
      "hud_drag_scale = 1.00"},
@@ -1075,30 +1083,30 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Show the HUD gauge when riding as a passenger (false hides it).\n"
      "hud_passenger_mode = false"},
     {"hud_theme",
-     "; HUD visual theme: classic (circular dial), modern (arc cluster), or minimal (compact bar).\n"
-     "hud_theme = classic"},
+     "; HUD visual theme: classic, modern, minimal, sport, retro, tach, or cyber.\n"
+     "hud_theme = modern"},
     {"hud_accent_color",
      "; HUD accent color: pink, white, cyan, red, amber, green, blue, or purple.\n"
-     "hud_accent_color = pink"},
+     "hud_accent_color = cyan"},
     {"hud_needle_color",
      "; Tachometer needle / RPM bar color: pink, white, cyan, red, amber, green, blue, or purple.\n"
-     "hud_needle_color = white"},
+     "hud_needle_color = cyan"},
     {"hud_text_color",
      "; Primary speedometer & dial text color: pink, white, cyan, red, amber, green, blue, or purple.\n"
      "hud_text_color = white"},
     {"hud_font",
      "; HUD font style: classic (Segoe UI Italic), modern (Bahnschrift), digital (Consolas), bold (Arial Black), or "
      "custom.\n"
-     "hud_font = classic"},
+     "hud_font = modern"},
     {"hud_status_badges",
      "; Show active assist, Launch Control, Burnout, and Brake Fade status badge strip.\n"
      "hud_status_badges = true"},
     {"hud_badge_style",
      "; Status badge strip presentation: text or pills.\n"
-     "hud_badge_style = text"},
+     "hud_badge_style = pills"},
     {"hud_badge_color",
      "; Status badge color: match_accent, pink, white, cyan, amber, red, or green.\n"
-     "hud_badge_color = match_accent"},
+     "hud_badge_color = amber"},
     {"hud_boost_gauge",
      "; Show turbo boost gauge widget.\n"
      "hud_boost_gauge = false"},

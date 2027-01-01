@@ -1997,6 +1997,9 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
                  active_row == PauseRow::HudStatusBadges || active_row == PauseRow::HudBadgeStyleRow ||
                  active_row == PauseRow::HudBadgeColorRow)
             hl = HudLayoutHighlight::Badges;
+        else if (active_row == PauseRow::PosTelemetryMode || active_row == PauseRow::PosTelemetryX ||
+                 active_row == PauseRow::PosTelemetryY || active_row == PauseRow::HudWidgetScale)
+            hl = HudLayoutHighlight::TelemetryWidgets;
         else if (active_row == PauseRow::PosBoostMode || active_row == PauseRow::PosBoostX ||
                  active_row == PauseRow::PosBoostY || active_row == PauseRow::PosBoostScale)
             hl = HudLayoutHighlight::Boost;

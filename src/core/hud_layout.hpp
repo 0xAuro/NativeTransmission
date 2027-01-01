@@ -39,6 +39,7 @@ struct HudLayout {
     HudRect shift_light{};
     HudRect pedals{};
     HudRect badges{};
+    HudRect telemetry_stack{};
     HudRect boost{};
     HudRect fuel{};
     HudRect preview{};
@@ -93,10 +94,10 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     const float core_y = std::clamp(box.top + (unit - core_size), 10.0f, std::max(10.0f, safe_vh - core_size - 10.0f));
     out.core = {core_x, core_y, core_size, core_size};
 
-    // 2. Speedometer digits (Auto: bottom-right beside dial)
+    // 2. Speedometer digits (Auto: bottom-right beside dial with clean breathing room)
     const float spd_w = 0.42f * out.s_speed * unit;
     const float spd_h = 0.28f * out.s_speed * unit;
-    out.speed = place_hud_rect(safe_vw, safe_vh, cfg.hud_speed_x, cfg.hud_speed_y, core_x + 0.75f * core_size,
+    out.speed = place_hud_rect(safe_vw, safe_vh, cfg.hud_speed_x, cfg.hud_speed_y, core_x + 0.95f * core_size,
                                core_y + 0.77f * core_size, spd_w, spd_h, 10.0f);
 
     // 3. Speed Unit label (Auto: directly above Speedometer's right edge)
@@ -123,10 +124,12 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     const float bdg_w = 0.92f * out.s_badges * unit;
     const float bdg_h = 0.092f * out.s_badges * unit;
     out.badges = place_hud_rect(safe_vw, safe_vh, cfg.hud_badges_x, cfg.hud_badges_y,
-                                core_x + (core_size - bdg_w) * 0.5f, core_y + 0.935f * core_size, bdg_w, bdg_h, 8.0f);
+                                core_x + (core_size - bdg_w) * 0.5f, core_y + 1.01f * core_size, bdg_w, bdg_h, 8.0f);
 
-    // Column 1 Auto-flow: Boost, Fuel, Next-Gear Preview, Engine Sensors, Drift
-    const float gap_v = 0.035f * ws * unit;
+    // Column 1 & Column 2 Telemetry Stack Auto-flow (smartly clears dial, pedals, and speedometer)
+    const float gap_v = 0.048f * ws * unit;
+    const float col_gap = 0.12f * ws * unit;
+    const float stack_margin = 0.16f * unit;
     const float w_boost = 0.84f * ws * out.s_boost * unit;
     const float h_boost = 0.165f * ws * out.s_boost * unit;
     const float w_fuel = 0.84f * ws * out.s_fuel * unit;
@@ -137,12 +140,19 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     const float h_sensors = 0.25f * ws * out.s_sensors * unit;
     const float w_drift = 0.84f * ws * out.s_drift * unit;
     const float h_drift = 0.14f * ws * out.s_drift * unit;
+    const float gr = 0.17f * ws * out.s_gforce * unit;
+    const float gf_w = 2.0f * gr + 0.08f * ws * out.s_gforce * unit;
+    const float gf_h = 2.0f * gr + 0.12f * ws * out.s_gforce * unit;
+    const float drag_w = 0.90f * ws * out.s_drag * unit;
+    const float drag_h = 0.36f * ws * out.s_drag * unit;
 
     const bool auto_boost = vis_boost && (cfg.hud_boost_x < 0.0f || cfg.hud_boost_y < 0.0f);
     const bool auto_fuel = vis_fuel && (cfg.hud_fuel_x < 0.0f || cfg.hud_fuel_y < 0.0f);
     const bool auto_preview = vis_preview && (cfg.hud_preview_x < 0.0f || cfg.hud_preview_y < 0.0f);
     const bool auto_sensors = vis_sensors && (cfg.hud_sensors_x < 0.0f || cfg.hud_sensors_y < 0.0f);
     const bool auto_drift = vis_drift && (cfg.hud_drift_x < 0.0f || cfg.hud_drift_y < 0.0f);
+    const bool auto_gforce = vis_gforce && (cfg.hud_gforce_x < 0.0f || cfg.hud_gforce_y < 0.0f);
+    const bool auto_drag = vis_drag && (cfg.hud_drag_x < 0.0f || cfg.hud_drag_y < 0.0f);
 
     float col1_h = 0.0f;
     float col1_w = 0.0f;
@@ -156,10 +166,58 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     if (auto_sensors) add1(w_sensors, h_sensors);
     if (auto_drift) add1(w_drift, h_drift);
 
+    float col2_h = 0.0f;
+    float col2_w = 0.0f;
+    if (auto_gforce) {
+        col2_h += gf_h;
+        col2_w = std::max(col2_w, gf_w);
+    }
+    if (auto_drag) {
+        col2_h += (col2_h > 0.0f ? gap_v : 0.0f) + drag_h;
+        col2_w = std::max(col2_w, drag_w);
+    }
+
+    float cluster_left = core_x;
+    float cluster_right = core_x + core_size;
+    const float near_band = core_size * 2.5f;
+    const auto expand_cluster = [&](const HudRect& r) {
+        if (r.w <= 0.0f || r.h <= 0.0f) return;
+        if (r.x + r.w >= core_x - near_band && r.x <= core_x + core_size + near_band) {
+            cluster_left = std::min(cluster_left, r.x);
+            cluster_right = std::max(cluster_right, r.x + r.w);
+        }
+    };
+    expand_cluster(out.pedals);
+    expand_cluster(out.speed);
+    expand_cluster(out.speed_unit);
+
     const float pad = 16.0f;
     const float base_col1_w = std::max(col1_w, 0.84f * ws * unit);
-    const float col1_x = std::clamp(core_x + core_size + 0.30f * unit, pad, std::max(pad, safe_vw - base_col1_w - pad));
-    float cur_y = std::clamp(core_y + 0.02f * unit, pad, std::max(pad, safe_vh - std::max(col1_h, h_boost) - pad));
+    const float base_col2_w = std::max(col2_w, gf_w);
+    const float total_stack_w =
+        (col1_h > 0.0f && col2_h > 0.0f) ? (col1_w + col_gap + col2_w) : (col1_h > 0.0f ? base_col1_w : base_col2_w);
+    const float total_stack_h = std::max({col1_h, col2_h, h_boost});
+
+    const bool custom_tel = cfg.hud_telemetry_x >= 0.0f && cfg.hud_telemetry_y >= 0.0f;
+    float stack_x = 0.0f;
+    float stack_y = 0.0f;
+    if (custom_tel) {
+        stack_x = std::clamp(cfg.hud_telemetry_x * 0.01f * safe_vw, pad, std::max(pad, safe_vw - total_stack_w - pad));
+        stack_y = std::clamp(cfg.hud_telemetry_y * 0.01f * safe_vh, pad, std::max(pad, safe_vh - total_stack_h - pad));
+    } else {
+        const float right_x = cluster_right + stack_margin;
+        if (right_x + total_stack_w + pad <= safe_vw) {
+            stack_x = std::clamp(right_x, pad, std::max(pad, safe_vw - total_stack_w - pad));
+        } else {
+            stack_x = std::clamp(cluster_left - stack_margin - total_stack_w, pad,
+                                 std::max(pad, safe_vw - total_stack_w - pad));
+        }
+        stack_y = std::clamp(core_y + 0.02f * unit, pad, std::max(pad, safe_vh - total_stack_h - pad));
+    }
+    out.telemetry_stack = {stack_x, stack_y, total_stack_w, total_stack_h};
+
+    const float col1_x = std::clamp(stack_x, pad, std::max(pad, safe_vw - base_col1_w - pad));
+    float cur_y = std::clamp(stack_y, pad, std::max(pad, safe_vh - std::max(col1_h, h_boost) - pad));
 
     out.boost =
         place_hud_rect(safe_vw, safe_vh, cfg.hud_boost_x, cfg.hud_boost_y, col1_x, cur_y, w_boost, h_boost, pad);
@@ -179,31 +237,9 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     out.drift =
         place_hud_rect(safe_vw, safe_vh, cfg.hud_drift_x, cfg.hud_drift_y, col1_x, cur_y, w_drift, h_drift, pad);
 
-    // Column 2 Auto-flow: G-Force Globe & Drag Timers
-    const float gr = 0.17f * ws * out.s_gforce * unit;
-    const float gf_w = 2.0f * gr + 0.08f * ws * out.s_gforce * unit;
-    const float gf_h = 2.0f * gr + 0.12f * ws * out.s_gforce * unit;
-    const float drag_w = 0.90f * ws * out.s_drag * unit;
-    const float drag_h = 0.36f * ws * out.s_drag * unit;
-
-    const bool auto_gforce = vis_gforce && (cfg.hud_gforce_x < 0.0f || cfg.hud_gforce_y < 0.0f);
-    const bool auto_drag = vis_drag && (cfg.hud_drag_x < 0.0f || cfg.hud_drag_y < 0.0f);
-
-    float col2_h = 0.0f;
-    float col2_w = 0.0f;
-    if (auto_gforce) {
-        col2_h += gf_h;
-        col2_w = std::max(col2_w, gf_w);
-    }
-    if (auto_drag) {
-        col2_h += (col2_h > 0.0f ? gap_v : 0.0f) + drag_h;
-        col2_w = std::max(col2_w, drag_w);
-    }
-
-    const float col2_auto_x =
-        (col1_h > 0.0f) ? (col1_x + col1_w + 0.08f * ws * unit) : (core_x + core_size + 0.30f * unit);
-    const float col2_x = std::clamp(col2_auto_x, pad, std::max(pad, safe_vw - std::max(col2_w, gf_w) - pad));
-    float col2_y = std::clamp(core_y + 0.02f * unit, pad, std::max(pad, safe_vh - std::max(col2_h, gf_h) - pad));
+    const float col2_auto_x = (col1_h > 0.0f) ? (col1_x + col1_w + col_gap) : col1_x;
+    const float col2_x = std::clamp(col2_auto_x, pad, std::max(pad, safe_vw - base_col2_w - pad));
+    float col2_y = std::clamp(stack_y, pad, std::max(pad, safe_vh - std::max(col2_h, gf_h) - pad));
 
     out.gforce = place_hud_rect(safe_vw, safe_vh, cfg.hud_gforce_x, cfg.hud_gforce_y, col2_x, col2_y, gf_w, gf_h, pad);
     if (auto_gforce) col2_y += gf_h + gap_v;
@@ -237,13 +273,15 @@ inline HudRect core_group_bounds(const HudLayout& lay, const Config& cfg) {
     if (speed_auto && is_auto(cfg.hud_speed_unit_x, cfg.hud_speed_unit_y)) include(lay.speed_unit);
     if (is_auto(cfg.hud_shift_light_x, cfg.hud_shift_light_y)) include(lay.shift_light);
     if (is_auto(cfg.hud_pedals_x, cfg.hud_pedals_y)) include(lay.pedals);
-    if (is_auto(cfg.hud_boost_x, cfg.hud_boost_y)) include(lay.boost);
-    if (is_auto(cfg.hud_fuel_x, cfg.hud_fuel_y)) include(lay.fuel);
-    if (is_auto(cfg.hud_preview_x, cfg.hud_preview_y)) include(lay.preview);
-    if (is_auto(cfg.hud_sensors_x, cfg.hud_sensors_y)) include(lay.sensors);
-    if (is_auto(cfg.hud_drift_x, cfg.hud_drift_y)) include(lay.drift);
-    if (is_auto(cfg.hud_gforce_x, cfg.hud_gforce_y)) include(lay.gforce);
-    if (is_auto(cfg.hud_drag_x, cfg.hud_drag_y)) include(lay.drag);
+    if (is_auto(cfg.hud_badges_x, cfg.hud_badges_y)) include(lay.badges);
+    const bool tel_auto = is_auto(cfg.hud_telemetry_x, cfg.hud_telemetry_y);
+    if (tel_auto && is_auto(cfg.hud_boost_x, cfg.hud_boost_y)) include(lay.boost);
+    if (tel_auto && is_auto(cfg.hud_fuel_x, cfg.hud_fuel_y)) include(lay.fuel);
+    if (tel_auto && is_auto(cfg.hud_preview_x, cfg.hud_preview_y)) include(lay.preview);
+    if (tel_auto && is_auto(cfg.hud_sensors_x, cfg.hud_sensors_y)) include(lay.sensors);
+    if (tel_auto && is_auto(cfg.hud_drift_x, cfg.hud_drift_y)) include(lay.drift);
+    if (tel_auto && is_auto(cfg.hud_gforce_x, cfg.hud_gforce_y)) include(lay.gforce);
+    if (tel_auto && is_auto(cfg.hud_drag_x, cfg.hud_drag_y)) include(lay.drag);
 
     return {min_x, min_y, std::max(0.0f, max_x - min_x), std::max(0.0f, max_y - min_y)};
 }

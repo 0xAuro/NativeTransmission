@@ -98,7 +98,7 @@ TEST_CASE("hud_layout keeps all 12 components inside viewport at large widget sc
     Config cfg;
     cfg.hud_widget_scale = 2.0f;
     const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, true, true, true, true, true, true, true);
-    const HudRect all[] = {lay.core, lay.speed,   lay.speed_unit, lay.shift_light, lay.pedals, lay.boost,
+    const HudRect all[] = {lay.core, lay.speed,   lay.speed_unit, lay.shift_light, lay.pedals, lay.badges, lay.boost,
                            lay.fuel, lay.preview, lay.sensors,    lay.drift,       lay.gforce, lay.drag};
     for (const HudRect& r : all) {
         CHECK(r.x >= 0.0f);
@@ -125,7 +125,7 @@ TEST_CASE("core_group_bounds encloses all 12 components when all are Auto") {
     Config cfg;
     const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, true, true, true, true, true, true, true);
     const HudRect bounds = core_group_bounds(lay, cfg);
-    const HudRect all[] = {lay.core, lay.speed,   lay.speed_unit, lay.shift_light, lay.pedals, lay.boost,
+    const HudRect all[] = {lay.core, lay.speed,   lay.speed_unit, lay.shift_light, lay.pedals, lay.badges, lay.boost,
                            lay.fuel, lay.preview, lay.sensors,    lay.drift,       lay.gforce, lay.drag};
     float expected_min_x = lay.core.x;
     float expected_min_y = lay.core.y;
@@ -193,12 +193,35 @@ TEST_CASE("hud_layout scales and places status badge strip independently") {
     Config custom_cfg;
     custom_cfg.hud_badges_x = 50.0f;
     custom_cfg.hud_badges_y = 20.0f;
-    custom_cfg.hud_badges_scale = 1.5f;
+    custom_cfg.hud_badges_scale = 2.4f;  // 2x default 1.20
     const HudLayout custom = compute_hud_layout(1920.0f, 1080.0f, custom_cfg, true, true, true, true, true, true, true);
-    CHECK(custom.badges.w == doctest::Approx(base.badges.w * 1.5f));
-    CHECK(custom.badges.h == doctest::Approx(base.badges.h * 1.5f));
+    CHECK(custom.badges.w == doctest::Approx(base.badges.w * 2.0f));
+    CHECK(custom.badges.h == doctest::Approx(base.badges.h * 2.0f));
     CHECK(custom.badges.x == doctest::Approx(960.0f));
     CHECK(custom.badges.y == doctest::Approx(216.0f));
+
+    // Smart auto-flow: moving Speedometer right pushes both telemetry columns evenly to the right.
+    Config shifted_spd;
+    shifted_spd.hud_speed_x = 32.0f;
+    shifted_spd.hud_speed_y = 92.2f;
+    const HudLayout pushed =
+        compute_hud_layout(1920.0f, 1080.0f, shifted_spd, true, true, true, true, true, true, true);
+    CHECK(pushed.boost.x > pushed.speed.x + pushed.speed.w);
+    CHECK(pushed.gforce.x > pushed.boost.x + pushed.boost.w);
+    CHECK(pushed.boost.x > base.boost.x);
+    CHECK(pushed.gforce.x - pushed.boost.x == doctest::Approx(base.gforce.x - base.boost.x));
+
+    // Collective Telemetry Stack custom X/Y moves all Auto telemetry widgets together without breaking stacking.
+    Config tel_cfg;
+    tel_cfg.hud_telemetry_x = 55.0f;
+    tel_cfg.hud_telemetry_y = 40.0f;
+    const HudLayout tel = compute_hud_layout(1920.0f, 1080.0f, tel_cfg, true, true, true, true, true, true, true);
+    CHECK(tel.boost.x == doctest::Approx(1920.0f * 0.55f));
+    CHECK(tel.boost.y == doctest::Approx(1080.0f * 0.40f));
+    CHECK(tel.fuel.x == doctest::Approx(tel.boost.x));
+    CHECK(tel.fuel.y > tel.boost.y + tel.boost.h);
+    CHECK(tel.gforce.x > tel.boost.x + tel.boost.w);
+    CHECK(tel.gforce.y == doctest::Approx(tel.boost.y));
 
     // Color & font helpers
     const HudRgb match_cyan = hud_badge_rgb(0u, 2u);

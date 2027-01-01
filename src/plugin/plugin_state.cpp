@@ -77,6 +77,8 @@ void set_config(const Config& c) {
     g_shared.live_hud_pedals_y.store(c.hud_pedals_y);
     g_shared.live_hud_badges_x.store(c.hud_badges_x);
     g_shared.live_hud_badges_y.store(c.hud_badges_y);
+    g_shared.live_hud_telemetry_x.store(c.hud_telemetry_x);
+    g_shared.live_hud_telemetry_y.store(c.hud_telemetry_y);
     g_shared.live_hud_boost_x.store(c.hud_boost_x);
     g_shared.live_hud_boost_y.store(c.hud_boost_y);
     g_shared.live_hud_fuel_x.store(c.hud_fuel_x);
