@@ -1823,22 +1823,15 @@ InVehicle probe(double dt) {
                                          ? g_cached_ecs_info.ecs_id
                                          : 0u;
     if (want_reverse_lights && rev_ecs_id != 0u) {
-        const bool rising = !g_rev_light_active || g_rev_light_ecs_id != rev_ecs_id;
         if (g_rev_light_active && g_rev_light_ecs_id != rev_ecs_id) {
             release_reverse_light_override();
         }
         if (ecs_set_reverse_light_override(rev_ecs_id, true)) {
             g_rev_light_active = true;
             g_rev_light_ecs_id = rev_ecs_id;
-            if (rising && !lt_held && !want_auto_brake_lights) {
-                set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, false);
-            }
         }
     } else if (g_rev_light_active) {
         release_reverse_light_override();
-        if (has_veh && !lt_held && !want_auto_brake_lights) {
-            set_vehicle_flag(native::kSetVehicleBrakeLights, veh_lo, veh_hi, false);
-        }
     }
 
     // Car-aware engine wear from intentional sustained redlining, unloaded rev-bombing,

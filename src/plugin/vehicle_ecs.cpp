@@ -207,10 +207,17 @@ float clean_range(float v, float lo, float hi) {
 
 bool check_lights_layout() {
     const unsigned char accessor[] = {0x89, 0xc8, 0x25, 0, 0, 0x3e, 0, 0x3d, 0, 0, 4, 0, 0x75, 0x3a, 0x81, 0xe1};
-    if (!code_ok(game::ecs::kLightsCompRva, sizeof(accessor))) return false;
+    const unsigned char setter[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,
+                                    0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0xb8};
+    if (!code_ok(game::ecs::kLightsCompRva, sizeof(accessor)) ||
+        !code_ok(game::ecs::kLightsSetChannelRva, sizeof(setter))) {
+        return false;
+    }
     __try {
         return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kLightsCompRva), accessor,
-                           sizeof(accessor)) == 0;
+                           sizeof(accessor)) == 0 &&
+               std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kLightsSetChannelRva), setter,
+                           sizeof(setter)) == 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -239,15 +246,12 @@ bool ecs_set_reverse_light_override(std::uint32_t ecs_id, bool on) {
     __try {
         const std::uintptr_t comp = call_comp(game::ecs::kLightsCompRva, ecs_id);
         if (!ptr_ok(comp)) return false;
-        auto* const active = reinterpret_cast<std::uint32_t*>(comp + game::ecs::kLightsActiveOff);
-        auto* const forced = reinterpret_cast<std::uint32_t*>(comp + game::ecs::kLightsForceOff);
-        if (on) {
-            *forced |= game::ecs::kLightBitReverse;
-            *active |= game::ecs::kLightBitReverse;
-        } else {
-            *forced &= ~game::ecs::kLightBitReverse;
-            *active &= ~game::ecs::kLightBitReverse;
-        }
+        alignas(16) std::uint8_t scratch[0x68]{};
+        const std::uint32_t key = game::ecs::kLightKeyReverse;
+        using SetLightFn = void(__fastcall*)(std::uintptr_t, const std::uint32_t*, std::uint8_t, std::uint8_t,
+                                             std::uint32_t, std::uint32_t, void*);
+        reinterpret_cast<SetLightFn>(g_base + game::ecs::kLightsSetChannelRva)(
+            comp, &key, game::ecs::kLightPrioScript, on ? std::uint8_t{1} : std::uint8_t{0}, 0u, 0u, scratch);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
