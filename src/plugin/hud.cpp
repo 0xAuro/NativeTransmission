@@ -1445,6 +1445,7 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     const std::string_view units = unit_of_speed == SpeedUnit::Mph ? "MPH" : "KM/H";
 
     const bool show_speed = s.live_hud_speedometer.load(kRelaxed);
+    const bool show_pedals = s.live_hud_pedal_bars.load(kRelaxed);
     const bool show_boost = s.live_hud_boost_gauge.load(kRelaxed) && s.turbo_fitted.load(kRelaxed);
     const bool show_fuel = s.live_hud_fuel_gauge.load(kRelaxed) && s.fuel_capacity.load() > 0.0f;
     const bool show_preview = s.live_hud_shift_preview.load(kRelaxed);
@@ -1455,13 +1456,14 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
 
     const HudStyle style = hud_style_from_shared(s);
     const std::uint32_t cfg_gen = s.config_gen.load(std::memory_order_acquire);
-    const std::uint8_t vis_mask = static_cast<std::uint8_t>(
-        (show_boost ? 1u : 0u) | (show_fuel ? 2u : 0u) | (show_preview ? 4u : 0u) | (show_sensors ? 8u : 0u) |
-        (show_drift ? 16u : 0u) | (show_gforce ? 32u : 0u) | (show_drag ? 64u : 0u));
+    const std::uint16_t vis_mask =
+        static_cast<std::uint16_t>((show_boost ? 1u : 0u) | (show_fuel ? 2u : 0u) | (show_preview ? 4u : 0u) |
+                                   (show_sensors ? 8u : 0u) | (show_drift ? 16u : 0u) | (show_gforce ? 32u : 0u) |
+                                   (show_drag ? 64u : 0u) | (show_speed ? 128u : 0u) | (show_pedals ? 256u : 0u));
     static bool lay_valid = false;
     static std::uint32_t lay_gen = 0;
     static float lay_vw = 0.0f, lay_vh = 0.0f;
-    static std::uint8_t lay_mask = 0;
+    static std::uint16_t lay_mask = 0;
     static HudTheme lay_theme = HudTheme::Tach;
     static HudLayout cached_lay{};
     if (!lay_valid || lay_gen != cfg_gen || lay_vw != vw || lay_vh != vh || lay_mask != vis_mask ||
@@ -1512,7 +1514,7 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         lay_cfg.hud_gforce_scale = s.live_hud_gforce_scale.load();
         lay_cfg.hud_drag_scale = s.live_hud_drag_scale.load();
         cached_lay = compute_hud_layout(vw, vh, lay_cfg, show_boost, show_fuel, show_preview, show_sensors, show_drift,
-                                        show_gforce, show_drag);
+                                        show_gforce, show_drag, show_speed, show_pedals);
         lay_valid = true;
         lay_gen = cfg_gen;
         lay_vw = vw;

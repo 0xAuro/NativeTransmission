@@ -92,8 +92,8 @@ inline constexpr ThemeCoreAspect hud_theme_core_aspect(HudTheme theme) noexcept 
 }
 
 inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool vis_boost, bool vis_fuel,
-                                    bool vis_preview, bool vis_sensors, bool vis_drift, bool vis_gforce,
-                                    bool vis_drag) {
+                                    bool vis_preview, bool vis_sensors, bool vis_drift, bool vis_gforce, bool vis_drag,
+                                    bool vis_speed = true, bool vis_pedals = true) {
     HudLayout out{};
     const float safe_vw = std::max(640.0f, vw);
     const float safe_vh = std::max(360.0f, vh);
@@ -125,9 +125,9 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     const float core_y = std::clamp(box.top + (unit - core_h), 10.0f, std::max(10.0f, safe_vh - core_h - 10.0f));
     out.core = {core_x, core_y, core_w, core_h};
 
-    // 2. Speedometer digits (Auto: snug beside core; digits left-align from speed.x so 3-digit
-    //    speeds like 200+ MPH grow rightward and never clip into the gauge)
-    const float spd_w = 0.54f * out.s_speed * unit;
+    // 2. Speedometer digits (Auto: snug beside core; 0.68x width fits 3 wide digits like 288
+    //    without overflowing into Pedals or Telemetry even in Bold font)
+    const float spd_w = 0.68f * out.s_speed * unit;
     const float spd_h = 0.28f * out.s_speed * unit;
     const float spd_auto_x = core_x + core_w + 0.06f * unit;
     const float spd_auto_y = core_y + core_h - spd_h + 0.03f * unit;
@@ -146,13 +146,16 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     out.shift_light = place_hud_rect(safe_vw, safe_vh, cfg.hud_shift_light_x, cfg.hud_shift_light_y,
                                      core_x + (core_w - sl_w) * 0.5f, core_y - sl_h - 0.068f * unit, sl_w, sl_h, 10.0f);
 
-    // 5. Live Pedal Bars (Auto: stacked cleanly above Speed Unit on tall themes, or placed to the
-    //    right of Speedometer on short themes like Minimal/Rally so pedals never overlap speed)
+    // 5. Live Pedal Bars (Auto: stacked above Speed Unit whenever vertical clearance exists;
+    //    otherwise automatically moves cleanly to the right of Speedometer so 3-digit speeds
+    //    and pedals never clip on Minimal, Rally, Sport, Retro, or large custom scales)
     const float ped_w = 0.21f * out.s_pedals * unit;
     const float ped_h = 0.36f * out.s_pedals * unit;
-    const bool short_core = core_h < 0.72f * unit;
-    const float ped_auto_x = short_core ? (out.speed.x + out.speed.w + 0.06f * unit) : (core_x + core_w + 0.06f * unit);
-    const float ped_auto_y = short_core ? (core_y + core_h - ped_h) : (core_y + 0.03f * unit);
+    const float spd_top_clearance = out.speed_unit.y - 0.03f * unit;
+    const bool pedals_fits_above_speed = !vis_speed || ((core_y + 0.02f * unit + ped_h) <= spd_top_clearance);
+    const float ped_auto_x =
+        pedals_fits_above_speed ? (core_x + core_w + 0.06f * unit) : (out.speed.x + out.speed.w + 0.08f * unit);
+    const float ped_auto_y = pedals_fits_above_speed ? (core_y + 0.02f * unit) : (core_y + core_h - ped_h);
     out.pedals = place_hud_rect(safe_vw, safe_vh, cfg.hud_pedals_x, cfg.hud_pedals_y, ped_auto_x, ped_auto_y, ped_w,
                                 ped_h, 12.0f);
 
@@ -223,9 +226,11 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
             cluster_right = std::max(cluster_right, r.x + r.w);
         }
     };
-    expand_cluster(out.pedals);
-    expand_cluster(out.speed);
-    expand_cluster(out.speed_unit);
+    if (vis_pedals) expand_cluster(out.pedals);
+    if (vis_speed) {
+        expand_cluster(out.speed);
+        expand_cluster(out.speed_unit);
+    }
 
     const float pad = 16.0f;
     const float base_col1_w = std::max(col1_w, 0.84f * ws * unit);

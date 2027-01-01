@@ -235,13 +235,24 @@ TEST_CASE("hud_layout scales and places status badge strip independently") {
     CHECK(retro.badges.x + retro.badges.w * 0.5f == doctest::Approx(retro.core.x + retro.core.w * 0.5f));
     CHECK(retro.badges.y > retro.core.y + retro.core.h);
 
-    // Short themes (Minimal) place Pedals to the right of Speedometer so they never overlap.
+    // Short themes (Minimal, Rally, Sport, Retro) place Pedals cleanly to the right of 3-digit Speedometer
+    // whenever Pedals would collide vertically with Speed Unit; hiding Pedals/Speed compacts Telemetry inward.
     Config min_cfg;
     min_cfg.hud_theme = HudTheme::Minimal;
     const HudLayout minimal = compute_hud_layout(1920.0f, 1080.0f, min_cfg, true, true, true, true, true, true, true);
     CHECK(minimal.speed.x > minimal.core.x + minimal.core.w);
     CHECK(minimal.pedals.x > minimal.speed.x + minimal.speed.w);
     CHECK(minimal.boost.x > minimal.pedals.x + minimal.pedals.w);
+
+    const HudLayout compact_no_pedals =
+        compute_hud_layout(1920.0f, 1080.0f, min_cfg, true, true, true, true, true, true, true, true, false);
+    CHECK(compact_no_pedals.boost.x < minimal.boost.x);
+    CHECK(compact_no_pedals.boost.x > compact_no_pedals.speed.x + compact_no_pedals.speed.w);
+
+    const HudLayout compact_core_only =
+        compute_hud_layout(1920.0f, 1080.0f, min_cfg, true, true, true, true, true, true, true, false, false);
+    CHECK(compact_core_only.boost.x < compact_no_pedals.boost.x);
+    CHECK(compact_core_only.boost.x > compact_core_only.core.x + compact_core_only.core.w);
 
     // Color & font helpers
     const HudRgb match_cyan = hud_badge_rgb(0u, 2u);
