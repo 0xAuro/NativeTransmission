@@ -424,6 +424,11 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Tyre Heat Simulation", "TYRE HEAT SIMULATION",
       "Sustained wheelspin and hard sliding heat individual tyres, softening grip by up to 15%.",
       "Tyres cool naturally as you roll cleanly; restores stock grip immediately when Off.", "", false, true, false}},
+    {PauseRow::BrakeHeatFade,
+     {"Brake Heat & Fade", "BRAKE HEAT & FADE",
+      "Models rotor temperature from vehicle mass, road speed, and airflow cooling in Manual and Real Auto.",
+      "Drives native glowing disc rotors and fades brake power when overheated. Native Auto stays stock.", "", false,
+      true, false}},
     {PauseRow::RearWheelSteering,
      {"Rear-Wheel Steering (4WS)", "SPEED-SENSITIVE REAR-WHEEL STEERING",
       "Active 4-wheel steering: opposite-phase at low speed for tighter turns, same-phase at highway speed.",
@@ -1220,6 +1225,7 @@ void append_transmission_rows(const Config& cfg, std::vector<PauseRow>& rows) {
 void append_performance_rows(const Config& cfg, std::vector<PauseRow>& rows) {
     rows.push_back(PauseRow::RealWorldTunes);
     rows.push_back(PauseRow::TyreHeat);
+    rows.push_back(PauseRow::BrakeHeatFade);
     rows.push_back(PauseRow::RearWheelSteering);
     rows.push_back(PauseRow::LaunchControl);
     if (cfg.launch_control != LaunchMode::Off) {
@@ -1385,6 +1391,9 @@ bool reset_single_pause_row(Config& cfg, PauseRow row) {
             return true;
         case PauseRow::EngineBraking:
             cfg.engine_braking = def.engine_braking;
+            return true;
+        case PauseRow::BrakeHeatFade:
+            cfg.brake_heat_fade = def.brake_heat_fade;
             return true;
         case PauseRow::LaunchControl:
             cfg.launch_control = def.launch_control;
@@ -1618,6 +1627,9 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
             return true;
         case PauseRow::EngineBraking:
             cfg.engine_braking = cycle_enum(cfg.engine_braking, dir, 4);
+            return true;
+        case PauseRow::BrakeHeatFade:
+            cfg.brake_heat_fade = cycle_enum(cfg.brake_heat_fade, dir, 4);
             return true;
         case PauseRow::LaunchControl:
             cfg.launch_control = cycle_enum(cfg.launch_control, dir, 4);
@@ -2107,6 +2119,8 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
             return {static_cast<std::size_t>(cfg.start_gear) + 1, 4};
         case PauseRow::EngineBraking:
             return {static_cast<std::size_t>(cfg.engine_braking) + 1, 4};
+        case PauseRow::BrakeHeatFade:
+            return {static_cast<std::size_t>(cfg.brake_heat_fade) + 1, 4};
         case PauseRow::LaunchControl:
             return {static_cast<std::size_t>(cfg.launch_control) + 1, 4};
         case PauseRow::LaunchTriggerRow:
@@ -2333,6 +2347,18 @@ const char* engine_brake_ini_value(EngineBrakeMode m) noexcept {
     return idx < kVals.size() ? kVals[idx] : "off";
 }
 
+const char* brake_fade_label(BrakeFadeMode m) noexcept {
+    static constexpr std::array<const char*, 4> kLabels = {"Off", "Subtle", "Realistic", "Strong"};
+    const auto idx = static_cast<std::size_t>(m);
+    return idx < kLabels.size() ? kLabels[idx] : "Off";
+}
+
+const char* brake_fade_ini_value(BrakeFadeMode m) noexcept {
+    static constexpr std::array<const char*, 4> kVals = {"off", "subtle", "realistic", "strong"};
+    const auto idx = static_cast<std::size_t>(m);
+    return idx < kVals.size() ? kVals[idx] : "off";
+}
+
 const char* launch_mode_label(LaunchMode m) {
     switch (m) {
         case LaunchMode::Classic:
@@ -2396,6 +2422,8 @@ std::optional<std::string> format_drivetrain_label(const Config& cfg, PauseRow r
             return std::to_string(cfg.shift_throttle_cut_ms) + " ms";
         case PauseRow::EngineBraking:
             return engine_brake_label(cfg.engine_braking);
+        case PauseRow::BrakeHeatFade:
+            return brake_fade_label(cfg.brake_heat_fade);
         case PauseRow::LaunchControl:
             return launch_mode_label(cfg.launch_control);
         case PauseRow::LaunchTriggerRow:
@@ -2556,6 +2584,7 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     u.emplace_back("auto_sport_mode", ini_bool(c.auto_sport_mode));
     u.emplace_back("real_world_tunes", ini_bool(c.real_world_tunes));
     u.emplace_back("tyre_heat", ini_bool(c.tyre_heat));
+    u.emplace_back("brake_heat_fade", brake_fade_ini_value(c.brake_heat_fade));
     u.emplace_back("rear_wheel_steering", ini_bool(c.rear_wheel_steering));
     u.emplace_back("launch_control", ini_launch(c.launch_control));
     u.emplace_back("launch_trigger", c.launch_trigger == LaunchTrigger::HandbrakeGas ? "handbrake_gas" : "brake_gas");

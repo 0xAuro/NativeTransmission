@@ -98,4 +98,8 @@ void mid_hooks_disarm_exhaust_router();
 bool mid_hooks_veh_accel_disabled();
 bool mid_hooks_list_menu_open();
 
+// Drives the native per-wheel brake rotor temperature (CWheel + 0x13dc, 0..800 C)
+// in Manual and Real Auto when Brake Heat & Fade is enabled (untouched when inactive).
+void mid_hooks_set_brake_heat_override(bool active, const float* wheel_temps_c, std::uint8_t count);
+
 }  // namespace mt::plugin

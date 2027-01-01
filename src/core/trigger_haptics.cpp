@@ -201,7 +201,7 @@ float LeftBrakeFeedbackState::step(const WheelSpeeds& wheels, float brake, float
 
 TriggerHapticsOut TriggerHapticsController::step(TriggerFeedbackMode mode, bool permitted, const WheelSpeeds& wheels,
                                                  float raw_rt, float raw_lt, bool tcs_active, float tcs_scale,
-                                                 float dt_sec) noexcept {
+                                                 float dt_sec, float brake_fade_judder) noexcept {
     if (mode == TriggerFeedbackMode::Off || !permitted || !std::isfinite(dt_sec) || dt_sec <= 0.0f || dt_sec > 0.2f) {
         reset();
         return {};
@@ -212,7 +212,14 @@ TriggerHapticsOut TriggerHapticsController::step(TriggerFeedbackMode mode, bool 
     if (tcs_active && tcs_scale < 0.97f && raw_rt > 0.1f) {
         right = tcs_intervention_beat(right, tcs_scale, clock_sec);
     }
-    const float left = left_brake.step(wheels, raw_lt, dt_sec, true);
+    float left = left_brake.step(wheels, raw_lt, dt_sec, true);
+    if (std::isfinite(brake_fade_judder) && brake_fade_judder > 0.02f && std::isfinite(raw_lt) && raw_lt > 0.15f) {
+        // Subtle 18 Hz hot-rotor brake judder layered under the left trigger during hard overheated braking.
+        const float wave = 0.5f + 0.5f * std::cos(kTwoPi * static_cast<float>(std::fmod(clock_sec * 18.0, 1.0)));
+        const float judder_amp =
+            std::clamp(brake_fade_judder, 0.0f, 1.0f) * std::clamp((raw_lt - 0.15f) / 0.85f, 0.0f, 1.0f) * 0.18f;
+        left = std::max(left, judder_amp * (0.35f + 0.65f * wave));
+    }
     return {std::clamp(left * gain, 0.0f, 0.60f), std::clamp(right * gain, 0.0f, 0.60f)};
 }
 

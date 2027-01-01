@@ -123,4 +123,119 @@ float RearSteerModel::step(const RearSteerCar& car, const RearSteerInput& in, fl
     return angle_;
 }
 
+namespace {
+
+struct BrakePresetParams {
+    float heat_gain;
+    float fade_floor;
+};
+
+BrakePresetParams brake_preset_params(BrakeFadeMode mode) noexcept {
+    switch (mode) {
+        case BrakeFadeMode::Subtle:
+            return {2.10f, 0.70f};
+        case BrakeFadeMode::Realistic:
+            return {3.10f, 0.50f};
+        case BrakeFadeMode::Strong:
+            return {4.40f, 0.35f};
+        case BrakeFadeMode::Off:
+        default:
+            return {0.0f, 1.0f};
+    }
+}
+
+constexpr float kBrakeMaxTempC = 800.0f;
+constexpr float kBrakeFadeStartC = 400.0f;
+constexpr float kBrakeHotBadgeC = 420.0f;
+constexpr float kBrakeFadeBadgeC = 600.0f;
+constexpr float kBrakeJudderStartC = 450.0f;
+constexpr float kBrakeJudderFullC = 780.0f;
+constexpr float kBrakeStillCoolRate = 8.0f;   // C/s at 800 C when stationary
+constexpr float kBrakeAirCoolPerMps = 1.05f;  // extra C/s per m/s airflow at 800 C
+constexpr float kBrakeRadiantCool = 12.0f;    // extra high-temp radiative cooling at 800 C
+
+float finite_clamped(float value, float lo, float hi, float fallback) noexcept {
+    return std::isfinite(value) ? std::clamp(value, lo, hi) : fallback;
+}
+
+float step_wheel_brake_temp(float prev_c, bool grounded, bool is_rear, float brk, bool rear_hb, float speed,
+                            float mass_factor, float heat_gain, float dt) noexcept {
+    float heat_rate = 0.0f;
+    if (grounded && speed > 1.5f) {
+        const float axle_bias = is_rear ? 0.78f : 1.20f;
+        if (brk > 0.05f) heat_rate += heat_gain * brk * speed * mass_factor * axle_bias;
+        if (rear_hb && is_rear) heat_rate += heat_gain * 0.45f * speed * mass_factor;
+    }
+    const float norm = std::clamp(prev_c / kBrakeMaxTempC, 0.0f, 1.0f);
+    const float cool_rate =
+        (kBrakeStillCoolRate + kBrakeAirCoolPerMps * speed) * norm + kBrakeRadiantCool * norm * norm;
+    return std::clamp(prev_c + (heat_rate - cool_rate) * dt, 0.0f, kBrakeMaxTempC);
+}
+
+}  // namespace
+
+void BrakeHeatModel::seed_from_native(const std::array<float, 8>& native_temps_c, std::uint8_t count) noexcept {
+    const std::size_t n = std::min<std::size_t>(count, temp_c_.size());
+    for (std::size_t i = 0; i < n; ++i) {
+        temp_c_[i] = finite_clamped(native_temps_c[i], 0.0f, kBrakeMaxTempC, 0.0f);
+    }
+    for (std::size_t i = n; i < temp_c_.size(); ++i) {
+        temp_c_[i] = 0.0f;
+    }
+    seeded_ = true;
+}
+
+float BrakeHeatModel::peak_temp_c() const noexcept {
+    float peak = 0.0f;
+    for (float t : temp_c_) {
+        peak = std::max(peak, t);
+    }
+    return peak;
+}
+
+BrakeHeatOutput BrakeHeatModel::step(const BrakeHeatInput& in, float dt_sec) noexcept {
+    BrakeHeatOutput out{};
+    if (in.mode == BrakeFadeMode::Off) {
+        reset();
+        return out;
+    }
+    const float dt = finite_clamped(dt_sec, 0.0f, 0.25f, 0.0f);
+    const BrakePresetParams p = brake_preset_params(in.mode);
+    const float speed = finite_clamped(in.speed_mps, 0.0f, 150.0f, 0.0f);
+    const float brk = in.exempt ? 0.0f : finite_clamped(in.brake_input, 0.0f, 1.0f, 0.0f);
+    const bool rear_hb = in.handbrake && !in.exempt;
+    const float mass =
+        (std::isfinite(in.vehicle_mass_kg) && in.vehicle_mass_kg > 100.0f) ? in.vehicle_mass_kg : 1550.0f;
+    const float mass_factor = std::clamp(mass / 1550.0f, 0.45f, 2.20f);
+    const std::size_t count = std::clamp<std::size_t>(in.wheel_count, 2u, 8u);
+
+    float front_peak = 0.0f;
+    float all_peak = 0.0f;
+    for (std::size_t i = 0; i < count; ++i) {
+        const bool is_rear = (count == 2u) ? (i == 1u) : (i >= 2u);
+        temp_c_[i] = step_wheel_brake_temp(temp_c_[i], in.grounded[i], is_rear, brk, rear_hb, speed, mass_factor,
+                                           p.heat_gain, dt);
+        out.wheel_temp_c[i] = temp_c_[i];
+        all_peak = std::max(all_peak, temp_c_[i]);
+        if (!is_rear) front_peak = std::max(front_peak, temp_c_[i]);
+    }
+    for (std::size_t i = count; i < temp_c_.size(); ++i) {
+        temp_c_[i] = 0.0f;
+        out.wheel_temp_c[i] = 0.0f;
+    }
+
+    const float eff_temp = (front_peak > 0.0f) ? (0.70f * front_peak + 0.30f * all_peak) : all_peak;
+    const float fade_t = smoothstep(kBrakeFadeStartC, kBrakeMaxTempC, eff_temp);
+    // Low-speed safety restore (< 5.6 mph) so full stops, hill-hold, and reverse stay crisp.
+    const float speed_blend = smoothstep(1.5f, 3.0f, speed);
+    const float faded_mult = 1.0f - (1.0f - p.fade_floor) * fade_t;
+    out.brake_mult = 1.0f - (1.0f - faded_mult) * speed_blend;
+    out.peak_temp_c = all_peak;
+    out.hot = (all_peak >= kBrakeHotBadgeC);
+    out.fading = (all_peak >= kBrakeFadeBadgeC);
+    out.judder = smoothstep(kBrakeJudderStartC, kBrakeJudderFullC, all_peak) * speed_blend;
+    seeded_ = true;
+    return out;
+}
+
 }  // namespace mt

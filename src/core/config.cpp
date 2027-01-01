@@ -429,6 +429,15 @@ KeyMatch apply_drivetrain_enum_key(Config& cfg, std::string_view key, std::strin
         };
         return parse_enum_table(cfg.engine_braking, v, kMap);
     }
+    if (key == "brake_heat_fade") {
+        static constexpr std::pair<std::string_view, BrakeFadeMode> kMap[] = {
+            {"off", BrakeFadeMode::Off},
+            {"subtle", BrakeFadeMode::Subtle},
+            {"realistic", BrakeFadeMode::Realistic},
+            {"strong", BrakeFadeMode::Strong},
+        };
+        return parse_enum_table(cfg.brake_heat_fade, v, kMap);
+    }
     if (key == "auto_hold_gear") {
         static constexpr std::pair<std::string_view, bool> kMap[] = {
             {"off", false},      {"false", false}, {"0", false},        {"no", false},        {"on", true},
@@ -748,6 +757,10 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Tyre heat simulation: sustained wheelspin & hard sliding warms tyres and reduces grip up to 15% (MIT "
      "DriveLab).\n"
      "tyre_heat = false"},
+    {"brake_heat_fade",
+     "; Brake rotor heat & fade simulation in Manual and Real Auto: off, subtle, realistic, or strong.\n"
+     "; Drives the native glowing disc rotors from mass, speed, and airflow cooling; Native Auto stays vanilla.\n"
+     "brake_heat_fade = off"},
     {"rear_wheel_steering",
      "; Speed-sensitive rear-wheel steering (4WS) on 10 supported performance vehicles (MIT DriveLab).\n"
      "; Counter-steers at low speed for tight turns and steers in-phase at highway speed for stability.\n"

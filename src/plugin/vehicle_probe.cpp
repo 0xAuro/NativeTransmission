@@ -9,6 +9,7 @@
 #include <limits>
 #include <string_view>
 
+#include "core/chassis_physics.hpp"
 #include "core/drivetrain_assist.hpp"
 #include "core/exhaust_logic.hpp"
 #include "core/game_facts.hpp"
@@ -79,6 +80,7 @@ DragTimerState g_drag;
 ExhaustController g_exhaust;
 TractionControlState g_tcs;
 DriftAssistState g_drift_assist;
+BrakeHeatModel g_brake_heat;
 TriggerHapticsController g_haptics;
 RevLimiterHapticsState g_rev_haptics;
 bool g_pad_shake_active = false;
@@ -131,6 +133,7 @@ void reset_vehicle_caches() {
     g_coast_rpm_cap = 0.0f;
     g_tcs.reset();
     g_drift_assist.reset();
+    g_brake_heat.reset();
     g_haptics.reset();
     g_rev_haptics.reset();
     exhaust_fx_invalidate_cache();
@@ -1376,9 +1379,46 @@ InVehicle probe(double dt) {
                 const bool haptics_ok = !s.pause_menu_open.load(std::memory_order_relaxed) &&
                                         !host_is_menu_open(g_host) && game_input_focus_allowed() && !bo.active &&
                                         !staged_lc && !cur_rev_state;
+                const auto brake_fade_mode =
+                    static_cast<BrakeFadeMode>(s.live_brake_heat_fade.load(std::memory_order_relaxed));
+                BrakeHeatOutput bh_out{};
+                if (brake_fade_mode != BrakeFadeMode::Off && wheels.sample_count >= 2u) {
+                    if (!g_brake_heat.seeded()) {
+                        std::array<float, 8> seed_temps{};
+                        const std::size_t sn = std::min<std::size_t>(wheels.sample_count, seed_temps.size());
+                        for (std::size_t wi = 0; wi < sn; ++wi) {
+                            seed_temps[wi] = wheels.samples[wi].brake_temp_c;
+                        }
+                        g_brake_heat.seed_from_native(seed_temps, wheels.sample_count);
+                    }
+                    BrakeHeatInput bhi{};
+                    bhi.mode = brake_fade_mode;
+                    bhi.brake_input = eff_brake;
+                    bhi.handbrake = abs_hb;
+                    bhi.speed_mps = speed;
+                    bhi.vehicle_mass_kg = g_cached_veh_mass_kg;
+                    bhi.wheel_count = wheels.sample_count;
+                    bhi.exempt = staged_lc || bo.active;
+                    const std::size_t bn = std::min<std::size_t>(wheels.sample_count, bhi.grounded.size());
+                    for (std::size_t wi = 0; wi < bn; ++wi) {
+                        bhi.grounded[wi] = wheels.samples[wi].valid && wheels.samples[wi].grounded;
+                    }
+                    bh_out = g_brake_heat.step(bhi, dt_f);
+                    mid_hooks_set_brake_heat_override(true, bh_out.wheel_temp_c.data(), wheels.sample_count);
+                    s.brake_hot_active.store(bh_out.hot, std::memory_order_relaxed);
+                    s.brake_fade_active.store(bh_out.fading, std::memory_order_relaxed);
+                    s.brake_peak_temp_c.store(bh_out.peak_temp_c, std::memory_order_relaxed);
+                } else {
+                    g_brake_heat.reset();
+                    mid_hooks_set_brake_heat_override(false, nullptr, 0u);
+                    s.brake_hot_active.store(false, std::memory_order_relaxed);
+                    s.brake_fade_active.store(false, std::memory_order_relaxed);
+                    s.brake_peak_temp_c.store(0.0f, std::memory_order_relaxed);
+                }
+
                 const TriggerHapticsOut hap =
                     g_haptics.step(trig_mode, haptics_ok, wheels, eff_gas, eff_brake,
-                                   has_per_wheel ? tcs_out.active : assist.tcs_active, tcs_cap, dt_f);
+                                   has_per_wheel ? tcs_out.active : assist.tcs_active, tcs_cap, dt_f, bh_out.judder);
                 s.haptic_left_trigger.store(hap.left_trigger);
                 s.haptic_right_trigger.store(hap.right_trigger);
                 // Never zero kPedalGasKey during manual shift_cut: shift torque cut runs on the
@@ -1424,7 +1464,12 @@ InVehicle probe(double dt) {
                     controlled_now && s.uses_reverse_gear() && speed_vec_ok && eff_brake > kBrakeCancelNorm &&
                     eff_gas < 0.05f &&
                     ((!cur_rev_state && local_vy < -kStoppedSpeedMs) || (cur_rev_state && local_vy > kStoppedSpeedMs));
-                const float ecs_brake = mismatch_brake_ecs ? std::clamp(eff_brake, 0.0f, 1.0f) : 0.0f;
+                const bool brake_fade_apply = bh_out.brake_mult < 0.995f && eff_brake > kBrakeCancelNorm &&
+                                              !mismatch_brake_ecs && speed > 2.5f && !staged_lc && !bo.active;
+                const float ecs_brake =
+                    mismatch_brake_ecs
+                        ? std::clamp(eff_brake, 0.0f, 1.0f)
+                        : (brake_fade_apply ? std::clamp(eff_brake * bh_out.brake_mult, 0.08f, 1.0f) : 0.0f);
                 if (ecs_brake > 0.01f) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalBrakeKey, ecs_brake, 45);
                     g_brake_override_active = true;
@@ -1438,6 +1483,11 @@ InVehicle probe(double dt) {
                 s.esc_active.store(false, std::memory_order_relaxed);
                 s.abs_active.store(false, std::memory_order_relaxed);
                 s.abs_cbc_active.store(false, std::memory_order_relaxed);
+                s.brake_hot_active.store(false, std::memory_order_relaxed);
+                s.brake_fade_active.store(false, std::memory_order_relaxed);
+                s.brake_peak_temp_c.store(0.0f, std::memory_order_relaxed);
+                g_brake_heat.reset();
+                mid_hooks_set_brake_heat_override(false, nullptr, 0u);
                 s.drift_assist_active.store(false, std::memory_order_relaxed);
                 s.drift_steer_scale.store(1.0f);
                 s.assist_throttle_cut.store(0.0f);
@@ -1467,6 +1517,7 @@ InVehicle probe(double dt) {
                 s.on_slope.store(false, std::memory_order_relaxed);
                 g_coast_rpm_cap = 0.0f;
                 mid_hooks_set_wheel_brake({});
+                mid_hooks_set_brake_heat_override(false, nullptr, 0u);
                 if (g_gas_override_active) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalGasKey, eff_gas, 1);
                     g_gas_override_active = false;
@@ -1598,6 +1649,7 @@ InVehicle probe(double dt) {
         g_exhaust.reset();
         g_tcs.reset();
         g_drift_assist.reset();
+        g_brake_heat.reset();
         g_haptics.reset();
         g_rev_haptics.reset_vehicle();
         g_last_fuel_ms = 0;
@@ -1625,6 +1677,7 @@ InVehicle probe(double dt) {
         mid_hooks_set_exhaust_volume_db(0.0f);
         mid_hooks_set_chassis_physics(false, false, 0u, 0.0f, 0.0f);
         mid_hooks_set_wheel_brake({});
+        mid_hooks_set_brake_heat_override(false, nullptr, 0u);
     }
     const bool controlled_in_car =
         in_veh == InVehicle::Yes && driver_seat && s.input_ready.load(std::memory_order_relaxed) &&

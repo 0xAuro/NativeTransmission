@@ -400,3 +400,22 @@ TEST_CASE("RevLimiterHapticsState latches shift cue across brief dips/rate taper
     CHECK_FALSE(after_shift.exclusive_rt);
     CHECK(after_shift.right_trigger < 0.05f);
 }
+
+TEST_CASE("TriggerHapticsController layers hot-rotor brake judder on left trigger while braking") {
+    TriggerHapticsController ctrl;
+    WheelSpeeds ws{};
+    ws.valid = true;
+    ws.sample_count = 4;
+    for (int i = 0; i < 4; ++i) {
+        ws.samples[static_cast<std::size_t>(i)] = {25.0f, 25.0f, 0.0f, true, i >= 2, true, 0.34f, 700.0f};
+    }
+
+    // Off the brake: hot rotors alone must not vibrate the left trigger.
+    const auto coast = ctrl.step(TriggerFeedbackMode::Realistic, true, ws, 0.0f, 0.0f, false, 1.0f, 0.016f, 0.9f);
+    CHECK(coast.left_trigger == doctest::Approx(0.0f));
+
+    // Hard braking with overheated rotors (even with zero wheel lockup): subtle left-trigger judder fires.
+    const auto hot_brk = ctrl.step(TriggerFeedbackMode::Realistic, true, ws, 0.0f, 0.9f, false, 1.0f, 0.016f, 0.9f);
+    CHECK(hot_brk.left_trigger > 0.03f);
+    CHECK(hot_brk.left_trigger < 0.30f);
+}

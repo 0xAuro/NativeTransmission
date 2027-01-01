@@ -620,6 +620,8 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return c.real_world_tunes ? 1 : 0;
         case PauseRow::TyreHeat:
             return c.tyre_heat ? 1 : 0;
+        case PauseRow::BrakeHeatFade:
+            return static_cast<std::int32_t>(c.brake_heat_fade);
         case PauseRow::RearWheelSteering:
             return c.rear_wheel_steering ? 1 : 0;
         case PauseRow::LaunchControl:
@@ -899,6 +901,9 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             return false;
         case PauseRow::TyreHeat:
             c.tyre_heat = (iv != 0);
+            return false;
+        case PauseRow::BrakeHeatFade:
+            c.brake_heat_fade = static_cast<BrakeFadeMode>(std::clamp(iv, 0, 3));
             return false;
         case PauseRow::RearWheelSteering:
             c.rear_wheel_steering = (iv != 0);
@@ -1355,9 +1360,10 @@ constexpr std::array<RowSpec, 22> kTabTransmission = {
     bool_spec(PauseRow::AutoBrakeLights),
 };
 
-constexpr std::array<RowSpec, 9> kTabPerformance = {
+constexpr std::array<RowSpec, 10> kTabPerformance = {
     bool_spec(PauseRow::RealWorldTunes),
     bool_spec(PauseRow::TyreHeat),
+    list_spec(PauseRow::BrakeHeatFade, kEngineBrakeOpts),
     bool_spec(PauseRow::RearWheelSteering),
     list_spec(PauseRow::LaunchControl, kLaunchModeOpts),
     list_spec(PauseRow::LaunchTriggerRow, kLaunchTriggerOpts),

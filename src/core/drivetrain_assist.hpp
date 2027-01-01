@@ -241,7 +241,8 @@ struct WheelSample {
     bool grounded = false;          // wheel + 0xa0 contact count > 0
     bool driven = false;            // (wheel + 0x1198) & 0x10 != 0
     bool valid = false;
-    float radius_m = 0.34f;  // info + 0x1290 wheel radius (m)
+    float radius_m = 0.34f;     // info + 0x1290 wheel radius (m)
+    float brake_temp_c = 0.0f;  // info + 0x13dc native brake rotor temperature (0..800 C)
 };
 
 struct WheelSpeeds {
