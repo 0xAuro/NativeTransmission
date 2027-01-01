@@ -333,9 +333,10 @@ struct SharedState {
     std::atomic<bool> launch_staged{false};  // Launch Control actively holding staging RPM
     std::atomic<bool> launch_ready{false};   // Launch Control ready for release
     std::atomic<bool> burnout_active{false};
-    std::atomic<bool> tcs_active{false};           // TCS actively trimming torque
-    std::atomic<bool> esc_active{false};           // ESC actively intervening
-    std::atomic<bool> abs_active{false};           // ABS actively preventing wheel lockup under braking
+    std::atomic<bool> tcs_active{false};  // TCS actively trimming torque
+    std::atomic<bool> esc_active{false};  // ESC actively intervening
+    std::atomic<bool> abs_active{false};
+    std::atomic<bool> abs_cbc_active{false};       // ABS actively preventing wheel lockup under braking
     std::atomic<bool> drift_assist_active{false};  // Look-Ahead Drift Assist actively catching a slide
     std::atomic<bool> yield_gear_lock{false};  // Power-Slide Protection: temporarily yield gear lock during deep slide
     std::atomic<bool> truck_low_range{false};  // Heavy truck low range active
@@ -382,6 +383,7 @@ struct SharedState {
     AtomicFloat next_gear_ratio_step;             // live next_ratio / cur_ratio in (0, 1); 0 when top gear/unknown
     AtomicFloat gear_ratio_shortness;             // log-normalized current gear leverage in [0, 1] (1=1st, 0=top)
     AtomicFloat gear_ratio_mult;                  // current gear ratio / top gear ratio (>= 1.0; 0 when unknown)
+    AtomicFloat total_drive_ratio;                // live cur_gear_ratio * final_drive (0 when unknown)
     AtomicFloat idle_rpm;                         // vehicle factory idle RPM from gearbox update
     std::atomic<std::uint32_t> last_shift_ms{0};  // measured shift latency in milliseconds
     AtomicFloat drag_0_60_sec;                    // best/last 0-60 mph (or 0-100 km/h) time
@@ -610,6 +612,7 @@ struct SharedState {
         tcs_active.store(false, std::memory_order_relaxed);
         esc_active.store(false, std::memory_order_relaxed);
         abs_active.store(false, std::memory_order_relaxed);
+        abs_cbc_active.store(false, std::memory_order_relaxed);
         drift_assist_active.store(false, std::memory_order_relaxed);
         drift_steer_scale.store(1.0f);
         assist_throttle_cut.store(0.0f);
@@ -972,6 +975,7 @@ struct SharedState {
         next_gear_ratio_step.store(0.0f);
         gear_ratio_shortness.store(0.0f);
         gear_ratio_mult.store(0.0f);
+        total_drive_ratio.store(0.0f);
         veh_engine_was_on.store(false, std::memory_order_relaxed);
         stalled.store(false, std::memory_order_relaxed);
         pending.store(0, std::memory_order_relaxed);

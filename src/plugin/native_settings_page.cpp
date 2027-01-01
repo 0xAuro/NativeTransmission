@@ -166,7 +166,7 @@ bool resolve_settings_pages_api(SettingsPagesApi& out) noexcept {
 
 constexpr std::array<const char*, 3> kStartModeOpts = {"Native Auto", "Real Auto (PRND)", "Manual"};
 constexpr std::array<const char*, 4> kStartGearOpts = {"1st Gear", "Neutral (N)", "Park (P)", "Sport (S)"};
-constexpr std::array<const char*, 3> kEngineBrakeOpts = {"Off", "Normal", "Strong"};
+constexpr std::array<const char*, 4> kEngineBrakeOpts = {"Off", "Subtle", "Realistic", "Strong"};
 constexpr std::array<const char*, 4> kLaunchModeOpts = {"Off", "Classic", "Sport", "Aggressive"};
 constexpr std::array<const char*, 2> kLaunchTriggerOpts = {"Brake + Gas", "Handbrake + Gas"};
 constexpr std::array<const char*, 3> kRevLimiterOpts = {"Stock", "Soft", "Hard"};
@@ -884,7 +884,7 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             c.fast_manual_shifts = (iv != 0);
             return false;
         case PauseRow::EngineBraking:
-            c.engine_braking = static_cast<EngineBrakeMode>(std::clamp(iv, 0, 2));
+            c.engine_braking = static_cast<EngineBrakeMode>(std::clamp(iv, 0, 3));
             return false;
         case PauseRow::EngineBrakingInAutoD:
             c.engine_braking_in_auto_d = (iv != 0);

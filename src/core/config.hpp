@@ -22,7 +22,7 @@ enum class StartMode : std::uint8_t { NativeAuto = 0, RealAuto = 1, Manual = 2 }
 
 enum class StartGear : std::uint8_t { First = 0, Neutral = 1, Park = 2, Sport = 3 };
 enum class RevLimiterMode : std::uint8_t { Stock = 0, Soft = 1, Hard = 2 };
-enum class EngineBrakeMode : std::uint8_t { Off = 0, Normal = 1, Strong = 2 };
+enum class EngineBrakeMode : std::uint8_t { Off = 0, Subtle = 1, Realistic = 2, Strong = 3 };
 enum class LaunchMode : std::uint8_t { Off = 0, Classic = 1, Sport = 2, Aggressive = 3 };
 enum class LaunchTrigger : std::uint8_t { BrakeGas = 0, HandbrakeGas = 1 };
 enum class ExhaustFlameMode : std::uint8_t { Off = 0, Quickshift = 1, Backfire = 2 };
@@ -54,7 +54,7 @@ struct Config {
     float clutch_bite = 0.35f;             // 0.10..0.90 progressive clutch engagement bite point
     bool rev_retention = true;             // preserve engine momentum across shifts and launches
     RevLimiterMode rev_limiter = RevLimiterMode::Stock;     // stock, soft, hard
-    EngineBrakeMode engine_braking = EngineBrakeMode::Off;  // off, normal, strong
+    EngineBrakeMode engine_braking = EngineBrakeMode::Off;  // off, subtle, realistic, strong
     bool engine_braking_in_auto_d = true;                   // allow engine braking in non-Sport Real Auto Drive (D)
     bool auto_fast_shifts = false;                          // quicker shift timing in automatic mode
     bool auto_temp_manual = false;                          // temporary manual paddle override while in automatic mode

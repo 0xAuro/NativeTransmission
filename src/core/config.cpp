@@ -421,7 +421,9 @@ KeyMatch apply_drivetrain_enum_key(Config& cfg, std::string_view key, std::strin
     if (key == "engine_braking") {
         static constexpr std::pair<std::string_view, EngineBrakeMode> kMap[] = {
             {"off", EngineBrakeMode::Off},
-            {"normal", EngineBrakeMode::Normal},
+            {"subtle", EngineBrakeMode::Subtle},
+            {"realistic", EngineBrakeMode::Realistic},
+            {"normal", EngineBrakeMode::Realistic},
             {"strong", EngineBrakeMode::Strong},
         };
         return parse_enum_table(cfg.engine_braking, v, kMap);
@@ -719,7 +721,7 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Rev limiter feel: stock, soft, or hard.\n"
      "rev_limiter = stock"},
     {"engine_braking",
-     "; Off-throttle physics-based engine braking strength: off, normal, or strong.\n"
+     "; Off-throttle physics-based engine braking strength: off, subtle, realistic, or strong.\n"
      "engine_braking = off"},
     {"engine_braking_in_auto_d",
      "; Apply engine braking in non-Sport Real Auto Drive (D); false restricts it to Manual and Sport (S).\n"

@@ -157,6 +157,7 @@ inline constexpr std::uint64_t kUseParticleFxAsset = 0x3DCB22ED5EF24F80ull;     
 inline constexpr std::uint64_t kStartPtfxNonLoopedOnEntity =
     0xECCBF9DEA3198DF7ull;  // (fx, ent, off, rot, scale, ...) -> int
 inline constexpr std::uint64_t kGetEntitySpeed = 0x5ACC207E04945AEFull;
+inline constexpr std::uint64_t kGetEntityMass = 0xA558E927B96DD88Cull;             // (ent) -> float mass (kg)
 inline constexpr std::uint64_t kIsScreenFadedOut = 0x20D007B80AB8D37Full;          // () -> bool
 inline constexpr std::uint64_t kGetIsLoadingScreenActive = 0x6F9A64F38E2B40A7ull;  // () -> bool
 inline constexpr std::uint64_t kIsGameplayCamRendering = 0xB7CB1BED799F158Eull;    // () -> bool

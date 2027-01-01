@@ -475,12 +475,15 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         (player && is_sane(b) && b.count <= kMaxGears) ? field<const float*>(gearbox, gb::kRatios) : nullptr;
     const bool table_ok = table != nullptr && pointer_ok(reinterpret_cast<std::uintptr_t>(table) & ~std::uintptr_t{7});
 
-    // Compute next-gear projected RPM preview, live ratio step, gear leverage, and shortness.
+    // Compute next-gear projected RPM preview, live ratio step, gear leverage, total drive ratio, and shortness.
     if (player && table_ok && b.engaged >= b.first && b.engaged < b.count) {
         const float cur_r = table[b.engaged];
         const float top_r = table[b.count - 1];
         const float ratio_mult = (cur_r > 0.01f && top_r > 0.01f) ? std::clamp(cur_r / top_r, 1.0f, 6.0f) : 0.0f;
         s.gear_ratio_mult.store(ratio_mult);
+        const float fd =
+            (std::isfinite(b.final_drive) && b.final_drive > 0.2f && b.final_drive < 15.0f) ? b.final_drive : 3.4f;
+        s.total_drive_ratio.store((cur_r > 0.01f) ? std::clamp(cur_r * fd, 1.0f, 25.0f) : 0.0f);
         if (b.engaged + 1 < b.count) {
             const float nxt_r = table[b.engaged + 1];
             s.next_gear_rpm.store(compute_next_gear_rpm(speed * kRadPerSecToRpm, cur_r, nxt_r));
@@ -497,6 +500,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         s.next_gear_ratio_step.store(0.0f);
         s.gear_ratio_shortness.store(0.0f);
         s.gear_ratio_mult.store(0.0f);
+        s.total_drive_ratio.store(0.0f);
     }
 
     if (!act || !table_ok) {

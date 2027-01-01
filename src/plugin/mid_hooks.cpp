@@ -194,6 +194,7 @@ void on_wheel_read_seh(std::uintptr_t rsi, std::uintptr_t r14) {
             ws.rolling_mps = rolling;
             ws.longitudinal_mps = (std::isfinite(along) && std::fabs(along) < 400.0f) ? along : 0.0f;
             ws.lateral_mps = (std::isfinite(across) && std::fabs(across) < 400.0f) ? across : 0.0f;
+            ws.radius_m = radius;
             ws.grounded = contacts != 0u;
             ws.driven = (flags & 0x10u) != 0u;
             ws.valid = true;

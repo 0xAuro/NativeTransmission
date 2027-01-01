@@ -19,6 +19,7 @@ KeyboardInput g_keys;
 SoftThrottleState g_soft_throttle;
 PlaneThrottleHold g_plane_hold;
 bool g_prev_focused = false;
+std::uint64_t g_refocus_until_ms = 0;
 bool g_prev_plane_toggle = false;
 bool g_prev_plane_up = false;
 bool g_prev_plane_down = false;
@@ -87,6 +88,7 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     const bool kb_enabled = mode == InputMode::Keyboard || mode == InputMode::Auto;
     if (!kb_enabled) {
         g_prev_focused = false;
+        g_refocus_until_ms = 0;
         g_soft_throttle.reset();
         s.kb_gas.store(0.0f);
         s.kb_brake.store(0.0f);
@@ -136,9 +138,16 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
                            suppressed,
                            temp_manual};
     const ShiftOutput o = g_keys.update(down, ctx, now);
-    // Ignore edge triggers on the exact focus-regain tick (e.g. returning from Alt+Tab)
-    // and never fire keyboard bindings while Alt or Ctrl is held.
-    const bool allow_edges = focused && g_prev_focused && !modifier_held && !suppressed;
+    // Ignore edge triggers during a 250 ms focus-regain grace window (e.g. clicking back into
+    // the game window or returning from Alt+Tab) and clear any stale pending shifts while unfocused
+    // or paused so refocusing never fires a phantom shift-down into Neutral.
+    if (focused && !g_prev_focused) {
+        g_refocus_until_ms = now + 250u;
+    }
+    if (!focused || paused) {
+        s.pending.store(0, std::memory_order_relaxed);
+    }
+    const bool allow_edges = focused && g_prev_focused && (now >= g_refocus_until_ms) && !modifier_held && !suppressed;
     g_prev_focused = focused;
 
     // Publish live keyboard gas (W) and brake (S) so gearbox_hook, vehicle_probe, assists,
@@ -164,9 +173,12 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     update_plane_hold(s, k, allow_edges, focused, modifier_held, paused, now);
 
     static bool prev_n = false, prev_l = false, prev_k = false;
-    const bool n_down = allow_edges && !is_bound_vk(k, 'N') && held('N');
-    const bool l_down = allow_edges && !is_bound_vk(k, 'L') && held('L');
-    const bool k_down = allow_edges && !is_bound_vk(k, 'K') && held('K');
+    const bool raw_n = !is_bound_vk(k, 'N') && held('N');
+    const bool raw_l = !is_bound_vk(k, 'L') && held('L');
+    const bool raw_k = !is_bound_vk(k, 'K') && held('K');
+    const bool n_down = allow_edges && raw_n;
+    const bool l_down = allow_edges && raw_l;
+    const bool k_down = allow_edges && raw_k;
     if (allow_edges) {
         if (o.toggled) s.toggle();
         if (o.gauge_toggled) s.cycle_gauge_mode();
@@ -197,9 +209,9 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
             }
         }
     }
-    prev_n = n_down;
-    prev_l = l_down;
-    prev_k = k_down;
+    prev_n = allow_edges ? n_down : raw_n;
+    prev_l = allow_edges ? l_down : raw_l;
+    prev_k = allow_edges ? k_down : raw_k;
     s.set_kb_clutch(o.clutch);
 }
 
@@ -212,6 +224,7 @@ void keyboard_install(const vise_host_api_v1* host) {
     g_soft_throttle.reset();
     g_plane_hold.reset();
     g_prev_focused = false;
+    g_refocus_until_ms = 0;
     g_prev_plane_toggle = false;
     g_prev_plane_up = false;
     g_prev_plane_down = false;
@@ -229,6 +242,7 @@ void keyboard_shutdown(const vise_host_api_v1* host) {
     g_tick = {};
     g_host = nullptr;
     g_prev_focused = false;
+    g_refocus_until_ms = 0;
     g_soft_throttle.reset();
     g_plane_hold.reset();
     shared().kb_gas.store(0.0f);

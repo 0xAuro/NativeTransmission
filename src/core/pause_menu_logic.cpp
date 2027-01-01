@@ -403,9 +403,8 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Overrides Shift Throttle Cut when On. Off uses stock or Shift Cut timing.", "", false, true, false}},
     {PauseRow::EngineBraking,
      {"Engine Braking", "ENGINE BRAKING",
-      "Physics-based driven-wheel engine braking on throttle lift (Off / Normal / Strong).",
-      "Scales with RPM, gear ratio, and downshifts without touching brake lights or auto D shifts.", "", false, false,
-      true}},
+      "Physics-based driven-wheel engine braking (Off / Subtle / Realistic / Strong).",
+      "Calculated from RPM, gear ratio, vehicle mass, and wheel radius -- zero brake lights.", "", false, false, true}},
     {PauseRow::EngineBrakingInAutoD,
      {"Engine Braking in Drive (D)", "ENGINE BRAKING IN AUTO DRIVE (D)",
       "Applies engine braking while coasting in non-Sport Real Auto Drive (D).",
@@ -559,10 +558,10 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Detects oversteer slides and brakes the outer front wheel to stabilize.",
       "Sport: high slip threshold | Full: strict yaw correction.", "", false, false, true}},
     {PauseRow::AbsMode,
-     {"Anti-Lock Brakes (ABS)", "ANTI-LOCK BRAKES (CARS & BIKES)",
-      "Prevents per-wheel brake lockup on both 4-wheel cars and 2-wheel motorbikes.",
-      "Sport: threshold/trail braking | Full: max grip + steering stability. Yields to handbrake.", "", false, false,
-      true}},
+     {"Anti-Lock Brakes (ABS)", "ANTI-LOCK BRAKES & CORNERING CONTROL (ABS-CBC)",
+      "Prevents per-wheel lockup on cars & bikes, with Cornering Brake Control (CBC) for turning grip.",
+      "Sport: threshold/trail braking | Full: max grip + CBC steering stability. Yields to handbrake.", "", false,
+      false, true}},
     {PauseRow::DriftAssist,
      {"Look-Ahead Drift Assist", "LOOK-AHEAD DRIFT ASSIST",
       "Tracks body slip rate (+0.25s look-ahead) above 25 MPH to keep slides from spinning out.",
@@ -1610,7 +1609,7 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
             cfg.start_gear = cycle_enum(cfg.start_gear, dir, 4);
             return true;
         case PauseRow::EngineBraking:
-            cfg.engine_braking = cycle_enum(cfg.engine_braking, dir, 3);
+            cfg.engine_braking = cycle_enum(cfg.engine_braking, dir, 4);
             return true;
         case PauseRow::LaunchControl:
             cfg.launch_control = cycle_enum(cfg.launch_control, dir, 4);
@@ -2098,7 +2097,7 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
         case PauseRow::StartGear:
             return {static_cast<std::size_t>(cfg.start_gear) + 1, 4};
         case PauseRow::EngineBraking:
-            return {static_cast<std::size_t>(cfg.engine_braking) + 1, 3};
+            return {static_cast<std::size_t>(cfg.engine_braking) + 1, 4};
         case PauseRow::LaunchControl:
             return {static_cast<std::size_t>(cfg.launch_control) + 1, 4};
         case PauseRow::LaunchTriggerRow:
@@ -2315,7 +2314,14 @@ const char* start_gear_label(StartGear g) {
 
 const char* engine_brake_label(EngineBrakeMode m) {
     if (m == EngineBrakeMode::Off) return "Off";
-    return m == EngineBrakeMode::Normal ? "Normal" : "Strong";
+    if (m == EngineBrakeMode::Subtle) return "Subtle";
+    return m == EngineBrakeMode::Realistic ? "Realistic" : "Strong";
+}
+
+const char* engine_brake_ini_value(EngineBrakeMode m) noexcept {
+    static constexpr std::array<const char*, 4> kVals = {"off", "subtle", "realistic", "strong"};
+    const auto idx = static_cast<std::size_t>(m);
+    return idx < kVals.size() ? kVals[idx] : "off";
 }
 
 const char* launch_mode_label(LaunchMode m) {
@@ -2533,9 +2539,7 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     u.emplace_back("rev_limiter", c.rev_limiter == RevLimiterMode::Stock
                                       ? "stock"
                                       : (c.rev_limiter == RevLimiterMode::Soft ? "soft" : "hard"));
-    u.emplace_back("engine_braking", c.engine_braking == EngineBrakeMode::Off
-                                         ? "off"
-                                         : (c.engine_braking == EngineBrakeMode::Normal ? "normal" : "strong"));
+    u.emplace_back("engine_braking", engine_brake_ini_value(c.engine_braking));
     u.emplace_back("engine_braking_in_auto_d", ini_bool(c.engine_braking_in_auto_d));
     u.emplace_back("auto_fast_shifts", ini_bool(c.auto_fast_shifts));
     u.emplace_back("auto_temp_manual", ini_bool(c.auto_temp_manual));

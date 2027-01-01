@@ -380,6 +380,15 @@ TEST_CASE("auto_sport_mode and exhaust_volume_boost parse and validate cleanly")
     CHECK(eb_off.warnings.empty());
     CHECK(eb_off.config.engine_braking == EngineBrakeMode::Strong);
     CHECK_FALSE(eb_off.config.engine_braking_in_auto_d);
+    const auto eb_sub = parse_config("engine_braking = subtle\n");
+    CHECK(eb_sub.warnings.empty());
+    CHECK(eb_sub.config.engine_braking == EngineBrakeMode::Subtle);
+    const auto eb_real = parse_config("engine_braking = realistic\n");
+    CHECK(eb_real.warnings.empty());
+    CHECK(eb_real.config.engine_braking == EngineBrakeMode::Realistic);
+    const auto eb_legacy = parse_config("engine_braking = normal\n");
+    CHECK(eb_legacy.warnings.empty());
+    CHECK(eb_legacy.config.engine_braking == EngineBrakeMode::Realistic);
 }
 
 TEST_CASE("disallowed controller bindings automatically reset to defaults") {
