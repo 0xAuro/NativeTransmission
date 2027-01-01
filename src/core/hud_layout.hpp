@@ -125,9 +125,9 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     const float core_y = std::clamp(box.top + (unit - core_h), 10.0f, std::max(10.0f, safe_vh - core_h - 10.0f));
     out.core = {core_x, core_y, core_w, core_h};
 
-    // 2. Speedometer digits (Auto: snug beside core; 0.68x width fits 3 wide digits like 288
-    //    without overflowing into Pedals or Telemetry even in Bold font)
-    const float spd_w = 0.68f * out.s_speed * unit;
+    // 2. Speedometer digits (Auto: snug beside core; 0.50x width fits 3 digits like 288 cleanly
+    //    without leaving a wide empty gap before the telemetry stack)
+    const float spd_w = 0.50f * out.s_speed * unit;
     const float spd_h = 0.28f * out.s_speed * unit;
     const float spd_auto_x = core_x + core_w + 0.06f * unit;
     const float spd_auto_y = core_y + core_h - spd_h + 0.03f * unit;
@@ -154,7 +154,7 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     const float spd_top_clearance = out.speed_unit.y - 0.03f * unit;
     const bool pedals_fits_above_speed = !vis_speed || ((core_y + 0.02f * unit + ped_h) <= spd_top_clearance);
     const float ped_auto_x =
-        pedals_fits_above_speed ? (core_x + core_w + 0.06f * unit) : (out.speed.x + out.speed.w + 0.08f * unit);
+        pedals_fits_above_speed ? (core_x + core_w + 0.06f * unit) : (out.speed.x + out.speed.w + 0.05f * unit);
     const float ped_auto_y = pedals_fits_above_speed ? (core_y + 0.02f * unit) : (core_y + core_h - ped_h);
     out.pedals = place_hud_rect(safe_vw, safe_vh, cfg.hud_pedals_x, cfg.hud_pedals_y, ped_auto_x, ped_auto_y, ped_w,
                                 ped_h, 12.0f);
@@ -166,9 +166,9 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
                                 core_y + core_h + 0.045f * unit, bdg_w, bdg_h, 8.0f);
 
     // Column 1 & Column 2 Telemetry Stack Auto-flow (smartly clears dial, pedals, and speedometer)
-    const float gap_v = 0.048f * ws * unit;
-    const float col_gap = 0.12f * ws * unit;
-    const float stack_margin = 0.16f * unit;
+    const float gap_v = 0.044f * ws * unit;
+    const float col_gap = 0.07f * ws * unit;
+    const float stack_margin = 0.08f * unit;
     const float w_boost = 0.84f * ws * out.s_boost * unit;
     const float h_boost = 0.165f * ws * out.s_boost * unit;
     const float w_fuel = 0.84f * ws * out.s_fuel * unit;
