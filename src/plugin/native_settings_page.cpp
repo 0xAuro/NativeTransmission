@@ -168,6 +168,7 @@ constexpr std::array<const char*, 3> kStartModeOpts = {"Native Auto", "Real Auto
 constexpr std::array<const char*, 4> kStartGearOpts = {"1st Gear", "Neutral (N)", "Park (P)", "Sport (S)"};
 constexpr std::array<const char*, 4> kEngineBrakeOpts = {"Off", "Subtle", "Realistic", "Strong"};
 constexpr std::array<const char*, 4> kBrakeFadeOpts = {"Off", "Carbon Ceramic", "Cast Iron", "Heavy Heat Soak"};
+constexpr std::array<const char*, 4> kBrakeFadeFbOpts = {"Off", "3-Burst Alert", "Slow Pulse", "Timed Pulse"};
 constexpr std::array<const char*, 4> kLaunchModeOpts = {"Off", "Classic", "Sport", "Aggressive"};
 constexpr std::array<const char*, 2> kLaunchTriggerOpts = {"Brake + Gas", "Handbrake + Gas"};
 constexpr std::array<const char*, 3> kRevLimiterOpts = {"Stock", "Soft", "Hard"};
@@ -623,6 +624,8 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return c.tyre_heat ? 1 : 0;
         case PauseRow::BrakeHeatFade:
             return static_cast<std::int32_t>(c.brake_heat_fade);
+        case PauseRow::BrakeFadeFeedback:
+            return static_cast<std::int32_t>(c.brake_fade_feedback);
         case PauseRow::RearWheelSteering:
             return c.rear_wheel_steering ? 1 : 0;
         case PauseRow::LaunchControl:
@@ -905,6 +908,9 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             return false;
         case PauseRow::BrakeHeatFade:
             c.brake_heat_fade = static_cast<BrakeFadeMode>(std::clamp(iv, 0, 3));
+            return false;
+        case PauseRow::BrakeFadeFeedback:
+            c.brake_fade_feedback = static_cast<BrakeFadeFeedbackMode>(std::clamp(iv, 0, 3));
             return false;
         case PauseRow::RearWheelSteering:
             c.rear_wheel_steering = (iv != 0);
@@ -1361,10 +1367,11 @@ constexpr std::array<RowSpec, 22> kTabTransmission = {
     bool_spec(PauseRow::AutoBrakeLights),
 };
 
-constexpr std::array<RowSpec, 10> kTabPerformance = {
+constexpr std::array<RowSpec, 11> kTabPerformance = {
     bool_spec(PauseRow::RealWorldTunes),
     bool_spec(PauseRow::TyreHeat),
     list_spec(PauseRow::BrakeHeatFade, kBrakeFadeOpts),
+    list_spec(PauseRow::BrakeFadeFeedback, kBrakeFadeFbOpts),
     bool_spec(PauseRow::RearWheelSteering),
     list_spec(PauseRow::LaunchControl, kLaunchModeOpts),
     list_spec(PauseRow::LaunchTriggerRow, kLaunchTriggerOpts),

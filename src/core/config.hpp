@@ -24,6 +24,7 @@ enum class StartGear : std::uint8_t { First = 0, Neutral = 1, Park = 2, Sport = 
 enum class RevLimiterMode : std::uint8_t { Stock = 0, Soft = 1, Hard = 2 };
 enum class EngineBrakeMode : std::uint8_t { Off = 0, Subtle = 1, Realistic = 2, Strong = 3 };
 enum class BrakeFadeMode : std::uint8_t { Off = 0, Subtle = 1, Realistic = 2, Strong = 3 };
+enum class BrakeFadeFeedbackMode : std::uint8_t { Off = 0, ThreeBurst = 1, SlowPulse = 2, TimedPulse = 3 };
 enum class LaunchMode : std::uint8_t { Off = 0, Classic = 1, Sport = 2, Aggressive = 3 };
 enum class LaunchTrigger : std::uint8_t { BrakeGas = 0, HandbrakeGas = 1 };
 enum class ExhaustFlameMode : std::uint8_t { Off = 0, Quickshift = 1, Backfire = 2 };
@@ -63,11 +64,14 @@ struct Config {
     bool auto_sport_mode = false;                           // Real Auto Sport mode (P R N D S)
 
     // Performance, launch, burnout & exhaust
-    bool real_world_tunes = false;  // real-world 176-vehicle gearing & powerband tunes
-    bool tyre_heat = false;         // per-wheel tyre scrub heat grip simulation (MIT DriveLab)
-    BrakeFadeMode brake_heat_fade =
-        BrakeFadeMode::Off;            // per-wheel brake rotor heat & fade simulation (off, subtle, realistic, strong)
-    bool rear_wheel_steering = false;  // speed-sensitive rear-wheel steering (4WS) on supported cars (MIT DriveLab)
+    bool real_world_tunes = false;                       // real-world 176-vehicle gearing & powerband tunes
+    bool tyre_heat = false;                              // per-wheel tyre scrub heat grip simulation (MIT DriveLab)
+    BrakeFadeMode brake_heat_fade = BrakeFadeMode::Off;  // per-wheel brake rotor heat & fade simulation (off,
+                                                         // carbon_ceramic, cast_iron, heavy_heat_soak)
+    BrakeFadeFeedbackMode brake_fade_feedback =
+        BrakeFadeFeedbackMode::SlowPulse;  // left-trigger brake-fade pattern (off, three_burst, slow_pulse,
+                                           // timed_pulse)
+    bool rear_wheel_steering = false;      // speed-sensitive rear-wheel steering (4WS) on supported cars (MIT DriveLab)
     LaunchMode launch_control = LaunchMode::Off;             // off, classic, sport, aggressive
     LaunchTrigger launch_trigger = LaunchTrigger::BrakeGas;  // brake_gas (LT+RT) or handbrake_gas (A+RT)
     float launch_rpm_pct = 0.55f;                            // 0.30..0.90 adaptive % of vehicle redline

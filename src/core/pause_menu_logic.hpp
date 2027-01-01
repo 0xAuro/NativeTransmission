@@ -57,6 +57,7 @@ enum class PauseRow : std::size_t {
     RealWorldTunes,
     TyreHeat,
     BrakeHeatFade,
+    BrakeFadeFeedback,
     RearWheelSteering,
     LaunchControl,
     LaunchTriggerRow,

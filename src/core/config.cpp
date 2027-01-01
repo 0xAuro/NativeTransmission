@@ -442,6 +442,22 @@ KeyMatch apply_drivetrain_enum_key(Config& cfg, std::string_view key, std::strin
         };
         return parse_enum_table(cfg.brake_heat_fade, v, kMap);
     }
+    if (key == "brake_fade_feedback") {
+        static constexpr std::pair<std::string_view, BrakeFadeFeedbackMode> kMap[] = {
+            {"off", BrakeFadeFeedbackMode::Off},
+            {"false", BrakeFadeFeedbackMode::Off},
+            {"0", BrakeFadeFeedbackMode::Off},
+            {"three_burst", BrakeFadeFeedbackMode::ThreeBurst},
+            {"3_burst", BrakeFadeFeedbackMode::ThreeBurst},
+            {"burst", BrakeFadeFeedbackMode::ThreeBurst},
+            {"slow_pulse", BrakeFadeFeedbackMode::SlowPulse},
+            {"true", BrakeFadeFeedbackMode::SlowPulse},
+            {"1", BrakeFadeFeedbackMode::SlowPulse},
+            {"timed_pulse", BrakeFadeFeedbackMode::TimedPulse},
+            {"timed", BrakeFadeFeedbackMode::TimedPulse},
+        };
+        return parse_enum_table(cfg.brake_fade_feedback, v, kMap);
+    }
     if (key == "auto_hold_gear") {
         static constexpr std::pair<std::string_view, bool> kMap[] = {
             {"off", false},      {"false", false}, {"0", false},        {"no", false},        {"on", true},
@@ -766,6 +782,9 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "heavy_heat_soak.\n"
      "; Drives the native glowing disc rotors from mass, speed, and airflow cooling; Native Auto stays vanilla.\n"
      "brake_heat_fade = off"},
+    {"brake_fade_feedback",
+     "; Left-trigger brake-fade vibration pattern: off, three_burst, slow_pulse, or timed_pulse.\n"
+     "brake_fade_feedback = slow_pulse"},
     {"rear_wheel_steering",
      "; Speed-sensitive rear-wheel steering (4WS) on 10 supported performance vehicles (MIT DriveLab).\n"
      "; Counter-steers at low speed for tight turns and steers in-phase at highway speed for stability.\n"

@@ -1417,9 +1417,11 @@ InVehicle probe(double dt) {
                     s.brake_peak_temp_c.store(0.0f, std::memory_order_relaxed);
                 }
 
-                const TriggerHapticsOut hap =
-                    g_haptics.step(trig_mode, haptics_ok, wheels, eff_gas, eff_brake,
-                                   has_per_wheel ? tcs_out.active : assist.tcs_active, tcs_cap, dt_f, bh_out.judder);
+                const auto brake_fade_fb =
+                    static_cast<BrakeFadeFeedbackMode>(s.live_brake_fade_feedback.load(std::memory_order_relaxed));
+                const TriggerHapticsOut hap = g_haptics.step(trig_mode, haptics_ok, wheels, eff_gas, eff_brake,
+                                                             has_per_wheel ? tcs_out.active : assist.tcs_active,
+                                                             tcs_cap, dt_f, bh_out.judder, brake_fade_fb);
                 s.haptic_left_trigger.store(hap.left_trigger);
                 s.haptic_right_trigger.store(hap.right_trigger);
                 // Never zero kPedalGasKey during manual shift_cut: shift torque cut runs on the

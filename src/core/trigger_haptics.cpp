@@ -199,9 +199,66 @@ float LeftBrakeFeedbackState::step(const WheelSpeeds& wheels, float brake, float
     return strength * (kLeftGap + (1.0f - kLeftGap) * swell);
 }
 
+namespace {
+
+struct BrakeFadePulseOut {
+    float amplitude = 0.0f;
+    bool in_peak = false;
+    bool pattern_active = false;
+};
+
+float slow_heartbeat_env(double clock_sec) noexcept {
+    // Distinct ~2.4 Hz thick heartbeat-like thump (~140 ms solid poke, ~275 ms clear trough).
+    const auto u = static_cast<float>(std::fmod(clock_sec * 2.4, 1.0));
+    if (u >= 0.34f) return 0.0f;
+    if (u < 0.05f) return u / 0.05f;
+    if (u > 0.29f) return (0.34f - u) / 0.05f;
+    return 1.0f;
+}
+
+float three_burst_env(float press_sec) noexcept {
+    // 3 quick punchy pokes (120 ms on / 100 ms off -> completes at 0.56 s), then silent until release.
+    constexpr float kPeriod = 0.22f;
+    constexpr float kOnSec = 0.12f;
+    if (press_sec < 0.0f || press_sec >= 3.0f * kPeriod) return 0.0f;
+    const float u = std::fmod(press_sec, kPeriod);
+    if (u >= kOnSec) return 0.0f;
+    if (u < 0.02f) return u / 0.02f;
+    if (u > kOnSec - 0.02f) return (kOnSec - u) / 0.02f;
+    return 1.0f;
+}
+
+BrakeFadePulseOut eval_brake_fade_pulse(BrakeFadeFeedbackMode fb_mode, TriggerFeedbackMode trig_mode, float judder,
+                                        float raw_lt, float press_sec, double clock_sec) noexcept {
+    if (fb_mode == BrakeFadeFeedbackMode::Off) return {};
+    float env = 0.0f;
+    bool active = false;
+    if (fb_mode == BrakeFadeFeedbackMode::ThreeBurst) {
+        active = (press_sec < 0.66f);
+        if (active) env = three_burst_env(press_sec);
+    } else if (fb_mode == BrakeFadeFeedbackMode::TimedPulse) {
+        active = (press_sec < 2.50f);
+        if (active) env = slow_heartbeat_env(clock_sec);
+    } else {
+        active = true;
+        env = slow_heartbeat_env(clock_sec);
+    }
+    if (!active) return {};
+    const float fade_mode_peak = (trig_mode == TriggerFeedbackMode::Strong)
+                                     ? 0.96f
+                                     : ((trig_mode == TriggerFeedbackMode::Realistic) ? 0.66f : 0.34f);
+    const float pedal = std::clamp((raw_lt - 0.15f) / 0.85f, 0.0f, 1.0f);
+    const float intensity = std::clamp(judder, 0.0f, 1.0f);
+    const float amp = fade_mode_peak * (0.45f + 0.55f * intensity) * pedal * env;
+    return {amp, env > 0.05f, true};
+}
+
+}  // namespace
+
 TriggerHapticsOut TriggerHapticsController::step(TriggerFeedbackMode mode, bool permitted, const WheelSpeeds& wheels,
                                                  float raw_rt, float raw_lt, bool tcs_active, float tcs_scale,
-                                                 float dt_sec, float brake_fade_judder) noexcept {
+                                                 float dt_sec, float brake_fade_judder,
+                                                 BrakeFadeFeedbackMode brake_fade_fb) noexcept {
     if (mode == TriggerFeedbackMode::Off || !permitted || !std::isfinite(dt_sec) || dt_sec <= 0.0f || dt_sec > 0.2f) {
         reset();
         return {};
@@ -213,27 +270,17 @@ TriggerHapticsOut TriggerHapticsController::step(TriggerFeedbackMode mode, bool 
         right = tcs_intervention_beat(right, tcs_scale, clock_sec);
     }
     float left_out = std::clamp(left_brake.step(wheels, raw_lt, dt_sec, true) * gain, 0.0f, 0.60f);
-    if (std::isfinite(brake_fade_judder) && brake_fade_judder > 0.02f && std::isfinite(raw_lt) && raw_lt > 0.15f) {
-        // Distinct ~2.4 Hz thick heartbeat-like thump (~140 ms solid poke, ~275 ms clear trough)
-        // on the left trigger so the driver unmistakably feels deteriorated brake fade under the finger.
-        const auto u = static_cast<float>(std::fmod(clock_sec * 2.4, 1.0));
-        float env = 0.0f;
-        if (u < 0.34f) {
-            if (u < 0.05f) {
-                env = u / 0.05f;
-            } else if (u > 0.29f) {
-                env = (0.34f - u) / 0.05f;
-            } else {
-                env = 1.0f;
-            }
+    const bool fade_braking = std::isfinite(brake_fade_judder) && brake_fade_judder > 0.02f && std::isfinite(raw_lt) &&
+                              raw_lt > 0.15f && brake_fade_fb != BrakeFadeFeedbackMode::Off;
+    if (fade_braking) {
+        const BrakeFadePulseOut fp =
+            eval_brake_fade_pulse(brake_fade_fb, mode, brake_fade_judder, raw_lt, fade_press_sec, clock_sec);
+        fade_press_sec += dt_sec;
+        if (fp.pattern_active) {
+            left_out = fp.in_peak ? std::max(left_out, fp.amplitude) : (left_out * 0.35f);
         }
-        const float fade_mode_peak =
-            (mode == TriggerFeedbackMode::Strong) ? 0.96f : ((mode == TriggerFeedbackMode::Realistic) ? 0.66f : 0.34f);
-        const float pedal = std::clamp((raw_lt - 0.15f) / 0.85f, 0.0f, 1.0f);
-        const float intensity = std::clamp(brake_fade_judder, 0.0f, 1.0f);
-        const float fade_pulse = fade_mode_peak * (0.45f + 0.55f * intensity) * pedal * env;
-        // During active fade, let the crisp heartbeat trough breathe cleanly so each poke stands out.
-        left_out = (env > 0.05f) ? std::max(left_out, fade_pulse) : (left_out * 0.35f);
+    } else {
+        fade_press_sec = 0.0f;
     }
     return {std::clamp(left_out, 0.0f, 1.0f), std::clamp(right * gain, 0.0f, 0.60f)};
 }

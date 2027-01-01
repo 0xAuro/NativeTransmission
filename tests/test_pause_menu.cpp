@@ -376,6 +376,7 @@ TEST_CASE("BurbleMaxPops is exposed under OverrunBurble and every PauseRow enum 
     Config all_on;
     all_on.idle_creep = true;
     all_on.engine_braking = EngineBrakeMode::Realistic;
+    all_on.brake_heat_fade = BrakeFadeMode::Realistic;
     all_on.shift_throttle_cut = true;
     all_on.launch_control = LaunchMode::Aggressive;
     all_on.exhaust_pops = true;
