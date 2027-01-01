@@ -411,6 +411,14 @@ struct SharedState {
     std::atomic<bool> live_auto_downshift_first{true};
     std::atomic<bool> live_reverse_lockout_moving{true};
     std::atomic<bool> live_hud_speedometer{true};
+    std::atomic<std::uint8_t> live_hud_theme{0};
+    std::atomic<std::uint8_t> live_hud_accent_color{0};
+    std::atomic<std::uint8_t> live_hud_needle_color{1};
+    std::atomic<std::uint8_t> live_hud_text_color{1};
+    std::atomic<std::uint8_t> live_hud_font{0};
+    std::atomic<bool> live_hud_status_badges{true};
+    std::atomic<std::uint8_t> live_hud_badge_style{0};
+    std::atomic<std::uint8_t> live_hud_badge_color{0};
     AtomicFloat live_hud_widget_scale;
     AtomicFloat live_hud_speed_x;
     AtomicFloat live_hud_speed_y;
@@ -420,6 +428,8 @@ struct SharedState {
     AtomicFloat live_hud_shift_light_y;
     AtomicFloat live_hud_pedals_x;
     AtomicFloat live_hud_pedals_y;
+    AtomicFloat live_hud_badges_x;
+    AtomicFloat live_hud_badges_y;
     AtomicFloat live_hud_boost_x;
     AtomicFloat live_hud_boost_y;
     AtomicFloat live_hud_fuel_x;
@@ -439,6 +449,7 @@ struct SharedState {
     AtomicFloat live_hud_speed_unit_scale;
     AtomicFloat live_hud_shift_light_scale;
     AtomicFloat live_hud_pedals_scale;
+    AtomicFloat live_hud_badges_scale;
     AtomicFloat live_hud_boost_scale;
     AtomicFloat live_hud_fuel_scale;
     AtomicFloat live_hud_preview_scale;

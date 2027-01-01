@@ -4,6 +4,7 @@
 
 #include "core/hud.hpp"
 #include "core/hud_layout.hpp"
+#include "core/telemetry_export.hpp"
 
 using namespace mt;
 
@@ -181,4 +182,77 @@ TEST_CASE("hud_layout scales each HUD element independently without altering oth
     CHECK(scaled.boost.h == doctest::Approx(base.boost.h));
     CHECK(scaled.pedals.w == doctest::Approx(base.pedals.w));
     CHECK(scaled.pedals.h == doctest::Approx(base.pedals.h));
+}
+
+TEST_CASE("hud_layout scales and places status badge strip independently") {
+    Config base_cfg;
+    const HudLayout base = compute_hud_layout(1920.0f, 1080.0f, base_cfg, true, true, true, true, true, true, true);
+    CHECK(base.badges.w > 0.0f);
+    CHECK(base.badges.h > 0.0f);
+
+    Config custom_cfg;
+    custom_cfg.hud_badges_x = 50.0f;
+    custom_cfg.hud_badges_y = 20.0f;
+    custom_cfg.hud_badges_scale = 1.5f;
+    const HudLayout custom = compute_hud_layout(1920.0f, 1080.0f, custom_cfg, true, true, true, true, true, true, true);
+    CHECK(custom.badges.w == doctest::Approx(base.badges.w * 1.5f));
+    CHECK(custom.badges.h == doctest::Approx(base.badges.h * 1.5f));
+    CHECK(custom.badges.x == doctest::Approx(960.0f));
+    CHECK(custom.badges.y == doctest::Approx(216.0f));
+
+    // Color & font helpers
+    const HudRgb match_cyan = hud_badge_rgb(0u, 2u);
+    const HudRgb direct_cyan = hud_color_rgb(2u);
+    CHECK(match_cyan.r == doctest::Approx(direct_cyan.r));
+    CHECK(match_cyan.g == doctest::Approx(direct_cyan.g));
+    CHECK(match_cyan.b == doctest::Approx(direct_cyan.b));
+    CHECK(hud_font_relative_path(1u) == "NativeTransmission/font_modern.ttf");
+    CHECK(hud_font_relative_path(4u) == "NativeTransmission/gauge.ttf");
+}
+
+TEST_CASE("build_telemetry_v1 exports gear, assist flags, and drivetrain state cleanly") {
+    // Out of vehicle -> INT32_MIN gear and zero flags.
+    TelemetrySnapshotInput empty{};
+    const NtTelemetryV1 off = build_telemetry_v1(empty);
+    CHECK(off.size == sizeof(NtTelemetryV1));
+    CHECK(off.abi_version == 1u);
+    CHECK(off.gear == (-2147483647 - 1));
+    CHECK(off.assist_flags == 0u);
+    CHECK(off.state_flags == 0u);
+
+    // Active Manual driving with ABS-CBC, TCS, Launch Ready, and Brake Fade.
+    TelemetrySnapshotInput in{};
+    in.in_vehicle = true;
+    in.is_driver = true;
+    in.probe_fresh = true;
+    in.driving = true;
+    in.drive_mode = DriveMode::Manual;
+    in.raw_gear = 2;
+    in.abs_active = true;
+    in.abs_cbc_active = true;
+    in.tcs_active = true;
+    in.launch_staged = true;
+    in.launch_ready = true;
+    in.brake_hot_active = true;
+    in.brake_fade_active = true;
+    in.rpm = 5400.0f;
+    in.top_rpm = 8000.0f;
+    in.brake_peak_temp_c = 680.0f;
+    in.driven_wheel_slip = 0.24f;
+
+    const NtTelemetryV1 out = build_telemetry_v1(in);
+    CHECK(out.gear == 2);
+    CHECK(out.drive_mode == static_cast<std::uint32_t>(DriveMode::Manual));
+    CHECK((out.assist_flags & NT_ASSIST_ABS) != 0u);
+    CHECK((out.assist_flags & NT_ASSIST_ABS_CBC) != 0u);
+    CHECK((out.assist_flags & NT_ASSIST_TCS) != 0u);
+    CHECK((out.assist_flags & NT_ASSIST_LAUNCH_STAGED) != 0u);
+    CHECK((out.assist_flags & NT_ASSIST_LAUNCH_READY) != 0u);
+    CHECK((out.assist_flags & NT_ASSIST_BRAKE_HOT) != 0u);
+    CHECK((out.assist_flags & NT_ASSIST_BRAKE_FADE) != 0u);
+    CHECK((out.assist_flags & NT_ASSIST_ESC) == 0u);
+    CHECK((out.state_flags & NT_STATE_DRIVING) != 0u);
+    CHECK((out.state_flags & NT_STATE_MANUAL) != 0u);
+    CHECK(out.rpm == doctest::Approx(5400.0f));
+    CHECK(out.brake_peak_temp_c == doctest::Approx(680.0f));
 }

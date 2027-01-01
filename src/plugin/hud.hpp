@@ -31,6 +31,7 @@ enum class HudLayoutHighlight : std::uint8_t {
     SpeedUnit,
     ShiftLight,
     Pedals,
+    Badges,
     Boost,
     Fuel,
     Preview,

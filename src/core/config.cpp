@@ -97,6 +97,7 @@ KeyMatch apply_bool_key(Config& cfg, std::string_view key, std::string_view valu
         {"power_slide_protection", &Config::power_slide_protection},
         {"jake_brake", &Config::jake_brake},
         {"hud_speedometer", &Config::hud_speedometer},
+        {"hud_status_badges", &Config::hud_status_badges},
         {"hud_passenger_mode", &Config::hud_passenger_mode},
         {"hud_boost_gauge", &Config::hud_boost_gauge},
         {"hud_fuel_gauge", &Config::hud_fuel_gauge},
@@ -206,6 +207,8 @@ KeyMatch apply_widget_pos_key(Config& cfg, std::string_view key, std::string_vie
         {"hud_shift_light_y", &Config::hud_shift_light_y},
         {"hud_pedals_x", &Config::hud_pedals_x},
         {"hud_pedals_y", &Config::hud_pedals_y},
+        {"hud_badges_x", &Config::hud_badges_x},
+        {"hud_badges_y", &Config::hud_badges_y},
         {"hud_boost_x", &Config::hud_boost_x},
         {"hud_boost_y", &Config::hud_boost_y},
         {"hud_fuel_x", &Config::hud_fuel_x},
@@ -239,6 +242,7 @@ KeyMatch apply_widget_pos_key(Config& cfg, std::string_view key, std::string_vie
         {"hud_speed_unit_scale", &Config::hud_speed_unit_scale},
         {"hud_shift_light_scale", &Config::hud_shift_light_scale},
         {"hud_pedals_scale", &Config::hud_pedals_scale},
+        {"hud_badges_scale", &Config::hud_badges_scale},
         {"hud_boost_scale", &Config::hud_boost_scale},
         {"hud_fuel_scale", &Config::hud_fuel_scale},
         {"hud_preview_scale", &Config::hud_preview_scale},
@@ -591,6 +595,57 @@ KeyMatch apply_misc_enum_key(Config& cfg, std::string_view key, std::string_view
     return KeyMatch::NotMatched;
 }
 
+KeyMatch apply_hud_enum_key(Config& cfg, std::string_view key, std::string_view v) {
+    if (key == "hud_theme") {
+        static constexpr std::pair<std::string_view, HudTheme> kMap[] = {
+            {"classic", HudTheme::Classic},
+            {"modern", HudTheme::Modern},
+            {"minimal", HudTheme::Minimal},
+        };
+        return parse_enum_table(cfg.hud_theme, v, kMap);
+    }
+    if (key == "hud_accent_color" || key == "hud_needle_color" || key == "hud_text_color") {
+        static constexpr std::pair<std::string_view, HudColorPreset> kMap[] = {
+            {"pink", HudColorPreset::Pink},   {"white", HudColorPreset::White}, {"cyan", HudColorPreset::Cyan},
+            {"red", HudColorPreset::Red},     {"amber", HudColorPreset::Amber}, {"orange", HudColorPreset::Amber},
+            {"green", HudColorPreset::Green}, {"blue", HudColorPreset::Blue},   {"purple", HudColorPreset::Purple},
+        };
+        auto& dst = (key == "hud_accent_color")
+                        ? cfg.hud_accent_color
+                        : ((key == "hud_needle_color") ? cfg.hud_needle_color : cfg.hud_text_color);
+        return parse_enum_table(dst, v, kMap);
+    }
+    if (key == "hud_badge_color") {
+        static constexpr std::pair<std::string_view, HudBadgeColorPreset> kMap[] = {
+            {"match_accent", HudBadgeColorPreset::MatchAccent},
+            {"accent", HudBadgeColorPreset::MatchAccent},
+            {"pink", HudBadgeColorPreset::Pink},
+            {"white", HudBadgeColorPreset::White},
+            {"cyan", HudBadgeColorPreset::Cyan},
+            {"amber", HudBadgeColorPreset::Amber},
+            {"orange", HudBadgeColorPreset::Amber},
+            {"red", HudBadgeColorPreset::Red},
+            {"green", HudBadgeColorPreset::Green},
+        };
+        return parse_enum_table(cfg.hud_badge_color, v, kMap);
+    }
+    if (key == "hud_badge_style") {
+        static constexpr std::pair<std::string_view, HudBadgeStyle> kMap[] = {
+            {"text", HudBadgeStyle::Text},
+            {"pills", HudBadgeStyle::Pills},
+        };
+        return parse_enum_table(cfg.hud_badge_style, v, kMap);
+    }
+    if (key == "hud_font") {
+        static constexpr std::pair<std::string_view, HudFontPreset> kMap[] = {
+            {"classic", HudFontPreset::Classic}, {"modern", HudFontPreset::Modern}, {"digital", HudFontPreset::Digital},
+            {"bold", HudFontPreset::Bold},       {"custom", HudFontPreset::Custom},
+        };
+        return parse_enum_table(cfg.hud_font, v, kMap);
+    }
+    return KeyMatch::NotMatched;
+}
+
 KeyMatch apply_config_key(Config& cfg, std::string_view key, std::string_view value) {
     if (const auto m = apply_bool_key(cfg, key, value); m != KeyMatch::NotMatched) return m;
     if (const auto m = apply_float_key(cfg, key, value); m != KeyMatch::NotMatched) return m;
@@ -599,6 +654,7 @@ KeyMatch apply_config_key(Config& cfg, std::string_view key, std::string_view va
     if (const auto m = apply_binding_key(cfg, key, value); m != KeyMatch::NotMatched) return m;
     const auto v = lower(value);
     if (const auto m = apply_drivetrain_enum_key(cfg, key, v); m != KeyMatch::NotMatched) return m;
+    if (const auto m = apply_hud_enum_key(cfg, key, v); m != KeyMatch::NotMatched) return m;
     return apply_misc_enum_key(cfg, key, v);
 }
 
@@ -928,6 +984,12 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"hud_pedals_y",
      "; Custom Y position (% of screen height, 0..100) for Pedal Bars, or auto.\n"
      "hud_pedals_y = auto"},
+    {"hud_badges_x",
+     "; Custom X position (% of screen width, 0..100) for Status Badge Strip, or auto.\n"
+     "hud_badges_x = auto"},
+    {"hud_badges_y",
+     "; Custom Y position (% of screen height, 0..100) for Status Badge Strip, or auto.\n"
+     "hud_badges_y = auto"},
     {"hud_boost_x",
      "; Custom X position (% of screen width, 0..100) for Boost Gauge, or auto.\n"
      "hud_boost_x = auto"},
@@ -985,6 +1047,9 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"hud_pedals_scale",
      "; Individual scale multiplier (0.50..2.50) for Live Pedal Bars.\n"
      "hud_pedals_scale = 1.00"},
+    {"hud_badges_scale",
+     "; Individual scale multiplier (0.50..2.50) for Status Badge Strip.\n"
+     "hud_badges_scale = 1.00"},
     {"hud_boost_scale",
      "; Individual scale multiplier (0.50..2.50) for Boost Gauge.\n"
      "hud_boost_scale = 1.00"},
@@ -1009,6 +1074,31 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"hud_passenger_mode",
      "; Show the HUD gauge when riding as a passenger (false hides it).\n"
      "hud_passenger_mode = false"},
+    {"hud_theme",
+     "; HUD visual theme: classic (circular dial), modern (arc cluster), or minimal (compact bar).\n"
+     "hud_theme = classic"},
+    {"hud_accent_color",
+     "; HUD accent color: pink, white, cyan, red, amber, green, blue, or purple.\n"
+     "hud_accent_color = pink"},
+    {"hud_needle_color",
+     "; Tachometer needle / RPM bar color: pink, white, cyan, red, amber, green, blue, or purple.\n"
+     "hud_needle_color = white"},
+    {"hud_text_color",
+     "; Primary speedometer & dial text color: pink, white, cyan, red, amber, green, blue, or purple.\n"
+     "hud_text_color = white"},
+    {"hud_font",
+     "; HUD font style: classic (Segoe UI Italic), modern (Bahnschrift), digital (Consolas), bold (Arial Black), or "
+     "custom.\n"
+     "hud_font = classic"},
+    {"hud_status_badges",
+     "; Show active assist, Launch Control, Burnout, and Brake Fade status badge strip.\n"
+     "hud_status_badges = true"},
+    {"hud_badge_style",
+     "; Status badge strip presentation: text or pills.\n"
+     "hud_badge_style = text"},
+    {"hud_badge_color",
+     "; Status badge color: match_accent, pink, white, cyan, amber, red, or green.\n"
+     "hud_badge_color = match_accent"},
     {"hud_boost_gauge",
      "; Show turbo boost gauge widget.\n"
      "hud_boost_gauge = false"},

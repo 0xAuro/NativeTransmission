@@ -635,6 +635,38 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Startup Gauge", "STARTUP GAUGE MODE",
       "Default gauge phase on launch: Verbose (full dial), Minimal (gear), or Off.",
       "Hold D-Pad Down + B (or 0 on keyboard) to cycle anytime.", "", false, false, true}},
+    {PauseRow::HudThemeRow,
+     {"HUD Design", "HUD VISUAL DESIGN",
+      "Choose Classic (circular dial), Modern (glowing arc cluster), or Minimal (compact bar).",
+      "Updates live in the HUD preview below.", "APPEARANCE", false, false, true}},
+    {PauseRow::HudAccentColorRow,
+     {"Accent Color", "HUD ACCENT COLOR",
+      "Accent color for unit labels, modern bezel highlights, and active indicators.",
+      "Choose from Pink, White, Cyan, Red, Amber, Green, Blue, or Purple.", "", false, false, true}},
+    {PauseRow::HudNeedleColorRow,
+     {"Needle & RPM Color", "NEEDLE & RPM BAR COLOR",
+      "Color for the Classic needle, Modern RPM arc, and Minimal RPM progress bar.",
+      "Redzone always highlights in red as you approach the rev limiter.", "", false, false, true}},
+    {PauseRow::HudTextColorRow,
+     {"Primary Text Color", "SPEEDOMETER & DIAL TEXT COLOR",
+      "Color for speedometer digits and dial markings across all HUD designs.",
+      "Updates live in the HUD preview below.", "", false, false, true}},
+    {PauseRow::HudFontRow,
+     {"HUD Font", "HUD FONT STYLE",
+      "Classic (Segoe UI Italic), Modern (Bahnschrift), Digital (Consolas), Bold (Arial Black), or Custom.",
+      "Custom uses scripts/NativeTransmission/gauge.ttf if you drop in your own font.", "", false, false, true}},
+    {PauseRow::HudStatusBadges,
+     {"Status Badge Strip", "ASSIST & STATUS BADGE STRIP",
+      "Shows active ABS, ABS-CBC, TCS, ESC, Launch Control, Burnout, and Brake Fade alerts.",
+      "Customize position and size under HUD Layout.", "STATUS BADGES", false, true, false}},
+    {PauseRow::HudBadgeStyleRow,
+     {"Status Badge Style", "STATUS BADGE PRESENTATION",
+      "Text draws clean floating labels; Pills draws dark-tinted rounded chips per active alert.",
+      "Updates live in the HUD preview below.", "", false, false, true, true}},
+    {PauseRow::HudBadgeColorRow,
+     {"Status Badge Color", "STATUS BADGE COLOR",
+      "Color for active assist and status badges (Match Accent follows your HUD Accent Color).",
+      "Updates live in the HUD preview below.", "", false, false, true, true}},
     {PauseRow::HudSpeedometer,
      {"Show Speedometer", "SHOW SPEEDOMETER", "Displays road speed and unit beside the RPM dial.",
       "Turn Off to hide speed while keeping RPM and gear if you use another speedometer mod.", "", false, true, false}},
@@ -756,6 +788,18 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Pedal Bars Y", "PEDAL BARS Y (PIXELS)",
       "Vertical position in pixels (0 px to bottom edge), clamped inside window.",
       "D-Pad Left/Right steps 10 px; Hold A + D-Pad Left/Right steps 50 px.", "", false, false, true, true}},
+    {PauseRow::PosBadgesMode,
+     {"Status Badges Placement", "STATUS BADGE STRIP PLACEMENT",
+      "Auto centers the status badge strip below the dial; Custom unlocks free X/Y placement.",
+      "Switch to Custom to place active assist badges anywhere on screen.", "STATUS BADGES", false, false, true}},
+    {PauseRow::PosBadgesX,
+     {"Status Badges X", "STATUS BADGES X (PIXELS)",
+      "Horizontal position of the status badge strip in pixels, clamped inside window.",
+      "D-Pad Left/Right steps 10 px; Hold A + D-Pad Left/Right steps 50 px.", "", false, false, true, true}},
+    {PauseRow::PosBadgesY,
+     {"Status Badges Y", "STATUS BADGES Y (PIXELS)",
+      "Vertical position of the status badge strip in pixels, clamped inside window.",
+      "D-Pad Left/Right steps 10 px; Hold A + D-Pad Left/Right steps 50 px.", "", false, false, true, true}},
     {PauseRow::PosBoostMode,
      {"Boost Gauge Placement", "BOOST GAUGE PLACEMENT",
       "Auto stacks Boost Gauge beside the dial; Custom unlocks free X/Y placement.",
@@ -849,6 +893,10 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::PosPedalsScale,
      {"Pedal Bars Size", "PEDAL BARS SIZE",
       "Independently scales the live throttle, brake, and clutch bars (0.50x to 2.50x).",
+      "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
+    {PauseRow::PosBadgesScale,
+     {"Status Badges Size", "STATUS BADGE STRIP SIZE",
+      "Independently scales the active assist and status badge strip (0.50x to 2.50x).",
       "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
     {PauseRow::PosBoostScale,
      {"Boost Gauge Size", "BOOST GAUGE SIZE", "Independently scales the Boost Gauge card (0.50x to 2.50x).",
@@ -978,6 +1026,8 @@ bool is_pixel_stepper_row(PauseRow row) {
         case PauseRow::PosShiftLightY:
         case PauseRow::PosPedalsX:
         case PauseRow::PosPedalsY:
+        case PauseRow::PosBadgesX:
+        case PauseRow::PosBadgesY:
         case PauseRow::PosBoostX:
         case PauseRow::PosBoostY:
         case PauseRow::PosFuelX:
@@ -1048,6 +1098,8 @@ constexpr WidgetPosDescriptor kWidgetPosTable[] = {
      &Config::hud_shift_light_x, &Config::hud_shift_light_y, &HudLayout::shift_light, 10.0f},
     {PauseRow::PosPedalsMode, PauseRow::PosPedalsX, PauseRow::PosPedalsY, PauseRow::PosPedalsScale,
      &Config::hud_pedals_x, &Config::hud_pedals_y, &HudLayout::pedals, 12.0f},
+    {PauseRow::PosBadgesMode, PauseRow::PosBadgesX, PauseRow::PosBadgesY, PauseRow::PosBadgesScale,
+     &Config::hud_badges_x, &Config::hud_badges_y, &HudLayout::badges, 8.0f},
     {PauseRow::PosBoostMode, PauseRow::PosBoostX, PauseRow::PosBoostY, PauseRow::PosBoostScale, &Config::hud_boost_x,
      &Config::hud_boost_y, &HudLayout::boost, 16.0f},
     {PauseRow::PosFuelMode, PauseRow::PosFuelX, PauseRow::PosFuelY, PauseRow::PosFuelScale, &Config::hud_fuel_x,
@@ -1076,6 +1128,7 @@ constexpr WidgetScaleDescriptor kWidgetScaleTable[] = {
     {PauseRow::PosSpeedUnitScale, &Config::hud_speed_unit_scale, "hud_speed_unit_scale"},
     {PauseRow::PosShiftLightScale, &Config::hud_shift_light_scale, "hud_shift_light_scale"},
     {PauseRow::PosPedalsScale, &Config::hud_pedals_scale, "hud_pedals_scale"},
+    {PauseRow::PosBadgesScale, &Config::hud_badges_scale, "hud_badges_scale"},
     {PauseRow::PosBoostScale, &Config::hud_boost_scale, "hud_boost_scale"},
     {PauseRow::PosFuelScale, &Config::hud_fuel_scale, "hud_fuel_scale"},
     {PauseRow::PosPreviewScale, &Config::hud_preview_scale, "hud_preview_scale"},
@@ -1125,6 +1178,7 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::PlaneThrottleHold, &Config::plane_throttle_hold},
     {PauseRow::KbSoftThrottle, &Config::kb_soft_throttle},
     {PauseRow::HudSpeedometer, &Config::hud_speedometer},
+    {PauseRow::HudStatusBadges, &Config::hud_status_badges},
     {PauseRow::HudPassengerMode, &Config::hud_passenger_mode},
     {PauseRow::HudBoostGauge, &Config::hud_boost_gauge},
     {PauseRow::HudFuelGauge, &Config::hud_fuel_gauge},
@@ -1171,6 +1225,7 @@ constexpr FloatSliderRowBinding kFloatSliderRows[] = {
     {PauseRow::PosSpeedUnitScale, &Config::hud_speed_unit_scale, 0.05f, 0.50f, 2.50f},
     {PauseRow::PosShiftLightScale, &Config::hud_shift_light_scale, 0.05f, 0.50f, 2.50f},
     {PauseRow::PosPedalsScale, &Config::hud_pedals_scale, 0.05f, 0.50f, 2.50f},
+    {PauseRow::PosBadgesScale, &Config::hud_badges_scale, 0.05f, 0.50f, 2.50f},
     {PauseRow::PosBoostScale, &Config::hud_boost_scale, 0.05f, 0.50f, 2.50f},
     {PauseRow::PosFuelScale, &Config::hud_fuel_scale, 0.05f, 0.50f, 2.50f},
     {PauseRow::PosPreviewScale, &Config::hud_preview_scale, 0.05f, 0.50f, 2.50f},
@@ -1274,9 +1329,15 @@ void append_exhaust_rows(const Config& cfg, std::vector<PauseRow>& rows) {
 
 void append_hud_and_system_rows(PauseTab tab, const Config& cfg, std::vector<PauseRow>& rows) {
     if (tab == PauseTab::HudGauges) {
-        rows.insert(rows.end(), {PauseRow::SpeedUnit, PauseRow::HudStartMode, PauseRow::HudSpeedometer,
-                                 PauseRow::HudSize, PauseRow::HudWidgetScale, PauseRow::HudPassengerMode,
-                                 PauseRow::HudBoostGauge, PauseRow::HudFuelGauge});
+        rows.insert(rows.end(), {PauseRow::SpeedUnit, PauseRow::HudStartMode, PauseRow::HudThemeRow,
+                                 PauseRow::HudAccentColorRow, PauseRow::HudNeedleColorRow, PauseRow::HudTextColorRow,
+                                 PauseRow::HudFontRow, PauseRow::HudStatusBadges});
+        if (cfg.hud_status_badges) {
+            rows.push_back(PauseRow::HudBadgeStyleRow);
+            rows.push_back(PauseRow::HudBadgeColorRow);
+        }
+        rows.insert(rows.end(), {PauseRow::HudSpeedometer, PauseRow::HudSize, PauseRow::HudWidgetScale,
+                                 PauseRow::HudPassengerMode, PauseRow::HudBoostGauge, PauseRow::HudFuelGauge});
         if (cfg.hud_fuel_gauge) rows.push_back(PauseRow::HudFuelWarnPct);
         rows.push_back(PauseRow::HudEngineSensors);
         if (cfg.hud_engine_sensors) rows.push_back(PauseRow::TempUnitRow);
@@ -1380,9 +1441,37 @@ bool reset_table_pause_row(Config& cfg, PauseRow row, const Config& def) {
     return reset_binding_pause_row(cfg, row, def);
 }
 
+bool reset_hud_style_pause_row(Config& cfg, PauseRow row, const Config& def) {
+    switch (row) {
+        case PauseRow::HudThemeRow:
+            cfg.hud_theme = def.hud_theme;
+            return true;
+        case PauseRow::HudAccentColorRow:
+            cfg.hud_accent_color = def.hud_accent_color;
+            return true;
+        case PauseRow::HudNeedleColorRow:
+            cfg.hud_needle_color = def.hud_needle_color;
+            return true;
+        case PauseRow::HudTextColorRow:
+            cfg.hud_text_color = def.hud_text_color;
+            return true;
+        case PauseRow::HudFontRow:
+            cfg.hud_font = def.hud_font;
+            return true;
+        case PauseRow::HudBadgeStyleRow:
+            cfg.hud_badge_style = def.hud_badge_style;
+            return true;
+        case PauseRow::HudBadgeColorRow:
+            cfg.hud_badge_color = def.hud_badge_color;
+            return true;
+        default:
+            return false;
+    }
+}
+
 bool reset_single_pause_row(Config& cfg, PauseRow row) {
     const Config def{};
-    if (reset_table_pause_row(cfg, row, def)) return true;
+    if (reset_table_pause_row(cfg, row, def) || reset_hud_style_pause_row(cfg, row, def)) return true;
     switch (row) {
         case PauseRow::StartManual:
             cfg.start_mode = def.start_mode;
@@ -1686,6 +1775,27 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
             return true;
         case PauseRow::HudStartMode:
             cfg.hud_start_mode = cycle_enum(cfg.hud_start_mode, dir, 3);
+            return true;
+        case PauseRow::HudThemeRow:
+            cfg.hud_theme = cycle_enum(cfg.hud_theme, dir, 3);
+            return true;
+        case PauseRow::HudAccentColorRow:
+            cfg.hud_accent_color = cycle_enum(cfg.hud_accent_color, dir, 8);
+            return true;
+        case PauseRow::HudNeedleColorRow:
+            cfg.hud_needle_color = cycle_enum(cfg.hud_needle_color, dir, 8);
+            return true;
+        case PauseRow::HudTextColorRow:
+            cfg.hud_text_color = cycle_enum(cfg.hud_text_color, dir, 8);
+            return true;
+        case PauseRow::HudFontRow:
+            cfg.hud_font = cycle_enum(cfg.hud_font, dir, 5);
+            return true;
+        case PauseRow::HudBadgeStyleRow:
+            cfg.hud_badge_style = cycle_enum(cfg.hud_badge_style, dir, 2);
+            return true;
+        case PauseRow::HudBadgeColorRow:
+            cfg.hud_badge_color = cycle_enum(cfg.hud_badge_color, dir, 7);
             return true;
         case PauseRow::TempUnitRow:
             cfg.temp_unit = (cfg.temp_unit == TempUnit::Celsius) ? TempUnit::Fahrenheit : TempUnit::Celsius;
@@ -2167,6 +2277,20 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
             return {cfg.temp_unit == TempUnit::Celsius ? 1u : 2u, 2};
         case PauseRow::HudStartMode:
             return {static_cast<std::size_t>(cfg.hud_start_mode) + 1, 3};
+        case PauseRow::HudThemeRow:
+            return {static_cast<std::size_t>(cfg.hud_theme) + 1, 3};
+        case PauseRow::HudAccentColorRow:
+            return {static_cast<std::size_t>(cfg.hud_accent_color) + 1, 8};
+        case PauseRow::HudNeedleColorRow:
+            return {static_cast<std::size_t>(cfg.hud_needle_color) + 1, 8};
+        case PauseRow::HudTextColorRow:
+            return {static_cast<std::size_t>(cfg.hud_text_color) + 1, 8};
+        case PauseRow::HudFontRow:
+            return {static_cast<std::size_t>(cfg.hud_font) + 1, 5};
+        case PauseRow::HudBadgeStyleRow:
+            return {static_cast<std::size_t>(cfg.hud_badge_style) + 1, 2};
+        case PauseRow::HudBadgeColorRow:
+            return {static_cast<std::size_t>(cfg.hud_badge_color) + 1, 7};
         case PauseRow::InputModeRow:
             return {static_cast<std::size_t>(cfg.input) + 1, 3};
         case PauseRow::PadShiftUp:
@@ -2500,8 +2624,34 @@ std::optional<std::string> format_binding_label(const Config& cfg, PauseRow row,
     }
 }
 
+std::optional<std::string> format_hud_style_label(const Config& cfg, PauseRow row) {
+    static constexpr const char* kThemes[3] = {"Classic", "Modern", "Minimal"};
+    static constexpr const char* kCols[8] = {"Pink", "White", "Cyan", "Red", "Amber", "Green", "Blue", "Purple"};
+    static constexpr const char* kFonts[5] = {"Classic", "Modern", "Digital", "Bold", "Custom"};
+    static constexpr const char* kBCols[7] = {"Match Accent", "Pink", "White", "Cyan", "Amber", "Red", "Green"};
+    switch (row) {
+        case PauseRow::HudThemeRow:
+            return kThemes[std::min<std::size_t>(static_cast<std::size_t>(cfg.hud_theme), 2u)];
+        case PauseRow::HudAccentColorRow:
+            return kCols[std::min<std::size_t>(static_cast<std::size_t>(cfg.hud_accent_color), 7u)];
+        case PauseRow::HudNeedleColorRow:
+            return kCols[std::min<std::size_t>(static_cast<std::size_t>(cfg.hud_needle_color), 7u)];
+        case PauseRow::HudTextColorRow:
+            return kCols[std::min<std::size_t>(static_cast<std::size_t>(cfg.hud_text_color), 7u)];
+        case PauseRow::HudFontRow:
+            return kFonts[std::min<std::size_t>(static_cast<std::size_t>(cfg.hud_font), 4u)];
+        case PauseRow::HudBadgeStyleRow:
+            return cfg.hud_badge_style == HudBadgeStyle::Pills ? "Pills" : "Text";
+        case PauseRow::HudBadgeColorRow:
+            return kBCols[std::min<std::size_t>(static_cast<std::size_t>(cfg.hud_badge_color), 6u)];
+        default:
+            return std::nullopt;
+    }
+}
+
 std::string format_system_label(const Config& cfg, PauseRow row, bool is_gamepad, std::uint8_t gamepad_kind) {
     if (auto bind = format_binding_label(cfg, row, gamepad_kind)) return std::move(*bind);
+    if (auto hud_lbl = format_hud_style_label(cfg, row)) return std::move(*hud_lbl);
     switch (row) {
         case PauseRow::TcsMode:
             return assist_label(cfg.tcs_mode);
@@ -2677,6 +2827,26 @@ void append_hud_and_system_ini_updates(const Config& c, std::vector<std::pair<st
     u.emplace_back("hud_drift_telemetry", ini_bool(c.hud_drift_telemetry));
     u.emplace_back("hud_shift_preview", ini_bool(c.hud_shift_preview));
     u.emplace_back("hud_drag_timers", ini_bool(c.hud_drag_timers));
+    {
+        static constexpr const char* kThemes[3] = {"classic", "modern", "minimal"};
+        static constexpr const char* kCols[8] = {"pink", "white", "cyan", "red", "amber", "green", "blue", "purple"};
+        static constexpr const char* kBCols[7] = {"match_accent", "pink", "white", "cyan", "amber", "red", "green"};
+        static constexpr const char* kFonts[5] = {"classic", "modern", "digital", "bold", "custom"};
+        const auto ti = static_cast<std::size_t>(c.hud_theme);
+        const auto ai = static_cast<std::size_t>(c.hud_accent_color);
+        const auto ni = static_cast<std::size_t>(c.hud_needle_color);
+        const auto xi = static_cast<std::size_t>(c.hud_text_color);
+        const auto fi = static_cast<std::size_t>(c.hud_font);
+        const auto bi = static_cast<std::size_t>(c.hud_badge_color);
+        u.emplace_back("hud_theme", kThemes[ti < 3u ? ti : 0u]);
+        u.emplace_back("hud_accent_color", kCols[ai < 8u ? ai : 0u]);
+        u.emplace_back("hud_needle_color", kCols[ni < 8u ? ni : 1u]);
+        u.emplace_back("hud_text_color", kCols[xi < 8u ? xi : 1u]);
+        u.emplace_back("hud_font", kFonts[fi < 5u ? fi : 0u]);
+        u.emplace_back("hud_status_badges", ini_bool(c.hud_status_badges));
+        u.emplace_back("hud_badge_style", c.hud_badge_style == HudBadgeStyle::Pills ? "pills" : "text");
+        u.emplace_back("hud_badge_color", kBCols[bi < 7u ? bi : 0u]);
+    }
     u.emplace_back("speed_unit", c.speed_unit == SpeedUnit::Mph ? "mph" : "kmh");
     u.emplace_back("auto_brake_lights", ini_bool(c.auto_brake_lights));
     u.emplace_back("idle_creep", ini_bool(c.idle_creep));
@@ -2711,6 +2881,7 @@ void append_pos_and_binding_ini_updates(const Config& c, std::vector<std::pair<s
         {"hud_speed_unit_x", "hud_speed_unit_y", &Config::hud_speed_unit_x, &Config::hud_speed_unit_y},
         {"hud_shift_light_x", "hud_shift_light_y", &Config::hud_shift_light_x, &Config::hud_shift_light_y},
         {"hud_pedals_x", "hud_pedals_y", &Config::hud_pedals_x, &Config::hud_pedals_y},
+        {"hud_badges_x", "hud_badges_y", &Config::hud_badges_x, &Config::hud_badges_y},
         {"hud_boost_x", "hud_boost_y", &Config::hud_boost_x, &Config::hud_boost_y},
         {"hud_fuel_x", "hud_fuel_y", &Config::hud_fuel_x, &Config::hud_fuel_y},
         {"hud_preview_x", "hud_preview_y", &Config::hud_preview_x, &Config::hud_preview_y},

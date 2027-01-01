@@ -16,6 +16,7 @@
 #include "core/config.hpp"
 #include "core/game_facts.hpp"
 #include "core/pause_menu_logic.hpp"
+#include "core/telemetry_export.hpp"
 #include "plugin/game_prompt.hpp"
 #include "plugin/gearbox_hook.hpp"
 #include "plugin/host_log.hpp"
@@ -327,6 +328,49 @@ extern "C" __declspec(dllexport) std::int32_t VISE_CALL NativeTransmission_GetDr
     return mt::resolve_display_gear(
         dmode, s.driving(now), s.parked.load(std::memory_order_relaxed), s.in_reverse.load(std::memory_order_relaxed),
         s.neutral_gear.load(std::memory_order_relaxed), s.gear.load(std::memory_order_relaxed));
+}
+
+// For partner HUDs and companion mods (e.g. DriveLab, Drive HUD): versioned C ABI snapshot
+// of gear, drive mode, active assist badges (ABS, ABS-CBC, TCS, ESC, Drift, Burnout, Launch
+// Control, Brake Hot/Fade, Jake Brake, Soft Throttle), drivetrain state, RPM, and peak brake
+// temperature. Caller sets `out->size = sizeof(NtTelemetryV1)`. Returns 1 on success, 0 on error.
+extern "C" __declspec(dllexport) std::int32_t VISE_CALL NativeTransmission_GetTelemetryV1(NtTelemetryV1* out) {
+    if (out == nullptr || out->size < sizeof(NtTelemetryV1)) return 0;
+    const mt::SharedState& s = mt::plugin::shared();
+    const std::uint64_t now = mt::plugin::now_ms();
+    constexpr auto kR = std::memory_order_relaxed;
+    mt::TelemetrySnapshotInput in{};
+    in.in_vehicle = (s.vehicle() == mt::InVehicle::Yes);
+    in.is_driver = s.is_driver.load(kR);
+    in.probe_fresh = s.hud_probe_fresh(now);
+    in.driving = s.driving(now);
+    in.drive_mode = s.input_ready.load(kR) ? s.current_drive_mode() : mt::DriveMode::Stock;
+    in.raw_gear = s.gear.load(kR);
+    in.parked = s.parked.load(kR);
+    in.in_reverse = s.in_reverse.load(kR);
+    in.neutral = s.neutral_gear.load(kR);
+    in.sport = s.sport_active.load(kR);
+    in.clutch = s.clutch.load(kR);
+    in.temp_manual = s.temp_manual_gear.load(kR) > 0;
+    in.limiter_cutting = s.limiter_cutting.load(kR);
+    in.abs_active = s.abs_active.load(kR);
+    in.abs_cbc_active = s.abs_cbc_active.load(kR);
+    in.tcs_active = s.tcs_active.load(kR);
+    in.esc_active = s.esc_active.load(kR);
+    in.drift_assist_active = s.drift_assist_active.load(kR);
+    in.burnout_active = s.burnout_active.load(kR);
+    in.launch_staged = s.launch_staged.load(kR);
+    in.launch_ready = s.launch_ready.load(kR);
+    in.brake_hot_active = s.brake_hot_active.load(kR);
+    in.brake_fade_active = s.brake_fade_active.load(kR);
+    in.jake_active = s.jake_active.load(kR);
+    in.kb_soft_active = s.kb_soft_active.load(kR);
+    in.rpm = s.rpm.load();
+    in.top_rpm = s.top_rpm.load();
+    in.brake_peak_temp_c = s.brake_peak_temp_c.load(kR);
+    in.driven_wheel_slip = s.driven_wheel_slip.load();
+    *out = mt::build_telemetry_v1(in);
+    return 1;
 }
 
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {

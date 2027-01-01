@@ -55,12 +55,12 @@ double g_since_check = 0;
 // scripts folder (VISE loads fonts only from there), rasterised at kFontPx and
 // drawn scaled down. A file already there is kept, so a player may put another
 // font in its place. Without it, ImGui's own small font, scaled up.
-constexpr std::string_view kFontRelative = "NativeTransmission/gauge.ttf";
 constexpr float kFontPx = 96.0f;
 ViseUiBridge g_bridge{};
-bool g_font_ready = false;       // the bridge is there and the font file is in place
-bool g_font_asked = false;       // overlay thread only
-std::uint32_t g_font = 0;        // overlay thread only
+bool g_font_ready = false;       // the bridge is there and at least one font file is in place
+bool g_font_staged[5]{};         // indexed by HudFontPreset (0..4)
+bool g_font_asked[5]{};          // overlay thread only
+std::uint32_t g_fonts[5]{};      // overlay thread only
 AtomicFloat g_view_w, g_view_h;  // the screen, as the overlay last saw it
 HANDLE g_nq_closing_event = nullptr;
 std::uint64_t g_nq_probe_ms = 0;
@@ -98,6 +98,67 @@ constexpr Rgba kPink{0.933f, 0.467f, 0.659f, 1.0f};
 constexpr Rgba kCyan{0.25f, 0.82f, 0.96f, 1.0f};
 constexpr Rgba kSportAmber{1.0f, 0.56f, 0.14f, 1.0f};
 constexpr Rgba kBlack{0.0f, 0.0f, 0.0f, 1.0f};
+
+Rgba rgba_from_rgb(HudRgb c, float a = 1.0f) noexcept {
+    return {c.r, c.g, c.b, a};
+}
+
+struct HudStyle {
+    HudTheme theme = HudTheme::Classic;
+    Rgba accent = kPink;
+    Rgba needle = kWhite;
+    Rgba text = kWhite;
+    HudFontPreset font = HudFontPreset::Classic;
+    bool show_badges = true;
+    HudBadgeStyle badge_style = HudBadgeStyle::Text;
+    Rgba badge_color = kPink;
+};
+
+HudStyle hud_style_from_config(const Config& c) noexcept {
+    HudStyle st{};
+    st.theme = c.hud_theme;
+    const auto acc_idx = static_cast<std::uint8_t>(c.hud_accent_color);
+    st.accent = rgba_from_rgb(hud_color_rgb(acc_idx));
+    st.needle = rgba_from_rgb(hud_color_rgb(static_cast<std::uint8_t>(c.hud_needle_color)));
+    st.text = rgba_from_rgb(hud_color_rgb(static_cast<std::uint8_t>(c.hud_text_color)));
+    st.font = c.hud_font;
+    st.show_badges = c.hud_status_badges;
+    st.badge_style = c.hud_badge_style;
+    st.badge_color = rgba_from_rgb(hud_badge_rgb(static_cast<std::uint8_t>(c.hud_badge_color), acc_idx));
+    return st;
+}
+
+HudStyle hud_style_from_shared(const SharedState& s) noexcept {
+    HudStyle st{};
+    st.theme = static_cast<HudTheme>(std::min<std::uint8_t>(s.live_hud_theme.load(kRelaxed), 2u));
+    const std::uint8_t acc_idx = s.live_hud_accent_color.load(kRelaxed);
+    st.accent = rgba_from_rgb(hud_color_rgb(acc_idx));
+    st.needle = rgba_from_rgb(hud_color_rgb(s.live_hud_needle_color.load(kRelaxed)));
+    st.text = rgba_from_rgb(hud_color_rgb(s.live_hud_text_color.load(kRelaxed)));
+    st.font = static_cast<HudFontPreset>(std::min<std::uint8_t>(s.live_hud_font.load(kRelaxed), 4u));
+    st.show_badges = s.live_hud_status_badges.load(kRelaxed);
+    st.badge_style = static_cast<HudBadgeStyle>(std::min<std::uint8_t>(s.live_hud_badge_style.load(kRelaxed), 1u));
+    st.badge_color = rgba_from_rgb(hud_badge_rgb(s.live_hud_badge_color.load(kRelaxed), acc_idx));
+    return st;
+}
+
+std::uint32_t resolve_hud_font(HudFontPreset preset) noexcept {
+    if (!g_font_ready || g_bridge.load_font == nullptr) return 0u;
+    std::size_t idx = static_cast<std::size_t>(preset);
+    if (idx >= 5u) idx = 0u;
+    if (idx == 4u) idx = 0u;  // Custom shares gauge.ttf slot
+    if (!g_font_staged[idx]) idx = 0u;
+    if (!g_font_staged[idx]) return 0u;
+    if (!g_font_asked[idx]) {
+        g_font_asked[idx] = true;
+        const std::string_view rel = hud_font_relative_path(static_cast<std::uint8_t>(idx));
+        g_fonts[idx] = g_bridge.load_font(g_bridge.ctx, rel.data(), kFontPx);
+        if (g_fonts[idx] == 0u) {
+            MT_WARN("hud: VISE wouldn't load %.*s; using fallback font", static_cast<int>(rel.size()), rel.data());
+        }
+    }
+    return g_fonts[idx] != 0u ? g_fonts[idx] : g_fonts[0];
+}
 
 // Drawing in dial units: (0, 0) is the dial box's top-left, 1 is the dial's
 // size, the dial's centre is (0.5, 0.5) (larp-gauge's coordinates).
@@ -229,7 +290,7 @@ StaticDialCache g_dial_cache;
 
 // The dial, after larp-gauge's gauge.hlsl (sizes in dial units).
 void draw_dial(const Painter& p, const HudLayout& lay, const DialScale& dial, float rpm, std::string_view gear,
-               Rgba ring_color, float speed, std::string_view units, bool show_speed) {
+               Rgba ring_color, float speed, std::string_view units, bool show_speed, const HudStyle& style) {
     constexpr float R = 0.47f;
     const float top_rpm = static_cast<float>(dial.top_k) * 1000.0f;
 
@@ -248,9 +309,9 @@ void draw_dial(const Painter& p, const HudLayout& lay, const DialScale& dial, fl
     // The needle: a soft glow and a line thinning toward its tip.
     const float deg = dial_angle_deg(rpm / top_rpm);
     const float from = 0.085f, mid = (0.085f + R - 0.02f) * 0.5f, to = R - 0.02f;
-    p.line(p.px(deg, from), p.py(deg, from), p.px(deg, to), p.py(deg, to), kWhite.with(0.22f), 0.027f);
-    p.line(p.px(deg, from), p.py(deg, from), p.px(deg, mid), p.py(deg, mid), kWhite.with(0.97f), 0.012f);
-    p.line(p.px(deg, mid), p.py(deg, mid), p.px(deg, to), p.py(deg, to), kWhite.with(0.97f), 0.007f);
+    p.line(p.px(deg, from), p.py(deg, from), p.px(deg, to), p.py(deg, to), style.needle.with(0.24f), 0.027f);
+    p.line(p.px(deg, from), p.py(deg, from), p.px(deg, mid), p.py(deg, mid), style.needle.with(0.97f), 0.012f);
+    p.line(p.px(deg, mid), p.py(deg, mid), p.px(deg, to), p.py(deg, to), style.needle.with(0.97f), 0.007f);
 
     // The gear in a ring at the centre.
     p.disc(0.072f, kBlack.with(0.55f));
@@ -267,9 +328,152 @@ void draw_dial(const Painter& p, const HudLayout& lay, const DialScale& dial, fl
             const std::string_view s(line, static_cast<std::size_t>(n));
             const float sr = lay.speed.x + lay.speed.w;
             p.text_px(s, sr + 0.006f * spd_u, lay.speed.y + 0.008f * spd_u, 0.28f * spd_u, kBlack.with(0.45f), true);
-            p.text_px(s, sr, lay.speed.y, 0.28f * spd_u, kWhite, true);
+            p.text_px(s, sr, lay.speed.y, 0.28f * spd_u, style.text, true);
         }
-        p.text_px(units, lay.speed_unit.x + lay.speed_unit.w, lay.speed_unit.y, 0.059f * su_u, kRed.with(0.95f), true);
+        p.text_px(units, lay.speed_unit.x + lay.speed_unit.w, lay.speed_unit.y, 0.059f * su_u, style.accent.with(0.95f),
+                  true);
+    }
+}
+
+void draw_arc_live(const Painter& p, float radius, float from_share, float to_share, Rgba c, float thickness) {
+    if (to_share <= from_share + 0.002f) return;
+    const float a0 = dial_angle_deg(from_share);
+    const float a1 = dial_angle_deg(to_share);
+    const int n = std::max(1, static_cast<int>(std::ceil(std::fabs(a1 - a0) / 4.0f)));
+    for (int i = 0; i < n; ++i) {
+        const float s0 = a0 + (a1 - a0) * static_cast<float>(i) / static_cast<float>(n);
+        const float s1 = a0 + (a1 - a0) * static_cast<float>(i + 1) / static_cast<float>(n);
+        p.line(p.px(s0, radius), p.py(s0, radius), p.px(s1, radius), p.py(s1, radius), c, thickness);
+    }
+}
+
+void draw_dial_modern(const Painter& p, const HudLayout& lay, const DialScale& dial, float rpm, std::string_view gear,
+                      Rgba ring_color, float speed, std::string_view units, bool show_speed, const HudStyle& style) {
+    constexpr float R = 0.46f;
+    const float top_rpm = static_cast<float>(dial.top_k) * 1000.0f;
+    const float share = std::clamp(rpm / top_rpm, 0.0f, 1.02f);
+
+    // Frosted dark glass bezel + crisp outer accent ring
+    p.disc(R + 0.03f, Rgba{0.03f, 0.04f, 0.06f, 0.72f});
+    p.ring(R + 0.028f, style.accent.with(0.32f), 0.007f);
+
+    // Dim full-sweep track + redzone track
+    draw_arc_live(p, R - 0.035f, 0.0f, dial.red_from, style.text.with(0.14f), 0.046f);
+    draw_arc_live(p, R - 0.035f, dial.red_from, 1.0f, kRed.with(0.28f), 0.046f);
+
+    // Active glowing RPM progress arc
+    const float main_end = std::min(share, dial.red_from);
+    if (main_end > 0.005f) {
+        draw_arc_live(p, R - 0.035f, 0.0f, main_end, style.needle.with(0.22f), 0.064f);
+        draw_arc_live(p, R - 0.035f, 0.0f, main_end, style.needle.with(0.95f), 0.042f);
+    }
+    if (share > dial.red_from) {
+        draw_arc_live(p, R - 0.035f, dial.red_from, share, kRed.with(0.28f), 0.068f);
+        draw_arc_live(p, R - 0.035f, dial.red_from, share, kRed.with(0.98f), 0.044f);
+    }
+
+    // Crisp major thousand ticks + numerals inside the arc
+    const float label_h_px = 0.066f * p.unit;
+    for (int k = 0; k <= dial.top_k; ++k) {
+        const float ts = static_cast<float>(k) / static_cast<float>(dial.top_k);
+        const float deg = dial_angle_deg(ts);
+        const bool is_red = ts >= dial.red_from;
+        const Rgba tc = is_red ? kRed.with(0.95f) : style.text.with(ts <= share ? 0.96f : 0.45f);
+        p.line(p.px(deg, R - 0.082f), p.py(deg, R - 0.082f), p.px(deg, R - 0.060f), p.py(deg, R - 0.060f), tc, 0.008f);
+        char nb[4]{};
+        const int n = std::snprintf(nb, sizeof(nb), "%d", k);
+        if (n > 0) {
+            p.text_px(std::string_view(nb, static_cast<std::size_t>(n)), p.px(deg, R - 0.132f), p.py(deg, R - 0.132f),
+                      label_h_px, tc);
+        }
+    }
+
+    // Bold center gear badge
+    p.disc(0.145f, Rgba{0.05f, 0.06f, 0.09f, 0.90f});
+    p.ring(0.145f, ring_color.with(0.96f), 0.015f);
+    p.text(gear, 0.5f, 0.5f, 0.175f, ring_color);
+
+    // Sleek digital speedo + accent underline
+    if (show_speed) {
+        const float spd_u = lay.unit * lay.s_speed;
+        const float su_u = lay.unit * lay.s_speed_unit;
+        char line[16]{};
+        const int n = std::snprintf(line, sizeof(line), "%d", static_cast<int>(std::lround(speed)));
+        if (n > 0) {
+            const std::string_view s(line, static_cast<std::size_t>(n));
+            const float sr = lay.speed.x + lay.speed.w;
+            p.text_px(s, sr + 0.005f * spd_u, lay.speed.y + 0.006f * spd_u, 0.27f * spd_u, kBlack.with(0.50f), true);
+            p.text_px(s, sr, lay.speed.y, 0.27f * spd_u, style.text, true);
+        }
+        p.d->draw_rect(p.d->ctx, lay.speed.x + lay.speed.w * 0.20f, lay.speed.y + lay.speed.h - 2.0f,
+                       lay.speed.w * 0.80f, std::max(2.0f, 0.014f * spd_u), style.accent.r, style.accent.g,
+                       style.accent.b, 0.90f, 1.5f);
+        p.text_px(units, lay.speed_unit.x + lay.speed_unit.w, lay.speed_unit.y, 0.060f * su_u, style.accent.with(0.96f),
+                  true);
+    }
+}
+
+void draw_dial_minimal(const Painter& p, const HudLayout& lay, const DialScale& dial, float rpm, std::string_view gear,
+                       Rgba ring_color, float speed, std::string_view units, bool show_speed, const HudStyle& style) {
+    const float top_rpm = static_cast<float>(dial.top_k) * 1000.0f;
+    const float share = std::clamp(rpm / top_rpm, 0.0f, 1.0f);
+    const float cw = lay.core.w * 1.18f;
+    const float ch = lay.core.h * 0.44f;
+    const float cx = lay.core.x;
+    const float cy = lay.core.y + lay.core.h - ch;
+
+    p.d->draw_rect(p.d->ctx, cx, cy, cw, ch, 0.03f, 0.04f, 0.06f, 0.78f, 8.0f);
+    if (p.d->draw_rect_outline != nullptr) {
+        p.d->draw_rect_outline(p.d->ctx, cx, cy, cw, ch, style.accent.r, style.accent.g, style.accent.b, 0.35f, 8.0f,
+                               1.5f);
+    }
+
+    // Full-width sleek RPM bar along the top edge of the compact card
+    const float bar_pad = ch * 0.14f;
+    const float bar_x = cx + bar_pad;
+    const float bar_y = cy + bar_pad;
+    const float bar_w = cw - bar_pad * 2.0f;
+    const float bar_h = std::max(4.0f, ch * 0.14f);
+    p.d->draw_rect(p.d->ctx, bar_x, bar_y, bar_w, bar_h, style.text.r, style.text.g, style.text.b, 0.16f, 2.5f);
+    const float red_x = bar_x + bar_w * dial.red_from;
+    p.d->draw_rect(p.d->ctx, red_x, bar_y, bar_w * (1.0f - dial.red_from), bar_h, kRed.r, kRed.g, kRed.b, 0.30f, 2.5f);
+    const Rgba fill_c = (share >= dial.red_from) ? kRed : style.needle;
+    if (share > 0.005f) {
+        p.d->draw_rect(p.d->ctx, bar_x, bar_y, bar_w * share, bar_h, fill_c.r, fill_c.g, fill_c.b, 0.96f, 2.5f);
+    }
+
+    // Left: gear pill badge
+    const float body_y = bar_y + bar_h + ch * 0.10f;
+    const float body_h = (cy + ch - bar_pad) - body_y;
+    const float g_size = std::max(12.0f, body_h);
+    p.d->draw_rect(p.d->ctx, bar_x, body_y, g_size * 1.15f, g_size, 0.06f, 0.08f, 0.11f, 0.92f, 5.0f);
+    if (p.d->draw_rect_outline != nullptr) {
+        p.d->draw_rect_outline(p.d->ctx, bar_x, body_y, g_size * 1.15f, g_size, ring_color.r, ring_color.g,
+                               ring_color.b, 0.95f, 5.0f, 1.8f);
+    }
+    p.text_px(gear, bar_x + g_size * 0.575f, body_y + g_size * 0.50f, g_size * 0.62f, ring_color);
+
+    // Right: speed + unit
+    if (show_speed) {
+        char line[16]{};
+        const int n = std::snprintf(line, sizeof(line), "%d", static_cast<int>(std::lround(speed)));
+        const float right_edge = cx + cw - bar_pad;
+        if (n > 0) {
+            p.text_px(std::string_view(line, static_cast<std::size_t>(n)), right_edge, body_y + body_h * 0.04f,
+                      body_h * 0.78f, style.text, true);
+        }
+        p.text_px(units, right_edge, body_y + body_h * 0.76f, body_h * 0.24f, style.accent.with(0.95f), true);
+    }
+}
+
+void draw_dial_themed(const Painter& p, const HudLayout& lay, const DialScale& dial, float rpm, std::string_view gear,
+                      Rgba ring_color, float speed, std::string_view units, bool show_speed, const HudStyle& style) {
+    if (style.theme == HudTheme::Modern) {
+        draw_dial_modern(p, lay, dial, rpm, gear, ring_color, speed, units, show_speed, style);
+    } else if (style.theme == HudTheme::Minimal) {
+        draw_dial_minimal(p, lay, dial, rpm, gear, ring_color, speed, units, show_speed, style);
+    } else {
+        draw_dial(p, lay, dial, rpm, gear, ring_color, speed, units, show_speed, style);
     }
 }
 
@@ -294,18 +498,13 @@ struct WidgetSample {
     float gas = 0.0f;
     float brake = 0.0f;
     float clutch = 0.0f;
-    char badges[96]{};
-    std::size_t badges_len = 0;
+    std::array<std::string_view, 10> badge_tags{};
+    std::size_t badge_count = 0;
 
     void append_badge(std::string_view tag) {
-        const std::size_t avail = sizeof(badges) - 1u - badges_len;
-        const std::size_t n = std::min(tag.size(), avail);
-        if (n == 0) return;
-        std::memcpy(badges + badges_len, tag.data(), n);
-        badges_len += n;
-        badges[badges_len] = '\0';
+        if (tag.empty() || badge_count >= badge_tags.size()) return;
+        badge_tags[badge_count++] = tag;
     }
-    std::string_view badges_view() const { return std::string_view(badges, badges_len); }
     bool show_boost = false;
     float boost_psi = 0.0f;
     bool show_fuel = false;
@@ -337,8 +536,61 @@ struct WidgetSample {
     float drag_brake_m = 0.0f;
 };
 
+void draw_status_badges(const Painter& p, const HudRect& rect, const WidgetSample& w, const HudStyle& style) {
+    if (!style.show_badges || w.badge_count == 0u || !(rect.h > 0.0f)) return;
+    const float h_px = std::max(8.0f, rect.h * 0.68f);
+    const float cy = rect.y + rect.h * 0.5f;
+    if (style.badge_style == HudBadgeStyle::Text) {
+        char line[128]{};
+        std::size_t pos = 0;
+        for (std::size_t i = 0; i < w.badge_count; ++i) {
+            if (i > 0 && pos + 2u < sizeof(line)) {
+                line[pos++] = ' ';
+                line[pos++] = ' ';
+            }
+            const std::size_t avail = sizeof(line) - 1u - pos;
+            const std::size_t n = std::min(w.badge_tags[i].size(), avail);
+            if (n == 0u) break;
+            std::memcpy(line + pos, w.badge_tags[i].data(), n);
+            pos += n;
+        }
+        line[pos] = '\0';
+        p.text_px(std::string_view(line, pos), rect.x + rect.w * 0.5f, cy, h_px, style.badge_color);
+        return;
+    }
+
+    // Pills style: centered row of crisp dark-tinted chips with colored borders.
+    const float h0 = (p.base_digit_h > 0.0f) ? p.base_digit_h : Painter::measure_digit_h(p.d);
+    if (!(h0 > 0.0f)) return;
+    const float text_h = std::max(7.0f, rect.h * 0.54f);
+    const float scale = text_h / h0;
+    const float pad_x = text_h * 0.48f;
+    const float gap = text_h * 0.36f;
+    const float pill_h = rect.h * 0.88f;
+    const float pill_y = cy - pill_h * 0.5f;
+    float widths[10]{};
+    float total_w = 0.0f;
+    for (std::size_t i = 0; i < w.badge_count; ++i) {
+        float tw = 0.0f, th = 0.0f;
+        p.d->measure_text(p.d->ctx, sv(w.badge_tags[i]), scale, &tw, &th);
+        widths[i] = tw + pad_x * 2.0f;
+        total_w += widths[i] + (i > 0 ? gap : 0.0f);
+    }
+    float cur_x = rect.x + (rect.w - total_w) * 0.5f;
+    for (std::size_t i = 0; i < w.badge_count; ++i) {
+        const float pw = widths[i];
+        p.d->draw_rect(p.d->ctx, cur_x, pill_y, pw, pill_h, 0.04f, 0.05f, 0.08f, 0.80f, 4.0f);
+        if (p.d->draw_rect_outline != nullptr) {
+            p.d->draw_rect_outline(p.d->ctx, cur_x, pill_y, pw, pill_h, style.badge_color.r, style.badge_color.g,
+                                   style.badge_color.b, 0.85f, 4.0f, 1.3f);
+        }
+        p.text_px(w.badge_tags[i], cur_x + pw * 0.5f, cy, text_h, style.badge_color);
+        cur_x += pw + gap;
+    }
+}
+
 void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const WidgetSample& w, float top_rpm, float rpm,
-                            SpeedUnit unit) {
+                            SpeedUnit unit, const HudStyle& style) {
     const float base_u = lay.unit;
     const float ws = lay.ws;
 
@@ -382,10 +634,8 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
         }
     }
 
-    // 3. Active Assist / Burnout / Truck micro-badges (bottom of dial)
-    if (w.badges_len > 0) {
-        p.text(w.badges_view(), 0.5f, 0.98f, 0.056f, kPink);
-    }
+    // 3. Active Assist / Launch / Burnout / Brake Fade status badge strip
+    draw_status_badges(p, lay.badges, w, style);
 
     // 4. Boost Gauge (automatically hidden on NA and electric vehicles)
     if (w.show_boost) {
@@ -577,12 +827,6 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     const float dt = std::chrono::duration<float>(now - g_last_frame).count();
     g_last_frame = now;
 
-    if (g_font_ready && !g_font_asked) {
-        g_font_asked = true;  // once: VISE builds it for a later frame
-        g_font = g_bridge.load_font(g_bridge.ctx, kFontRelative.data(), kFontPx);
-        if (g_font == 0) MT_WARN("hud: VISE wouldn't load %s; using its own font", kFontRelative.data());
-    }
-
     const std::uint64_t now_t = now_ms();
     const bool screen_hidden = s.screen_hidden.load(kRelaxed);
     const bool screen_unhid = g_prev_screen_hidden && !screen_hidden;
@@ -711,6 +955,8 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         lay_cfg.hud_shift_light_y = s.live_hud_shift_light_y.load();
         lay_cfg.hud_pedals_x = s.live_hud_pedals_x.load();
         lay_cfg.hud_pedals_y = s.live_hud_pedals_y.load();
+        lay_cfg.hud_badges_x = s.live_hud_badges_x.load();
+        lay_cfg.hud_badges_y = s.live_hud_badges_y.load();
         lay_cfg.hud_boost_x = s.live_hud_boost_x.load();
         lay_cfg.hud_boost_y = s.live_hud_boost_y.load();
         lay_cfg.hud_fuel_x = s.live_hud_fuel_x.load();
@@ -730,6 +976,7 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         lay_cfg.hud_speed_unit_scale = s.live_hud_speed_unit_scale.load();
         lay_cfg.hud_shift_light_scale = s.live_hud_shift_light_scale.load();
         lay_cfg.hud_pedals_scale = s.live_hud_pedals_scale.load();
+        lay_cfg.hud_badges_scale = s.live_hud_badges_scale.load();
         lay_cfg.hud_boost_scale = s.live_hud_boost_scale.load();
         lay_cfg.hud_fuel_scale = s.live_hud_fuel_scale.load();
         lay_cfg.hud_preview_scale = s.live_hud_preview_scale.load();
@@ -748,7 +995,9 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
     const HudLayout& lay = cached_lay;
     if (!(lay.unit > 0.0f)) return;
 
-    const bool font = g_font != 0 && g_bridge.push_font(g_bridge.ctx, g_font) != 0;
+    const HudStyle style = hud_style_from_shared(s);
+    const std::uint32_t font_id = resolve_hud_font(style.font);
+    const bool font = font_id != 0u && g_bridge.push_font != nullptr && g_bridge.push_font(g_bridge.ctx, font_id) != 0;
     const Painter p{d, lay.core.x, lay.core.y, lay.core.w, Painter::measure_digit_h(d)};
     if (mode == GaugeMode::GearOnly) {
         draw_gear_only(p, gear_sv, ring);
@@ -761,25 +1010,26 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         w.gas = s.effective_driver_gas();
         w.brake = s.driver_brake();
         w.clutch = s.clutch.load(kRelaxed) ? 1.0f : 0.0f;
-        if (w.launch_staged) w.append_badge(w.launch_ready ? "LC READY " : "LAUNCH ");
-        if (s.burnout_active.load(kRelaxed)) w.append_badge("BURNOUT ");
-        if (s.tcs_active.load(kRelaxed)) w.append_badge("TCS ");
-        if (s.esc_active.load(kRelaxed)) w.append_badge("ESC ");
+        if (w.launch_staged) w.append_badge(w.launch_ready ? "LC READY" : "LAUNCH");
+        if (s.burnout_active.load(kRelaxed)) w.append_badge("BURNOUT");
+        if (s.tcs_active.load(kRelaxed)) w.append_badge("TCS");
+        if (s.esc_active.load(kRelaxed)) w.append_badge("ESC");
         if (s.abs_active.load(kRelaxed)) {
-            w.append_badge(s.abs_cbc_active.load(kRelaxed) ? "ABS-CBC " : "ABS ");
+            w.append_badge(s.abs_cbc_active.load(kRelaxed) ? "ABS-CBC" : "ABS");
         }
         if (s.brake_fade_active.load(kRelaxed)) {
-            w.append_badge("BRK FADE ");
+            w.append_badge("BRK FADE");
         } else if (s.brake_hot_active.load(kRelaxed)) {
-            w.append_badge("BRK HOT ");
+            w.append_badge("BRK HOT");
         }
-        if (s.jake_active.load(kRelaxed)) w.append_badge("JAKE ");
-        if (s.kb_soft_active.load(kRelaxed)) w.append_badge("SOFT ");
-        if (s.temp_manual_gear.load(kRelaxed) > 0) w.append_badge("D-MAN ");
+        if (s.jake_active.load(kRelaxed)) w.append_badge("JAKE");
+        if (s.kb_soft_active.load(kRelaxed)) w.append_badge("SOFT");
+        if (s.temp_manual_gear.load(kRelaxed) > 0) w.append_badge("D-MAN");
         const auto tmode = static_cast<TruckMode>(s.live_truck_range_splitter.load(kRelaxed));
         if (tmode == TruckMode::Always || (tmode == TruckMode::Auto && s.is_heavy_truck.load(kRelaxed))) {
-            w.append_badge(s.truck_low_range.load(kRelaxed) ? "LO" : "HI");
-            w.append_badge(s.truck_split_hi.load(kRelaxed) ? "+ " : " ");
+            const bool lo = s.truck_low_range.load(kRelaxed);
+            const bool hi_split = s.truck_split_hi.load(kRelaxed);
+            w.append_badge(lo ? (hi_split ? "LO+" : "LO") : (hi_split ? "HI+" : "HI"));
         }
         w.show_boost = show_boost;
         w.boost_psi = s.boost_psi.load();
@@ -812,8 +1062,8 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         w.drag_qmile_trap_ms = s.drag_qmile_trap.load();
         w.drag_brake_m = s.drag_brake_m.load();
 
-        draw_dial(p, lay, dial, g_rpm_shown, gear_sv, ring, g_speed_shown, units, show_speed);
-        draw_telemetry_widgets(p, lay, w, top_rpm, g_rpm_shown, unit_of_speed);
+        draw_dial_themed(p, lay, dial, g_rpm_shown, gear_sv, ring, g_speed_shown, units, show_speed, style);
+        draw_telemetry_widgets(p, lay, w, top_rpm, g_rpm_shown, unit_of_speed, style);
     }
     if (font) g_bridge.pop_font(g_bridge.ctx);
 }
@@ -861,22 +1111,41 @@ void VISE_CALL ini_watch(void* /*user*/, double dt) {
         r.config.log ? 1 : 0);
 }
 
-// Copies Segoe UI Bold Italic to scripts\ManualTransmission\gauge.ttf unless a
-// file is already there. False: the font isn't there.
+// Copies standard Windows fonts into scripts\NativeTransmission\ unless already present
+// (so players can customize gauge.ttf or switch presets live).
 bool place_font(const std::filesystem::path& scripts) {
     namespace fs = std::filesystem;
     std::error_code ec;
-    const fs::path target = scripts / L"NativeTransmission" / L"gauge.ttf";
-    if (fs::exists(target, ec)) return true;
     wchar_t windir[MAX_PATH]{};
     const UINT n = GetWindowsDirectoryW(windir, MAX_PATH);
-    const fs::path source = fs::path(std::wstring_view(windir, n)) / L"Fonts" / L"segoeuiz.ttf";
-    fs::create_directories(target.parent_path(), ec);
-    if (n == 0 || !fs::copy_file(source, target, ec)) {
-        MT_INFO("hud: couldn't copy the gauge's font; using VISE's own");
-        return false;
+    const fs::path fonts_dir = fs::path(std::wstring_view(windir, n)) / L"Fonts";
+    const fs::path out_dir = scripts / L"NativeTransmission";
+    fs::create_directories(out_dir, ec);
+
+    struct FontSpec {
+        std::size_t idx;
+        const wchar_t* dest_name;
+        const wchar_t* win_src;
+    };
+    static constexpr FontSpec kSpecs[4] = {
+        {0u, L"gauge.ttf", L"segoeuiz.ttf"},
+        {1u, L"font_modern.ttf", L"bahnschrift.ttf"},
+        {2u, L"font_digital.ttf", L"consolab.ttf"},
+        {3u, L"font_bold.ttf", L"ariblk.ttf"},
+    };
+    bool any = false;
+    for (const auto& sp : kSpecs) {
+        const fs::path target = out_dir / sp.dest_name;
+        if (fs::exists(target, ec) || (n != 0 && fs::copy_file(fonts_dir / sp.win_src, target, ec))) {
+            g_font_staged[sp.idx] = true;
+            any = true;
+        }
     }
-    return true;
+    g_font_staged[4u] = g_font_staged[0u];
+    if (!any) {
+        MT_INFO("hud: couldn't copy the gauge's font; using VISE's own");
+    }
+    return any;
 }
 
 // Takes the UI bridge for loading fonts and puts the gauge's font in VISE's
@@ -935,8 +1204,10 @@ void hud_install(const vise_host_api_v1* host, bool overlay_draw, const std::wst
     const Config cfg = config();
     g_font_ready = prepare_font(std::filesystem::path(ini_path).parent_path().wstring());
     g_live.set(cfg);
-    g_font_asked = false;
-    g_font = 0;
+    for (std::size_t i = 0; i < 5u; ++i) {
+        g_font_asked[i] = false;
+        g_fonts[i] = 0u;
+    }
     g_prev_screen_hidden = false;
     g_last_frame = std::chrono::steady_clock::now();
     if (const vise_status_t st = host->register_hud(host->ctx, &draw, nullptr, &g_hud); st != VISE_OK) {
@@ -983,6 +1254,10 @@ void hud_draw_layout_preview(const vise_draw_api_v1* d, const Config& cfg, HudLa
     w.gas = 0.72f;
     w.brake = 0.25f;
     w.clutch = 0.45f;
+    // Live preview of the status badge strip whenever HUD & Gauges or HUD Layout is open.
+    w.append_badge("ABS-CBC");
+    w.append_badge("TCS");
+    w.append_badge("LC READY");
     w.show_boost = true;
     w.boost_psi = 11.4f;
     w.show_fuel = true;
@@ -1009,10 +1284,13 @@ void hud_draw_layout_preview(const vise_draw_api_v1* d, const Config& cfg, HudLa
     w.drag_qmile = 11.45f;
     w.drag_qmile_trap_ms = 55.4f;  // ~124 mph
 
-    const bool font = g_font != 0 && g_bridge.push_font != nullptr && g_bridge.push_font(g_bridge.ctx, g_font) != 0;
+    HudStyle style = hud_style_from_config(cfg);
+    if (highlight == HudLayoutHighlight::Badges) style.show_badges = true;
+    const std::uint32_t font_id = resolve_hud_font(style.font);
+    const bool font = font_id != 0u && g_bridge.push_font != nullptr && g_bridge.push_font(g_bridge.ctx, font_id) != 0;
     const Painter p{d, lay.core.x, lay.core.y, lay.core.w, Painter::measure_digit_h(d)};
-    draw_dial(p, lay, dial, kPreviewRpm, "3", kGreen, preview_speed, units, true);
-    draw_telemetry_widgets(p, lay, w, kPreviewTopRpm, kPreviewRpm, unit_of_speed);
+    draw_dial_themed(p, lay, dial, kPreviewRpm, "3", kGreen, preview_speed, units, cfg.hud_speedometer, style);
+    draw_telemetry_widgets(p, lay, w, kPreviewTopRpm, kPreviewRpm, unit_of_speed, style);
 
     // Draw a crisp pink selection ring around whichever real element is currently being positioned.
     if (d->draw_rect_outline != nullptr && highlight != HudLayoutHighlight::None) {
@@ -1051,6 +1329,9 @@ void hud_draw_layout_preview(const vise_draw_api_v1* d, const Config& cfg, HudLa
                     break;
                 case HudLayoutHighlight::Pedals:
                     hr = lay.pedals;
+                    break;
+                case HudLayoutHighlight::Badges:
+                    hr = lay.badges;
                     break;
                 case HudLayoutHighlight::Boost:
                     hr = lay.boost;

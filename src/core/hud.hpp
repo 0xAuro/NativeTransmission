@@ -72,4 +72,75 @@ inline constexpr std::int32_t kDriverGearPark = -2;
 // "P", "R", "N", "1".."20"; "?" for anything else.
 std::string_view gear_label(std::int32_t driver_gear);
 
+struct HudRgb {
+    float r = 1.0f;
+    float g = 1.0f;
+    float b = 1.0f;
+};
+
+// Maps a curated HUD color preset index (0=Pink, 1=White, 2=Cyan, 3=Red, 4=Amber,
+// 5=Green, 6=Blue, 7=Purple) to normalized sRGB floats.
+inline constexpr HudRgb hud_color_rgb(std::uint8_t preset) noexcept {
+    switch (preset) {
+        case 0u:
+            return {0.933f, 0.467f, 0.659f};  // Pink
+        case 1u:
+            return {0.960f, 0.960f, 0.960f};  // White
+        case 2u:
+            return {0.250f, 0.840f, 0.960f};  // Cyan
+        case 3u:
+            return {0.950f, 0.180f, 0.200f};  // Red
+        case 4u:
+            return {1.000f, 0.620f, 0.140f};  // Amber
+        case 5u:
+            return {0.160f, 0.860f, 0.500f};  // Green
+        case 6u:
+            return {0.260f, 0.620f, 1.000f};  // Blue
+        case 7u:
+            return {0.720f, 0.420f, 0.980f};  // Purple
+        default:
+            return {0.933f, 0.467f, 0.659f};
+    }
+}
+
+// Maps a status-badge color preset (0=MatchAccent, 1=Pink, 2=White, 3=Cyan, 4=Amber,
+// 5=Red, 6=Green) to normalized sRGB floats.
+inline constexpr HudRgb hud_badge_rgb(std::uint8_t badge_preset, std::uint8_t accent_preset) noexcept {
+    switch (badge_preset) {
+        case 0u:
+            return hud_color_rgb(accent_preset);
+        case 1u:
+            return hud_color_rgb(0u);  // Pink
+        case 2u:
+            return hud_color_rgb(1u);  // White
+        case 3u:
+            return hud_color_rgb(2u);  // Cyan
+        case 4u:
+            return hud_color_rgb(4u);  // Amber
+        case 5u:
+            return hud_color_rgb(3u);  // Red
+        case 6u:
+            return hud_color_rgb(5u);  // Green
+        default:
+            return hud_color_rgb(accent_preset);
+    }
+}
+
+// Relative font file under VISE scripts/ for each HudFontPreset (0=Classic, 1=Modern,
+// 2=Digital, 3=Bold, 4=Custom user-supplied gauge.ttf).
+inline constexpr std::string_view hud_font_relative_path(std::uint8_t font_preset) noexcept {
+    switch (font_preset) {
+        case 1u:
+            return "NativeTransmission/font_modern.ttf";
+        case 2u:
+            return "NativeTransmission/font_digital.ttf";
+        case 3u:
+            return "NativeTransmission/font_bold.ttf";
+        case 0u:
+        case 4u:
+        default:
+            return "NativeTransmission/gauge.ttf";
+    }
+}
+
 }  // namespace mt

@@ -25,6 +25,7 @@ struct HudLayout {
     float s_speed_unit = 1.0f;
     float s_shift_light = 1.0f;
     float s_pedals = 1.0f;
+    float s_badges = 1.0f;
     float s_boost = 1.0f;
     float s_fuel = 1.0f;
     float s_preview = 1.0f;
@@ -37,6 +38,7 @@ struct HudLayout {
     HudRect speed_unit{};
     HudRect shift_light{};
     HudRect pedals{};
+    HudRect badges{};
     HudRect boost{};
     HudRect fuel{};
     HudRect preview{};
@@ -76,6 +78,7 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     out.s_speed_unit = clamp_elem_scale(cfg.hud_speed_unit_scale);
     out.s_shift_light = clamp_elem_scale(cfg.hud_shift_light_scale);
     out.s_pedals = clamp_elem_scale(cfg.hud_pedals_scale);
+    out.s_badges = clamp_elem_scale(cfg.hud_badges_scale);
     out.s_boost = clamp_elem_scale(cfg.hud_boost_scale);
     out.s_fuel = clamp_elem_scale(cfg.hud_fuel_scale);
     out.s_preview = clamp_elem_scale(cfg.hud_preview_scale);
@@ -115,6 +118,12 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     const float ped_h = 0.42f * out.s_pedals * unit;
     out.pedals = place_hud_rect(safe_vw, safe_vh, cfg.hud_pedals_x, cfg.hud_pedals_y, core_x + 1.04f * core_size,
                                 core_y + 0.14f * core_size, ped_w, ped_h, 12.0f);
+
+    // 5b. Status Badge Strip (Auto: centered directly underneath the RPM dial)
+    const float bdg_w = 0.92f * out.s_badges * unit;
+    const float bdg_h = 0.092f * out.s_badges * unit;
+    out.badges = place_hud_rect(safe_vw, safe_vh, cfg.hud_badges_x, cfg.hud_badges_y,
+                                core_x + (core_size - bdg_w) * 0.5f, core_y + 0.935f * core_size, bdg_w, bdg_h, 8.0f);
 
     // Column 1 Auto-flow: Boost, Fuel, Next-Gear Preview, Engine Sensors, Drift
     const float gap_v = 0.035f * ws * unit;
