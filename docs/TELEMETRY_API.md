@@ -28,6 +28,7 @@ constexpr uint32_t NT_ASSIST_BRAKE_HOT     = 1u << 8;
 constexpr uint32_t NT_ASSIST_BRAKE_FADE    = 1u << 9;
 constexpr uint32_t NT_ASSIST_JAKE_BRAKE    = 1u << 10;
 constexpr uint32_t NT_ASSIST_SOFT_THROTTLE = 1u << 11;
+constexpr uint32_t NT_ASSIST_POWER_SLIDE   = 1u << 12;
 
 constexpr uint32_t NT_STATE_DRIVING     = 1u << 0;
 constexpr uint32_t NT_STATE_MANUAL      = 1u << 1;

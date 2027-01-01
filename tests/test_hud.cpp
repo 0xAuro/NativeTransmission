@@ -289,6 +289,7 @@ TEST_CASE("build_telemetry_v1 exports gear, assist flags, and drivetrain state c
     in.launch_ready = true;
     in.brake_hot_active = true;
     in.brake_fade_active = true;
+    in.power_slide_active = true;
     in.rpm = 5400.0f;
     in.top_rpm = 8000.0f;
     in.brake_peak_temp_c = 680.0f;
@@ -304,6 +305,7 @@ TEST_CASE("build_telemetry_v1 exports gear, assist flags, and drivetrain state c
     CHECK((out.assist_flags & NT_ASSIST_LAUNCH_READY) != 0u);
     CHECK((out.assist_flags & NT_ASSIST_BRAKE_HOT) != 0u);
     CHECK((out.assist_flags & NT_ASSIST_BRAKE_FADE) != 0u);
+    CHECK((out.assist_flags & NT_ASSIST_POWER_SLIDE) != 0u);
     CHECK((out.assist_flags & NT_ASSIST_ESC) == 0u);
     CHECK((out.state_flags & NT_STATE_DRIVING) != 0u);
     CHECK((out.state_flags & NT_STATE_MANUAL) != 0u);

@@ -22,6 +22,7 @@ inline constexpr std::uint32_t NT_ASSIST_BRAKE_HOT = 1u << 8;
 inline constexpr std::uint32_t NT_ASSIST_BRAKE_FADE = 1u << 9;
 inline constexpr std::uint32_t NT_ASSIST_JAKE_BRAKE = 1u << 10;
 inline constexpr std::uint32_t NT_ASSIST_SOFT_THROTTLE = 1u << 11;
+inline constexpr std::uint32_t NT_ASSIST_POWER_SLIDE = 1u << 12;
 
 // ---- Drivetrain / Transmission State Flags (NtTelemetryV1::state_flags) -----
 inline constexpr std::uint32_t NT_STATE_DRIVING = 1u << 0;
@@ -80,6 +81,7 @@ struct TelemetrySnapshotInput {
     bool brake_fade_active = false;
     bool jake_active = false;
     bool kb_soft_active = false;
+    bool power_slide_active = false;
     float rpm = 0.0f;
     float top_rpm = 0.0f;
     float brake_peak_temp_c = 0.0f;
@@ -110,6 +112,7 @@ inline NtTelemetryV1 build_telemetry_v1(const TelemetrySnapshotInput& in) noexce
     if (in.brake_fade_active) af |= NT_ASSIST_BRAKE_FADE;
     if (in.jake_active) af |= NT_ASSIST_JAKE_BRAKE;
     if (in.kb_soft_active) af |= NT_ASSIST_SOFT_THROTTLE;
+    if (in.power_slide_active) af |= NT_ASSIST_POWER_SLIDE;
     out.assist_flags = af;
 
     std::uint32_t sf = 0u;

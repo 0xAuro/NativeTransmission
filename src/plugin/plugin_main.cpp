@@ -365,6 +365,7 @@ extern "C" __declspec(dllexport) std::int32_t VISE_CALL NativeTransmission_GetTe
     in.brake_fade_active = s.brake_fade_active.load(kR);
     in.jake_active = s.jake_active.load(kR);
     in.kb_soft_active = s.kb_soft_active.load(kR);
+    in.power_slide_active = s.yield_gear_lock.load(kR);
     in.rpm = s.rpm.load();
     in.top_rpm = s.top_rpm.load();
     in.brake_peak_temp_c = s.brake_peak_temp_c.load(kR);
