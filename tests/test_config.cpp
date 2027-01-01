@@ -389,6 +389,12 @@ TEST_CASE("auto_sport_mode and exhaust_volume_boost parse and validate cleanly")
     const auto eb_legacy = parse_config("engine_braking = normal\n");
     CHECK(eb_legacy.warnings.empty());
     CHECK(eb_legacy.config.engine_braking == EngineBrakeMode::Realistic);
+
+    const auto ph_def = parse_config("");
+    CHECK_FALSE(ph_def.config.auto_switch_phone_manual);
+    const auto ph_on = parse_config("auto_switch_phone_manual = true\n");
+    CHECK(ph_on.warnings.empty());
+    CHECK(ph_on.config.auto_switch_phone_manual);
 }
 
 TEST_CASE("disallowed controller bindings automatically reset to defaults") {

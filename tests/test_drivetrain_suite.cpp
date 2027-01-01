@@ -453,6 +453,24 @@ TEST_CASE("step_weapon_auto_switch temporarily switches Manual -> Stock while ar
     // RealAuto is untouched so drive-by shooting works directly in RealAuto.
     CHECK_FALSE(step_weapon_auto_switch(true, true, true, DriveMode::RealAuto, saved).has_value());
     CHECK_FALSE(saved.has_value());
+
+    // Combined temp auto-switch (weapon OR phone): switches Manual -> Stock on phone call,
+    // stays in Stock across overlapping weapon+phone triggers, and restores Manual once both clear.
+    std::optional<DriveMode> phone_saved;
+    CHECK(step_temp_auto_switch(true, true, DriveMode::Manual, phone_saved) == DriveMode::Stock);
+    CHECK_FALSE(step_temp_auto_switch(true, true, DriveMode::Stock, phone_saved).has_value());
+    CHECK(step_temp_auto_switch(true, false, DriveMode::Stock, phone_saved) == DriveMode::Manual);
+    CHECK_FALSE(phone_saved.has_value());
+
+    // Non-conflicting keyboard shift keys (PgUp/PgDn, Mouse4/Mouse5, brackets) are allowed on phone calls.
+    CHECK_FALSE(is_phone_conflicting_vk(key::kPgUp));
+    CHECK_FALSE(is_phone_conflicting_vk(key::kPgDn));
+    CHECK_FALSE(is_phone_conflicting_vk(key::kMouse4));
+    CHECK_FALSE(is_phone_conflicting_vk(key::kMouse5));
+    CHECK_FALSE(is_phone_conflicting_vk(key::kLBracket));
+    CHECK(is_phone_conflicting_vk(0x1B));  // Esc
+    CHECK(is_phone_conflicting_vk(0x0D));  // Enter
+    CHECK(is_phone_conflicting_vk(0x26));  // Up Arrow
     // Armed in Manual: switches to Stock and remembers Manual.
     auto m = step_weapon_auto_switch(true, true, true, DriveMode::Manual, saved);
     REQUIRE(m.has_value());

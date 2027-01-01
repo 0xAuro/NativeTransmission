@@ -696,6 +696,8 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return c.auto_clutch_when_armed ? 1 : 0;
         case PauseRow::AutoSwitchWeaponManual:
             return c.auto_switch_weapon_manual ? 1 : 0;
+        case PauseRow::AutoSwitchPhoneManual:
+            return c.auto_switch_phone_manual ? 1 : 0;
         case PauseRow::StallEngine:
             return c.stall_engine ? 1 : 0;
         case PauseRow::EngineDamage:
@@ -1038,6 +1040,9 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             return false;
         case PauseRow::AutoSwitchWeaponManual:
             c.auto_switch_weapon_manual = (iv != 0);
+            return false;
+        case PauseRow::AutoSwitchPhoneManual:
+            c.auto_switch_phone_manual = (iv != 0);
             return false;
         case PauseRow::StallEngine:
             c.stall_engine = (iv != 0);
@@ -1388,7 +1393,7 @@ constexpr std::array<RowSpec, 23> kTabExhaust = {
     list_spec(PauseRow::ExhaustSmoke, kExhaustSmokeOpts),
 };
 
-constexpr std::array<RowSpec, 16> kTabAssists = {
+constexpr std::array<RowSpec, 17> kTabAssists = {
     list_spec(PauseRow::TcsMode, kAssistLevelOpts),
     list_spec(PauseRow::EscMode, kAssistLevelOpts),
     list_spec(PauseRow::AbsMode, kAssistLevelOpts),
@@ -1398,6 +1403,7 @@ constexpr std::array<RowSpec, 16> kTabAssists = {
     bool_spec(PauseRow::PowerSlideProtection),
     bool_spec(PauseRow::AutoClutchArmed),
     bool_spec(PauseRow::AutoSwitchWeaponManual),
+    bool_spec(PauseRow::AutoSwitchPhoneManual),
     bool_spec(PauseRow::StallEngine),
     bool_spec(PauseRow::EngineDamage),
     float_spec(PauseRow::EngineDamageScale, 0.1f, 5.0f, 0.1f),

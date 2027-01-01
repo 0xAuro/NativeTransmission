@@ -113,18 +113,24 @@ void VISE_CALL tick(void* /*user*/, double /*dt*/) {
     const bool focused = game_has_focus() && !overlay_open;
     const bool modifier_held =
         (GetAsyncKeyState(VK_MENU) & 0x8000) != 0 || (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+    const bool phone_active = s.phone_open.load(std::memory_order_relaxed);
     KeysDown down{};
     if (focused && !modifier_held) {
-        down = {held(k.up), held(k.down), held(k.clutch), held(k.toggle), held(k.gauge), held(k.park)};
+        auto key_ok = [phone_active](std::uint8_t vk) {
+            return (!phone_active || !is_phone_conflicting_vk(vk)) && held(vk);
+        };
+        down = {key_ok(k.up), key_ok(k.down), key_ok(k.clutch), key_ok(k.toggle), key_ok(k.gauge), key_ok(k.park)};
     }
 
     const std::uint64_t now = now_ms();
     const bool paused = s.is_paused(now) || s.pause_menu_open.load(std::memory_order_relaxed) || overlay_open;
     const bool driving = !paused && s.driving(now);
     const bool live_in_car = !paused && s.vehicle() == InVehicle::Yes && s.probe_fresh(now);
-    const bool suppressed =
-        s.phone_open.load(std::memory_order_relaxed) || s.in_struggle.load(std::memory_order_relaxed) ||
-        s.in_service_menu.load(std::memory_order_relaxed) || !s.is_driver.load(std::memory_order_relaxed);
+    // Allow non-conflicting keyboard shift bindings (e.g. PgUp/PgDn, Mouse4/Mouse5, brackets)
+    // to keep shifting during phone calls; phone-conflicting keys are filtered above via key_ok().
+    const bool suppressed = s.in_struggle.load(std::memory_order_relaxed) ||
+                            s.in_service_menu.load(std::memory_order_relaxed) ||
+                            !s.is_driver.load(std::memory_order_relaxed);
     const bool controlled_mode =
         s.manual.load(std::memory_order_relaxed) || s.current_drive_mode() == DriveMode::RealAuto;
     const bool shift_active = controlled_mode;
