@@ -239,24 +239,38 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
 EngineBrakeOutput evaluate_engine_braking(EngineBrakeMode mode, bool jake_enabled, bool is_heavy_truck,
                                           bool controlled_mode, bool clutch, bool parked, bool neutral, bool in_reverse,
                                           float raw_rt, float raw_lt, float road_speed_ms, float rpm, float top_rpm,
-                                          std::uint64_t now_ms) {
+                                          std::uint64_t now_ms, float gear_ratio_mult, float rpm_drop_rate_norm,
+                                          bool is_auto_d_mode, bool allow_in_auto_d) {
     EngineBrakeOutput out{};
     if (parked || neutral || clutch || in_reverse || raw_rt >= 0.06f || raw_lt >= 0.08f) return out;
-    if (road_speed_ms < 2.5f || top_rpm <= 100.0f) return out;
+    if (road_speed_ms < 2.5f || top_rpm <= 100.0f || !std::isfinite(rpm)) return out;
 
-    const float rpm_share = std::clamp(rpm / top_rpm, 0.0f, 1.2f);
-    if (jake_enabled && is_heavy_truck && road_speed_ms >= 5.0f && rpm_share >= 0.30f) {
+    const float rpm_share = std::clamp(rpm / top_rpm, 0.0f, 1.25f);
+    const float ratio_eff =
+        (std::isfinite(gear_ratio_mult) && gear_ratio_mult > 0.5f) ? std::clamp(gear_ratio_mult, 1.0f, 4.5f) : 1.8f;
+    // Lower gears multiply engine compression torque through the drivetrain; overdrive coasts gently.
+    const float gear_mult = std::clamp(0.55f + 0.30f * (ratio_eff - 1.0f), 0.55f, 1.65f);
+    const float drop_u = std::isfinite(rpm_drop_rate_norm) ? std::clamp(rpm_drop_rate_norm, 0.0f, 1.0f) : 0.0f;
+    const float drop_mult = 1.0f + 0.35f * drop_u;
+
+    if (jake_enabled && is_heavy_truck && road_speed_ms >= 5.0f && rpm_share >= 0.28f) {
         out.jake_active = true;
         out.jake_pulse = ((now_ms / 65u) % 2u) == 0u;
-        const float base_force = std::clamp(0.18f + 0.25f * rpm_share, 0.0f, 0.45f);
-        out.brake_force = out.jake_pulse ? base_force : (base_force * 0.72f);
+        const float rpm_u = std::clamp((rpm_share - 0.22f) / 0.78f, 0.0f, 1.0f);
+        const float base_slip = (0.045f + 0.060f * rpm_u) * std::clamp(gear_mult, 0.80f, 1.35f);
+        out.wheel_drag_slip = std::clamp(out.jake_pulse ? base_slip : (base_slip * 0.72f), 0.0f, 0.145f);
         return out;
     }
 
     if (mode == EngineBrakeMode::Off || !controlled_mode) return out;
-    if (rpm_share < 0.28f) return out;
-    const float base = (mode == EngineBrakeMode::Strong) ? 0.24f : 0.11f;
-    out.brake_force = std::clamp(base * ((rpm_share - 0.25f) / 0.75f), 0.0f, 0.32f);
+    if (is_auto_d_mode && !allow_in_auto_d) return out;
+    if (rpm_share < 0.22f) return out;
+
+    const float rpm_u = std::clamp((rpm_share - 0.20f) / 0.80f, 0.0f, 1.0f);
+    const float rpm_curve = rpm_u * (0.45f + 0.55f * rpm_u);
+    const float base = (mode == EngineBrakeMode::Strong) ? 0.072f : 0.038f;
+    const float cap = (mode == EngineBrakeMode::Strong) ? 0.135f : 0.085f;
+    out.wheel_drag_slip = std::clamp(base * rpm_curve * gear_mult * drop_mult, 0.0f, cap);
     return out;
 }
 

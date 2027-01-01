@@ -22,6 +22,7 @@ struct WheelBrakeCmd {
     bool free_roll = false;       // Neutral / Clutch-In free-rolling wheel spin sync
     bool abs_active = false;      // Per-wheel ABS anti-lockup floor (2-wheel bikes & 4-8 wheel cars)
     float abs_min_roll_factor = 0.0f;
+    float engine_brake_slip = 0.0f;  // 0..0.15 driven-wheel negative longitudinal slip (physics engine braking)
     float forward_speed_ms = 0.0f;
     float vehicle_speed_ms = 0.0f;
     float esc_strength = 0.0f;  // 0..1

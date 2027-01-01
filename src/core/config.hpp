@@ -55,6 +55,7 @@ struct Config {
     bool rev_retention = true;             // preserve engine momentum across shifts and launches
     RevLimiterMode rev_limiter = RevLimiterMode::Stock;     // stock, soft, hard
     EngineBrakeMode engine_braking = EngineBrakeMode::Off;  // off, normal, strong
+    bool engine_braking_in_auto_d = true;                   // allow engine braking in non-Sport Real Auto Drive (D)
     bool auto_fast_shifts = false;                          // quicker shift timing in automatic mode
     bool auto_temp_manual = false;                          // temporary manual paddle override while in automatic mode
     bool auto_hold_gear = false;                            // hold gear in powerband (no early upshifts) in Real Auto

@@ -142,11 +142,23 @@ TEST_CASE("RevLimiter, EngineBraking, ClutchBite, AutoTempManual, and BoostTrack
     CHECK(jake_hi.jake_active);
     CHECK(jake_hi.jake_pulse);
     CHECK_FALSE(jake_lo.jake_pulse);
-    CHECK(jake_hi.brake_force > jake_lo.brake_force);
-    const auto eng_brk = evaluate_engine_braking(EngineBrakeMode::Strong, false, false, true, false, false, false,
-                                                 false, 0.0f, 0.0f, 20.0f, 4500.0f, 7000.0f, 200);
-    CHECK_FALSE(eng_brk.jake_active);
-    CHECK(eng_brk.brake_force > 0.0f);
+    CHECK(jake_hi.wheel_drag_slip > jake_lo.wheel_drag_slip);
+    const auto eng_brk_low = evaluate_engine_braking(EngineBrakeMode::Strong, false, false, true, false, false, false,
+                                                     false, 0.0f, 0.0f, 20.0f, 4500.0f, 7000.0f, 200, 3.2f, 0.5f);
+    const auto eng_brk_hi = evaluate_engine_braking(EngineBrakeMode::Strong, false, false, true, false, false, false,
+                                                    false, 0.0f, 0.0f, 20.0f, 4500.0f, 7000.0f, 200, 1.0f, 0.0f);
+    CHECK_FALSE(eng_brk_low.jake_active);
+    CHECK(eng_brk_low.wheel_drag_slip > eng_brk_hi.wheel_drag_slip);
+    CHECK(eng_brk_hi.wheel_drag_slip > 0.0f);
+    // Disabling engine braking in non-Sport Real Auto Drive (D) lets D coast freely while Manual/Sport stay active.
+    const auto auto_d_off =
+        evaluate_engine_braking(EngineBrakeMode::Normal, false, false, true, false, false, false, false, 0.0f, 0.0f,
+                                20.0f, 4500.0f, 7000.0f, 200, 2.0f, 0.0f, true, false);
+    const auto auto_d_on =
+        evaluate_engine_braking(EngineBrakeMode::Normal, false, false, true, false, false, false, false, 0.0f, 0.0f,
+                                20.0f, 4500.0f, 7000.0f, 200, 2.0f, 0.0f, true, true);
+    CHECK(auto_d_off.wheel_drag_slip == doctest::Approx(0.0f));
+    CHECK(auto_d_on.wheel_drag_slip > 0.0f);
 
     // Clutch Bite Point: lower bite point (0.10) catches much faster than high bite point (0.90).
     ClutchBiteState snappy, smooth;

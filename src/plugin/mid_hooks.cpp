@@ -315,23 +315,59 @@ void on_wheel_brake_seh(std::uintptr_t rsi, const WheelBrakeCmd& cmd) {
             if (min_lin < 900.0f) g_abs_min_mps.store(min_lin, std::memory_order_relaxed);
             return;
         }
-        if (count < 4) return;
-        for (unsigned i = 0; i < 4; ++i) {
-            if ((cmd.wheel_mask & (1u << i)) == 0) continue;
-            const std::uintptr_t info = rd<std::uintptr_t>(fixed, 0x2e8 + 8 * i);
-            const std::uintptr_t wheel = rd<std::uintptr_t>(body, 0x1270 + 8 * i);
-            if (!ptr_ok(info) || !ptr_ok(wheel)) continue;
-            const float radius = rd<float>(info, 0x1290);
-            if (!(radius > 0.05f && radius < 4.0f)) continue;
-            // ESC outer-wheel angular speed clamp
-            const float slip_factor = 1.0f - std::clamp(cmd.esc_strength, 0.05f, 0.35f);
-            const float cap = std::max(0.0f, cmd.vehicle_speed_ms * slip_factor / radius);
-            const float cur_omega = rd<float>(wheel, 0x14);
-            const float cur_drive = rd<float>(wheel, 0x0c);
-            const float next_omega = std::clamp(cur_omega, -cap, cap);
-            const float next_drive = std::clamp(cur_drive, -cap - next_omega, cap - next_omega);
-            if (next_drive != cur_drive) *reinterpret_cast<float*>(wheel + 0x0c) = next_drive;
-            if (next_omega != cur_omega) *reinterpret_cast<float*>(wheel + 0x14) = next_omega;
+        if (cmd.wheel_mask != 0 && count >= 4) {
+            for (unsigned i = 0; i < 4; ++i) {
+                if ((cmd.wheel_mask & (1u << i)) == 0) continue;
+                const std::uintptr_t info = rd<std::uintptr_t>(fixed, 0x2e8 + 8 * i);
+                const std::uintptr_t wheel = rd<std::uintptr_t>(body, 0x1270 + 8 * i);
+                if (!ptr_ok(info) || !ptr_ok(wheel)) continue;
+                const float radius = rd<float>(info, 0x1290);
+                if (!(radius > 0.05f && radius < 4.0f)) continue;
+                // ESC outer-wheel angular speed clamp
+                const float slip_factor = 1.0f - std::clamp(cmd.esc_strength, 0.05f, 0.35f);
+                const float cap = std::max(0.0f, cmd.vehicle_speed_ms * slip_factor / radius);
+                const float cur_omega = rd<float>(wheel, 0x14);
+                const float cur_drive = rd<float>(wheel, 0x0c);
+                const float next_omega = std::clamp(cur_omega, -cap, cap);
+                const float next_drive = std::clamp(cur_drive, -cap - next_omega, cap - next_omega);
+                if (next_drive != cur_drive) *reinterpret_cast<float*>(wheel + 0x0c) = next_drive;
+                if (next_omega != cur_omega) *reinterpret_cast<float*>(wheel + 0x14) = next_omega;
+            }
+            return;
+        }
+        if (cmd.engine_brake_slip > 0.001f && count >= 2 && count <= 16 && cmd.forward_speed_ms > 2.0f) {
+            // Physics-based engine braking: apply controlled negative longitudinal slip strictly to
+            // grounded driven wheels (scaled by wheel radius and transferred through RAGE's tire
+            // contact patch proportional to vehicle weight) without touching the service brake pedal.
+            const int limit = std::min(count, 8);
+            const float slip = std::clamp(cmd.engine_brake_slip, 0.0f, 0.15f);
+            bool any_driven = false;
+            for (int i = 0; i < limit; ++i) {
+                const std::uintptr_t info = rd<std::uintptr_t>(fixed, 0x2e8 + 8 * static_cast<std::size_t>(i));
+                if (ptr_ok(info) && (rd<std::uint32_t>(info, 0x1198) & 0x10u) != 0u) {
+                    any_driven = true;
+                    break;
+                }
+            }
+            for (int i = 0; i < limit; ++i) {
+                const std::uintptr_t info = rd<std::uintptr_t>(fixed, 0x2e8 + 8 * static_cast<std::size_t>(i));
+                const std::uintptr_t wheel = rd<std::uintptr_t>(body, 0x1270 + 8 * static_cast<std::size_t>(i));
+                if (!ptr_ok(info) || !ptr_ok(wheel)) continue;
+                if (rd<std::uint32_t>(info, 0xa0) == 0u) continue;
+                const bool is_driven = any_driven ? ((rd<std::uint32_t>(info, 0x1198) & 0x10u) != 0u)
+                                                  : ((count == 2) ? (i == 1) : (i >= 2));
+                if (!is_driven) continue;
+                const float radius = rd<float>(info, 0x1290);
+                if (!(radius > 0.05f && radius < 4.0f)) continue;
+                const float target_omega = (cmd.forward_speed_ms * (1.0f - slip)) / radius;
+                const float cur_omega = rd<float>(wheel, 0x14);
+                if (cur_omega > target_omega) {
+                    *reinterpret_cast<float*>(wheel + 0x14) = target_omega;
+                    const float cur_drive = rd<float>(wheel, 0x0c);
+                    if (cur_drive > 0.0f) *reinterpret_cast<float*>(wheel + 0x0c) = 0.0f;
+                    if (info != wheel) *reinterpret_cast<float*>(info + 0x14) = target_omega;
+                }
+            }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
@@ -346,8 +382,8 @@ void on_wheel_brake(SafetyHookContext& ctx) {
     g_brake_lock.clear(std::memory_order_release);
 
     const std::uint64_t now = GetTickCount64();
-    if ((!cmd.free_roll && !cmd.abs_active && cmd.wheel_mask == 0) || cmd.gearbox == 0 || cmd.engine == 0 ||
-        now < cmd.stamp_ms || (now - cmd.stamp_ms) > 120u) {
+    if ((!cmd.free_roll && !cmd.abs_active && cmd.wheel_mask == 0 && cmd.engine_brake_slip <= 0.001f) ||
+        cmd.gearbox == 0 || cmd.engine == 0 || now < cmd.stamp_ms || (now - cmd.stamp_ms) > 120u) {
         return;
     }
     on_wheel_brake_seh(ctx.rsi, cmd);
@@ -1446,7 +1482,8 @@ void mid_hooks_set_chassis_physics(bool tyre_heat_on, bool rear_steer_on, std::u
 }
 
 void mid_hooks_set_wheel_brake(const WheelBrakeCmd& cmd) {
-    if ((!cmd.free_roll && !cmd.abs_active && cmd.wheel_mask == 0) || cmd.gearbox == 0 || cmd.engine == 0) {
+    if ((!cmd.free_roll && !cmd.abs_active && cmd.wheel_mask == 0 && cmd.engine_brake_slip <= 0.001f) ||
+        cmd.gearbox == 0 || cmd.engine == 0) {
         g_brake_active.store(false, std::memory_order_relaxed);
         return;
     }

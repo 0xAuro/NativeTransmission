@@ -373,6 +373,13 @@ TEST_CASE("auto_sport_mode and exhaust_volume_boost parse and validate cleanly")
 
     const auto bad = parse_config("exhaust_volume_boost = 12.0\n");
     CHECK(bad.warnings.size() == 1u);
+
+    const auto eb_def = parse_config("");
+    CHECK(eb_def.config.engine_braking_in_auto_d);
+    const auto eb_off = parse_config("engine_braking = strong\nengine_braking_in_auto_d = false\n");
+    CHECK(eb_off.warnings.empty());
+    CHECK(eb_off.config.engine_braking == EngineBrakeMode::Strong);
+    CHECK_FALSE(eb_off.config.engine_braking_in_auto_d);
 }
 
 TEST_CASE("disallowed controller bindings automatically reset to defaults") {

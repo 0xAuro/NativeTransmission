@@ -403,8 +403,13 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Overrides Shift Throttle Cut when On. Off uses stock or Shift Cut timing.", "", false, true, false}},
     {PauseRow::EngineBraking,
      {"Engine Braking", "ENGINE BRAKING",
-      "Adds natural off-throttle deceleration in Manual and Real Auto Drive (Off / Normal / Strong).",
-      "Downshifting slows the car cleanly without touching the brakes.", "", false, false, true}},
+      "Physics-based driven-wheel engine braking on throttle lift (Off / Normal / Strong).",
+      "Scales with RPM, gear ratio, and downshifts without touching brake lights or auto D shifts.", "", false, false,
+      true}},
+    {PauseRow::EngineBrakingInAutoD,
+     {"Engine Braking in Drive (D)", "ENGINE BRAKING IN AUTO DRIVE (D)",
+      "Applies engine braking while coasting in non-Sport Real Auto Drive (D).",
+      "Off lets Drive (D) coast freely while Manual and Sport (S) still use engine braking.", "", false, true, false}},
     {PauseRow::AutoBrakeLights,
      {"Auto Brake Lights", "AUTO BRAKE LIGHTS", "Keeps brake lights illuminated while fully stopped in automatic mode.",
       "Turns off automatically as you accelerate, reverse, or shut off the engine.", "", false, true, false}},
@@ -1087,6 +1092,7 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::IdleCreep, &Config::idle_creep},
     {PauseRow::ShiftThrottleCut, &Config::shift_throttle_cut},
     {PauseRow::FastManualShifts, &Config::fast_manual_shifts},
+    {PauseRow::EngineBrakingInAutoD, &Config::engine_braking_in_auto_d},
     {PauseRow::AutoBrakeLights, &Config::auto_brake_lights},
     {PauseRow::LaunchTurboSpool, &Config::launch_turbo_spool},
     {PauseRow::FreeRevAudio, &Config::free_rev_audio},
@@ -1200,6 +1206,7 @@ void append_transmission_rows(const Config& cfg, std::vector<PauseRow>& rows) {
     rows.push_back(PauseRow::IdleCreep);
     if (cfg.idle_creep) rows.push_back(PauseRow::CreepStrength);
     rows.push_back(PauseRow::EngineBraking);
+    if (cfg.engine_braking != EngineBrakeMode::Off) rows.push_back(PauseRow::EngineBrakingInAutoD);
     rows.push_back(PauseRow::AutoBrakeLights);
 }
 
@@ -2529,6 +2536,7 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     u.emplace_back("engine_braking", c.engine_braking == EngineBrakeMode::Off
                                          ? "off"
                                          : (c.engine_braking == EngineBrakeMode::Normal ? "normal" : "strong"));
+    u.emplace_back("engine_braking_in_auto_d", ini_bool(c.engine_braking_in_auto_d));
     u.emplace_back("auto_fast_shifts", ini_bool(c.auto_fast_shifts));
     u.emplace_back("auto_temp_manual", ini_bool(c.auto_temp_manual));
     u.emplace_back("auto_hold_gear", ini_bool(c.auto_hold_gear));

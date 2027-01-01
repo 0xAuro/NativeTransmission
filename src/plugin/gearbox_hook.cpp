@@ -475,18 +475,28 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         (player && is_sane(b) && b.count <= kMaxGears) ? field<const float*>(gearbox, gb::kRatios) : nullptr;
     const bool table_ok = table != nullptr && pointer_ok(reinterpret_cast<std::uintptr_t>(table) & ~std::uintptr_t{7});
 
-    // Compute next-gear projected RPM preview, live ratio step, and transmission-agnostic gear shortness.
-    if (player && table_ok && b.engaged >= b.first && b.engaged + 1 < b.count) {
+    // Compute next-gear projected RPM preview, live ratio step, gear leverage, and shortness.
+    if (player && table_ok && b.engaged >= b.first && b.engaged < b.count) {
         const float cur_r = table[b.engaged];
-        const float nxt_r = table[b.engaged + 1];
-        s.next_gear_rpm.store(compute_next_gear_rpm(speed * kRadPerSecToRpm, cur_r, nxt_r));
-        const float step = (cur_r > 0.01f && nxt_r > 0.01f && nxt_r < cur_r) ? (nxt_r / cur_r) : 0.0f;
-        s.next_gear_ratio_step.store(step);
-        s.gear_ratio_shortness.store(compute_gear_shortness(cur_r, table[b.first], table[b.count - 1]));
+        const float top_r = table[b.count - 1];
+        const float ratio_mult = (cur_r > 0.01f && top_r > 0.01f) ? std::clamp(cur_r / top_r, 1.0f, 6.0f) : 0.0f;
+        s.gear_ratio_mult.store(ratio_mult);
+        if (b.engaged + 1 < b.count) {
+            const float nxt_r = table[b.engaged + 1];
+            s.next_gear_rpm.store(compute_next_gear_rpm(speed * kRadPerSecToRpm, cur_r, nxt_r));
+            const float step = (cur_r > 0.01f && nxt_r > 0.01f && nxt_r < cur_r) ? (nxt_r / cur_r) : 0.0f;
+            s.next_gear_ratio_step.store(step);
+            s.gear_ratio_shortness.store(compute_gear_shortness(cur_r, table[b.first], top_r));
+        } else {
+            s.next_gear_rpm.store(0.0f);
+            s.next_gear_ratio_step.store(0.0f);
+            s.gear_ratio_shortness.store(0.0f);
+        }
     } else if (player) {
         s.next_gear_rpm.store(0.0f);
         s.next_gear_ratio_step.store(0.0f);
         s.gear_ratio_shortness.store(0.0f);
+        s.gear_ratio_mult.store(0.0f);
     }
 
     if (!act || !table_ok) {

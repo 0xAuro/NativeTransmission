@@ -153,7 +153,7 @@ struct RevLimiter {
 
 // ---- Engine Braking & Jake Brake --------------------------------------------
 struct EngineBrakeOutput {
-    float brake_force = 0.0f;  // 0..0.45 gentle deceleration pedal/retarder
+    float wheel_drag_slip = 0.0f;  // 0..0.15 driven-wheel negative longitudinal slip (physics drag, no brake pedal)
     bool jake_active = false;
     bool jake_pulse = false;
 };
@@ -161,7 +161,9 @@ struct EngineBrakeOutput {
 EngineBrakeOutput evaluate_engine_braking(EngineBrakeMode mode, bool jake_enabled, bool is_heavy_truck,
                                           bool controlled_mode, bool clutch, bool parked, bool neutral, bool in_reverse,
                                           float raw_rt, float raw_lt, float road_speed_ms, float rpm, float top_rpm,
-                                          std::uint64_t now_ms);
+                                          std::uint64_t now_ms, float gear_ratio_mult = 1.8f,
+                                          float rpm_drop_rate_norm = 0.0f, bool is_auto_d_mode = false,
+                                          bool allow_in_auto_d = true);
 
 // ---- Clutch Bite & Free-Rev Audio Pitch -------------------------------------
 struct ClutchBiteState {

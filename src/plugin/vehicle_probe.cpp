@@ -86,6 +86,7 @@ std::uint64_t g_last_tune_ms = 0;
 std::uint64_t g_last_fuel_ms = 0;
 std::uint32_t g_seen_pop_seq = 0;
 bool g_last_jake_pulse = false;
+float g_prev_eb_rpm = 0.0f;
 bool g_startup_unlatch_done = false;
 
 // Throttled probe & ECS caches (reset on vehicle switch/exit or mod-shop close).
@@ -1254,6 +1255,31 @@ InVehicle probe(double dt) {
                     }
                 }
 
+                const float cur_rpm_eb = s.rpm.load();
+                const float cur_top_eb = s.top_rpm.load();
+                const float rpm_drop_norm =
+                    (cur_top_eb > 100.0f && g_prev_eb_rpm > cur_rpm_eb && dt_f > 0.001f)
+                        ? std::clamp(((g_prev_eb_rpm - cur_rpm_eb) / dt_f) / (cur_top_eb * 1.5f), 0.0f, 1.0f)
+                        : 0.0f;
+                g_prev_eb_rpm = cur_rpm_eb;
+                const bool is_auto_d_mode = !s.manual.load(std::memory_order_relaxed) &&
+                                            s.current_drive_mode() == DriveMode::RealAuto &&
+                                            !s.sport_active.load(std::memory_order_relaxed);
+                const EngineBrakeOutput eb = evaluate_engine_braking(
+                    static_cast<EngineBrakeMode>(s.live_engine_braking.load(std::memory_order_relaxed)),
+                    s.live_jake_brake.load(std::memory_order_relaxed), g_cached_veh_is_heavy_truck, true,
+                    s.clutch.load(std::memory_order_relaxed), s.parked.load(std::memory_order_relaxed),
+                    s.neutral_gear.load(std::memory_order_relaxed), cur_rev_state, eff_gas, eff_brake, speed,
+                    cur_rpm_eb, cur_top_eb, now_t, s.gear_ratio_mult.load(), rpm_drop_norm, is_auto_d_mode,
+                    s.live_engine_braking_in_auto_d.load(std::memory_order_relaxed));
+                s.jake_active.store(eb.jake_active, std::memory_order_relaxed);
+                if (eb.jake_active && eb.jake_pulse && !g_last_jake_pulse && !ecs.is_electric && engine_on) {
+                    const float rpm_share =
+                        (cur_top_eb > 100.0f) ? std::clamp(cur_rpm_eb / cur_top_eb, 0.0f, 1.0f) : 0.5f;
+                    ecs_trigger_exhaust_pop(ecs.ecs_id, true, std::clamp(0.28f + 0.30f * rpm_share, 0.25f, 0.60f));
+                }
+                g_last_jake_pulse = eb.jake_active && eb.jake_pulse;
+
                 WheelBrakeCmd wb{};
                 wb.gearbox = ecs.gearbox;
                 wb.engine = ecs.engine;
@@ -1270,6 +1296,11 @@ InVehicle probe(double dt) {
                     // never rotate in place when stationary, yet spin 1:1 immediately once rolling.
                     wb.free_roll = true;
                     wb.forward_speed_ms = local_vy;
+                } else if (eb.wheel_drag_slip > 0.001f && abs_fwd_spd > 2.0f) {
+                    // Physics-based engine braking via driven-wheel drag (zero brake-pedal write,
+                    // so brake lights stay off and Real Auto D never triggers brake-assisted downshifts).
+                    wb.engine_brake_slip = eb.wheel_drag_slip;
+                    wb.forward_speed_ms = abs_fwd_spd;
                 }
                 mid_hooks_set_wheel_brake(wb);
 
@@ -1354,28 +1385,12 @@ InVehicle probe(double dt) {
                     g_gas_override_active = false;
                 }
 
-                const float cur_rpm = s.rpm.load();
-                const float cur_top_rpm = s.top_rpm.load();
-                const EngineBrakeOutput eb = evaluate_engine_braking(
-                    static_cast<EngineBrakeMode>(s.live_engine_braking.load(std::memory_order_relaxed)),
-                    s.live_jake_brake.load(std::memory_order_relaxed), g_cached_veh_is_heavy_truck, true,
-                    s.clutch.load(std::memory_order_relaxed), s.parked.load(std::memory_order_relaxed),
-                    s.neutral_gear.load(std::memory_order_relaxed), cur_rev_state, eff_gas, eff_brake, speed, cur_rpm,
-                    cur_top_rpm, now_t);
-                s.jake_active.store(eb.jake_active, std::memory_order_relaxed);
-                if (eb.jake_active && eb.jake_pulse && !g_last_jake_pulse && !ecs.is_electric && engine_on) {
-                    const float rpm_share =
-                        (cur_top_rpm > 100.0f) ? std::clamp(cur_rpm / cur_top_rpm, 0.0f, 1.0f) : 0.5f;
-                    ecs_trigger_exhaust_pop(ecs.ecs_id, true, std::clamp(0.28f + 0.30f * rpm_share, 0.25f, 0.60f));
-                }
-                g_last_jake_pulse = eb.jake_active && eb.jake_pulse;
                 const bool controlled_now = s.input_ready.load(std::memory_order_relaxed) && driving_now;
                 const bool mismatch_brake_ecs =
                     controlled_now && s.uses_reverse_gear() && speed_vec_ok && eff_brake > kBrakeCancelNorm &&
                     eff_gas < 0.05f &&
                     ((!cur_rev_state && local_vy < -kStoppedSpeedMs) || (cur_rev_state && local_vy > kStoppedSpeedMs));
-                const float ecs_brake =
-                    std::max(eb.brake_force, mismatch_brake_ecs ? std::clamp(eff_brake, 0.0f, 1.0f) : 0.0f);
+                const float ecs_brake = mismatch_brake_ecs ? std::clamp(eff_brake, 0.0f, 1.0f) : 0.0f;
                 if (ecs_brake > 0.01f) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalBrakeKey, ecs_brake, 45);
                     g_brake_override_active = true;
@@ -1394,6 +1409,7 @@ InVehicle probe(double dt) {
                 s.driven_wheel_slip.store(0.0f);
                 s.jake_active.store(false, std::memory_order_relaxed);
                 g_last_jake_pulse = false;
+                g_prev_eb_rpm = 0.0f;
                 g_tcs.reset();
                 g_drift_assist.reset();
                 const auto trig_mode =
@@ -1551,6 +1567,7 @@ InVehicle probe(double dt) {
         g_rev_haptics.reset_vehicle();
         g_last_fuel_ms = 0;
         g_last_jake_pulse = false;
+        g_prev_eb_rpm = 0.0f;
         s.burnout_active.store(false, std::memory_order_relaxed);
         s.drift_assist_active.store(false, std::memory_order_relaxed);
         s.drift_steer_scale.store(1.0f);

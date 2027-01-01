@@ -64,8 +64,11 @@ shift_throttle_cut_ms = 120
 ; Instant sequential/DCT gear snap on manual shifts (skips the default shift delay).
 fast_manual_shifts = false
 
-; Off-throttle engine braking strength: off, normal, or strong.
+; Off-throttle physics-based engine braking strength: off, normal, or strong.
 engine_braking = off
+
+; Apply engine braking in non-Sport Real Auto Drive (D); false restricts it to Manual and Sport (S).
+engine_braking_in_auto_d = true
 
 ; Keep brake lights lit while fully stopped in automatic mode.
 auto_brake_lights = true
