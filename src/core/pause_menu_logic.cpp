@@ -577,7 +577,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       true}},
     {PauseRow::PowerSlideProtection,
      {"Power-Slide Protection", "POWER-SLIDE PROTECTION",
-      "Yields gear lock and trims torque during deep uncontrolled slides.",
+      "Trims throttle during deep uncontrolled slides to help recover stability while holding your gear.",
       "Helps catch tank-slappers without spinning out.", "", false, true, false}},
     {PauseRow::AutoClutchArmed,
      {"Auto-Clutch When Armed", "AUTO-CLUTCH WHEN ARMED",

@@ -1002,7 +1002,10 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         s.truck_low_range.load(kRelaxed), s.truck_split_hi.load(kRelaxed));
     apply_truck_final_drive(gearbox, key, truck_mult);
 
-    const bool yield_lock = (!is_parked && !in_rev && s.yield_gear_lock.load(kRelaxed)) || bike_walk_reverse;
+    // Only yield manual gear lock for motorcycle foot-walk reverse; never let Power-Slide Protection
+    // unlock RAGE's automatic shifter in Manual mode (which caused phantom 5->3->2->1->5 gear jumps
+    // during grass/off-road spinouts while banging the accelerator).
+    const bool yield_lock = bike_walk_reverse;
     const bool holding_engaged_gear = !is_parked && !is_neutral && !in_rev && !yield_lock && c.gear == b.engaged;
     if (!yield_lock) {
         const GearLimits limits = limits_for(b, c.gear);
