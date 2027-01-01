@@ -182,6 +182,14 @@ constexpr std::array<const char*, 4> kTriggerFeedbackOpts = {"Off", "Subtle", "R
 constexpr std::array<const char*, 3> kTruckModeOpts = {"Off", "Auto", "Always"};
 constexpr std::array<const char*, 2> kSpeedUnitOpts = {"KM/H", "MPH"};
 constexpr std::array<const char*, 3> kHudStartOpts = {"Full", "Minimal", "Off"};
+constexpr std::array<const char*, 10> kHudThemeOpts = {"Classic", "Modern", "Minimal", "Sport", "Retro",
+                                                       "Tach",    "Cyber",  "Horizon", "Rally", "Ring"};
+constexpr std::array<const char*, 8> kHudColorOpts = {"Pink",  "White", "Cyan", "Red",
+                                                      "Amber", "Green", "Blue", "Purple"};
+constexpr std::array<const char*, 5> kHudFontOpts = {"Classic", "Modern", "Digital", "Bold", "Custom"};
+constexpr std::array<const char*, 2> kHudBadgeStyleOpts = {"Text", "Pills"};
+constexpr std::array<const char*, 7> kHudBadgeColorOpts = {"Match Accent", "Pink", "White", "Cyan",
+                                                           "Amber",        "Red",  "Green"};
 constexpr std::array<const char*, 2> kTempUnitOpts = {"Celsius (C)", "Fahrenheit (F)"};
 // UI display order: Auto (0) -> Gamepad (1) -> Keyboard (2).
 // Mapped explicitly to InputMode enum so NativeTransmission.ini ("auto"/"gamepad"/"keyboard")
@@ -408,7 +416,7 @@ struct NativeWidgetPosSpec {
     const char* section;
 };
 
-constexpr std::array<NativeWidgetPosSpec, 11> kNativeWidgetPos = {{
+constexpr std::array<NativeWidgetPosSpec, 13> kNativeWidgetPos = {{
     {PauseRow::PosSpeedMode, PauseRow::PosSpeedX, PauseRow::PosSpeedY, &Config::hud_speed_x, &Config::hud_speed_y,
      &HudLayout::speed, HudLayoutHighlight::Speed, "SPEEDOMETER"},
     {PauseRow::PosSpeedUnitMode, PauseRow::PosSpeedUnitX, PauseRow::PosSpeedUnitY, &Config::hud_speed_unit_x,
@@ -417,6 +425,10 @@ constexpr std::array<NativeWidgetPosSpec, 11> kNativeWidgetPos = {{
      &Config::hud_shift_light_y, &HudLayout::shift_light, HudLayoutHighlight::ShiftLight, "SHIFT LIGHT"},
     {PauseRow::PosPedalsMode, PauseRow::PosPedalsX, PauseRow::PosPedalsY, &Config::hud_pedals_x, &Config::hud_pedals_y,
      &HudLayout::pedals, HudLayoutHighlight::Pedals, "PEDAL BARS"},
+    {PauseRow::PosBadgesMode, PauseRow::PosBadgesX, PauseRow::PosBadgesY, &Config::hud_badges_x, &Config::hud_badges_y,
+     &HudLayout::badges, HudLayoutHighlight::Badges, "STATUS BADGES"},
+    {PauseRow::PosTelemetryMode, PauseRow::PosTelemetryX, PauseRow::PosTelemetryY, &Config::hud_telemetry_x,
+     &Config::hud_telemetry_y, &HudLayout::telemetry_stack, HudLayoutHighlight::TelemetryWidgets, "TELEMETRY STACK"},
     {PauseRow::PosBoostMode, PauseRow::PosBoostX, PauseRow::PosBoostY, &Config::hud_boost_x, &Config::hud_boost_y,
      &HudLayout::boost, HudLayoutHighlight::Boost, "BOOST GAUGE"},
     {PauseRow::PosFuelMode, PauseRow::PosFuelX, PauseRow::PosFuelY, &Config::hud_fuel_x, &Config::hud_fuel_y,
@@ -438,12 +450,13 @@ struct NativeWidgetScaleSpec {
     float Config::* member;
 };
 
-constexpr std::array<NativeWidgetScaleSpec, 12> kNativeWidgetScale = {{
+constexpr std::array<NativeWidgetScaleSpec, 13> kNativeWidgetScale = {{
     {PauseRow::PosCoreScale, &Config::hud_core_scale},
     {PauseRow::PosSpeedScale, &Config::hud_speed_scale},
     {PauseRow::PosSpeedUnitScale, &Config::hud_speed_unit_scale},
     {PauseRow::PosShiftLightScale, &Config::hud_shift_light_scale},
     {PauseRow::PosPedalsScale, &Config::hud_pedals_scale},
+    {PauseRow::PosBadgesScale, &Config::hud_badges_scale},
     {PauseRow::PosBoostScale, &Config::hud_boost_scale},
     {PauseRow::PosFuelScale, &Config::hud_fuel_scale},
     {PauseRow::PosPreviewScale, &Config::hud_preview_scale},
@@ -719,6 +732,22 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return static_cast<std::int32_t>(c.speed_unit);
         case PauseRow::HudStartMode:
             return hud_start_to_idx(c.hud_start_mode);
+        case PauseRow::HudThemeRow:
+            return static_cast<std::int32_t>(c.hud_theme);
+        case PauseRow::HudAccentColorRow:
+            return static_cast<std::int32_t>(c.hud_accent_color);
+        case PauseRow::HudNeedleColorRow:
+            return static_cast<std::int32_t>(c.hud_needle_color);
+        case PauseRow::HudTextColorRow:
+            return static_cast<std::int32_t>(c.hud_text_color);
+        case PauseRow::HudFontRow:
+            return static_cast<std::int32_t>(c.hud_font);
+        case PauseRow::HudStatusBadges:
+            return c.hud_status_badges ? 1 : 0;
+        case PauseRow::HudBadgeStyleRow:
+            return static_cast<std::int32_t>(c.hud_badge_style);
+        case PauseRow::HudBadgeColorRow:
+            return static_cast<std::int32_t>(c.hud_badge_color);
         case PauseRow::HudSpeedometer:
             return c.hud_speedometer ? 1 : 0;
         case PauseRow::HudSize:
@@ -1079,6 +1108,30 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
         case PauseRow::HudStartMode:
             c.hud_start_mode = idx_to_hud_start(iv);
             return false;
+        case PauseRow::HudThemeRow:
+            c.hud_theme = static_cast<HudTheme>(std::clamp(iv, 0, 9));
+            return false;
+        case PauseRow::HudAccentColorRow:
+            c.hud_accent_color = static_cast<HudColorPreset>(std::clamp(iv, 0, 7));
+            return false;
+        case PauseRow::HudNeedleColorRow:
+            c.hud_needle_color = static_cast<HudColorPreset>(std::clamp(iv, 0, 7));
+            return false;
+        case PauseRow::HudTextColorRow:
+            c.hud_text_color = static_cast<HudColorPreset>(std::clamp(iv, 0, 7));
+            return false;
+        case PauseRow::HudFontRow:
+            c.hud_font = static_cast<HudFontPreset>(std::clamp(iv, 0, 4));
+            return false;
+        case PauseRow::HudStatusBadges:
+            c.hud_status_badges = (iv != 0);
+            return false;
+        case PauseRow::HudBadgeStyleRow:
+            c.hud_badge_style = static_cast<HudBadgeStyle>(std::clamp(iv, 0, 1));
+            return false;
+        case PauseRow::HudBadgeColorRow:
+            c.hud_badge_color = static_cast<HudBadgeColorPreset>(std::clamp(iv, 0, 6));
+            return false;
         case PauseRow::HudSpeedometer:
             c.hud_speedometer = (iv != 0);
             return false;
@@ -1422,9 +1475,17 @@ constexpr std::array<RowSpec, 17> kTabAssists = {
     int_spec(PauseRow::PlaneThrottlePreset, 20, 90, 5),
 };
 
-constexpr std::array<RowSpec, 17> kTabHud = {
+constexpr std::array<RowSpec, 25> kTabHud = {
     list_spec(PauseRow::SpeedUnit, kSpeedUnitOpts, true, HudLayoutHighlight::SpeedUnit),
     list_spec(PauseRow::HudStartMode, kHudStartOpts, true, HudLayoutHighlight::Core),
+    list_spec(PauseRow::HudThemeRow, kHudThemeOpts, true, HudLayoutHighlight::Core),
+    list_spec(PauseRow::HudAccentColorRow, kHudColorOpts, true, HudLayoutHighlight::Core),
+    list_spec(PauseRow::HudNeedleColorRow, kHudColorOpts, true, HudLayoutHighlight::CoreDial),
+    list_spec(PauseRow::HudTextColorRow, kHudColorOpts, true, HudLayoutHighlight::Speed),
+    list_spec(PauseRow::HudFontRow, kHudFontOpts, true, HudLayoutHighlight::Core),
+    bool_spec(PauseRow::HudStatusBadges, true, HudLayoutHighlight::Badges),
+    list_spec(PauseRow::HudBadgeStyleRow, kHudBadgeStyleOpts, true, HudLayoutHighlight::Badges),
+    list_spec(PauseRow::HudBadgeColorRow, kHudBadgeColorOpts, true, HudLayoutHighlight::Badges),
     bool_spec(PauseRow::HudSpeedometer, true, HudLayoutHighlight::Speed),
     int_spec(PauseRow::HudSize, 75, 400, 5, true, HudLayoutHighlight::Core),
     float_spec(PauseRow::HudWidgetScale, 0.75f, 2.00f, 0.05f, true, HudLayoutHighlight::TelemetryWidgets),
@@ -1442,7 +1503,7 @@ constexpr std::array<RowSpec, 17> kTabHud = {
     bool_spec(PauseRow::HudDragTimers, true, HudLayoutHighlight::Drag),
 };
 
-constexpr std::array<RowSpec, 47> kTabHudLayout = {
+constexpr std::array<RowSpec, 54> kTabHudLayout = {
     float_spec(PauseRow::PosCoreX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Core, "CORE GAUGE",
                "Core Position X (%)"),
     float_spec(PauseRow::PosCoreY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Core, "", "Core Position Y (%)"),
@@ -1472,6 +1533,17 @@ constexpr std::array<RowSpec, 47> kTabHudLayout = {
     float_spec(PauseRow::PosPedalsY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Pedals, "", "Pedal Bars Y (%)"),
     float_spec(PauseRow::PosPedalsScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Pedals, "",
                "Pedal Bars Size (x)"),
+    bool_spec(PauseRow::PosBadgesMode, true, HudLayoutHighlight::Badges, "STATUS BADGES", "Custom Position"),
+    float_spec(PauseRow::PosBadgesX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Badges, "", "Status Badges X (%)"),
+    float_spec(PauseRow::PosBadgesY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Badges, "", "Status Badges Y (%)"),
+    float_spec(PauseRow::PosBadgesScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Badges, "",
+               "Status Badges Size (x)"),
+    bool_spec(PauseRow::PosTelemetryMode, true, HudLayoutHighlight::TelemetryWidgets, "TELEMETRY STACK",
+              "Custom Position"),
+    float_spec(PauseRow::PosTelemetryX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::TelemetryWidgets, "",
+               "Telemetry Stack X (%)"),
+    float_spec(PauseRow::PosTelemetryY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::TelemetryWidgets, "",
+               "Telemetry Stack Y (%)"),
     bool_spec(PauseRow::PosBoostMode, true, HudLayoutHighlight::Boost, "BOOST GAUGE", "Custom Position"),
     float_spec(PauseRow::PosBoostX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Boost, "", "Boost Gauge X (%)"),
     float_spec(PauseRow::PosBoostY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Boost, "", "Boost Gauge Y (%)"),

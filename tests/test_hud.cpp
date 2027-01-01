@@ -4,6 +4,7 @@
 
 #include "core/hud.hpp"
 #include "core/hud_layout.hpp"
+#include "core/telemetry_export.hpp"
 
 using namespace mt;
 
@@ -97,7 +98,7 @@ TEST_CASE("hud_layout keeps all 12 components inside viewport at large widget sc
     Config cfg;
     cfg.hud_widget_scale = 2.0f;
     const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, true, true, true, true, true, true, true);
-    const HudRect all[] = {lay.core, lay.speed,   lay.speed_unit, lay.shift_light, lay.pedals, lay.boost,
+    const HudRect all[] = {lay.core, lay.speed,   lay.speed_unit, lay.shift_light, lay.pedals, lay.badges, lay.boost,
                            lay.fuel, lay.preview, lay.sensors,    lay.drift,       lay.gforce, lay.drag};
     for (const HudRect& r : all) {
         CHECK(r.x >= 0.0f);
@@ -124,7 +125,7 @@ TEST_CASE("core_group_bounds encloses all 12 components when all are Auto") {
     Config cfg;
     const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, true, true, true, true, true, true, true);
     const HudRect bounds = core_group_bounds(lay, cfg);
-    const HudRect all[] = {lay.core, lay.speed,   lay.speed_unit, lay.shift_light, lay.pedals, lay.boost,
+    const HudRect all[] = {lay.core, lay.speed,   lay.speed_unit, lay.shift_light, lay.pedals, lay.badges, lay.boost,
                            lay.fuel, lay.preview, lay.sensors,    lay.drift,       lay.gforce, lay.drag};
     float expected_min_x = lay.core.x;
     float expected_min_y = lay.core.y;
@@ -181,4 +182,131 @@ TEST_CASE("hud_layout scales each HUD element independently without altering oth
     CHECK(scaled.boost.h == doctest::Approx(base.boost.h));
     CHECK(scaled.pedals.w == doctest::Approx(base.pedals.w));
     CHECK(scaled.pedals.h == doctest::Approx(base.pedals.h));
+}
+
+TEST_CASE("hud_layout scales and places status badge strip independently") {
+    Config base_cfg;
+    const HudLayout base = compute_hud_layout(1920.0f, 1080.0f, base_cfg, true, true, true, true, true, true, true);
+    CHECK(base.badges.w > 0.0f);
+    CHECK(base.badges.h > 0.0f);
+
+    Config custom_cfg;
+    custom_cfg.hud_badges_x = 50.0f;
+    custom_cfg.hud_badges_y = 20.0f;
+    custom_cfg.hud_badges_scale = 2.4f;  // 2x default 1.20
+    const HudLayout custom = compute_hud_layout(1920.0f, 1080.0f, custom_cfg, true, true, true, true, true, true, true);
+    CHECK(custom.badges.w == doctest::Approx(base.badges.w * 2.0f));
+    CHECK(custom.badges.h == doctest::Approx(base.badges.h * 2.0f));
+    CHECK(custom.badges.x == doctest::Approx(960.0f));
+    CHECK(custom.badges.y == doctest::Approx(216.0f));
+
+    // Smart auto-flow: moving Speedometer right pushes both telemetry columns evenly to the right.
+    Config shifted_spd;
+    shifted_spd.hud_speed_x = 32.0f;
+    shifted_spd.hud_speed_y = 92.2f;
+    const HudLayout pushed =
+        compute_hud_layout(1920.0f, 1080.0f, shifted_spd, true, true, true, true, true, true, true);
+    CHECK(pushed.boost.x > pushed.speed.x + pushed.speed.w);
+    CHECK(pushed.gforce.x > pushed.boost.x + pushed.boost.w);
+    CHECK(pushed.boost.x > base.boost.x);
+    CHECK(pushed.gforce.x - pushed.boost.x == doctest::Approx(base.gforce.x - base.boost.x));
+
+    // Collective Telemetry Stack custom X/Y moves all Auto telemetry widgets together without breaking stacking.
+    Config tel_cfg;
+    tel_cfg.hud_telemetry_x = 55.0f;
+    tel_cfg.hud_telemetry_y = 40.0f;
+    const HudLayout tel = compute_hud_layout(1920.0f, 1080.0f, tel_cfg, true, true, true, true, true, true, true);
+    CHECK(tel.boost.x == doctest::Approx(1920.0f * 0.55f));
+    CHECK(tel.boost.y == doctest::Approx(1080.0f * 0.40f));
+    CHECK(tel.fuel.x == doctest::Approx(tel.boost.x));
+    CHECK(tel.fuel.y > tel.boost.y + tel.boost.h);
+    CHECK(tel.gforce.x > tel.boost.x + tel.boost.w);
+    CHECK(tel.gforce.y == doctest::Approx(tel.boost.y));
+
+    // Wide themes (Retro, Sport, Rally) expand core bounds and push Pedals, Speed, and Telemetry with zero overlap,
+    // while Status Badges remain mathematically centered on the active gauge.
+    Config retro_cfg;
+    retro_cfg.hud_theme = HudTheme::Retro;
+    const HudLayout retro = compute_hud_layout(1920.0f, 1080.0f, retro_cfg, true, true, true, true, true, true, true);
+    CHECK(retro.core.w > base.core.w);
+    CHECK(retro.pedals.x > retro.core.x + retro.core.w);
+    CHECK(retro.speed.x > retro.core.x + retro.core.w);
+    CHECK(retro.boost.x > retro.speed.x + retro.speed.w);
+    CHECK(retro.badges.x + retro.badges.w * 0.5f == doctest::Approx(retro.core.x + retro.core.w * 0.5f));
+    CHECK(retro.badges.y > retro.core.y + retro.core.h);
+
+    // Short themes (Minimal, Rally, Sport, Retro) place Pedals cleanly to the right of 3-digit Speedometer
+    // whenever Pedals would collide vertically with Speed Unit; hiding Pedals/Speed compacts Telemetry inward.
+    Config min_cfg;
+    min_cfg.hud_theme = HudTheme::Minimal;
+    const HudLayout minimal = compute_hud_layout(1920.0f, 1080.0f, min_cfg, true, true, true, true, true, true, true);
+    CHECK(minimal.speed.x > minimal.core.x + minimal.core.w);
+    CHECK(minimal.pedals.x > minimal.speed.x + minimal.speed.w);
+    CHECK(minimal.boost.x > minimal.pedals.x + minimal.pedals.w);
+
+    const HudLayout compact_no_pedals =
+        compute_hud_layout(1920.0f, 1080.0f, min_cfg, true, true, true, true, true, true, true, true, false);
+    CHECK(compact_no_pedals.boost.x < minimal.boost.x);
+    CHECK(compact_no_pedals.boost.x > compact_no_pedals.speed.x + compact_no_pedals.speed.w);
+
+    const HudLayout compact_core_only =
+        compute_hud_layout(1920.0f, 1080.0f, min_cfg, true, true, true, true, true, true, true, false, false);
+    CHECK(compact_core_only.boost.x < compact_no_pedals.boost.x);
+    CHECK(compact_core_only.boost.x > compact_core_only.core.x + compact_core_only.core.w);
+
+    // Color & font helpers
+    const HudRgb match_cyan = hud_badge_rgb(0u, 2u);
+    const HudRgb direct_cyan = hud_color_rgb(2u);
+    CHECK(match_cyan.r == doctest::Approx(direct_cyan.r));
+    CHECK(match_cyan.g == doctest::Approx(direct_cyan.g));
+    CHECK(match_cyan.b == doctest::Approx(direct_cyan.b));
+    CHECK(hud_font_relative_path(1u) == "NativeTransmission/font_modern.ttf");
+    CHECK(hud_font_relative_path(4u) == "NativeTransmission/gauge.ttf");
+}
+
+TEST_CASE("build_telemetry_v1 exports gear, assist flags, and drivetrain state cleanly") {
+    // Out of vehicle -> INT32_MIN gear and zero flags.
+    TelemetrySnapshotInput empty{};
+    const NtTelemetryV1 off = build_telemetry_v1(empty);
+    CHECK(off.size == sizeof(NtTelemetryV1));
+    CHECK(off.abi_version == 1u);
+    CHECK(off.gear == (-2147483647 - 1));
+    CHECK(off.assist_flags == 0u);
+    CHECK(off.state_flags == 0u);
+
+    // Active Manual driving with ABS-CBC, TCS, Launch Ready, and Brake Fade.
+    TelemetrySnapshotInput in{};
+    in.in_vehicle = true;
+    in.is_driver = true;
+    in.probe_fresh = true;
+    in.driving = true;
+    in.drive_mode = DriveMode::Manual;
+    in.raw_gear = 2;
+    in.abs_active = true;
+    in.abs_cbc_active = true;
+    in.tcs_active = true;
+    in.launch_staged = true;
+    in.launch_ready = true;
+    in.brake_hot_active = true;
+    in.brake_fade_active = true;
+    in.rpm = 5400.0f;
+    in.top_rpm = 8000.0f;
+    in.brake_peak_temp_c = 680.0f;
+    in.driven_wheel_slip = 0.24f;
+
+    const NtTelemetryV1 out = build_telemetry_v1(in);
+    CHECK(out.gear == 2);
+    CHECK(out.drive_mode == static_cast<std::uint32_t>(DriveMode::Manual));
+    CHECK((out.assist_flags & NT_ASSIST_ABS) != 0u);
+    CHECK((out.assist_flags & NT_ASSIST_ABS_CBC) != 0u);
+    CHECK((out.assist_flags & NT_ASSIST_TCS) != 0u);
+    CHECK((out.assist_flags & NT_ASSIST_LAUNCH_STAGED) != 0u);
+    CHECK((out.assist_flags & NT_ASSIST_LAUNCH_READY) != 0u);
+    CHECK((out.assist_flags & NT_ASSIST_BRAKE_HOT) != 0u);
+    CHECK((out.assist_flags & NT_ASSIST_BRAKE_FADE) != 0u);
+    CHECK((out.assist_flags & NT_ASSIST_ESC) == 0u);
+    CHECK((out.state_flags & NT_STATE_DRIVING) != 0u);
+    CHECK((out.state_flags & NT_STATE_MANUAL) != 0u);
+    CHECK(out.rpm == doctest::Approx(5400.0f));
+    CHECK(out.brake_peak_temp_c == doctest::Approx(680.0f));
 }

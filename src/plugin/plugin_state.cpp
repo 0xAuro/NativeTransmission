@@ -58,6 +58,14 @@ void set_config(const Config& c) {
     g_shared.live_auto_downshift_first.store(c.auto_downshift_first, std::memory_order_relaxed);
     g_shared.live_reverse_lockout_moving.store(c.reverse_lockout_moving, std::memory_order_relaxed);
     g_shared.live_hud_speedometer.store(c.hud_speedometer, std::memory_order_relaxed);
+    g_shared.live_hud_theme.store(static_cast<std::uint8_t>(c.hud_theme), std::memory_order_relaxed);
+    g_shared.live_hud_accent_color.store(static_cast<std::uint8_t>(c.hud_accent_color), std::memory_order_relaxed);
+    g_shared.live_hud_needle_color.store(static_cast<std::uint8_t>(c.hud_needle_color), std::memory_order_relaxed);
+    g_shared.live_hud_text_color.store(static_cast<std::uint8_t>(c.hud_text_color), std::memory_order_relaxed);
+    g_shared.live_hud_font.store(static_cast<std::uint8_t>(c.hud_font), std::memory_order_relaxed);
+    g_shared.live_hud_status_badges.store(c.hud_status_badges, std::memory_order_relaxed);
+    g_shared.live_hud_badge_style.store(static_cast<std::uint8_t>(c.hud_badge_style), std::memory_order_relaxed);
+    g_shared.live_hud_badge_color.store(static_cast<std::uint8_t>(c.hud_badge_color), std::memory_order_relaxed);
     g_shared.live_hud_widget_scale.store(c.hud_widget_scale);
     g_shared.live_hud_speed_x.store(c.hud_speed_x);
     g_shared.live_hud_speed_y.store(c.hud_speed_y);
@@ -67,6 +75,10 @@ void set_config(const Config& c) {
     g_shared.live_hud_shift_light_y.store(c.hud_shift_light_y);
     g_shared.live_hud_pedals_x.store(c.hud_pedals_x);
     g_shared.live_hud_pedals_y.store(c.hud_pedals_y);
+    g_shared.live_hud_badges_x.store(c.hud_badges_x);
+    g_shared.live_hud_badges_y.store(c.hud_badges_y);
+    g_shared.live_hud_telemetry_x.store(c.hud_telemetry_x);
+    g_shared.live_hud_telemetry_y.store(c.hud_telemetry_y);
     g_shared.live_hud_boost_x.store(c.hud_boost_x);
     g_shared.live_hud_boost_y.store(c.hud_boost_y);
     g_shared.live_hud_fuel_x.store(c.hud_fuel_x);
@@ -86,6 +98,7 @@ void set_config(const Config& c) {
     g_shared.live_hud_speed_unit_scale.store(c.hud_speed_unit_scale);
     g_shared.live_hud_shift_light_scale.store(c.hud_shift_light_scale);
     g_shared.live_hud_pedals_scale.store(c.hud_pedals_scale);
+    g_shared.live_hud_badges_scale.store(c.hud_badges_scale);
     g_shared.live_hud_boost_scale.store(c.hud_boost_scale);
     g_shared.live_hud_fuel_scale.store(c.hud_fuel_scale);
     g_shared.live_hud_preview_scale.store(c.hud_preview_scale);

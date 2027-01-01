@@ -197,6 +197,18 @@ hud = true
 ; Show road speed and unit on the dial (false hides speed when using another speedometer).
 hud_speedometer = true
 
+; HUD visual design: classic, modern, minimal, sport, retro, tach, cyber, horizon, rally, or ring.
+hud_theme = tach
+hud_accent_color = cyan
+hud_needle_color = cyan
+hud_text_color = white
+hud_font = modern
+
+; Active assist / Launch Control / Burnout / Brake Fade status badge strip.
+hud_status_badges = true
+hud_badge_style = pills
+hud_badge_color = amber
+
 ; Initial gauge phase on startup: verbose (full dial), minimal (gear only), or off.
 hud_start_mode = verbose
 
@@ -235,6 +247,10 @@ hud_shift_light_x = auto
 hud_shift_light_y = auto
 hud_pedals_x = auto
 hud_pedals_y = auto
+hud_badges_x = auto
+hud_badges_y = auto
+hud_telemetry_x = auto
+hud_telemetry_y = auto
 hud_boost_x = auto
 hud_boost_y = auto
 hud_fuel_x = auto
@@ -250,18 +266,19 @@ hud_gforce_y = auto
 hud_drag_x = auto
 hud_drag_y = auto
 
-; Per-component independent scale multipliers (0.50 to 2.50, default 1.00).
+; Per-component independent scale multipliers (0.50 to 2.50).
 hud_core_scale = 1.00
 hud_speed_scale = 1.00
-hud_speed_unit_scale = 1.00
-hud_shift_light_scale = 1.00
-hud_pedals_scale = 1.00
+hud_speed_unit_scale = 1.45
+hud_shift_light_scale = 1.10
+hud_pedals_scale = 1.10
+hud_badges_scale = 1.20
 hud_boost_scale = 1.00
 hud_fuel_scale = 1.00
 hud_preview_scale = 1.00
 hud_sensors_scale = 1.00
 hud_drift_scale = 1.00
-hud_gforce_scale = 1.00
+hud_gforce_scale = 1.10
 hud_drag_scale = 1.00
 
 ; --- Controls -----------------------------------------------------------------

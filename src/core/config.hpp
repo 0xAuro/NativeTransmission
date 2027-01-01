@@ -34,6 +34,39 @@ enum class AssistLevel : std::uint8_t { Off = 0, Sport = 1, Full = 2 };
 enum class DriftAssistLevel : std::uint8_t { Off = 0, Light = 1, Balanced = 2, Strong = 3 };
 enum class TriggerFeedbackMode : std::uint8_t { Off = 0, Subtle = 1, Realistic = 2, Strong = 3 };
 enum class TruckMode : std::uint8_t { Off = 0, Auto = 1, Always = 2 };
+enum class HudTheme : std::uint8_t {
+    Classic = 0,
+    Modern = 1,
+    Minimal = 2,
+    Sport = 3,
+    Retro = 4,
+    Tach = 5,
+    Cyber = 6,
+    Horizon = 7,
+    Rally = 8,
+    Ring = 9
+};
+enum class HudColorPreset : std::uint8_t {
+    Pink = 0,
+    White = 1,
+    Cyan = 2,
+    Red = 3,
+    Amber = 4,
+    Green = 5,
+    Blue = 6,
+    Purple = 7
+};
+enum class HudBadgeColorPreset : std::uint8_t {
+    MatchAccent = 0,
+    Pink = 1,
+    White = 2,
+    Cyan = 3,
+    Amber = 4,
+    Red = 5,
+    Green = 6
+};
+enum class HudBadgeStyle : std::uint8_t { Text = 0, Pills = 1 };
+enum class HudFontPreset : std::uint8_t { Classic = 0, Modern = 1, Digital = 2, Bold = 3, Custom = 4 };
 
 inline float speed_in(SpeedUnit u, float metres_per_second) {
     return metres_per_second * (u == SpeedUnit::Mph ? 2.2369363f : 3.6f);
@@ -115,6 +148,14 @@ struct Config {
     bool jake_brake = false;                          // heavy truck engine retarder braking
 
     // HUD telemetry & widgets (all opt-in toggles)
+    HudTheme hud_theme = HudTheme::Tach;                     // classic, modern, minimal, sport, retro, tach, cyber, ...
+    HudColorPreset hud_accent_color = HudColorPreset::Cyan;  // HUD theme accent & highlight color
+    HudColorPreset hud_needle_color = HudColorPreset::Cyan;  // tachometer needle / RPM bar color
+    HudColorPreset hud_text_color = HudColorPreset::White;   // primary speed & tick numeral text color
+    HudFontPreset hud_font = HudFontPreset::Modern;          // classic, modern, digital, bold, custom
+    bool hud_status_badges = true;                           // show active assist / launch / brake status strip
+    HudBadgeStyle hud_badge_style = HudBadgeStyle::Pills;    // text or pills
+    HudBadgeColorPreset hud_badge_color = HudBadgeColorPreset::Amber;  // match_accent, pink, white, ...
     bool hud_speedometer = true;             // show road speed & unit on the dial (false = RPM & gear only)
     float hud_widget_scale = 1.35f;          // 0.75..2.00 independent scale for telemetry/instrument widgets
     bool hud_passenger_mode = false;         // show gauge when riding as a passenger (false = hide)
@@ -158,6 +199,10 @@ struct Config {
     float hud_shift_light_y = -1.0f;
     float hud_pedals_x = -1.0f;
     float hud_pedals_y = -1.0f;
+    float hud_badges_x = -1.0f;
+    float hud_badges_y = -1.0f;
+    float hud_telemetry_x = -1.0f;
+    float hud_telemetry_y = -1.0f;
     float hud_boost_x = -1.0f;
     float hud_boost_y = -1.0f;
     float hud_fuel_x = -1.0f;
@@ -172,18 +217,19 @@ struct Config {
     float hud_gforce_y = -1.0f;
     float hud_drag_x = -1.0f;
     float hud_drag_y = -1.0f;
-    // Per-component independent scale multipliers (0.50..2.50, default 1.00).
+    // Per-component independent scale multipliers (0.50..2.50).
     float hud_core_scale = 1.0f;
     float hud_speed_scale = 1.0f;
-    float hud_speed_unit_scale = 1.0f;
-    float hud_shift_light_scale = 1.0f;
-    float hud_pedals_scale = 1.0f;
+    float hud_speed_unit_scale = 1.45f;
+    float hud_shift_light_scale = 1.10f;
+    float hud_pedals_scale = 1.10f;
+    float hud_badges_scale = 1.20f;
     float hud_boost_scale = 1.0f;
     float hud_fuel_scale = 1.0f;
     float hud_preview_scale = 1.0f;
     float hud_sensors_scale = 1.0f;
     float hud_drift_scale = 1.0f;
-    float hud_gforce_scale = 1.0f;
+    float hud_gforce_scale = 1.10f;
     float hud_drag_scale = 1.0f;
     std::uint32_t gauge_toggle = button::kB;    // in the hold-hands-off view, in a car: B toggles gauge; 0 = off
     std::uint32_t hands_off_mode_switch = 0u;   // opt-in: hold hands_off + A or R3 in a car to cycle trans mode
