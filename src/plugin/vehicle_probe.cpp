@@ -1208,10 +1208,14 @@ InVehicle probe(double dt) {
             const bool chassis_ok = driver_seat && !service_menu;
             const float chassis_slide_deg =
                 speed_vec_ok ? std::fabs(compute_body_slip_angle_deg(local_vx, local_vy)) : 0.0f;
-            mid_hooks_set_chassis_physics(chassis_ok && s.live_tyre_heat.load(std::memory_order_relaxed),
-                                          chassis_ok && s.live_rear_wheel_steering.load(std::memory_order_relaxed),
-                                          chassis_ok ? g_cached_veh_model_joaat : 0u, speed_vec_ok ? local_vy : 0.0f,
-                                          chassis_slide_deg);
+            const bool dl_present = poll_drivelab_detected(now_t);
+            const DriveLabCoexistencePolicy dl_pol = resolve_drivelab_coexistence(
+                dl_present, s.live_tyre_heat.load(std::memory_order_relaxed),
+                s.live_rear_wheel_steering.load(std::memory_order_relaxed),
+                static_cast<DriftAssistLevel>(s.live_drift_assist.load(std::memory_order_relaxed)));
+            mid_hooks_set_chassis_physics(
+                chassis_ok && dl_pol.tyre_heat_enabled, chassis_ok && dl_pol.rear_wheel_steering_enabled,
+                chassis_ok ? g_cached_veh_model_joaat : 0u, speed_vec_ok ? local_vy : 0.0f, chassis_slide_deg);
 
             // 4. Burnout / Line-Lock, TCS / ESC / Power-Slide Protection & Engine/Jake Braking
             // (Manual & Real Auto drivers only; Native Auto / Stock stays 100% vanilla untouched).
@@ -1239,10 +1243,9 @@ InVehicle probe(double dt) {
                                              s.live_power_slide_protection.load(std::memory_order_relaxed), bo.active,
                                              speed, eff_gas, g_kinematics.drift_angle_deg, local_vx, wheels);
                 const float signed_slip_deg = speed_vec_ok ? compute_body_slip_angle_deg(local_vx, local_vy) : 0.0f;
-                const DriftAssistOutput da_out = g_drift_assist.step(
-                    static_cast<DriftAssistLevel>(s.live_drift_assist.load(std::memory_order_relaxed)),
-                    !bo.active && !staged_lc && !cur_rev_state, eff_gas, speed, signed_slip_deg, s.steer_x.load(),
-                    dt_f);
+                const DriftAssistOutput da_out =
+                    g_drift_assist.step(dl_pol.drift_assist, !bo.active && !staged_lc && !cur_rev_state, eff_gas, speed,
+                                        signed_slip_deg, s.steer_x.load(), dt_f);
                 s.tcs_active.store(has_per_wheel ? tcs_out.active : assist.tcs_active, std::memory_order_relaxed);
                 s.driven_wheel_slip.store(tcs_out.worst_slip);
                 s.esc_active.store(assist.esc_active, std::memory_order_relaxed);
@@ -1431,9 +1434,10 @@ InVehicle probe(double dt) {
 
                 const auto brake_fade_fb =
                     static_cast<BrakeFadeFeedbackMode>(s.live_brake_fade_feedback.load(std::memory_order_relaxed));
-                const TriggerHapticsOut hap = g_haptics.step(trig_mode, haptics_ok, wheels, eff_gas, eff_brake,
-                                                             has_per_wheel ? tcs_out.active : assist.tcs_active,
-                                                             tcs_cap, dt_f, bh_out.judder, brake_fade_fb);
+                const TriggerHapticsOut hap =
+                    g_haptics.step(trig_mode, haptics_ok, wheels, eff_gas, eff_brake,
+                                   has_per_wheel ? tcs_out.active : assist.tcs_active, tcs_cap, dt_f, bh_out.judder,
+                                   brake_fade_fb, dl_pol.trigger_brake_fade_only);
                 s.haptic_left_trigger.store(hap.left_trigger);
                 s.haptic_right_trigger.store(hap.right_trigger);
                 // Never zero kPedalGasKey during manual shift_cut: shift torque cut runs on the
@@ -1514,7 +1518,8 @@ InVehicle probe(double dt) {
                 g_drift_assist.reset();
                 const auto trig_mode =
                     static_cast<TriggerFeedbackMode>(s.live_trigger_grip_feedback.load(std::memory_order_relaxed));
-                const bool stock_haptics_ok = driver_seat && !service_menu && !s.is_paused(now_t) &&
+                const bool stock_haptics_ok = !dl_pol.trigger_brake_fade_only && driver_seat && !service_menu &&
+                                              !s.is_paused(now_t) &&
                                               !s.pause_menu_open.load(std::memory_order_relaxed) &&
                                               !host_is_menu_open(g_host) && game_input_focus_allowed();
                 if (stock_haptics_ok && trig_mode != TriggerFeedbackMode::Off) {

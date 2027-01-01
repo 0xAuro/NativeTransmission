@@ -448,3 +448,26 @@ TEST_CASE("TriggerHapticsController layers distinct heartbeat brake-fade pulse o
                                        BrakeFadeFeedbackMode::TimedPulse);
     CHECK(after_timed.left_trigger == doctest::Approx(0.0f));
 }
+
+TEST_CASE("TriggerHapticsController brake_fade_only defers tire-slip rumble while keeping brake fade feedback") {
+    TriggerHapticsController ctrl;
+    WheelSpeeds slip_ws = make_rwd_wheels(12.0f, 20.0f, 4.0f);  // heavy rear wheelspin + front braking slip
+
+    // Without brake fade: brake_fade_only outputs zero on both triggers even under heavy slip + TCS.
+    for (int i = 0; i < 15; ++i) {
+        const auto o = ctrl.step(TriggerFeedbackMode::Strong, true, slip_ws, 1.0f, 0.8f, true, 0.5f, 0.02f, 0.0f,
+                                 BrakeFadeFeedbackMode::SlowPulse, true);
+        CHECK(o.right_trigger == doctest::Approx(0.0f));
+        CHECK(o.left_trigger == doctest::Approx(0.0f));
+    }
+
+    // With brake fade active: left trigger delivers the full unique brake-fade pulse while right stays silent.
+    float fade_peak = 0.0f;
+    for (int i = 0; i < 25; ++i) {
+        const auto o = ctrl.step(TriggerFeedbackMode::Strong, true, slip_ws, 1.0f, 1.0f, true, 0.5f, 0.02f, 1.0f,
+                                 BrakeFadeFeedbackMode::SlowPulse, true);
+        CHECK(o.right_trigger == doctest::Approx(0.0f));
+        fade_peak = std::max(fade_peak, o.left_trigger);
+    }
+    CHECK(fade_peak >= 0.90f);
+}

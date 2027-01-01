@@ -8,6 +8,7 @@
 #include <sstream>
 #include <type_traits>
 
+#include "plugin/host_log.hpp"
 #include "plugin/mid_hooks.hpp"
 
 namespace mt::plugin {
@@ -273,6 +274,35 @@ bool write_text_file_atomic(const std::wstring& path, std::string_view content) 
     direct.write(content.data(), static_cast<std::streamsize>(content.size()));
     direct.flush();
     return direct.good();
+}
+
+bool detect_drivelab_in_process() noexcept {
+    if (GetModuleHandleW(L"DriveLab.dll") != nullptr || GetModuleHandleW(L"DriveLab.asi") != nullptr) {
+        return true;
+    }
+    // Proxy / renamed-DLL installs (e.g. winmm.dll) still create Local\DriveLabNtGear_<pid>.
+    const std::wstring map_name = L"Local\\DriveLabNtGear_" + std::to_wstring(GetCurrentProcessId());
+    HANDLE h = OpenFileMappingW(FILE_MAP_READ, FALSE, map_name.c_str());
+    if (h != nullptr) {
+        CloseHandle(h);
+        return true;
+    }
+    return false;
+}
+
+bool poll_drivelab_detected(std::uint64_t now_ms) noexcept {
+    if (g_shared.drivelab_detected.load(std::memory_order_acquire)) return true;
+    static std::atomic<std::uint64_t> s_next_probe_ms{0};
+    const std::uint64_t next = s_next_probe_ms.load(std::memory_order_relaxed);
+    if (next != 0u && now_ms < next) return false;
+    s_next_probe_ms.store(now_ms + 2000u, std::memory_order_relaxed);
+    if (!detect_drivelab_in_process()) return false;
+    if (!g_shared.drivelab_detected.exchange(true, std::memory_order_release)) {
+        MT_INFO(
+            "compat: DriveLab detected -- deferring Tyre Heat, Rear-Wheel Steering, Look-Ahead Drift Assist, "
+            "and tire-slip trigger rumble (keeping Brake Fade trigger feedback active)");
+    }
+    return true;
 }
 
 }  // namespace mt::plugin

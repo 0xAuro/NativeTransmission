@@ -1298,7 +1298,8 @@ void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
             MT_WARN("mid_hooks: inline hook engine_torque failed");
         }
     }
-    if (tyre_heat_layout_ok()) {
+    const bool dl_present = poll_drivelab_detected(now_ms());
+    if (!dl_present && tyre_heat_layout_ok()) {
         auto res = safetyhook::InlineHook::create(reinterpret_cast<void*>(g_base + game::ecs::kTyrePrepareRva),
                                                   reinterpret_cast<void*>(&on_tyre_prepare));
         if (res) {
@@ -1308,7 +1309,7 @@ void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
             MT_WARN("mid_hooks: inline hook tyre_heat failed");
         }
     }
-    if (rear_steer_layout_ok()) {
+    if (!dl_present && rear_steer_layout_ok()) {
         auto res = safetyhook::InlineHook::create(reinterpret_cast<void*>(g_base + game::ecs::kSteerWheelsRva),
                                                   reinterpret_cast<void*>(&on_steer_wheels));
         if (res) {

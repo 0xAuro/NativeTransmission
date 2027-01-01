@@ -700,3 +700,20 @@ TEST_CASE("evaluate_abs prevents brake lockup on both 2-wheel motorbikes and 4-w
     CHECK_FALSE(slow.armed);
     CHECK_FALSE(slow.active);
 }
+
+TEST_CASE("resolve_drivelab_coexistence defers overlapping features while preserving standalone behavior") {
+    // Standalone (DriveLab absent): all user preferences pass through untouched.
+    const auto solo = resolve_drivelab_coexistence(false, true, true, DriftAssistLevel::Balanced);
+    CHECK(solo.tyre_heat_enabled);
+    CHECK(solo.rear_wheel_steering_enabled);
+    CHECK(solo.drift_assist == DriftAssistLevel::Balanced);
+    CHECK_FALSE(solo.trigger_brake_fade_only);
+
+    // Coexisting (DriveLab present): defer Tyre Heat, Rear-Wheel Steering, and Look-Ahead Drift Assist,
+    // and switch Trigger Grip Feedback to brake-fade-only mode so unique brake fade feedback stays active.
+    const auto coop = resolve_drivelab_coexistence(true, true, true, DriftAssistLevel::Strong);
+    CHECK_FALSE(coop.tyre_heat_enabled);
+    CHECK_FALSE(coop.rear_wheel_steering_enabled);
+    CHECK(coop.drift_assist == DriftAssistLevel::Off);
+    CHECK(coop.trigger_brake_fade_only);
+}
