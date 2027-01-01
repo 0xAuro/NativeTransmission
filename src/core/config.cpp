@@ -116,6 +116,7 @@ KeyMatch apply_bool_key(Config& cfg, std::string_view key, std::string_view valu
         {"fast_manual_shifts", &Config::fast_manual_shifts},
         {"auto_clutch_when_armed", &Config::auto_clutch_when_armed},
         {"auto_switch_weapon_manual", &Config::auto_switch_weapon_manual},
+        {"auto_switch_phone_manual", &Config::auto_switch_phone_manual},
         {"stall_engine", &Config::stall_engine},
         {"engine_damage", &Config::engine_damage},
         {"kb_soft_throttle", &Config::kb_soft_throttle},
@@ -1037,6 +1038,10 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Automatically switch Manual -> Native Auto while a weapon is equipped in a vehicle,\n"
      "; and restore Manual when holstered (frees RB/LB for drive-by shooting).\n"
      "auto_switch_weapon_manual = false"},
+    {"auto_switch_phone_manual",
+     "; Automatically switch Manual -> Native Auto while using the phone or on a call,\n"
+     "; and restore Manual cleanly when the phone closes.\n"
+     "auto_switch_phone_manual = true"},
     {"stall_engine",
      "; Opt-in: stall the engine when lugging to a stop in 2nd+ gear without clutch.\n"
      "stall_engine = false"},

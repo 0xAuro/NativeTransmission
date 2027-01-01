@@ -97,6 +97,7 @@ enum class PauseRow : std::size_t {
     PowerSlideProtection,
     AutoClutchArmed,
     AutoSwitchWeaponManual,
+    AutoSwitchPhoneManual,
     StallEngine,
     EngineDamage,
     EngineDamageScale,

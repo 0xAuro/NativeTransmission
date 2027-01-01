@@ -13,19 +13,19 @@
 
 namespace mt {
 
-// ---- Drive-by Weapon Auto-Switch (Manual -> Native Auto while armed) --------
+// ---- Temporary Manual -> Native Auto Switch (Weapon / Phone) ----------------
 // Returns a target DriveMode when the mode should switch, or std::nullopt when unchanged.
-[[nodiscard]] inline std::optional<DriveMode> step_weapon_auto_switch(bool enabled, bool in_driver_seat, bool ped_armed,
-                                                                      DriveMode current_mode,
-                                                                      std::optional<DriveMode>& saved_mode) noexcept {
+[[nodiscard]] inline std::optional<DriveMode> step_temp_auto_switch(bool in_driver_seat, bool trigger_active,
+                                                                    DriveMode current_mode,
+                                                                    std::optional<DriveMode>& saved_mode) noexcept {
     if (!in_driver_seat) {
         saved_mode.reset();
         return std::nullopt;
     }
-    if (enabled && ped_armed) {
+    if (trigger_active) {
         if (current_mode == DriveMode::Manual) {
             if (saved_mode.has_value()) {
-                // User manually switched back to Manual while armed; don't fight them.
+                // User manually switched back to Manual while active; don't fight them.
                 saved_mode.reset();
                 return std::nullopt;
             }
@@ -33,7 +33,7 @@ namespace mt {
             return DriveMode::Stock;
         }
         if (saved_mode.has_value() && current_mode != DriveMode::Stock) {
-            // User manually changed mode while armed; don't fight them on holster.
+            // User manually changed mode while active; don't fight them on release.
             saved_mode.reset();
         }
         return std::nullopt;
@@ -46,6 +46,12 @@ namespace mt {
         }
     }
     return std::nullopt;
+}
+
+[[nodiscard]] inline std::optional<DriveMode> step_weapon_auto_switch(bool enabled, bool in_driver_seat, bool ped_armed,
+                                                                      DriveMode current_mode,
+                                                                      std::optional<DriveMode>& saved_mode) noexcept {
+    return step_temp_auto_switch(in_driver_seat, enabled && ped_armed, current_mode, saved_mode);
 }
 
 // ---- Full-duration suppression with post-release grace (carjack / grapple / phone) ----

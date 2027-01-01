@@ -515,6 +515,7 @@ struct SharedState {
     std::atomic<bool> live_fast_manual_shifts{false};
     std::atomic<bool> live_auto_clutch_when_armed{true};
     std::atomic<bool> live_auto_switch_weapon_manual{false};
+    std::atomic<bool> live_auto_switch_phone_manual{true};
     std::atomic<bool> live_stall_engine{false};
     std::atomic<bool> live_engine_damage{true};
     AtomicFloat live_engine_damage_scale;

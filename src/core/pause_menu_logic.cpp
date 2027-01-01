@@ -589,6 +589,11 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Temporarily switches Manual -> Native Auto while a weapon is equipped in a vehicle.",
       "Restores Manual automatically when you holster so drive-by shooting stays conflict-free.", "", false, true,
       false}},
+    {PauseRow::AutoSwitchPhoneManual,
+     {"Auto-Switch on Phone", "AUTO-SWITCH TO AUTO ON PHONE",
+      "Temporarily switches Manual to Native Auto while using the phone or on a call.",
+      "Restores Manual when you hang up. Non-conflicting keyboard shift keys still work on calls.", "", false, true,
+      false}},
     {PauseRow::StallEngine,
      {"Stall Engine", "STALL ENGINE", "Stalls the engine if lugged to a stop in 2nd+ gear without clutch.",
       "Hold clutch + RT, or shift to Park/1st and tap RT to restart.", "", false, true, false}},
@@ -1105,6 +1110,7 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::PowerSlideProtection, &Config::power_slide_protection},
     {PauseRow::AutoClutchArmed, &Config::auto_clutch_when_armed},
     {PauseRow::AutoSwitchWeaponManual, &Config::auto_switch_weapon_manual},
+    {PauseRow::AutoSwitchPhoneManual, &Config::auto_switch_phone_manual},
     {PauseRow::StallEngine, &Config::stall_engine},
     {PauseRow::EngineDamage, &Config::engine_damage},
     {PauseRow::JakeBrake, &Config::jake_brake},
@@ -1835,10 +1841,11 @@ std::vector<PauseRow> PauseMenuState::visible_rows() const {
             append_exhaust_rows(cfg, rows);
             break;
         case PauseTab::Assists:
-            rows.insert(rows.end(), {PauseRow::TcsMode, PauseRow::EscMode, PauseRow::AbsMode, PauseRow::DriftAssist,
-                                     PauseRow::TriggerGripFeedback, PauseRow::RevLimiterVibration,
-                                     PauseRow::PowerSlideProtection, PauseRow::AutoClutchArmed,
-                                     PauseRow::AutoSwitchWeaponManual, PauseRow::StallEngine, PauseRow::EngineDamage});
+            rows.insert(rows.end(),
+                        {PauseRow::TcsMode, PauseRow::EscMode, PauseRow::AbsMode, PauseRow::DriftAssist,
+                         PauseRow::TriggerGripFeedback, PauseRow::RevLimiterVibration, PauseRow::PowerSlideProtection,
+                         PauseRow::AutoClutchArmed, PauseRow::AutoSwitchWeaponManual, PauseRow::AutoSwitchPhoneManual,
+                         PauseRow::StallEngine, PauseRow::EngineDamage});
             if (cfg.engine_damage) rows.push_back(PauseRow::EngineDamageScale);
             rows.push_back(PauseRow::TruckRangeSplitter);
             rows.push_back(PauseRow::JakeBrake);
@@ -2622,6 +2629,7 @@ void append_hud_and_system_ini_updates(const Config& c, std::vector<std::pair<st
     u.emplace_back("fast_manual_shifts", ini_bool(c.fast_manual_shifts));
     u.emplace_back("auto_clutch_when_armed", ini_bool(c.auto_clutch_when_armed));
     u.emplace_back("auto_switch_weapon_manual", ini_bool(c.auto_switch_weapon_manual));
+    u.emplace_back("auto_switch_phone_manual", ini_bool(c.auto_switch_phone_manual));
     u.emplace_back("stall_engine", ini_bool(c.stall_engine));
     u.emplace_back("engine_damage", ini_bool(c.engine_damage));
     u.emplace_back("engine_damage_scale", fmt_fixed1(c.engine_damage_scale));

@@ -165,6 +165,10 @@ auto_clutch_when_armed = true
 ; and restore Manual when holstered (frees RB/LB for drive-by shooting).
 auto_switch_weapon_manual = false
 
+; Automatically switch Manual -> Native Auto while using the phone or on a call,
+; and restore Manual cleanly when the phone closes.
+auto_switch_phone_manual = true
+
 ; Opt-in: stall the engine when lugging to a stop in 2nd+ gear without clutch.
 stall_engine = false
 

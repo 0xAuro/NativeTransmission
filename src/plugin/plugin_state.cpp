@@ -168,6 +168,7 @@ void set_config(const Config& c) {
     g_shared.live_fast_manual_shifts.store(c.fast_manual_shifts, std::memory_order_relaxed);
     g_shared.live_auto_clutch_when_armed.store(c.auto_clutch_when_armed, std::memory_order_relaxed);
     g_shared.live_auto_switch_weapon_manual.store(c.auto_switch_weapon_manual, std::memory_order_relaxed);
+    g_shared.live_auto_switch_phone_manual.store(c.auto_switch_phone_manual, std::memory_order_relaxed);
     g_shared.live_stall_engine.store(c.stall_engine, std::memory_order_relaxed);
     g_shared.live_engine_damage.store(c.engine_damage, std::memory_order_relaxed);
     g_shared.live_engine_damage_scale.store(c.engine_damage_scale);

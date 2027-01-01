@@ -924,19 +924,6 @@ InVehicle probe(double dt) {
         s.ped_armed.store(false, std::memory_order_relaxed);
     }
 
-    if (const auto target_mode = step_weapon_auto_switch(
-            s.live_auto_switch_weapon_manual.load(std::memory_order_relaxed), in_veh == InVehicle::Yes && driver_seat,
-            g_cached_ped_armed, s.current_drive_mode(), g_weapon_auto_saved_mode)) {
-        const bool to_manual = (*target_mode == DriveMode::Manual);
-        s.drive_mode.store(static_cast<std::uint8_t>(*target_mode), std::memory_order_relaxed);
-        s.manual.store(to_manual, std::memory_order_relaxed);
-        s.held.store(-1, std::memory_order_relaxed);
-        s.pending.store(0, std::memory_order_relaxed);
-        s.parked.store(false, std::memory_order_relaxed);
-        s.neutral_gear.store(false, std::memory_order_relaxed);
-        s.in_reverse.store(false, std::memory_order_relaxed);
-    }
-
     bool raw_phone_open = false;
     if (in_veh == InVehicle::Yes) {
         if (g_last_phone_ms == 0 || now_t >= g_last_phone_ms + 80u) {
@@ -947,14 +934,26 @@ InVehicle probe(double dt) {
     }
     const bool phone_open = g_phone_grace.update(now_t, raw_phone_open, 350u);
     s.phone_open.store(phone_open, std::memory_order_relaxed);
-    if (phone_open) {
-        s.pending.store(0, std::memory_order_relaxed);
-    }
     if (phone_open != g_last_phone_open) {
         if (s.live_log.load(std::memory_order_relaxed)) {
             MT_INFO("vehicle probe: phone open: %s", phone_open ? "yes" : "no");
         }
         g_last_phone_open = phone_open;
+    }
+
+    const bool temp_auto_trigger =
+        (s.live_auto_switch_weapon_manual.load(std::memory_order_relaxed) && g_cached_ped_armed) ||
+        (s.live_auto_switch_phone_manual.load(std::memory_order_relaxed) && phone_open);
+    if (const auto target_mode = step_temp_auto_switch(in_veh == InVehicle::Yes && driver_seat, temp_auto_trigger,
+                                                       s.current_drive_mode(), g_weapon_auto_saved_mode)) {
+        const bool to_manual = (*target_mode == DriveMode::Manual);
+        s.drive_mode.store(static_cast<std::uint8_t>(*target_mode), std::memory_order_relaxed);
+        s.manual.store(to_manual, std::memory_order_relaxed);
+        s.held.store(-1, std::memory_order_relaxed);
+        s.pending.store(0, std::memory_order_relaxed);
+        s.parked.store(false, std::memory_order_relaxed);
+        s.neutral_gear.store(false, std::memory_order_relaxed);
+        s.in_reverse.store(false, std::memory_order_relaxed);
     }
 
     bool raw_struggle = false;

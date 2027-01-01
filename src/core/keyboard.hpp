@@ -53,6 +53,13 @@ struct KeyBindings {
     std::uint8_t gauge = key::k0;        // show/hide the gauge; 0 = none
 };
 
+// Whether a virtual-key code conflicts with in-game phone navigation (Esc, Backspace, Enter,
+// arrow keys, or primary/secondary mouse buttons). Dedicated non-conflicting keys such as
+// PgUp/PgDn, Mouse4/Mouse5, or brackets keep shifting smoothly while on a phone call.
+[[nodiscard]] inline bool is_phone_conflicting_vk(std::uint8_t vk) noexcept {
+    return vk == 0x01 || vk == 0x02 || vk == 0x08 || vk == 0x0D || vk == 0x1B || (vk >= 0x25 && vk <= 0x28);
+}
+
 // Which of the bound keys are down right now.
 struct KeysDown {
     bool up = false, down = false, clutch = false, toggle = false, gauge = false, park = false;
