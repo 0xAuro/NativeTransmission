@@ -100,6 +100,21 @@ void apply_launch_release_floor(bool& release_active, const LaunchProfile& prof,
     }
 }
 
+struct EngineBrakePreset {
+    float mult;
+    float cap;
+};
+
+EngineBrakePreset engine_brake_preset(EngineBrakeMode mode) noexcept {
+    if (mode == EngineBrakeMode::Subtle) return {0.60f, 0.065f};
+    if (mode == EngineBrakeMode::Strong) return {1.45f, 0.145f};
+    return {1.00f, 0.105f};
+}
+
+float clamp_or_default(float value, float lo, float hi, float fallback) noexcept {
+    return (std::isfinite(value) && value >= lo && value <= hi) ? value : fallback;
+}
+
 }  // namespace
 
 LaunchOutput LaunchController::step(LaunchMode mode, float rpm_pct, bool turbo_spool, bool in_first_or_auto,
@@ -239,24 +254,49 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
 EngineBrakeOutput evaluate_engine_braking(EngineBrakeMode mode, bool jake_enabled, bool is_heavy_truck,
                                           bool controlled_mode, bool clutch, bool parked, bool neutral, bool in_reverse,
                                           float raw_rt, float raw_lt, float road_speed_ms, float rpm, float top_rpm,
-                                          std::uint64_t now_ms) {
+                                          std::uint64_t now_ms, float total_drive_ratio, float rpm_drop_rate_norm,
+                                          bool is_auto_d_mode, bool allow_in_auto_d, float vehicle_mass_kg,
+                                          float wheel_radius_m) {
     EngineBrakeOutput out{};
     if (parked || neutral || clutch || in_reverse || raw_rt >= 0.06f || raw_lt >= 0.08f) return out;
-    if (road_speed_ms < 2.5f || top_rpm <= 100.0f) return out;
+    if (road_speed_ms < 2.5f || top_rpm <= 100.0f || !std::isfinite(rpm)) return out;
 
-    const float rpm_share = std::clamp(rpm / top_rpm, 0.0f, 1.2f);
-    if (jake_enabled && is_heavy_truck && road_speed_ms >= 5.0f && rpm_share >= 0.30f) {
+    const float rpm_share = std::clamp(rpm / top_rpm, 0.0f, 1.25f);
+    // Real-world Newton-Euler engine-braking model:
+    //   T_eng   = peak motoring torque (pumping + friction, scaled gently with sqrt(mass/1550)) * rpm_curve * drop_mult
+    //   T_wheel = T_eng * (gear_ratio * final_drive) * drivetrain_eff (0.88)
+    //   F_long  = T_wheel / r_wheel
+    //   a_decel = F_long / m_vehicle  (m/s^2)
+    //   slip    = (a_decel / 45.0) * preset_scale
+    const float mass_kg = clamp_or_default(vehicle_mass_kg, 80.0f, 60000.0f, 1550.0f);
+    const float radius_m = clamp_or_default(wheel_radius_m, 0.15f, 1.50f, 0.34f);
+    const float drive_ratio = clamp_or_default(total_drive_ratio, 1.0f, 25.0f, 6.0f);
+    const float drop_u = std::isfinite(rpm_drop_rate_norm) ? std::clamp(rpm_drop_rate_norm, 0.0f, 1.0f) : 0.0f;
+    const float drop_mult = 1.0f + 0.32f * drop_u;
+
+    if (jake_enabled && is_heavy_truck && road_speed_ms >= 5.0f && rpm_share >= 0.28f) {
         out.jake_active = true;
         out.jake_pulse = ((now_ms / 65u) % 2u) == 0u;
-        const float base_force = std::clamp(0.18f + 0.25f * rpm_share, 0.0f, 0.45f);
-        out.brake_force = out.jake_pulse ? base_force : (base_force * 0.72f);
+        const float rpm_u = std::clamp((rpm_share - 0.22f) / 0.78f, 0.0f, 1.0f);
+        const float t_jake_nm = 620.0f * (0.35f + 0.65f * rpm_u);
+        const float a_jake = (t_jake_nm * drive_ratio * 0.88f) / (radius_m * mass_kg);
+        const float base_slip = std::clamp(a_jake / 42.0f, 0.040f, 0.145f);
+        out.wheel_drag_slip = std::clamp(out.jake_pulse ? base_slip : (base_slip * 0.72f), 0.0f, 0.145f);
         return out;
     }
 
-    if (mode == EngineBrakeMode::Off || !controlled_mode) return out;
-    if (rpm_share < 0.28f) return out;
-    const float base = (mode == EngineBrakeMode::Strong) ? 0.24f : 0.11f;
-    out.brake_force = std::clamp(base * ((rpm_share - 0.25f) / 0.75f), 0.0f, 0.32f);
+    if (mode == EngineBrakeMode::Off || !controlled_mode || (is_auto_d_mode && !allow_in_auto_d) || rpm_share < 0.22f) {
+        return out;
+    }
+
+    const float rpm_u = std::clamp((rpm_share - 0.20f) / 0.80f, 0.0f, 1.0f);
+    const float rpm_curve = rpm_u * (0.42f + 0.58f * rpm_u);
+    const float t_peak_nm = 135.0f * std::clamp(std::sqrt(mass_kg / 1550.0f), 0.45f, 2.2f);
+    const float t_wheel_nm = t_peak_nm * rpm_curve * drop_mult * drive_ratio * 0.88f;
+    const float a_decel_mps2 = t_wheel_nm / (radius_m * mass_kg);
+    const float realistic_slip = a_decel_mps2 / 45.0f;
+    const EngineBrakePreset preset = engine_brake_preset(mode);
+    out.wheel_drag_slip = std::clamp(realistic_slip * preset.mult, 0.0f, preset.cap);
     return out;
 }
 
@@ -452,6 +492,7 @@ AbsOutput evaluate_abs(AssistLevel level, bool burnout_active, bool handbrake_he
     }
     out.worst_slip = worst;
     out.active = (worst >= slip_thresh);
+    out.cbc_active = out.active && (cbc_boost > 0.005f);
     return out;
 }
 

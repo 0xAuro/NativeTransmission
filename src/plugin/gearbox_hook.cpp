@@ -475,18 +475,32 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         (player && is_sane(b) && b.count <= kMaxGears) ? field<const float*>(gearbox, gb::kRatios) : nullptr;
     const bool table_ok = table != nullptr && pointer_ok(reinterpret_cast<std::uintptr_t>(table) & ~std::uintptr_t{7});
 
-    // Compute next-gear projected RPM preview, live ratio step, and transmission-agnostic gear shortness.
-    if (player && table_ok && b.engaged >= b.first && b.engaged + 1 < b.count) {
+    // Compute next-gear projected RPM preview, live ratio step, gear leverage, total drive ratio, and shortness.
+    if (player && table_ok && b.engaged >= b.first && b.engaged < b.count) {
         const float cur_r = table[b.engaged];
-        const float nxt_r = table[b.engaged + 1];
-        s.next_gear_rpm.store(compute_next_gear_rpm(speed * kRadPerSecToRpm, cur_r, nxt_r));
-        const float step = (cur_r > 0.01f && nxt_r > 0.01f && nxt_r < cur_r) ? (nxt_r / cur_r) : 0.0f;
-        s.next_gear_ratio_step.store(step);
-        s.gear_ratio_shortness.store(compute_gear_shortness(cur_r, table[b.first], table[b.count - 1]));
+        const float top_r = table[b.count - 1];
+        const float ratio_mult = (cur_r > 0.01f && top_r > 0.01f) ? std::clamp(cur_r / top_r, 1.0f, 6.0f) : 0.0f;
+        s.gear_ratio_mult.store(ratio_mult);
+        const float fd =
+            (std::isfinite(b.final_drive) && b.final_drive > 0.2f && b.final_drive < 15.0f) ? b.final_drive : 3.4f;
+        s.total_drive_ratio.store((cur_r > 0.01f) ? std::clamp(cur_r * fd, 1.0f, 25.0f) : 0.0f);
+        if (b.engaged + 1 < b.count) {
+            const float nxt_r = table[b.engaged + 1];
+            s.next_gear_rpm.store(compute_next_gear_rpm(speed * kRadPerSecToRpm, cur_r, nxt_r));
+            const float step = (cur_r > 0.01f && nxt_r > 0.01f && nxt_r < cur_r) ? (nxt_r / cur_r) : 0.0f;
+            s.next_gear_ratio_step.store(step);
+            s.gear_ratio_shortness.store(compute_gear_shortness(cur_r, table[b.first], top_r));
+        } else {
+            s.next_gear_rpm.store(0.0f);
+            s.next_gear_ratio_step.store(0.0f);
+            s.gear_ratio_shortness.store(0.0f);
+        }
     } else if (player) {
         s.next_gear_rpm.store(0.0f);
         s.next_gear_ratio_step.store(0.0f);
         s.gear_ratio_shortness.store(0.0f);
+        s.gear_ratio_mult.store(0.0f);
+        s.total_drive_ratio.store(0.0f);
     }
 
     if (!act || !table_ok) {
@@ -988,7 +1002,10 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         s.truck_low_range.load(kRelaxed), s.truck_split_hi.load(kRelaxed));
     apply_truck_final_drive(gearbox, key, truck_mult);
 
-    const bool yield_lock = (!is_parked && !in_rev && s.yield_gear_lock.load(kRelaxed)) || bike_walk_reverse;
+    // Only yield manual gear lock for motorcycle foot-walk reverse; never let Power-Slide Protection
+    // unlock RAGE's automatic shifter in Manual mode (which caused phantom 5->3->2->1->5 gear jumps
+    // during grass/off-road spinouts while banging the accelerator).
+    const bool yield_lock = bike_walk_reverse;
     const bool holding_engaged_gear = !is_parked && !is_neutral && !in_rev && !yield_lock && c.gear == b.engaged;
     if (!yield_lock) {
         const GearLimits limits = limits_for(b, c.gear);

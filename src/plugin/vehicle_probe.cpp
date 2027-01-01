@@ -57,6 +57,7 @@ std::uint64_t g_cached_veh_hi = 0;
 bool g_cached_veh_is_land = true;
 bool g_cached_veh_is_plane = false;
 bool g_cached_veh_is_heavy_truck = false;
+float g_cached_veh_mass_kg = 1550.0f;
 bool g_cached_veh_is_motorcycle = false;
 bool g_cached_veh_factory_turbo = false;
 std::uint32_t g_cached_veh_model_joaat = 0;
@@ -70,6 +71,7 @@ float g_accum_damage_hp = 0.0f;
 float g_stall_sec = 0.0f;
 float g_coast_rpm_cap = 0.0f;
 
+HoldWithGrace g_phone_grace;
 HoldWithGrace g_struggle_grace;
 KinematicsTracker g_kinematics;
 BoostTracker g_boost;
@@ -86,6 +88,7 @@ std::uint64_t g_last_tune_ms = 0;
 std::uint64_t g_last_fuel_ms = 0;
 std::uint32_t g_seen_pop_seq = 0;
 bool g_last_jake_pulse = false;
+float g_prev_eb_rpm = 0.0f;
 bool g_startup_unlatch_done = false;
 
 // Throttled probe & ECS caches (reset on vehicle switch/exit or mod-shop close).
@@ -424,6 +427,18 @@ bool is_land_vehicle(std::uint64_t ped_lo, std::uint64_t ped_hi, std::uint64_t v
     g_cached_veh_is_plane = in.is_plane || in.vehicle_class == 16;
     g_cached_veh_is_heavy_truck = res.heavy_truck;
     g_cached_veh_is_motorcycle = res.is_motorcycle;
+    {
+        vise_native_ctx_v1 mc{};
+        mc.args[0] = veh_lo;
+        mc.args[1] = veh_hi;
+        mc.arg_count = 2;
+        const float raw_mass = (call(native::kGetEntityMass, mc) && mc.return_count >= 1)
+                                   ? std::bit_cast<float>(static_cast<std::uint32_t>(mc.returns[0]))
+                                   : 0.0f;
+        g_cached_veh_mass_kg = (std::isfinite(raw_mass) && raw_mass >= 80.0f && raw_mass <= 60000.0f)
+                                   ? raw_mass
+                                   : (res.is_motorcycle ? 240.0f : (res.heavy_truck ? 8500.0f : 1550.0f));
+    }
 
     if (shared().live_log.load(std::memory_order_relaxed)) {
         MT_INFO(
@@ -922,15 +937,19 @@ InVehicle probe(double dt) {
         s.in_reverse.store(false, std::memory_order_relaxed);
     }
 
-    bool phone_open = false;
+    bool raw_phone_open = false;
     if (in_veh == InVehicle::Yes) {
         if (g_last_phone_ms == 0 || now_t >= g_last_phone_ms + 80u) {
             g_last_phone_ms = now_t;
             g_cached_phone_open = is_ped_using_phone(lo, hi);
         }
-        phone_open = g_cached_phone_open;
+        raw_phone_open = g_cached_phone_open;
     }
+    const bool phone_open = g_phone_grace.update(now_t, raw_phone_open, 350u);
     s.phone_open.store(phone_open, std::memory_order_relaxed);
+    if (phone_open) {
+        s.pending.store(0, std::memory_order_relaxed);
+    }
     if (phone_open != g_last_phone_open) {
         if (s.live_log.load(std::memory_order_relaxed)) {
             MT_INFO("vehicle probe: phone open: %s", phone_open ? "yes" : "no");
@@ -1239,6 +1258,7 @@ InVehicle probe(double dt) {
                 const AbsOutput abs_out =
                     evaluate_abs(abs_mode_live, bo.active, abs_hb, eff_brake, abs_fwd_spd, wheels, s.steer_x.load());
                 s.abs_active.store(abs_out.active, std::memory_order_relaxed);
+                s.abs_cbc_active.store(abs_out.cbc_active, std::memory_order_relaxed);
                 if (s.live_log.load(std::memory_order_relaxed) && eff_brake > 0.15f && speed > 3.0f) {
                     static std::uint64_t last_abs_log_ms = 0;
                     if (now_t >= last_abs_log_ms && (now_t - last_abs_log_ms) >= 100u) {
@@ -1253,6 +1273,45 @@ InVehicle probe(double dt) {
                             static_cast<double>(abs_out.worst_slip), static_cast<unsigned>(wheels.sample_count));
                     }
                 }
+
+                const float cur_rpm_eb = s.rpm.load();
+                const float cur_top_eb = s.top_rpm.load();
+                const float rpm_drop_norm =
+                    (cur_top_eb > 100.0f && g_prev_eb_rpm > cur_rpm_eb && dt_f > 0.001f)
+                        ? std::clamp(((g_prev_eb_rpm - cur_rpm_eb) / dt_f) / (cur_top_eb * 1.5f), 0.0f, 1.0f)
+                        : 0.0f;
+                g_prev_eb_rpm = cur_rpm_eb;
+                const bool is_auto_d_mode = !s.manual.load(std::memory_order_relaxed) &&
+                                            s.current_drive_mode() == DriveMode::RealAuto &&
+                                            !s.sport_active.load(std::memory_order_relaxed);
+                float avg_wheel_radius = 0.0f;
+                int driven_r_cnt = 0;
+                const std::size_t wn = std::min<std::size_t>(wheels.sample_count, wheels.samples.size());
+                for (std::size_t wi = 0; wi < wn; ++wi) {
+                    const WheelSample& ws = wheels.samples[wi];
+                    if (ws.valid && ws.driven && std::isfinite(ws.radius_m) && ws.radius_m >= 0.15f &&
+                        ws.radius_m <= 1.50f) {
+                        avg_wheel_radius += ws.radius_m;
+                        ++driven_r_cnt;
+                    }
+                }
+                const float wheel_radius_m =
+                    (driven_r_cnt > 0) ? (avg_wheel_radius / static_cast<float>(driven_r_cnt)) : 0.34f;
+                const EngineBrakeOutput eb = evaluate_engine_braking(
+                    static_cast<EngineBrakeMode>(s.live_engine_braking.load(std::memory_order_relaxed)),
+                    s.live_jake_brake.load(std::memory_order_relaxed), g_cached_veh_is_heavy_truck, true,
+                    s.clutch.load(std::memory_order_relaxed), s.parked.load(std::memory_order_relaxed),
+                    s.neutral_gear.load(std::memory_order_relaxed), cur_rev_state, eff_gas, eff_brake, speed,
+                    cur_rpm_eb, cur_top_eb, now_t, s.total_drive_ratio.load(), rpm_drop_norm, is_auto_d_mode,
+                    s.live_engine_braking_in_auto_d.load(std::memory_order_relaxed), g_cached_veh_mass_kg,
+                    wheel_radius_m);
+                s.jake_active.store(eb.jake_active, std::memory_order_relaxed);
+                if (eb.jake_active && eb.jake_pulse && !g_last_jake_pulse && !ecs.is_electric && engine_on) {
+                    const float rpm_share =
+                        (cur_top_eb > 100.0f) ? std::clamp(cur_rpm_eb / cur_top_eb, 0.0f, 1.0f) : 0.5f;
+                    ecs_trigger_exhaust_pop(ecs.ecs_id, true, std::clamp(0.28f + 0.30f * rpm_share, 0.25f, 0.60f));
+                }
+                g_last_jake_pulse = eb.jake_active && eb.jake_pulse;
 
                 WheelBrakeCmd wb{};
                 wb.gearbox = ecs.gearbox;
@@ -1270,6 +1329,11 @@ InVehicle probe(double dt) {
                     // never rotate in place when stationary, yet spin 1:1 immediately once rolling.
                     wb.free_roll = true;
                     wb.forward_speed_ms = local_vy;
+                } else if (eb.wheel_drag_slip > 0.001f && abs_fwd_spd > 2.0f) {
+                    // Physics-based engine braking via driven-wheel drag (zero brake-pedal write,
+                    // so brake lights stay off and Real Auto D never triggers brake-assisted downshifts).
+                    wb.engine_brake_slip = eb.wheel_drag_slip;
+                    wb.forward_speed_ms = abs_fwd_spd;
                 }
                 mid_hooks_set_wheel_brake(wb);
 
@@ -1354,28 +1418,12 @@ InVehicle probe(double dt) {
                     g_gas_override_active = false;
                 }
 
-                const float cur_rpm = s.rpm.load();
-                const float cur_top_rpm = s.top_rpm.load();
-                const EngineBrakeOutput eb = evaluate_engine_braking(
-                    static_cast<EngineBrakeMode>(s.live_engine_braking.load(std::memory_order_relaxed)),
-                    s.live_jake_brake.load(std::memory_order_relaxed), g_cached_veh_is_heavy_truck, true,
-                    s.clutch.load(std::memory_order_relaxed), s.parked.load(std::memory_order_relaxed),
-                    s.neutral_gear.load(std::memory_order_relaxed), cur_rev_state, eff_gas, eff_brake, speed, cur_rpm,
-                    cur_top_rpm, now_t);
-                s.jake_active.store(eb.jake_active, std::memory_order_relaxed);
-                if (eb.jake_active && eb.jake_pulse && !g_last_jake_pulse && !ecs.is_electric && engine_on) {
-                    const float rpm_share =
-                        (cur_top_rpm > 100.0f) ? std::clamp(cur_rpm / cur_top_rpm, 0.0f, 1.0f) : 0.5f;
-                    ecs_trigger_exhaust_pop(ecs.ecs_id, true, std::clamp(0.28f + 0.30f * rpm_share, 0.25f, 0.60f));
-                }
-                g_last_jake_pulse = eb.jake_active && eb.jake_pulse;
                 const bool controlled_now = s.input_ready.load(std::memory_order_relaxed) && driving_now;
                 const bool mismatch_brake_ecs =
                     controlled_now && s.uses_reverse_gear() && speed_vec_ok && eff_brake > kBrakeCancelNorm &&
                     eff_gas < 0.05f &&
                     ((!cur_rev_state && local_vy < -kStoppedSpeedMs) || (cur_rev_state && local_vy > kStoppedSpeedMs));
-                const float ecs_brake =
-                    std::max(eb.brake_force, mismatch_brake_ecs ? std::clamp(eff_brake, 0.0f, 1.0f) : 0.0f);
+                const float ecs_brake = mismatch_brake_ecs ? std::clamp(eff_brake, 0.0f, 1.0f) : 0.0f;
                 if (ecs_brake > 0.01f) {
                     write_vehicle_pedal(veh_lo, veh_hi, ecs.control, game::ecs::kPedalBrakeKey, ecs_brake, 45);
                     g_brake_override_active = true;
@@ -1388,12 +1436,14 @@ InVehicle probe(double dt) {
                 s.tcs_active.store(false, std::memory_order_relaxed);
                 s.esc_active.store(false, std::memory_order_relaxed);
                 s.abs_active.store(false, std::memory_order_relaxed);
+                s.abs_cbc_active.store(false, std::memory_order_relaxed);
                 s.drift_assist_active.store(false, std::memory_order_relaxed);
                 s.drift_steer_scale.store(1.0f);
                 s.assist_throttle_cut.store(0.0f);
                 s.driven_wheel_slip.store(0.0f);
                 s.jake_active.store(false, std::memory_order_relaxed);
                 g_last_jake_pulse = false;
+                g_prev_eb_rpm = 0.0f;
                 g_tcs.reset();
                 g_drift_assist.reset();
                 const auto trig_mode =
@@ -1551,6 +1601,7 @@ InVehicle probe(double dt) {
         g_rev_haptics.reset_vehicle();
         g_last_fuel_ms = 0;
         g_last_jake_pulse = false;
+        g_prev_eb_rpm = 0.0f;
         s.burnout_active.store(false, std::memory_order_relaxed);
         s.drift_assist_active.store(false, std::memory_order_relaxed);
         s.drift_steer_scale.store(1.0f);
@@ -1860,6 +1911,7 @@ void vehicle_probe_shutdown(const vise_host_api_v1* host) {
     shared().in_vehicle.store(static_cast<std::int8_t>(InVehicle::Unknown), std::memory_order_relaxed);
     shared().screen_hidden.store(false, std::memory_order_relaxed);
     shared().phone_open.store(false, std::memory_order_relaxed);
+    g_phone_grace.reset();
     g_last_phone_open = false;
 }
 

@@ -403,8 +403,13 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Overrides Shift Throttle Cut when On. Off uses stock or Shift Cut timing.", "", false, true, false}},
     {PauseRow::EngineBraking,
      {"Engine Braking", "ENGINE BRAKING",
-      "Adds natural off-throttle deceleration in Manual and Real Auto Drive (Off / Normal / Strong).",
-      "Downshifting slows the car cleanly without touching the brakes.", "", false, false, true}},
+      "Physics-based driven-wheel engine braking (Off / Subtle / Realistic / Strong).",
+      "Calculated from RPM, gear ratio, vehicle mass, and wheel radius, with zero brake lights.", "", false, false,
+      true}},
+    {PauseRow::EngineBrakingInAutoD,
+     {"Engine Braking in Drive (D)", "ENGINE BRAKING IN AUTO DRIVE (D)",
+      "Applies engine braking while coasting in non-Sport Real Auto Drive (D).",
+      "Off lets Drive (D) coast freely while Manual and Sport (S) still use engine braking.", "", false, true, false}},
     {PauseRow::AutoBrakeLights,
      {"Auto Brake Lights", "AUTO BRAKE LIGHTS", "Keeps brake lights illuminated while fully stopped in automatic mode.",
       "Turns off automatically as you accelerate, reverse, or shut off the engine.", "", false, true, false}},
@@ -554,25 +559,26 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Detects oversteer slides and brakes the outer front wheel to stabilize.",
       "Sport: high slip threshold | Full: strict yaw correction.", "", false, false, true}},
     {PauseRow::AbsMode,
-     {"Anti-Lock Brakes (ABS)", "ANTI-LOCK BRAKES (CARS & BIKES)",
-      "Prevents per-wheel brake lockup on both 4-wheel cars and 2-wheel motorbikes.",
-      "Sport: threshold/trail braking | Full: max grip + steering stability. Yields to handbrake.", "", false, false,
-      true}},
+     {"Anti-Lock Brakes (ABS)", "ANTI-LOCK BRAKES & CORNERING CONTROL (ABS-CBC)",
+      "Prevents per-wheel lockup on cars & bikes, with Cornering Brake Control (CBC) for turning grip.",
+      "Sport: threshold/trail braking | Full: max grip + CBC steering stability. Yields to handbrake.", "", false,
+      false, true}},
     {PauseRow::DriftAssist,
      {"Look-Ahead Drift Assist", "LOOK-AHEAD DRIFT ASSIST",
       "Tracks body slip rate (+0.25s look-ahead) above 25 MPH to keep slides from spinning out.",
       "Counter-steering always passes 100%; eases over-steer and throttle smoothly.", "", false, false, true}},
     {PauseRow::TriggerGripFeedback,
      {"Trigger Grip Feedback", "CONTROLLER TRIGGER GRIP FEEDBACK",
-      "Sends tire-slip hum, 7.5 Hz TCS beat, and 7.5 Hz ABS lockup pulse to impulse triggers.",
-      "Supports Xbox impulse triggers via GameInput/SDL3 without wiping native rumble.", "", false, false, true}},
+      "Sends tire-slip hum, 7.5 Hz TCS beat, and 7.5 Hz ABS lockup pulse to impulse triggers.", "", "", false, false,
+      true}},
     {PauseRow::RevLimiterVibration,
      {"Rev Limiter Vibration", "REV LIMITER & SHIFT-POINT VIBRATION",
-      "Scales trigger & grip vibration per car and per gear to the optimal shift point, then pulses at the limiter.",
-      "Adapts live to gear ratios and RPM climb rate (compatible with custom tunes).", "", false, false, true}},
+      "Fine-tuned to each car's peak shift point, pulsing at the optimal shift point as well as the limiter.",
+      "Adapts live to gear ratios and RPM climb rate (compatible with custom tunes, e.g., DriveLab).", "", false, false,
+      true}},
     {PauseRow::PowerSlideProtection,
      {"Power-Slide Protection", "POWER-SLIDE PROTECTION",
-      "Yields gear lock and trims torque during deep uncontrolled slides.",
+      "Trims throttle during deep uncontrolled slides to help recover stability while holding your gear.",
       "Helps catch tank-slappers without spinning out.", "", false, true, false}},
     {PauseRow::AutoClutchArmed,
      {"Auto-Clutch When Armed", "AUTO-CLUTCH WHEN ARMED",
@@ -1087,6 +1093,7 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::IdleCreep, &Config::idle_creep},
     {PauseRow::ShiftThrottleCut, &Config::shift_throttle_cut},
     {PauseRow::FastManualShifts, &Config::fast_manual_shifts},
+    {PauseRow::EngineBrakingInAutoD, &Config::engine_braking_in_auto_d},
     {PauseRow::AutoBrakeLights, &Config::auto_brake_lights},
     {PauseRow::LaunchTurboSpool, &Config::launch_turbo_spool},
     {PauseRow::FreeRevAudio, &Config::free_rev_audio},
@@ -1200,6 +1207,7 @@ void append_transmission_rows(const Config& cfg, std::vector<PauseRow>& rows) {
     rows.push_back(PauseRow::IdleCreep);
     if (cfg.idle_creep) rows.push_back(PauseRow::CreepStrength);
     rows.push_back(PauseRow::EngineBraking);
+    if (cfg.engine_braking != EngineBrakeMode::Off) rows.push_back(PauseRow::EngineBrakingInAutoD);
     rows.push_back(PauseRow::AutoBrakeLights);
 }
 
@@ -1603,7 +1611,7 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
             cfg.start_gear = cycle_enum(cfg.start_gear, dir, 4);
             return true;
         case PauseRow::EngineBraking:
-            cfg.engine_braking = cycle_enum(cfg.engine_braking, dir, 3);
+            cfg.engine_braking = cycle_enum(cfg.engine_braking, dir, 4);
             return true;
         case PauseRow::LaunchControl:
             cfg.launch_control = cycle_enum(cfg.launch_control, dir, 4);
@@ -2091,7 +2099,7 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
         case PauseRow::StartGear:
             return {static_cast<std::size_t>(cfg.start_gear) + 1, 4};
         case PauseRow::EngineBraking:
-            return {static_cast<std::size_t>(cfg.engine_braking) + 1, 3};
+            return {static_cast<std::size_t>(cfg.engine_braking) + 1, 4};
         case PauseRow::LaunchControl:
             return {static_cast<std::size_t>(cfg.launch_control) + 1, 4};
         case PauseRow::LaunchTriggerRow:
@@ -2308,7 +2316,14 @@ const char* start_gear_label(StartGear g) {
 
 const char* engine_brake_label(EngineBrakeMode m) {
     if (m == EngineBrakeMode::Off) return "Off";
-    return m == EngineBrakeMode::Normal ? "Normal" : "Strong";
+    if (m == EngineBrakeMode::Subtle) return "Subtle";
+    return m == EngineBrakeMode::Realistic ? "Realistic" : "Strong";
+}
+
+const char* engine_brake_ini_value(EngineBrakeMode m) noexcept {
+    static constexpr std::array<const char*, 4> kVals = {"off", "subtle", "realistic", "strong"};
+    const auto idx = static_cast<std::size_t>(m);
+    return idx < kVals.size() ? kVals[idx] : "off";
 }
 
 const char* launch_mode_label(LaunchMode m) {
@@ -2526,9 +2541,8 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     u.emplace_back("rev_limiter", c.rev_limiter == RevLimiterMode::Stock
                                       ? "stock"
                                       : (c.rev_limiter == RevLimiterMode::Soft ? "soft" : "hard"));
-    u.emplace_back("engine_braking", c.engine_braking == EngineBrakeMode::Off
-                                         ? "off"
-                                         : (c.engine_braking == EngineBrakeMode::Normal ? "normal" : "strong"));
+    u.emplace_back("engine_braking", engine_brake_ini_value(c.engine_braking));
+    u.emplace_back("engine_braking_in_auto_d", ini_bool(c.engine_braking_in_auto_d));
     u.emplace_back("auto_fast_shifts", ini_bool(c.auto_fast_shifts));
     u.emplace_back("auto_temp_manual", ini_bool(c.auto_temp_manual));
     u.emplace_back("auto_hold_gear", ini_bool(c.auto_hold_gear));

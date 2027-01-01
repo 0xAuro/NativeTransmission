@@ -225,10 +225,16 @@ void __fastcall pad_set_button_detour(void* pad, std::uint32_t number, std::uint
         if (g_pad_switched.exchange(false, std::memory_order_acquire)) {
             g_shift.reset();
         }
+        const bool focused_now = game_input_focus_allowed();
         const PadShiftDispatch dispatch = build_pad_shift_dispatch(s, now);
-        const ShiftOutput o = g_shift.update(raw, now, dispatch.ctx);
-        apply_pad_shift_output(s, o, dispatch.in_plane, g_pad_shifts, raw, hands_off_mask, now,
-                               game_input_focus_allowed());
+        ShiftOutput o = g_shift.update(raw, now, dispatch.ctx);
+        if (!focused_now) {
+            o.shift = 0;
+            o.park = false;
+            o.toggled = false;
+            o.gauge_toggled = false;
+        }
+        apply_pad_shift_output(s, o, dispatch.in_plane, g_pad_shifts, raw, hands_off_mask, now, focused_now);
         out = o.buttons;
         g_out.store(out, kRelaxed);
         g_busy.clear(std::memory_order_release);

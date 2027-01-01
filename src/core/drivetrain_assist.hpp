@@ -153,7 +153,7 @@ struct RevLimiter {
 
 // ---- Engine Braking & Jake Brake --------------------------------------------
 struct EngineBrakeOutput {
-    float brake_force = 0.0f;  // 0..0.45 gentle deceleration pedal/retarder
+    float wheel_drag_slip = 0.0f;  // 0..0.15 driven-wheel negative longitudinal slip (physics drag, no brake pedal)
     bool jake_active = false;
     bool jake_pulse = false;
 };
@@ -161,7 +161,10 @@ struct EngineBrakeOutput {
 EngineBrakeOutput evaluate_engine_braking(EngineBrakeMode mode, bool jake_enabled, bool is_heavy_truck,
                                           bool controlled_mode, bool clutch, bool parked, bool neutral, bool in_reverse,
                                           float raw_rt, float raw_lt, float road_speed_ms, float rpm, float top_rpm,
-                                          std::uint64_t now_ms);
+                                          std::uint64_t now_ms, float total_drive_ratio = 6.0f,
+                                          float rpm_drop_rate_norm = 0.0f, bool is_auto_d_mode = false,
+                                          bool allow_in_auto_d = true, float vehicle_mass_kg = 1550.0f,
+                                          float wheel_radius_m = 0.34f);
 
 // ---- Clutch Bite & Free-Rev Audio Pitch -------------------------------------
 struct ClutchBiteState {
@@ -232,6 +235,7 @@ struct WheelSample {
     bool grounded = false;          // wheel + 0xa0 contact count > 0
     bool driven = false;            // (wheel + 0x1198) & 0x10 != 0
     bool valid = false;
+    float radius_m = 0.34f;  // info + 0x1290 wheel radius (m)
 };
 
 struct WheelSpeeds {
@@ -265,7 +269,8 @@ struct TractionControlState {
 struct AbsOutput {
     bool armed = false;            // true when braking above low-speed cutoff with ABS enabled (physics clamp active)
     bool active = false;           // true when any grounded wheel's braking slip exceeds target (HUD ABS badge)
-    float min_roll_factor = 0.0f;  // minimum rolling-speed ratio vs chassis speed (0.82 Sport, 0.89 Full)
+    bool cbc_active = false;       // true when active AND Cornering Brake Control is lifting roll floor for steering
+    float min_roll_factor = 0.0f;  // minimum rolling-speed ratio vs chassis speed
     float worst_slip = 0.0f;       // worst grounded wheel braking slip in [0, 1]
 };
 

@@ -166,7 +166,7 @@ bool resolve_settings_pages_api(SettingsPagesApi& out) noexcept {
 
 constexpr std::array<const char*, 3> kStartModeOpts = {"Native Auto", "Real Auto (PRND)", "Manual"};
 constexpr std::array<const char*, 4> kStartGearOpts = {"1st Gear", "Neutral (N)", "Park (P)", "Sport (S)"};
-constexpr std::array<const char*, 3> kEngineBrakeOpts = {"Off", "Normal", "Strong"};
+constexpr std::array<const char*, 4> kEngineBrakeOpts = {"Off", "Subtle", "Realistic", "Strong"};
 constexpr std::array<const char*, 4> kLaunchModeOpts = {"Off", "Classic", "Sport", "Aggressive"};
 constexpr std::array<const char*, 2> kLaunchTriggerOpts = {"Brake + Gas", "Handbrake + Gas"};
 constexpr std::array<const char*, 3> kRevLimiterOpts = {"Stock", "Soft", "Hard"};
@@ -612,6 +612,8 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return c.fast_manual_shifts ? 1 : 0;
         case PauseRow::EngineBraking:
             return static_cast<std::int32_t>(c.engine_braking);
+        case PauseRow::EngineBrakingInAutoD:
+            return c.engine_braking_in_auto_d ? 1 : 0;
         case PauseRow::AutoBrakeLights:
             return c.auto_brake_lights ? 1 : 0;
         case PauseRow::RealWorldTunes:
@@ -882,7 +884,10 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             c.fast_manual_shifts = (iv != 0);
             return false;
         case PauseRow::EngineBraking:
-            c.engine_braking = static_cast<EngineBrakeMode>(std::clamp(iv, 0, 2));
+            c.engine_braking = static_cast<EngineBrakeMode>(std::clamp(iv, 0, 3));
+            return false;
+        case PauseRow::EngineBrakingInAutoD:
+            c.engine_braking_in_auto_d = (iv != 0);
             return false;
         case PauseRow::AutoBrakeLights:
             c.auto_brake_lights = (iv != 0);
@@ -1320,7 +1325,7 @@ constexpr RowSpec list_spec(PauseRow r, const std::array<const char*, N>& opts, 
     return s;
 }
 
-constexpr std::array<RowSpec, 21> kTabTransmission = {
+constexpr std::array<RowSpec, 22> kTabTransmission = {
     list_spec(PauseRow::StartManual, kStartModeOpts),
     bool_spec(PauseRow::RealAutoMode),
     list_spec(PauseRow::StartGear, kStartGearOpts),
@@ -1341,6 +1346,7 @@ constexpr std::array<RowSpec, 21> kTabTransmission = {
     bool_spec(PauseRow::IdleCreep),
     float_spec(PauseRow::CreepStrength, 0.2f, 2.0f, 0.1f),
     list_spec(PauseRow::EngineBraking, kEngineBrakeOpts),
+    bool_spec(PauseRow::EngineBrakingInAutoD),
     bool_spec(PauseRow::AutoBrakeLights),
 };
 

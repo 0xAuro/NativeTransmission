@@ -142,11 +142,37 @@ TEST_CASE("RevLimiter, EngineBraking, ClutchBite, AutoTempManual, and BoostTrack
     CHECK(jake_hi.jake_active);
     CHECK(jake_hi.jake_pulse);
     CHECK_FALSE(jake_lo.jake_pulse);
-    CHECK(jake_hi.brake_force > jake_lo.brake_force);
-    const auto eng_brk = evaluate_engine_braking(EngineBrakeMode::Strong, false, false, true, false, false, false,
-                                                 false, 0.0f, 0.0f, 20.0f, 4500.0f, 7000.0f, 200);
-    CHECK_FALSE(eng_brk.jake_active);
-    CHECK(eng_brk.brake_force > 0.0f);
+    CHECK(jake_hi.wheel_drag_slip > jake_lo.wheel_drag_slip);
+    const auto eng_brk_low =
+        evaluate_engine_braking(EngineBrakeMode::Strong, false, false, true, false, false, false, false, 0.0f, 0.0f,
+                                20.0f, 4500.0f, 7000.0f, 200, 11.5f, 0.5f, false, true, 1400.0f, 0.33f);
+    const auto eng_brk_hi =
+        evaluate_engine_braking(EngineBrakeMode::Strong, false, false, true, false, false, false, false, 0.0f, 0.0f,
+                                20.0f, 4500.0f, 7000.0f, 200, 3.0f, 0.0f, false, true, 1400.0f, 0.33f);
+    CHECK_FALSE(eng_brk_low.jake_active);
+    CHECK(eng_brk_low.wheel_drag_slip > eng_brk_hi.wheel_drag_slip);
+    CHECK(eng_brk_hi.wheel_drag_slip > 0.0f);
+    // Subtle < Realistic < Strong, and lighter mass / smaller wheel radius yields stronger deceleration.
+    const auto eb_subtle =
+        evaluate_engine_braking(EngineBrakeMode::Subtle, false, false, true, false, false, false, false, 0.0f, 0.0f,
+                                20.0f, 4500.0f, 7000.0f, 200, 8.0f, 0.0f, false, true, 1550.0f, 0.34f);
+    const auto eb_real =
+        evaluate_engine_braking(EngineBrakeMode::Realistic, false, false, true, false, false, false, false, 0.0f, 0.0f,
+                                20.0f, 4500.0f, 7000.0f, 200, 8.0f, 0.0f, false, true, 1550.0f, 0.34f);
+    const auto eb_heavy =
+        evaluate_engine_braking(EngineBrakeMode::Realistic, false, false, true, false, false, false, false, 0.0f, 0.0f,
+                                20.0f, 4500.0f, 7000.0f, 200, 8.0f, 0.0f, false, true, 3200.0f, 0.44f);
+    CHECK(eb_subtle.wheel_drag_slip < eb_real.wheel_drag_slip);
+    CHECK(eb_real.wheel_drag_slip > eb_heavy.wheel_drag_slip);
+    // Disabling engine braking in non-Sport Real Auto Drive (D) lets D coast freely while Manual/Sport stay active.
+    const auto auto_d_off =
+        evaluate_engine_braking(EngineBrakeMode::Realistic, false, false, true, false, false, false, false, 0.0f, 0.0f,
+                                20.0f, 4500.0f, 7000.0f, 200, 7.0f, 0.0f, true, false, 1550.0f, 0.34f);
+    const auto auto_d_on =
+        evaluate_engine_braking(EngineBrakeMode::Realistic, false, false, true, false, false, false, false, 0.0f, 0.0f,
+                                20.0f, 4500.0f, 7000.0f, 200, 7.0f, 0.0f, true, true, 1550.0f, 0.34f);
+    CHECK(auto_d_off.wheel_drag_slip == doctest::Approx(0.0f));
+    CHECK(auto_d_on.wheel_drag_slip > 0.0f);
 
     // Clutch Bite Point: lower bite point (0.10) catches much faster than high bite point (0.90).
     ClutchBiteState snappy, smooth;
@@ -634,9 +660,12 @@ TEST_CASE("evaluate_abs prevents brake lockup on both 2-wheel motorbikes and 4-w
     // Cornering Brake Control (CBC): turning the wheel under braking lifts the roll floor to preserve lateral grip.
     const auto sport_turn = evaluate_abs(AssistLevel::Sport, false, false, 0.90f, 20.0f, bike, 0.90f);
     CHECK(sport_turn.min_roll_factor == doctest::Approx(0.85f));
-    CHECK(sport_turn.active);  // 20% slip now triggers Sport CBC so tires keep steering bite
+    CHECK(sport_turn.active);      // 20% slip now triggers Sport CBC so tires keep steering bite
+    CHECK(sport_turn.cbc_active);  // HUD shows ABS-CBC badge when steering under active ABS
+    CHECK_FALSE(full_mild.cbc_active);
     const auto full_turn = evaluate_abs(AssistLevel::Full, false, false, 0.90f, 20.0f, bike, -0.90f);
     CHECK(full_turn.min_roll_factor == doctest::Approx(0.89f));
+    CHECK(full_turn.cbc_active);
 
     // Handbrake held -> yields cleanly so drift entries still lock the rear wheels.
     const auto hb = evaluate_abs(AssistLevel::Full, false, true, 0.90f, 20.0f, bike);
