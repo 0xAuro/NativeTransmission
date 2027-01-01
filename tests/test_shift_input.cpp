@@ -400,7 +400,7 @@ TEST_CASE("hands_off + R3 mode switch toggles transmission mode and suppresses R
     CHECK_FALSE(disabled_open.mode_switch_prompt);
 }
 
-TEST_CASE("holding D-pad Up to talk to NPCs/passengers passes X/B/LB straight to the game without shifting") {
+TEST_CASE("holding D-pad Up to talk to NPCs/passengers prioritizes dialogue face buttons over shifting") {
     ShiftInput s(kGaugeKeys);
     // Holding D-pad Up + pressing B or X passes both straight through with zero shift/park/gauge prompt.
     const auto talk_b = s.update(button::kUp | kB, 1000, kInCarGauge);
@@ -414,8 +414,24 @@ TEST_CASE("holding D-pad Up to talk to NPCs/passengers passes X/B/LB straight to
     CHECK(talk_x.buttons == (button::kUp | kX));
     CHECK(talk_x.shift == 0);
 
-    // Releasing everything emits no stray shift; next tap shifts normally.
-    CHECK(s.update(0, 1200, kInCarGauge).shift == 0);
-    CHECK(s.update(kX, 1300, kInCarGauge).buttons == 0u);
-    CHECK(s.update(0, 1360, kInCarGauge).shift == 1);
+    // Quick tap of X within the 250 ms post-release grace after letting go of D-pad Up still yields to dialogue.
+    CHECK(s.update(0, 1150, kInCarGauge).shift == 0);
+    const auto grace_x = s.update(kX, 1200, kInCarGauge);
+    CHECK(grace_x.buttons == kX);
+    CHECK(grace_x.shift == 0);
+    CHECK(s.update(0, 1240, kInCarGauge).shift == 0);
+
+    // After the 250 ms post-release grace expires, normal shifting resumes immediately.
+    const std::uint64_t after_grace = 1100 + shift_timing::kTalkGraceMs + 50;
+    CHECK(s.update(kX, after_grace, kInCarGauge).buttons == 0u);
+    CHECK(s.update(0, after_grace + 60, kInCarGauge).shift == 1);
+
+    // Non-conflicting shoulder paddles (e.g. RB shift-up, X shift-down): X yields to dialogue while RB still shifts.
+    ShiftInput mixed(ShiftKeys{button::kRB, kX, kLB, kDown, 0, false, 0});
+    const auto mix_x = mixed.update(button::kUp | kX, 2000, kManual);
+    CHECK(mix_x.buttons == (button::kUp | kX));
+    CHECK(mix_x.shift == 0);
+    CHECK(mixed.update(button::kUp, 2050, kManual).shift == 0);
+    CHECK(mixed.update(button::kUp | button::kRB, 2100, kManual).buttons == button::kUp);
+    CHECK(mixed.update(button::kUp, 2160, kManual).shift == 1);
 }
