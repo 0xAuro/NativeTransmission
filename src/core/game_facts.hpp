@@ -61,6 +61,10 @@ inline constexpr std::uint64_t kElectricCheckRva = 0x00575280;   // electric pow
 inline constexpr std::uint64_t kTransCompRva = 0x05056860;       // trans component (+0x10 = gearbox)
 inline constexpr std::uint64_t kEngineCompRva = 0x050572A0;      // engine component (+0xf0 = engine array)
 inline constexpr std::uint64_t kControlCompRva = 0x04EC2D10;     // vehicle control component
+inline constexpr std::uint64_t kLightsCompRva = 0x04E9DBE0;      // vehicle lights component (CVehicleLights)
+inline constexpr std::uint32_t kLightsActiveOff = 0x20u;  // u32 active lights bitmask (0x100=brake, 0x200=reverse)
+inline constexpr std::uint32_t kLightsForceOff = 0x28u;   // u32 script-forced lights bitmask
+inline constexpr std::uint32_t kLightBitReverse = 0x00000200u;   // bit 9: reverse backup lamps
 inline constexpr std::uint64_t kPedalWriteRva = 0x05299A50;      // (ctrl, action, float[2], count, duration_ms)
 inline constexpr std::uint64_t kAudioCompRva = 0x0506C3D0;       // audio owner component
 inline constexpr std::uint64_t kAudioVoiceFindRva = 0x04DD9C70;  // find audio voice by joaat

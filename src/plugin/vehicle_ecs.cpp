@@ -22,6 +22,7 @@ bool g_boost_ok = false;
 bool g_probe_ok = false;
 bool g_audio_ok = false;
 bool g_ctrl_probe_ok = false;
+bool g_lights_ok = false;
 
 bool code_ok(std::uint64_t rva, std::size_t len) noexcept {
     return code_rva_in_text(g_base, g_text, rva, len);
@@ -204,6 +205,17 @@ float clean_range(float v, float lo, float hi) {
 
 }  // namespace
 
+bool check_lights_layout() {
+    const unsigned char accessor[] = {0x89, 0xc8, 0x25, 0, 0, 0x3e, 0, 0x3d, 0, 0, 4, 0, 0x75, 0x3a, 0x81, 0xe1};
+    if (!code_ok(game::ecs::kLightsCompRva, sizeof(accessor))) return false;
+    __try {
+        return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kLightsCompRva), accessor,
+                           sizeof(accessor)) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 void ecs_init(std::uintptr_t image_base, std::size_t image_size) {
     g_base = image_base;
     g_image_size = image_size;
@@ -214,11 +226,32 @@ void ecs_init(std::uintptr_t image_base, std::size_t image_size) {
     g_probe_ok = g_layout_ok && check_probe_layout();
     g_audio_ok = g_layout_ok && check_audio_layout();
     g_ctrl_probe_ok = g_base != 0 && g_text.valid() && check_ctrl_probe_layout();
+    g_lights_ok = g_layout_ok && check_lights_layout();
     if (!g_layout_ok && g_base != 0) {
         MT_WARN("ecs: core layout mismatch at %s", core_fail);
     }
-    MT_INFO("ecs: core=%d boost=%d probe=%d audio=%d ctrl=%d", g_layout_ok ? 1 : 0, g_boost_ok ? 1 : 0,
-            g_probe_ok ? 1 : 0, g_audio_ok ? 1 : 0, g_ctrl_probe_ok ? 1 : 0);
+    MT_INFO("ecs: core=%d boost=%d probe=%d audio=%d ctrl=%d lights=%d", g_layout_ok ? 1 : 0, g_boost_ok ? 1 : 0,
+            g_probe_ok ? 1 : 0, g_audio_ok ? 1 : 0, g_ctrl_probe_ok ? 1 : 0, g_lights_ok ? 1 : 0);
+}
+
+bool ecs_set_reverse_light_override(std::uint32_t ecs_id, bool on) {
+    if (!g_lights_ok || ecs_id == 0u) return false;
+    __try {
+        const std::uintptr_t comp = call_comp(game::ecs::kLightsCompRva, ecs_id);
+        if (!ptr_ok(comp)) return false;
+        auto* const active = reinterpret_cast<std::uint32_t*>(comp + game::ecs::kLightsActiveOff);
+        auto* const forced = reinterpret_cast<std::uint32_t*>(comp + game::ecs::kLightsForceOff);
+        if (on) {
+            *forced |= game::ecs::kLightBitReverse;
+            *active |= game::ecs::kLightBitReverse;
+        } else {
+            *forced &= ~game::ecs::kLightBitReverse;
+            *active &= ~game::ecs::kLightBitReverse;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
 }
 
 bool ecs_layout_ok() {
