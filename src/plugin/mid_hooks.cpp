@@ -123,6 +123,12 @@ std::atomic_flag g_wheel_lock = ATOMIC_FLAG_INIT;
 WheelSpeeds g_wheels{};
 std::uint64_t g_wheels_ms = 0;
 
+// Per-wheel native brake rotor temperature override (CWheel + 0x13dc, 0..800 C)
+std::atomic<bool> g_brake_temp_override_active{false};
+std::atomic<bool> g_brake_temp_faulted{false};
+std::atomic<std::uint8_t> g_brake_temp_override_count{0};
+std::array<std::atomic<float>, 8> g_brake_temp_override_c{};
+
 // Per-wheel brake / line-lock mailbox
 std::atomic_flag g_brake_lock = ATOMIC_FLAG_INIT;
 std::atomic<bool> g_brake_active{false};
@@ -190,11 +196,27 @@ void on_wheel_read_seh(std::uintptr_t rsi, std::uintptr_t r14) {
             const float across = rd<float>(info, 0xb90);
             const std::uint32_t contacts = rd<std::uint32_t>(info, 0xa0);
             const std::uint32_t flags = rd<std::uint32_t>(info, 0x1198);
+            const float native_bt = rd<float>(info, 0x13dc);
+            if (g_brake_temp_override_active.load(std::memory_order_acquire) &&
+                !g_brake_temp_faulted.load(std::memory_order_relaxed) && heartbeat_fresh()) {
+                if (i < static_cast<int>(g_brake_temp_override_count.load(std::memory_order_relaxed))) {
+                    if (std::isfinite(native_bt) && native_bt >= -1.0f && native_bt <= 1200.0f) {
+                        const float target_bt = std::clamp(
+                            g_brake_temp_override_c[static_cast<std::size_t>(i)].load(std::memory_order_relaxed), 0.0f,
+                            800.0f);
+                        *reinterpret_cast<float*>(info + 0x13dc) = target_bt;
+                    } else {
+                        g_brake_temp_faulted.store(true, std::memory_order_relaxed);
+                    }
+                }
+            }
             WheelSample& ws = next.samples[static_cast<std::size_t>(i)];
             ws.rolling_mps = rolling;
             ws.longitudinal_mps = (std::isfinite(along) && std::fabs(along) < 400.0f) ? along : 0.0f;
             ws.lateral_mps = (std::isfinite(across) && std::fabs(across) < 400.0f) ? across : 0.0f;
             ws.radius_m = radius;
+            ws.brake_temp_c =
+                (std::isfinite(native_bt) && native_bt >= 0.0f && native_bt <= 1200.0f) ? native_bt : 0.0f;
             ws.grounded = contacts != 0u;
             ws.driven = (flags & 0x10u) != 0u;
             ws.valid = true;
@@ -1555,6 +1577,22 @@ bool mid_hooks_veh_accel_disabled() {
 
 bool mid_hooks_list_menu_open() {
     return g_list_menu_open.load(std::memory_order_relaxed);
+}
+
+void mid_hooks_set_brake_heat_override(bool active, const float* wheel_temps_c, std::uint8_t count) {
+    if (!active || !wheel_temps_c || count == 0u) {
+        g_brake_temp_override_active.store(false, std::memory_order_release);
+        g_brake_temp_override_count.store(0u, std::memory_order_relaxed);
+        return;
+    }
+    const std::uint8_t n = std::min<std::uint8_t>(count, 8u);
+    for (std::uint8_t i = 0; i < n; ++i) {
+        const float t = wheel_temps_c[i];
+        g_brake_temp_override_c[i].store(std::isfinite(t) ? std::clamp(t, 0.0f, 800.0f) : 0.0f,
+                                         std::memory_order_relaxed);
+    }
+    g_brake_temp_override_count.store(n, std::memory_order_relaxed);
+    g_brake_temp_override_active.store(true, std::memory_order_release);
 }
 
 }  // namespace mt::plugin

@@ -768,6 +768,11 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         if (s.abs_active.load(kRelaxed)) {
             w.append_badge(s.abs_cbc_active.load(kRelaxed) ? "ABS-CBC " : "ABS ");
         }
+        if (s.brake_fade_active.load(kRelaxed)) {
+            w.append_badge("BRK FADE ");
+        } else if (s.brake_hot_active.load(kRelaxed)) {
+            w.append_badge("BRK HOT ");
+        }
         if (s.jake_active.load(kRelaxed)) w.append_badge("JAKE ");
         if (s.kb_soft_active.load(kRelaxed)) w.append_badge("SOFT ");
         if (s.temp_manual_gear.load(kRelaxed) > 0) w.append_badge("D-MAN ");

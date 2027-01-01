@@ -336,7 +336,10 @@ struct SharedState {
     std::atomic<bool> tcs_active{false};  // TCS actively trimming torque
     std::atomic<bool> esc_active{false};  // ESC actively intervening
     std::atomic<bool> abs_active{false};
-    std::atomic<bool> abs_cbc_active{false};       // ABS actively preventing wheel lockup under braking
+    std::atomic<bool> abs_cbc_active{false};  // ABS actively preventing wheel lockup under braking
+    std::atomic<bool> brake_hot_active{false};
+    std::atomic<bool> brake_fade_active{false};
+    std::atomic<float> brake_peak_temp_c{0.0f};
     std::atomic<bool> drift_assist_active{false};  // Look-Ahead Drift Assist actively catching a slide
     std::atomic<bool> yield_gear_lock{false};  // Power-Slide Protection: temporarily yield gear lock during deep slide
     std::atomic<bool> truck_low_range{false};  // Heavy truck low range active
@@ -456,6 +459,8 @@ struct SharedState {
     std::atomic<bool> live_auto_sport_mode{false};
     std::atomic<bool> live_real_world_tunes{false};
     std::atomic<bool> live_tyre_heat{false};
+    std::atomic<std::uint8_t> live_brake_heat_fade{0};
+    std::atomic<std::uint8_t> live_brake_fade_feedback{2};
     std::atomic<bool> live_rear_wheel_steering{false};
     std::atomic<std::uint8_t> live_launch_control{0};
     std::atomic<std::uint8_t> live_launch_trigger{0};
@@ -614,6 +619,9 @@ struct SharedState {
         esc_active.store(false, std::memory_order_relaxed);
         abs_active.store(false, std::memory_order_relaxed);
         abs_cbc_active.store(false, std::memory_order_relaxed);
+        brake_hot_active.store(false, std::memory_order_relaxed);
+        brake_fade_active.store(false, std::memory_order_relaxed);
+        brake_peak_temp_c.store(0.0f, std::memory_order_relaxed);
         drift_assist_active.store(false, std::memory_order_relaxed);
         drift_steer_scale.store(1.0f);
         assist_throttle_cut.store(0.0f);

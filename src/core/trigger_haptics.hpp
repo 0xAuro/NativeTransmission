@@ -48,14 +48,17 @@ struct TriggerHapticsController {
     RightSlipFeedbackState right_slip;
     LeftBrakeFeedbackState left_brake;
     double clock_sec = 0.0;
+    float fade_press_sec = 0.0f;
 
     TriggerHapticsOut step(TriggerFeedbackMode mode, bool permitted, const WheelSpeeds& wheels, float raw_rt,
-                           float raw_lt, bool tcs_active, float tcs_scale, float dt_sec) noexcept;
+                           float raw_lt, bool tcs_active, float tcs_scale, float dt_sec, float brake_fade_judder = 0.0f,
+                           BrakeFadeFeedbackMode brake_fade_fb = BrakeFadeFeedbackMode::SlowPulse) noexcept;
 
     void reset() noexcept {
         right_slip.reset();
         left_brake.reset();
         clock_sec = 0.0;
+        fade_press_sec = 0.0f;
     }
 };
 

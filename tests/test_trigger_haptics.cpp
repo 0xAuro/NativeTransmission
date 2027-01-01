@@ -400,3 +400,51 @@ TEST_CASE("RevLimiterHapticsState latches shift cue across brief dips/rate taper
     CHECK_FALSE(after_shift.exclusive_rt);
     CHECK(after_shift.right_trigger < 0.05f);
 }
+
+TEST_CASE("TriggerHapticsController layers distinct heartbeat brake-fade pulse on left trigger while braking") {
+    TriggerHapticsController ctrl;
+    WheelSpeeds ws{};
+    ws.valid = true;
+    ws.sample_count = 4;
+    for (int i = 0; i < 4; ++i) {
+        ws.samples[static_cast<std::size_t>(i)] = {25.0f, 25.0f, 0.0f, true, i >= 2, true, 0.34f, 700.0f};
+    }
+
+    // Off the brake: hot rotors alone must not vibrate the left trigger.
+    const auto coast = ctrl.step(TriggerFeedbackMode::Strong, true, ws, 0.0f, 0.0f, false, 1.0f, 0.016f, 0.9f);
+    CHECK(coast.left_trigger == doctest::Approx(0.0f));
+
+    // Hard braking in Strong mode with overheated rotors: distinct strong peak and clean silent trough.
+    float peak = 0.0f;
+    float trough = 1.0f;
+    for (int i = 0; i < 30; ++i) {
+        const auto out = ctrl.step(TriggerFeedbackMode::Strong, true, ws, 0.0f, 1.0f, false, 1.0f, 0.02f, 1.0f);
+        peak = std::max(peak, out.left_trigger);
+        trough = std::min(trough, out.left_trigger);
+    }
+    CHECK(peak >= 0.90f);
+    CHECK(trough == doctest::Approx(0.0f));
+
+    // 3-Burst Alert fires strong pulses in the first 0.66 s, then stops cleanly until brake release.
+    ctrl.reset();
+    float burst_peak = 0.0f;
+    for (int i = 0; i < 33; ++i) {
+        burst_peak = std::max(burst_peak, ctrl.step(TriggerFeedbackMode::Strong, true, ws, 0.0f, 1.0f, false, 1.0f,
+                                                    0.02f, 1.0f, BrakeFadeFeedbackMode::ThreeBurst)
+                                              .left_trigger);
+    }
+    CHECK(burst_peak >= 0.90f);
+    const auto after_burst = ctrl.step(TriggerFeedbackMode::Strong, true, ws, 0.0f, 1.0f, false, 1.0f, 0.02f, 1.0f,
+                                       BrakeFadeFeedbackMode::ThreeBurst);
+    CHECK(after_burst.left_trigger == doctest::Approx(0.0f));
+
+    // Timed Pulse fires during the first 2.5 s and stops cleanly afterward.
+    ctrl.reset();
+    for (int i = 0; i < 130; ++i) {
+        (void)ctrl.step(TriggerFeedbackMode::Strong, true, ws, 0.0f, 1.0f, false, 1.0f, 0.02f, 1.0f,
+                        BrakeFadeFeedbackMode::TimedPulse);
+    }
+    const auto after_timed = ctrl.step(TriggerFeedbackMode::Strong, true, ws, 0.0f, 1.0f, false, 1.0f, 0.02f, 1.0f,
+                                       BrakeFadeFeedbackMode::TimedPulse);
+    CHECK(after_timed.left_trigger == doctest::Approx(0.0f));
+}
