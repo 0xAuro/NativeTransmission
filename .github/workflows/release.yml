@@ -158,9 +158,13 @@ jobs:
             echo "> [!NOTE]"
             echo "> Prefer not to trust a binary? [Clone the source](https://github.com/${GITHUB_REPOSITORY}), run \`cmake -B build -A x64\` and \`cmake --build build --config Release\`, and copy \`build\\Release\\NativeTransmission.asi\` and \`NativeTransmission.ini.example\` (renamed to \`NativeTransmission.ini\`) into \`plugins/\`."
             echo
+            echo "> [!IMPORTANT]"
+            echo "> If you want the custom realistic per-vehicle real-world counterpart tunes, install [DriveLab](https://codefloe.com/eswrg1243124srg/DriveLab) as a standalone mod, as the tunes are continuously updated and maintained there. NativeTransmission and DriveLab have built-in side-by-side compatibility and are recommended together for the most realistic driving experience."
+            echo
             echo "## Install"
             echo
             echo "* Download \`NativeTransmission-v${VER}.zip\` from the assets below and extract \`NativeTransmission.asi\` and \`NativeTransmission.ini\` into the host **\`plugins/\`** folder (alongside other VISE modules)."
+            echo "* *(Optional)* Download and install [DriveLab](https://codefloe.com/eswrg1243124srg/DriveLab) (standalone mod) for realistic per-vehicle real-world counterpart tunes and additional vehicle handling features."
             echo
             if [[ -n "${CHANGELOG_SECTION}" ]]; then
               echo "## Changelog"
