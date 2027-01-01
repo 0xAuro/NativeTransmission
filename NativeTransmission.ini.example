@@ -197,8 +197,8 @@ hud = true
 ; Show road speed and unit on the dial (false hides speed when using another speedometer).
 hud_speedometer = true
 
-; HUD visual design: classic, modern, minimal, sport, retro, tach, or cyber.
-hud_theme = modern
+; HUD visual design: classic, modern, minimal, sport, retro, tach, cyber, horizon, rally, or ring.
+hud_theme = tach
 hud_accent_color = cyan
 hud_needle_color = cyan
 hud_text_color = white

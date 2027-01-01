@@ -411,7 +411,7 @@ struct SharedState {
     std::atomic<bool> live_auto_downshift_first{true};
     std::atomic<bool> live_reverse_lockout_moving{true};
     std::atomic<bool> live_hud_speedometer{true};
-    std::atomic<std::uint8_t> live_hud_theme{1};
+    std::atomic<std::uint8_t> live_hud_theme{5};
     std::atomic<std::uint8_t> live_hud_accent_color{2};
     std::atomic<std::uint8_t> live_hud_needle_color{2};
     std::atomic<std::uint8_t> live_hud_text_color{1};

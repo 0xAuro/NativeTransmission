@@ -600,9 +600,10 @@ KeyMatch apply_misc_enum_key(Config& cfg, std::string_view key, std::string_view
 KeyMatch apply_hud_enum_key(Config& cfg, std::string_view key, std::string_view v) {
     if (key == "hud_theme") {
         static constexpr std::pair<std::string_view, HudTheme> kMap[] = {
-            {"classic", HudTheme::Classic}, {"modern", HudTheme::Modern}, {"minimal", HudTheme::Minimal},
-            {"sport", HudTheme::Sport},     {"retro", HudTheme::Retro},   {"tach", HudTheme::Tach},
-            {"cyber", HudTheme::Cyber},
+            {"classic", HudTheme::Classic}, {"modern", HudTheme::Modern},   {"minimal", HudTheme::Minimal},
+            {"sport", HudTheme::Sport},     {"retro", HudTheme::Retro},     {"tach", HudTheme::Tach},
+            {"cyber", HudTheme::Cyber},     {"horizon", HudTheme::Horizon}, {"rally", HudTheme::Rally},
+            {"ring", HudTheme::Ring},
         };
         return parse_enum_table(cfg.hud_theme, v, kMap);
     }
@@ -1083,8 +1084,8 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Show the HUD gauge when riding as a passenger (false hides it).\n"
      "hud_passenger_mode = false"},
     {"hud_theme",
-     "; HUD visual theme: classic, modern, minimal, sport, retro, tach, or cyber.\n"
-     "hud_theme = modern"},
+     "; HUD visual theme: classic, modern, minimal, sport, retro, tach, cyber, horizon, rally, or ring.\n"
+     "hud_theme = tach"},
     {"hud_accent_color",
      "; HUD accent color: pink, white, cyan, red, amber, green, blue, or purple.\n"
      "hud_accent_color = cyan"},

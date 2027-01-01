@@ -223,6 +223,18 @@ TEST_CASE("hud_layout scales and places status badge strip independently") {
     CHECK(tel.gforce.x > tel.boost.x + tel.boost.w);
     CHECK(tel.gforce.y == doctest::Approx(tel.boost.y));
 
+    // Wide themes (Retro, Sport, Rally) expand core bounds and push Pedals, Speed, and Telemetry with zero overlap,
+    // while Status Badges remain mathematically centered on the active gauge.
+    Config retro_cfg;
+    retro_cfg.hud_theme = HudTheme::Retro;
+    const HudLayout retro = compute_hud_layout(1920.0f, 1080.0f, retro_cfg, true, true, true, true, true, true, true);
+    CHECK(retro.core.w > base.core.w);
+    CHECK(retro.pedals.x > retro.core.x + retro.core.w);
+    CHECK(retro.speed.x > retro.core.x + retro.core.w);
+    CHECK(retro.boost.x > retro.speed.x + retro.speed.w);
+    CHECK(retro.badges.x + retro.badges.w * 0.5f == doctest::Approx(retro.core.x + retro.core.w * 0.5f));
+    CHECK(retro.badges.y > retro.core.y + retro.core.h);
+
     // Color & font helpers
     const HudRgb match_cyan = hud_badge_rgb(0u, 2u);
     const HudRgb direct_cyan = hud_color_rgb(2u);

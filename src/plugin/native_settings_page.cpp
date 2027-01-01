@@ -182,8 +182,8 @@ constexpr std::array<const char*, 4> kTriggerFeedbackOpts = {"Off", "Subtle", "R
 constexpr std::array<const char*, 3> kTruckModeOpts = {"Off", "Auto", "Always"};
 constexpr std::array<const char*, 2> kSpeedUnitOpts = {"KM/H", "MPH"};
 constexpr std::array<const char*, 3> kHudStartOpts = {"Full", "Minimal", "Off"};
-constexpr std::array<const char*, 7> kHudThemeOpts = {"Classic", "Modern", "Minimal", "Sport",
-                                                      "Retro",   "Tach",   "Cyber"};
+constexpr std::array<const char*, 10> kHudThemeOpts = {"Classic", "Modern", "Minimal", "Sport", "Retro",
+                                                       "Tach",    "Cyber",  "Horizon", "Rally", "Ring"};
 constexpr std::array<const char*, 8> kHudColorOpts = {"Pink",  "White", "Cyan", "Red",
                                                       "Amber", "Green", "Blue", "Purple"};
 constexpr std::array<const char*, 5> kHudFontOpts = {"Classic", "Modern", "Digital", "Bold", "Custom"};
@@ -1109,7 +1109,7 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             c.hud_start_mode = idx_to_hud_start(iv);
             return false;
         case PauseRow::HudThemeRow:
-            c.hud_theme = static_cast<HudTheme>(std::clamp(iv, 0, 6));
+            c.hud_theme = static_cast<HudTheme>(std::clamp(iv, 0, 9));
             return false;
         case PauseRow::HudAccentColorRow:
             c.hud_accent_color = static_cast<HudColorPreset>(std::clamp(iv, 0, 7));

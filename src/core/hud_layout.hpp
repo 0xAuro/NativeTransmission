@@ -63,6 +63,34 @@ inline HudRect place_hud_rect(float vw, float vh, float custom_x_pct, float cust
     return {x, y, w, h};
 }
 
+struct ThemeCoreAspect {
+    float w_mult = 1.0f;
+    float h_mult = 1.0f;
+};
+
+// Exact rendered width/height multiplier of each HUD theme's core cluster so Auto pedals,
+// speedometer, status badges, and telemetry stacks never clip into wide or compact designs.
+inline constexpr ThemeCoreAspect hud_theme_core_aspect(HudTheme theme) noexcept {
+    switch (theme) {
+        case HudTheme::Minimal:
+            return {0.92f, 0.44f};
+        case HudTheme::Sport:
+            return {1.10f, 0.78f};
+        case HudTheme::Retro:
+            return {1.16f, 0.76f};
+        case HudTheme::Rally:
+            return {1.12f, 0.68f};
+        case HudTheme::Classic:
+        case HudTheme::Modern:
+        case HudTheme::Tach:
+        case HudTheme::Cyber:
+        case HudTheme::Horizon:
+        case HudTheme::Ring:
+        default:
+            return {1.00f, 1.00f};
+    }
+}
+
 inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool vis_boost, bool vis_fuel,
                                     bool vis_preview, bool vis_sensors, bool vis_drift, bool vis_gforce,
                                     bool vis_drag) {
@@ -88,17 +116,22 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     out.s_gforce = clamp_elem_scale(cfg.hud_gforce_scale);
     out.s_drag = clamp_elem_scale(cfg.hud_drag_scale);
 
-    // 1. Core RPM & Gear dial (left edge = hud_x%, bottom edge = hud_y%, independently scalable via hud_core_scale)
+    // 1. Core RPM & Gear cluster (left edge = hud_x%, bottom edge = hud_y%, theme-aware aspect)
+    const ThemeCoreAspect aspect = hud_theme_core_aspect(cfg.hud_theme);
     const float core_size = unit * out.s_core;
-    const float core_x = std::clamp(box.left, 10.0f, std::max(10.0f, safe_vw - core_size - 10.0f));
-    const float core_y = std::clamp(box.top + (unit - core_size), 10.0f, std::max(10.0f, safe_vh - core_size - 10.0f));
-    out.core = {core_x, core_y, core_size, core_size};
+    const float core_w = core_size * aspect.w_mult;
+    const float core_h = core_size * aspect.h_mult;
+    const float core_x = std::clamp(box.left, 10.0f, std::max(10.0f, safe_vw - core_w - 10.0f));
+    const float core_y = std::clamp(box.top + (unit - core_h), 10.0f, std::max(10.0f, safe_vh - core_h - 10.0f));
+    out.core = {core_x, core_y, core_w, core_h};
 
-    // 2. Speedometer digits (Auto: bottom-right beside dial with clean breathing room)
-    const float spd_w = 0.42f * out.s_speed * unit;
+    // 2. Speedometer digits (Auto: bottom-right beside core with room for 3 digits like 200+ MPH)
+    const float spd_w = 0.56f * out.s_speed * unit;
     const float spd_h = 0.28f * out.s_speed * unit;
-    out.speed = place_hud_rect(safe_vw, safe_vh, cfg.hud_speed_x, cfg.hud_speed_y, core_x + 0.95f * core_size,
-                               core_y + 0.77f * core_size, spd_w, spd_h, 10.0f);
+    const float spd_auto_x = core_x + core_w + 0.14f * unit;
+    const float spd_auto_y = core_y + core_h - spd_h + 0.05f * unit;
+    out.speed =
+        place_hud_rect(safe_vw, safe_vh, cfg.hud_speed_x, cfg.hud_speed_y, spd_auto_x, spd_auto_y, spd_w, spd_h, 10.0f);
 
     // 3. Speed Unit label (Auto: directly above Speedometer's right edge)
     const float su_w = 0.22f * out.s_speed_unit * unit;
@@ -107,24 +140,25 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
         place_hud_rect(safe_vw, safe_vh, cfg.hud_speed_unit_x, cfg.hud_speed_unit_y,
                        out.speed.x + out.speed.w - su_w + 0.005f * unit, out.speed.y - su_h, su_w, su_h, 10.0f);
 
-    // 4. Shift Light & Launch LED bar (Auto: centered directly above RPM dial)
+    // 4. Shift Light & Launch LED bar (Auto: centered directly above core cluster)
     const float sl_w = 0.72f * out.s_shift_light * unit;
-    const float sl_h = 0.042f * out.s_shift_light * unit;
-    out.shift_light =
-        place_hud_rect(safe_vw, safe_vh, cfg.hud_shift_light_x, cfg.hud_shift_light_y,
-                       core_x + (core_size - sl_w) * 0.5f, core_y - sl_h - 0.068f * unit, sl_w, sl_h, 10.0f);
+    const float sl_h = 0.048f * out.s_shift_light * unit;
+    out.shift_light = place_hud_rect(safe_vw, safe_vh, cfg.hud_shift_light_x, cfg.hud_shift_light_y,
+                                     core_x + (core_w - sl_w) * 0.5f, core_y - sl_h - 0.068f * unit, sl_w, sl_h, 10.0f);
 
-    // 5. Live Pedal Bars (Auto: right side of dial)
-    const float ped_w = (0.112f + 0.042f) * out.s_pedals * unit;
-    const float ped_h = 0.42f * out.s_pedals * unit;
-    out.pedals = place_hud_rect(safe_vw, safe_vh, cfg.hud_pedals_x, cfg.hud_pedals_y, core_x + 1.04f * core_size,
-                                core_y + 0.14f * core_size, ped_w, ped_h, 12.0f);
+    // 5. Live Pedal Bars (Auto: right side of core cluster with clean breathing room)
+    const float ped_w = 0.21f * out.s_pedals * unit;
+    const float ped_h = 0.44f * out.s_pedals * unit;
+    const float ped_auto_x = core_x + core_w + 0.08f * unit;
+    const float ped_auto_y = core_y + std::max(0.0f, (core_h - ped_h) * 0.25f);
+    out.pedals = place_hud_rect(safe_vw, safe_vh, cfg.hud_pedals_x, cfg.hud_pedals_y, ped_auto_x, ped_auto_y, ped_w,
+                                ped_h, 12.0f);
 
-    // 5b. Status Badge Strip (Auto: centered directly underneath the RPM dial)
+    // 5b. Status Badge Strip (Auto: mathematically centered directly underneath the active core cluster)
     const float bdg_w = 0.92f * out.s_badges * unit;
     const float bdg_h = 0.092f * out.s_badges * unit;
-    out.badges = place_hud_rect(safe_vw, safe_vh, cfg.hud_badges_x, cfg.hud_badges_y,
-                                core_x + (core_size - bdg_w) * 0.5f, core_y + 1.01f * core_size, bdg_w, bdg_h, 8.0f);
+    out.badges = place_hud_rect(safe_vw, safe_vh, cfg.hud_badges_x, cfg.hud_badges_y, core_x + (core_w - bdg_w) * 0.5f,
+                                core_y + core_h + 0.045f * unit, bdg_w, bdg_h, 8.0f);
 
     // Column 1 & Column 2 Telemetry Stack Auto-flow (smartly clears dial, pedals, and speedometer)
     const float gap_v = 0.048f * ws * unit;
@@ -178,11 +212,11 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     }
 
     float cluster_left = core_x;
-    float cluster_right = core_x + core_size;
-    const float near_band = core_size * 2.5f;
+    float cluster_right = core_x + core_w;
+    const float near_band = std::max(core_w, core_size) * 2.5f;
     const auto expand_cluster = [&](const HudRect& r) {
         if (r.w <= 0.0f || r.h <= 0.0f) return;
-        if (r.x + r.w >= core_x - near_band && r.x <= core_x + core_size + near_band) {
+        if (r.x + r.w >= core_x - near_band && r.x <= core_x + core_w + near_band) {
             cluster_left = std::min(cluster_left, r.x);
             cluster_right = std::max(cluster_right, r.x + r.w);
         }

@@ -34,7 +34,18 @@ enum class AssistLevel : std::uint8_t { Off = 0, Sport = 1, Full = 2 };
 enum class DriftAssistLevel : std::uint8_t { Off = 0, Light = 1, Balanced = 2, Strong = 3 };
 enum class TriggerFeedbackMode : std::uint8_t { Off = 0, Subtle = 1, Realistic = 2, Strong = 3 };
 enum class TruckMode : std::uint8_t { Off = 0, Auto = 1, Always = 2 };
-enum class HudTheme : std::uint8_t { Classic = 0, Modern = 1, Minimal = 2, Sport = 3, Retro = 4, Tach = 5, Cyber = 6 };
+enum class HudTheme : std::uint8_t {
+    Classic = 0,
+    Modern = 1,
+    Minimal = 2,
+    Sport = 3,
+    Retro = 4,
+    Tach = 5,
+    Cyber = 6,
+    Horizon = 7,
+    Rally = 8,
+    Ring = 9
+};
 enum class HudColorPreset : std::uint8_t {
     Pink = 0,
     White = 1,
@@ -137,7 +148,7 @@ struct Config {
     bool jake_brake = false;                          // heavy truck engine retarder braking
 
     // HUD telemetry & widgets (all opt-in toggles)
-    HudTheme hud_theme = HudTheme::Modern;                   // classic, modern, minimal, sport, retro, tach, cyber
+    HudTheme hud_theme = HudTheme::Tach;                     // classic, modern, minimal, sport, retro, tach, cyber, ...
     HudColorPreset hud_accent_color = HudColorPreset::Cyan;  // HUD theme accent & highlight color
     HudColorPreset hud_needle_color = HudColorPreset::Cyan;  // tachometer needle / RPM bar color
     HudColorPreset hud_text_color = HudColorPreset::White;   // primary speed & tick numeral text color
