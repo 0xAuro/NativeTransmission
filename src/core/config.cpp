@@ -432,8 +432,12 @@ KeyMatch apply_drivetrain_enum_key(Config& cfg, std::string_view key, std::strin
     if (key == "brake_heat_fade") {
         static constexpr std::pair<std::string_view, BrakeFadeMode> kMap[] = {
             {"off", BrakeFadeMode::Off},
+            {"carbon_ceramic", BrakeFadeMode::Subtle},
             {"subtle", BrakeFadeMode::Subtle},
+            {"cast_iron", BrakeFadeMode::Realistic},
+            {"street", BrakeFadeMode::Realistic},
             {"realistic", BrakeFadeMode::Realistic},
+            {"heavy_heat_soak", BrakeFadeMode::Strong},
             {"strong", BrakeFadeMode::Strong},
         };
         return parse_enum_table(cfg.brake_heat_fade, v, kMap);
@@ -758,7 +762,8 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "DriveLab).\n"
      "tyre_heat = false"},
     {"brake_heat_fade",
-     "; Brake rotor heat & fade simulation in Manual and Real Auto: off, subtle, realistic, or strong.\n"
+     "; Brake rotor heat & fade simulation in Manual and Real Auto: off, carbon_ceramic, cast_iron, or "
+     "heavy_heat_soak.\n"
      "; Drives the native glowing disc rotors from mass, speed, and airflow cooling; Native Auto stays vanilla.\n"
      "brake_heat_fade = off"},
     {"rear_wheel_steering",

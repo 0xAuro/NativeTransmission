@@ -167,6 +167,7 @@ bool resolve_settings_pages_api(SettingsPagesApi& out) noexcept {
 constexpr std::array<const char*, 3> kStartModeOpts = {"Native Auto", "Real Auto (PRND)", "Manual"};
 constexpr std::array<const char*, 4> kStartGearOpts = {"1st Gear", "Neutral (N)", "Park (P)", "Sport (S)"};
 constexpr std::array<const char*, 4> kEngineBrakeOpts = {"Off", "Subtle", "Realistic", "Strong"};
+constexpr std::array<const char*, 4> kBrakeFadeOpts = {"Off", "Carbon Ceramic", "Cast Iron", "Heavy Heat Soak"};
 constexpr std::array<const char*, 4> kLaunchModeOpts = {"Off", "Classic", "Sport", "Aggressive"};
 constexpr std::array<const char*, 2> kLaunchTriggerOpts = {"Brake + Gas", "Handbrake + Gas"};
 constexpr std::array<const char*, 3> kRevLimiterOpts = {"Stock", "Soft", "Hard"};
@@ -1363,7 +1364,7 @@ constexpr std::array<RowSpec, 22> kTabTransmission = {
 constexpr std::array<RowSpec, 10> kTabPerformance = {
     bool_spec(PauseRow::RealWorldTunes),
     bool_spec(PauseRow::TyreHeat),
-    list_spec(PauseRow::BrakeHeatFade, kEngineBrakeOpts),
+    list_spec(PauseRow::BrakeHeatFade, kBrakeFadeOpts),
     bool_spec(PauseRow::RearWheelSteering),
     list_spec(PauseRow::LaunchControl, kLaunchModeOpts),
     list_spec(PauseRow::LaunchTriggerRow, kLaunchTriggerOpts),

@@ -1402,9 +1402,10 @@ InVehicle probe(double dt) {
                     const std::size_t bn = std::min<std::size_t>(wheels.sample_count, bhi.grounded.size());
                     for (std::size_t wi = 0; wi < bn; ++wi) {
                         bhi.grounded[wi] = wheels.samples[wi].valid && wheels.samples[wi].grounded;
+                        bhi.driven[wi] = wheels.samples[wi].valid && wheels.samples[wi].driven;
                     }
                     bh_out = g_brake_heat.step(bhi, dt_f);
-                    mid_hooks_set_brake_heat_override(true, bh_out.wheel_temp_c.data(), wheels.sample_count);
+                    mid_hooks_set_brake_heat_override(true, bh_out.wheel_glow_c.data(), wheels.sample_count);
                     s.brake_hot_active.store(bh_out.hot, std::memory_order_relaxed);
                     s.brake_fade_active.store(bh_out.fading, std::memory_order_relaxed);
                     s.brake_peak_temp_c.store(bh_out.peak_temp_c, std::memory_order_relaxed);

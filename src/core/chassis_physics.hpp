@@ -11,9 +11,12 @@
 namespace mt {
 
 // ---- Brake Rotor Heat & Fade Simulation -------------------------------------
-// Models per-wheel disc rotor temperature in Celsius [0..800 C] matching the
-// native CWheel + 0x13DC rotor glow scale, using live vehicle mass, road speed,
-// service/handbrake input, front/rear braking bias, and airflow + radiant cooling.
+// 2-node (friction surface skin + bulk rotor core) thermodynamic model based on
+// SAE / Brembo ventilated disc rotor measurements:
+//   - Braking power P = m * a * v split by front/rear axle bias (72% / 28%)
+//   - Surface-to-core conduction, speed-dependent vane convection, and Stefan-Boltzmann radiation
+//   - Blackbody Draper-point visual glow (~500 C onset -> 850 C bright red) written to CWheel + 0x13DC
+//   - Compound-specific thermal capacity, emissivity, and fade ceilings (Carbon Ceramic / Cast Iron / Heavy Heat Soak)
 struct BrakeHeatInput {
     BrakeFadeMode mode = BrakeFadeMode::Off;
     float brake_input = 0.0f;         // 0..1 service brake pedal
@@ -22,16 +25,18 @@ struct BrakeHeatInput {
     float vehicle_mass_kg = 1550.0f;  // live vehicle mass from ENTITY::_GET_ENTITY_MASS
     std::uint8_t wheel_count = 4;     // 2..8 wheels
     std::array<bool, 8> grounded{};   // per-wheel ground contact
+    std::array<bool, 8> driven{};     // per-wheel driven flags (live FWD/RWD/AWD brake-bias detection)
     bool exempt = false;              // true during Launch Control staging or standing Burnout
 };
 
 struct BrakeHeatOutput {
-    std::array<float, 8> wheel_temp_c{};  // 0..800 C per wheel (written directly to CWheel + 0x13DC)
-    float peak_temp_c = 0.0f;             // hottest wheel temperature (C)
-    float brake_mult = 1.0f;              // 0.35..1.00 effective service brake strength multiplier
+    std::array<float, 8> wheel_temp_c{};  // 25..1100 C physical rotor surface temperature per wheel
+    std::array<float, 8> wheel_glow_c{};  // 0..800 C blackbody glow value written to CWheel + 0x13DC
+    float peak_temp_c = 25.0f;            // hottest wheel surface temperature (C)
+    float brake_mult = 1.0f;              // 0.30..1.00 effective service brake strength multiplier
     float judder = 0.0f;                  // 0..1 hot-rotor brake judder intensity for left trigger
-    bool hot = false;                     // true when rotors are glowing hot (>= 420 C)
-    bool fading = false;                  // true when brakes are in heavy fade (>= 600 C)
+    bool hot = false;                     // true when rotors exceed compound hot warning threshold
+    bool fading = false;                  // true when brakes are actively in heavy thermal fade
 };
 
 class BrakeHeatModel {
@@ -41,12 +46,14 @@ public:
     float peak_temp_c() const noexcept;
     bool seeded() const noexcept { return seeded_; }
     void reset() noexcept {
-        temp_c_.fill(0.0f);
+        temp_c_.fill(25.0f);
+        core_c_.fill(25.0f);
         seeded_ = false;
     }
 
 private:
-    std::array<float, 8> temp_c_{};  // 0..800 C per wheel
+    std::array<float, 8> temp_c_{25.0f, 25.0f, 25.0f, 25.0f, 25.0f, 25.0f, 25.0f, 25.0f};  // surface node (C)
+    std::array<float, 8> core_c_{25.0f, 25.0f, 25.0f, 25.0f, 25.0f, 25.0f, 25.0f, 25.0f};  // bulk core node (C)
     bool seeded_ = false;
 };
 

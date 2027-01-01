@@ -426,9 +426,9 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Tyres cool naturally as you roll cleanly; restores stock grip immediately when Off.", "", false, true, false}},
     {PauseRow::BrakeHeatFade,
      {"Brake Heat & Fade", "BRAKE HEAT & FADE",
-      "Models rotor temperature from vehicle mass, road speed, and airflow cooling in Manual and Real Auto.",
-      "Drives native glowing disc rotors and fades brake power when overheated. Native Auto stays stock.", "", false,
-      true, false}},
+      "Syncs native glowing rotors and brake fade to mass, speed, and airflow (Manual & Real Auto).",
+      "Carbon Ceramic (mild) | Cast Iron (realistic street) | Heavy Heat Soak (fast heat, deep fade).", "", false,
+      false, true}},
     {PauseRow::RearWheelSteering,
      {"Rear-Wheel Steering (4WS)", "SPEED-SENSITIVE REAR-WHEEL STEERING",
       "Active 4-wheel steering: opposite-phase at low speed for tighter turns, same-phase at highway speed.",
@@ -2348,13 +2348,13 @@ const char* engine_brake_ini_value(EngineBrakeMode m) noexcept {
 }
 
 const char* brake_fade_label(BrakeFadeMode m) noexcept {
-    static constexpr std::array<const char*, 4> kLabels = {"Off", "Subtle", "Realistic", "Strong"};
+    static constexpr std::array<const char*, 4> kLabels = {"Off", "Carbon Ceramic", "Cast Iron", "Heavy Heat Soak"};
     const auto idx = static_cast<std::size_t>(m);
     return idx < kLabels.size() ? kLabels[idx] : "Off";
 }
 
 const char* brake_fade_ini_value(BrakeFadeMode m) noexcept {
-    static constexpr std::array<const char*, 4> kVals = {"off", "subtle", "realistic", "strong"};
+    static constexpr std::array<const char*, 4> kVals = {"off", "carbon_ceramic", "cast_iron", "heavy_heat_soak"};
     const auto idx = static_cast<std::size_t>(m);
     return idx < kVals.size() ? kVals[idx] : "off";
 }

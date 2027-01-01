@@ -82,7 +82,7 @@ real_world_tunes = false
 ; Tyre heat simulation: sustained wheelspin & hard sliding warms tyres and reduces grip up to 15% (MIT DriveLab).
 tyre_heat = false
 
-; Brake rotor heat & fade simulation in Manual and Real Auto: off, subtle, realistic, or strong.
+; Brake rotor heat & fade simulation in Manual and Real Auto: off, carbon_ceramic, cast_iron, or heavy_heat_soak.
 ; Drives the native glowing disc rotors from mass, speed, and airflow cooling; Native Auto stays vanilla.
 brake_heat_fade = off
 
