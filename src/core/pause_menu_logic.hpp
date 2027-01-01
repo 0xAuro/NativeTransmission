@@ -54,7 +54,6 @@ enum class PauseRow : std::size_t {
     AutoBrakeLights,
 
     // Tab 1: PERFORMANCE
-    RealWorldTunes,
     TyreHeat,
     BrakeHeatFade,
     BrakeFadeFeedback,
@@ -237,10 +236,12 @@ struct PauseRowMeta {
 
 PauseRowMeta pause_row_meta(PauseRow row);
 bool is_pixel_stepper_row(PauseRow row);
+bool is_drivelab_deferred_row(PauseRow row) noexcept;
 
 struct PauseMenuState {
     bool open = false;
     bool hud_layout_mode = false;
+    bool drivelab_detected = false;
     std::size_t active_tab = 0;  // 0..kPauseTabCount-1
     std::size_t selected = 0;    // index into visible_rows()
     std::size_t saved_hud_selected = 0;

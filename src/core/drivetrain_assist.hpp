@@ -355,4 +355,28 @@ struct AutoTempManual {
     }
 };
 
+// ---- DriveLab Runtime Coexistence Policy ------------------------------------
+// When DriveLab is detected in the same process, defer overlapping chassis/assist
+// features (Tyre Heat, Rear-Wheel Steering, Look-Ahead Drift Assist, and tire-slip
+// trigger rumble) to DriveLab while preserving NativeTransmission's unique Brake
+// Fade left-trigger feedback and all transmission, shifting, clutch, ABS, TCS/ESC,
+// engine braking, exhaust, and HUD features.
+struct DriveLabCoexistencePolicy {
+    bool tyre_heat_enabled = false;
+    bool rear_wheel_steering_enabled = false;
+    DriftAssistLevel drift_assist = DriftAssistLevel::Off;
+    bool trigger_brake_fade_only = false;
+
+    bool operator==(const DriveLabCoexistencePolicy&) const = default;
+};
+
+inline DriveLabCoexistencePolicy resolve_drivelab_coexistence(bool drivelab_detected, bool user_tyre_heat,
+                                                              bool user_rear_wheel_steering,
+                                                              DriftAssistLevel user_drift_assist) noexcept {
+    if (!drivelab_detected) {
+        return {user_tyre_heat, user_rear_wheel_steering, user_drift_assist, false};
+    }
+    return {false, false, DriftAssistLevel::Off, true};
+}
+
 }  // namespace mt

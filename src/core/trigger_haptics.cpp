@@ -258,18 +258,25 @@ BrakeFadePulseOut eval_brake_fade_pulse(BrakeFadeFeedbackMode fb_mode, TriggerFe
 TriggerHapticsOut TriggerHapticsController::step(TriggerFeedbackMode mode, bool permitted, const WheelSpeeds& wheels,
                                                  float raw_rt, float raw_lt, bool tcs_active, float tcs_scale,
                                                  float dt_sec, float brake_fade_judder,
-                                                 BrakeFadeFeedbackMode brake_fade_fb) noexcept {
+                                                 BrakeFadeFeedbackMode brake_fade_fb, bool brake_fade_only) noexcept {
     if (mode == TriggerFeedbackMode::Off || !permitted || !std::isfinite(dt_sec) || dt_sec <= 0.0f || dt_sec > 0.2f) {
         reset();
         return {};
     }
     clock_sec += static_cast<double>(dt_sec);
     const float gain = mode_gain(mode);
-    float right = right_slip.step(wheels, raw_rt, dt_sec, true);
-    if (tcs_active && tcs_scale < 0.97f && raw_rt > 0.1f) {
-        right = tcs_intervention_beat(right, tcs_scale, clock_sec);
+    float right = 0.0f;
+    float left_out = 0.0f;
+    if (brake_fade_only) {
+        right_slip.reset();
+        left_brake.reset();
+    } else {
+        right = right_slip.step(wheels, raw_rt, dt_sec, true);
+        if (tcs_active && tcs_scale < 0.97f && raw_rt > 0.1f) {
+            right = tcs_intervention_beat(right, tcs_scale, clock_sec);
+        }
+        left_out = std::clamp(left_brake.step(wheels, raw_lt, dt_sec, true) * gain, 0.0f, 0.60f);
     }
-    float left_out = std::clamp(left_brake.step(wheels, raw_lt, dt_sec, true) * gain, 0.0f, 0.60f);
     const bool fade_braking = std::isfinite(brake_fade_judder) && brake_fade_judder > 0.02f && std::isfinite(raw_lt) &&
                               raw_lt > 0.15f && brake_fade_fb != BrakeFadeFeedbackMode::Off;
     if (fade_braking) {

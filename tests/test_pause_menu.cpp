@@ -444,6 +444,30 @@ TEST_CASE("BurbleMaxPops is exposed under OverrunBurble and every PauseRow enum 
     }
 }
 
+TEST_CASE("PauseMenuState hides DriveLab-deferred rows when DriveLab is detected") {
+    PauseMenuState st;
+    Config cfg;
+    st.open_with(cfg);
+    st.drivelab_detected = true;
+
+    st.select_tab(static_cast<std::size_t>(PauseTab::Performance));
+    const auto perf_rows = st.visible_rows();
+    CHECK(std::find(perf_rows.begin(), perf_rows.end(), PauseRow::TyreHeat) == perf_rows.end());
+    CHECK(std::find(perf_rows.begin(), perf_rows.end(), PauseRow::RearWheelSteering) == perf_rows.end());
+    CHECK(std::find(perf_rows.begin(), perf_rows.end(), PauseRow::BrakeHeatFade) != perf_rows.end());
+
+    st.select_tab(static_cast<std::size_t>(PauseTab::Assists));
+    const auto assist_rows = st.visible_rows();
+    CHECK(std::find(assist_rows.begin(), assist_rows.end(), PauseRow::DriftAssist) == assist_rows.end());
+    CHECK(std::find(assist_rows.begin(), assist_rows.end(), PauseRow::TriggerGripFeedback) != assist_rows.end());
+
+    CHECK(is_drivelab_deferred_row(PauseRow::TyreHeat));
+    CHECK(is_drivelab_deferred_row(PauseRow::RearWheelSteering));
+    CHECK(is_drivelab_deferred_row(PauseRow::DriftAssist));
+    CHECK_FALSE(is_drivelab_deferred_row(PauseRow::TriggerGripFeedback));
+    CHECK_FALSE(is_drivelab_deferred_row(PauseRow::BrakeHeatFade));
+}
+
 TEST_CASE("is_key_binding_row and key_binding_vk expose all keyboard/mouse binding rows for icon rendering") {
     PauseMenuState st;
     Config cfg;

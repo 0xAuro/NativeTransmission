@@ -75,10 +75,6 @@ auto_brake_lights = true
 
 ; --- Performance, Exhaust & Sound ---------------------------------------------
 
-; Real-world powerband & gearing tunes for 176 vehicles (MIT DriveLab).
-; Restores stock automatically in mod shops or when toggled false.
-real_world_tunes = false
-
 ; Tyre heat simulation: sustained wheelspin & hard sliding warms tyres and reduces grip up to 15% (MIT DriveLab).
 tyre_heat = false
 

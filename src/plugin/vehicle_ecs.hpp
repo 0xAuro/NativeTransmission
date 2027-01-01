@@ -22,16 +22,6 @@ struct EcsVehicleInfo {
     bool valid = false;
 };
 
-struct EcsTuneSnapshot {
-    std::uintptr_t ratio_arr = 0;
-    std::uintptr_t defp = 0;
-    std::uint32_t count = 0;
-    std::int32_t engaged = 0;
-    float ratios[10]{};
-    float torque = 0.0f;
-    bool valid = false;
-};
-
 struct DirectEngineProbe {
     float coolant_c = std::numeric_limits<float>::quiet_NaN();
     float outside_c = std::numeric_limits<float>::quiet_NaN();
@@ -58,14 +48,6 @@ void ecs_write_pedal(std::uintptr_t control, std::uint64_t action, float value, 
 // Writes the engine's live angular velocity (rad/s at engine + 0x34) directly for rev-limiter
 // overshoot capping / hard-cut bounce without ever cutting the driver's gas pedal.
 void ecs_set_engine_rpm(std::uintptr_t engine, float rpm);
-
-// Reads live gear-ratio array, engine definition torque, and engaged gear for real-world vehicle tuning.
-EcsTuneSnapshot ecs_read_tune_snapshot(const EcsVehicleInfo& info);
-
-// Applies tuned (or stock-restored) gear ratios, definition torque (defp + 0x20), and
-// static torque-capacity gates (engine + 0x78 and engine_comp + 0x170, MIT DriveLab).
-bool ecs_write_tune_values(const EcsVehicleInfo& info, const EcsTuneSnapshot& snap, const float* ratios,
-                           std::uint32_t count, float target_tq);
 
 // Reads coolant/motor temp, ambient outside temp, battery/alternator voltage, and engine load.
 DirectEngineProbe ecs_probe_engine(const EcsVehicleInfo& info);

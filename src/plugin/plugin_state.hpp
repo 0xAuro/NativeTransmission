@@ -29,4 +29,9 @@ std::optional<std::string> read_text_file(const std::wstring& path);
 // falling back to direct write if rename is blocked.
 bool write_text_file_atomic(const std::wstring& path, std::string_view content);
 
+// Runtime DriveLab presence detection (checks DriveLab.dll / DriveLab.asi and
+// DriveLab's per-PID shared-memory marker Local\DriveLabNtGear_<pid> for proxy installs).
+bool detect_drivelab_in_process() noexcept;
+bool poll_drivelab_detected(std::uint64_t now_ms) noexcept;
+
 }  // namespace mt::plugin

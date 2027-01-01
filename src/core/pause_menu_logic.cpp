@@ -415,15 +415,11 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Turns off automatically as you accelerate, reverse, or shut off the engine.", "", false, true, false}},
 
     // ---- TAB 1: PERFORMANCE ----
-    {PauseRow::RealWorldTunes,
-     {"Real-World Vehicle Tunes", "REAL-WORLD VEHICLE TUNES (176 CARS)",
-      "Reshapes gear ratios & torque curves for 176 vehicles to match real-world 0-60 & top speeds.",
-      "Stacks with mod-shop upgrades. Restores stock automatically in mod shops or when Off.", "TUNING & CHASSIS",
-      false, true, false}},
     {PauseRow::TyreHeat,
      {"Tyre Heat Simulation", "TYRE HEAT SIMULATION",
       "Sustained wheelspin and hard sliding heat individual tyres, softening grip by up to 15%.",
-      "Tyres cool naturally as you roll cleanly; restores stock grip immediately when Off.", "", false, true, false}},
+      "Auto-defers to DriveLab when installed. Restores stock grip immediately when Off.", "CHASSIS & BRAKES", false,
+      true, false}},
     {PauseRow::BrakeHeatFade,
      {"Brake Heat & Fade", "BRAKE HEAT & FADE",
       "Syncs native glowing rotors and brake fade to mass, speed, and airflow (Manual & Real Auto).",
@@ -435,9 +431,8 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "3-Burst Alert (quick) | Slow Pulse (continuous) | Timed Pulse (2.5s per press).", "", false, false, true}},
     {PauseRow::RearWheelSteering,
      {"Rear-Wheel Steering (4WS)", "SPEED-SENSITIVE REAR-WHEEL STEERING",
-      "Active 4-wheel steering: opposite-phase at low speed for tighter turns, same-phase at highway speed.",
-      "Supported: Animus, Baller8, Comet7, Feroci, Jubilee, Neon, Paragon, Tempesta, Toros, Vitello.", "", false, true,
-      false}},
+      "Active 4-wheel steering: opposite-phase at low speed, same-phase at highway speed.",
+      "Auto-defers to DriveLab when installed. Supported on 10 performance vehicles.", "", false, true, false}},
     {PauseRow::LaunchControl,
      {"Launch Control", "LAUNCH CONTROL", "Hold Brake/Handbrake (or Clutch) + Gas while stopped to stage launch RPM.",
       "Anti-bog RPM hold on release: Classic (smooth 85%) | Sport (brisk 94%) | Aggressive (full 100%).",
@@ -575,10 +570,11 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::DriftAssist,
      {"Look-Ahead Drift Assist", "LOOK-AHEAD DRIFT ASSIST",
       "Tracks body slip rate (+0.25s look-ahead) above 25 MPH to keep slides from spinning out.",
-      "Counter-steering always passes 100%; eases over-steer and throttle smoothly.", "", false, false, true}},
+      "Counter-steering passes 100%; auto-defers to DriveLab when installed.", "", false, false, true}},
     {PauseRow::TriggerGripFeedback,
      {"Trigger Grip Feedback", "CONTROLLER TRIGGER GRIP FEEDBACK",
-      "Sends tire-slip hum, 7.5 Hz TCS beat, and 7.5 Hz ABS lockup pulse to impulse triggers.", "", "", false, false,
+      "Sends tire-slip hum, 7.5 Hz TCS beat, ABS lockup, and Brake Fade pulses to impulse triggers.",
+      "With DriveLab installed, keeps Brake Fade feedback active while deferring tire-slip rumble.", "", false, false,
       true}},
     {PauseRow::RevLimiterVibration,
      {"Rev Limiter Vibration", "REV LIMITER & SHIFT-POINT VIBRATION",
@@ -1002,6 +998,10 @@ bool is_pixel_stepper_row(PauseRow row) {
     }
 }
 
+bool is_drivelab_deferred_row(PauseRow row) noexcept {
+    return row == PauseRow::TyreHeat || row == PauseRow::RearWheelSteering || row == PauseRow::DriftAssist;
+}
+
 void PauseMenuState::load_from(const Config& c) {
     cfg = c;
 }
@@ -1101,7 +1101,6 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::AutoTempManual, &Config::auto_temp_manual},
     {PauseRow::AutoHoldGear, &Config::auto_hold_gear},
     {PauseRow::AutoSportMode, &Config::auto_sport_mode},
-    {PauseRow::RealWorldTunes, &Config::real_world_tunes},
     {PauseRow::TyreHeat, &Config::tyre_heat},
     {PauseRow::RearWheelSteering, &Config::rear_wheel_steering},
     {PauseRow::IdleCreep, &Config::idle_creep},
@@ -1226,14 +1225,13 @@ void append_transmission_rows(const Config& cfg, std::vector<PauseRow>& rows) {
     rows.push_back(PauseRow::AutoBrakeLights);
 }
 
-void append_performance_rows(const Config& cfg, std::vector<PauseRow>& rows) {
-    rows.push_back(PauseRow::RealWorldTunes);
-    rows.push_back(PauseRow::TyreHeat);
+void append_performance_rows(const Config& cfg, bool drivelab_detected, std::vector<PauseRow>& rows) {
+    if (!drivelab_detected) rows.push_back(PauseRow::TyreHeat);
     rows.push_back(PauseRow::BrakeHeatFade);
     if (cfg.brake_heat_fade != BrakeFadeMode::Off) {
         rows.push_back(PauseRow::BrakeFadeFeedback);
     }
-    rows.push_back(PauseRow::RearWheelSteering);
+    if (!drivelab_detected) rows.push_back(PauseRow::RearWheelSteering);
     rows.push_back(PauseRow::LaunchControl);
     if (cfg.launch_control != LaunchMode::Off) {
         rows.push_back(PauseRow::LaunchTriggerRow);
@@ -1860,15 +1858,16 @@ std::vector<PauseRow> PauseMenuState::visible_rows() const {
             append_transmission_rows(cfg, rows);
             break;
         case PauseTab::Performance:
-            append_performance_rows(cfg, rows);
+            append_performance_rows(cfg, drivelab_detected, rows);
             break;
         case PauseTab::Exhaust:
             append_exhaust_rows(cfg, rows);
             break;
         case PauseTab::Assists:
+            rows.insert(rows.end(), {PauseRow::TcsMode, PauseRow::EscMode, PauseRow::AbsMode});
+            if (!drivelab_detected) rows.push_back(PauseRow::DriftAssist);
             rows.insert(rows.end(),
-                        {PauseRow::TcsMode, PauseRow::EscMode, PauseRow::AbsMode, PauseRow::DriftAssist,
-                         PauseRow::TriggerGripFeedback, PauseRow::RevLimiterVibration, PauseRow::PowerSlideProtection,
+                        {PauseRow::TriggerGripFeedback, PauseRow::RevLimiterVibration, PauseRow::PowerSlideProtection,
                          PauseRow::AutoClutchArmed, PauseRow::AutoSwitchWeaponManual, PauseRow::AutoSwitchPhoneManual,
                          PauseRow::StallEngine, PauseRow::EngineDamage});
             if (cfg.engine_damage) rows.push_back(PauseRow::EngineDamageScale);
@@ -2611,7 +2610,6 @@ void append_core_ini_updates(const Config& c, std::vector<std::pair<std::string_
     u.emplace_back("auto_temp_manual", ini_bool(c.auto_temp_manual));
     u.emplace_back("auto_hold_gear", ini_bool(c.auto_hold_gear));
     u.emplace_back("auto_sport_mode", ini_bool(c.auto_sport_mode));
-    u.emplace_back("real_world_tunes", ini_bool(c.real_world_tunes));
     u.emplace_back("tyre_heat", ini_bool(c.tyre_heat));
     u.emplace_back("brake_heat_fade", brake_fade_ini_value(c.brake_heat_fade));
     u.emplace_back("brake_fade_feedback", brake_fade_fb_ini_value(c.brake_fade_feedback));

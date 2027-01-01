@@ -19,6 +19,7 @@
 #include "core/pause_menu_logic.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/hud.hpp"
+#include "plugin/plugin_state.hpp"
 
 namespace mt::plugin {
 namespace {
@@ -618,8 +619,6 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return c.engine_braking_in_auto_d ? 1 : 0;
         case PauseRow::AutoBrakeLights:
             return c.auto_brake_lights ? 1 : 0;
-        case PauseRow::RealWorldTunes:
-            return c.real_world_tunes ? 1 : 0;
         case PauseRow::TyreHeat:
             return c.tyre_heat ? 1 : 0;
         case PauseRow::BrakeHeatFade:
@@ -899,9 +898,6 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             return false;
         case PauseRow::AutoBrakeLights:
             c.auto_brake_lights = (iv != 0);
-            return false;
-        case PauseRow::RealWorldTunes:
-            c.real_world_tunes = (iv != 0);
             return false;
         case PauseRow::TyreHeat:
             c.tyre_heat = (iv != 0);
@@ -1367,8 +1363,7 @@ constexpr std::array<RowSpec, 22> kTabTransmission = {
     bool_spec(PauseRow::AutoBrakeLights),
 };
 
-constexpr std::array<RowSpec, 11> kTabPerformance = {
-    bool_spec(PauseRow::RealWorldTunes),
+constexpr std::array<RowSpec, 10> kTabPerformance = {
     bool_spec(PauseRow::TyreHeat),
     list_spec(PauseRow::BrakeHeatFade, kBrakeFadeOpts),
     list_spec(PauseRow::BrakeFadeFeedback, kBrakeFadeFbOpts),
@@ -1551,6 +1546,7 @@ constexpr std::array<TabSpec, 7> kTabs = {{
 std::mutex g_native_mu;
 SettingsPagesApi g_api{};
 std::uint32_t g_page_id = 0u;
+bool g_built_with_drivelab = false;
 std::vector<RowBinding> g_rows;
 std::atomic<bool> g_native_active{false};
 TimePoint g_opened_at{};
@@ -1595,7 +1591,13 @@ void sync_all_help_texts_locked(const Config& c) noexcept {
 }
 
 bool ensure_native_page_built_locked(const Config& initial) {
-    if (g_page_id != 0u) return true;
+    const bool dl_present = poll_drivelab_detected(now_ms());
+    if (g_page_id != 0u && g_built_with_drivelab == dl_present) return true;
+    if (g_page_id != 0u && g_api.valid()) {
+        (void)g_api.page_destroy(g_api.ctx, g_page_id);
+        g_page_id = 0u;
+        g_rows.clear();
+    }
     if (!resolve_settings_pages_api(g_api)) return false;
 
     std::uint32_t page_id = 0u;
@@ -1620,6 +1622,7 @@ bool ensure_native_page_built_locked(const Config& initial) {
         std::uint32_t section_id = 0u;
         for (std::size_t i = 0; i < tab.count; ++i) {
             const RowSpec& spec = tab.rows[i];
+            if (dl_present && is_drivelab_deferred_row(spec.row)) continue;
             const PauseRowMeta meta = pause_row_meta(spec.row);
             std::string_view section_name =
                 (spec.section_override != nullptr) ? std::string_view(spec.section_override) : meta.section;
@@ -1661,6 +1664,7 @@ bool ensure_native_page_built_locked(const Config& initial) {
     }
 
     g_page_id = page_id;
+    g_built_with_drivelab = dl_present;
     g_rows = std::move(built_rows);
     MT_INFO("pause menu: registered Native Transmission native Settings page (%zu rows)", g_rows.size());
     return true;

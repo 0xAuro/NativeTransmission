@@ -64,7 +64,6 @@ struct Config {
     bool auto_sport_mode = false;                           // Real Auto Sport mode (P R N D S)
 
     // Performance, launch, burnout & exhaust
-    bool real_world_tunes = false;                       // real-world 176-vehicle gearing & powerband tunes
     bool tyre_heat = false;                              // per-wheel tyre scrub heat grip simulation (MIT DriveLab)
     BrakeFadeMode brake_heat_fade = BrakeFadeMode::Off;  // per-wheel brake rotor heat & fade simulation (off,
                                                          // carbon_ceramic, cast_iron, heavy_heat_soak)

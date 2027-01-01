@@ -400,6 +400,7 @@ struct SharedState {
     std::atomic<std::uint32_t> exhaust_pop_seq{0};    // bumped to trigger native exhaust pop
     std::atomic<std::uint32_t> exhaust_flame_seq{0};  // bumped to trigger native PTFX exhaust flame
     std::atomic<std::uint32_t> exhaust_smoke_seq{0};  // bumped to trigger exhaust smoke puff
+    std::atomic<bool> drivelab_detected{false};       // true when DriveLab is loaded in the same process
 
     // Live hot-reloaded gameplay & diagnostic settings (written by ini_watch, read lock-free).
     alignas(64) std::atomic<std::uint32_t> config_gen{0};  // bumped on every set_config() for live input rebinding
@@ -457,7 +458,6 @@ struct SharedState {
     std::atomic<bool> live_auto_temp_manual{false};
     std::atomic<bool> live_auto_hold_gear{false};
     std::atomic<bool> live_auto_sport_mode{false};
-    std::atomic<bool> live_real_world_tunes{false};
     std::atomic<bool> live_tyre_heat{false};
     std::atomic<std::uint8_t> live_brake_heat_fade{0};
     std::atomic<std::uint8_t> live_brake_fade_feedback{2};
