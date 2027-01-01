@@ -192,14 +192,15 @@ struct Painter {
         d->draw_rect_outline(d->ctx, x(0.5f) - r, y(0.5f) - r, 2 * r, 2 * r, c.r, c.g, c.b, c.a, r, thickness * unit);
     }
     // Text `height` pixels tall at explicit screen pixel coordinates `(tx_anchor, ty_anchor)`.
-    void text_px(std::string_view s, float px_x, float px_y, float height_px, Rgba c, bool right_top = false) const {
+    void text_px(std::string_view s, float px_x, float px_y, float height_px, Rgba c, bool right_top = false,
+                 bool left_top = false) const {
         const float h0 = (base_digit_h > 0.0f) ? base_digit_h : measure_digit_h(d);
         if (!(h0 > 0.0f)) return;
         const float scale = height_px / h0;
         float w = 0.0f, h = 0.0f;
         d->measure_text(d->ctx, sv(s), scale, &w, &h);
-        const float tx = right_top ? (px_x - w) : (px_x - w * 0.5f);
-        const float ty = right_top ? px_y : (px_y - h * 0.5f);
+        const float tx = left_top ? px_x : (right_top ? (px_x - w) : (px_x - w * 0.5f));
+        const float ty = (right_top || left_top) ? px_y : (px_y - h * 0.5f);
         d->draw_text(d->ctx, tx, ty, sv(s), scale, c.r, c.g, c.b, c.a, VISE_TEXT_ALIGN_LEFT);
     }
     // Text `height` dial units tall (the font's line height), placed by its
@@ -318,7 +319,8 @@ void draw_dial(const Painter& p, const HudLayout& lay, const DialScale& dial, fl
     p.ring(0.072f, ring_color.with(0.95f), 0.012f);
     p.text(gear, 0.5f, 0.5f, 0.10f, ring_color);
 
-    // The speed (independently positionable & scalable) with a drop shadow, and the unit label.
+    // Left-aligned speedometer digits & unit from lay.speed.x so 1-digit, 2-digit, and 3-digit
+    // speeds stay snug beside the RPM gauge without ever clipping left into the dial.
     if (show_speed) {
         const float spd_u = lay.unit * lay.s_speed;
         const float su_u = lay.unit * lay.s_speed_unit;
@@ -326,12 +328,11 @@ void draw_dial(const Painter& p, const HudLayout& lay, const DialScale& dial, fl
         const int n = std::snprintf(line, sizeof(line), "%d", static_cast<int>(std::lround(speed)));
         if (n > 0) {
             const std::string_view s(line, static_cast<std::size_t>(n));
-            const float sr = lay.speed.x + lay.speed.w;
-            p.text_px(s, sr + 0.006f * spd_u, lay.speed.y + 0.008f * spd_u, 0.28f * spd_u, kBlack.with(0.45f), true);
-            p.text_px(s, sr, lay.speed.y, 0.28f * spd_u, style.text, true);
+            p.text_px(s, lay.speed.x + 0.006f * spd_u, lay.speed.y + 0.008f * spd_u, 0.28f * spd_u, kBlack.with(0.45f),
+                      false, true);
+            p.text_px(s, lay.speed.x, lay.speed.y, 0.28f * spd_u, style.text, false, true);
         }
-        p.text_px(units, lay.speed_unit.x + lay.speed_unit.w, lay.speed_unit.y, 0.059f * su_u, style.accent.with(0.95f),
-                  true);
+        p.text_px(units, lay.speed_unit.x, lay.speed_unit.y, 0.059f * su_u, style.accent.with(0.95f), false, true);
     }
 }
 
@@ -393,7 +394,7 @@ void draw_dial_modern(const Painter& p, const HudLayout& lay, const DialScale& d
     p.ring(0.145f, ring_color.with(0.96f), 0.015f);
     p.text(gear, 0.5f, 0.5f, 0.175f, ring_color);
 
-    // Sleek digital speedo + accent underline
+    // Sleek digital speedo + subtle accent underline (left-aligned snug beside the dial)
     if (show_speed) {
         const float spd_u = lay.unit * lay.s_speed;
         const float su_u = lay.unit * lay.s_speed_unit;
@@ -401,15 +402,13 @@ void draw_dial_modern(const Painter& p, const HudLayout& lay, const DialScale& d
         const int n = std::snprintf(line, sizeof(line), "%d", static_cast<int>(std::lround(speed)));
         if (n > 0) {
             const std::string_view s(line, static_cast<std::size_t>(n));
-            const float sr = lay.speed.x + lay.speed.w;
-            p.text_px(s, sr + 0.005f * spd_u, lay.speed.y + 0.006f * spd_u, 0.27f * spd_u, kBlack.with(0.50f), true);
-            p.text_px(s, sr, lay.speed.y, 0.27f * spd_u, style.text, true);
+            p.text_px(s, lay.speed.x + 0.005f * spd_u, lay.speed.y + 0.006f * spd_u, 0.27f * spd_u, kBlack.with(0.50f),
+                      false, true);
+            p.text_px(s, lay.speed.x, lay.speed.y, 0.27f * spd_u, style.text, false, true);
         }
-        p.d->draw_rect(p.d->ctx, lay.speed.x + lay.speed.w * 0.20f, lay.speed.y + lay.speed.h - 2.0f,
-                       lay.speed.w * 0.80f, std::max(2.0f, 0.014f * spd_u), style.accent.r, style.accent.g,
-                       style.accent.b, 0.90f, 1.5f);
-        p.text_px(units, lay.speed_unit.x + lay.speed_unit.w, lay.speed_unit.y, 0.060f * su_u, style.accent.with(0.96f),
-                  true);
+        p.d->draw_rect(p.d->ctx, lay.speed.x, lay.speed.y + lay.speed.h - 2.0f, lay.speed.w * 0.72f,
+                       std::max(2.0f, 0.014f * spd_u), style.accent.r, style.accent.g, style.accent.b, 0.85f, 1.5f);
+        p.text_px(units, lay.speed_unit.x, lay.speed_unit.y, 0.060f * su_u, style.accent.with(0.96f), false, true);
     }
 }
 
@@ -422,17 +421,15 @@ void draw_speedo_standard(const Painter& p, const HudLayout& lay, float speed, s
     const int n = std::snprintf(line, sizeof(line), "%d", static_cast<int>(std::lround(speed)));
     if (n > 0) {
         const std::string_view s(line, static_cast<std::size_t>(n));
-        const float sr = lay.speed.x + lay.speed.w;
-        p.text_px(s, sr + 0.005f * spd_u, lay.speed.y + 0.006f * spd_u, 0.27f * spd_u, kBlack.with(0.50f), true);
-        p.text_px(s, sr, lay.speed.y, 0.27f * spd_u, style.text, true);
+        p.text_px(s, lay.speed.x + 0.005f * spd_u, lay.speed.y + 0.006f * spd_u, 0.27f * spd_u, kBlack.with(0.50f),
+                  false, true);
+        p.text_px(s, lay.speed.x, lay.speed.y, 0.27f * spd_u, style.text, false, true);
     }
     if (accent_underline) {
-        p.d->draw_rect(p.d->ctx, lay.speed.x + lay.speed.w * 0.24f, lay.speed.y + lay.speed.h - 2.0f,
-                       lay.speed.w * 0.76f, std::max(2.0f, 0.014f * spd_u), style.accent.r, style.accent.g,
-                       style.accent.b, 0.90f, 1.5f);
+        p.d->draw_rect(p.d->ctx, lay.speed.x, lay.speed.y + lay.speed.h - 2.0f, lay.speed.w * 0.72f,
+                       std::max(2.0f, 0.014f * spd_u), style.accent.r, style.accent.g, style.accent.b, 0.85f, 1.5f);
     }
-    p.text_px(units, lay.speed_unit.x + lay.speed_unit.w, lay.speed_unit.y, 0.060f * su_u, style.accent.with(0.96f),
-              true);
+    p.text_px(units, lay.speed_unit.x, lay.speed_unit.y, 0.060f * su_u, style.accent.with(0.96f), false, true);
 }
 
 void draw_dial_minimal(const Painter& p, const HudLayout& lay, const DialScale& dial, float rpm, std::string_view gear,
@@ -890,13 +887,13 @@ void draw_gear_only(const Painter& p, std::string_view gear, Rgba ring_color) {
     p.text(gear, 0.5f, 0.5f, 0.15f, ring_color);
 }
 
+// Unified surface tokens per HUD theme (restrained full borders + surface tint, zero one-sided
+// stripe tabs per Operate craft discipline; each telemetry widget keeps its own semantic color).
 struct WidgetThemeTokens {
     Rgba bg{0.03f, 0.035f, 0.055f, 0.72f};
-    Rgba border{1.0f, 1.0f, 1.0f, 0.20f};
+    float border_alpha = 0.26f;
     float border_w = 1.2f;
     float radius = 5.0f;
-    bool left_accent = false;
-    bool top_accent = false;
     bool double_border = false;
     bool segmented_bars = false;
 };
@@ -906,28 +903,25 @@ WidgetThemeTokens widget_tokens_for(const HudStyle& st) noexcept {
     switch (st.theme) {
         case HudTheme::Tach:
             t.bg = {0.02f, 0.025f, 0.038f, 0.84f};
-            t.border = st.accent.with(0.50f);
+            t.border_alpha = 0.36f;
             t.border_w = 1.3f;
             t.radius = 6.0f;
-            t.left_accent = true;
             break;
         case HudTheme::Modern:
             t.bg = {0.03f, 0.04f, 0.065f, 0.74f};
-            t.border = st.accent.with(0.32f);
+            t.border_alpha = 0.28f;
             t.radius = 7.0f;
-            t.left_accent = true;
             break;
         case HudTheme::Sport:
             t.bg = {0.03f, 0.035f, 0.05f, 0.86f};
-            t.border = st.accent.with(0.52f);
-            t.border_w = 1.4f;
+            t.border_alpha = 0.38f;
+            t.border_w = 1.3f;
             t.radius = 5.0f;
-            t.top_accent = true;
             t.segmented_bars = true;
             break;
         case HudTheme::Retro:
             t.bg = {0.025f, 0.02f, 0.045f, 0.86f};
-            t.border = st.accent.with(0.72f);
+            t.border_alpha = 0.54f;
             t.border_w = 1.4f;
             t.radius = 3.0f;
             t.double_border = true;
@@ -935,62 +929,51 @@ WidgetThemeTokens widget_tokens_for(const HudStyle& st) noexcept {
             break;
         case HudTheme::Cyber:
             t.bg = {0.015f, 0.03f, 0.05f, 0.70f};
-            t.border = st.accent.with(0.45f);
+            t.border_alpha = 0.36f;
             t.radius = 4.0f;
-            t.left_accent = true;
             t.segmented_bars = true;
             break;
         case HudTheme::Horizon:
             t.bg = {0.02f, 0.025f, 0.04f, 0.56f};
-            t.border = st.text.with(0.20f);
+            t.border_alpha = 0.24f;
             t.radius = 6.0f;
-            t.left_accent = true;
             break;
         case HudTheme::Rally:
             t.bg = {0.03f, 0.035f, 0.045f, 0.88f};
-            t.border = st.text.with(0.24f);
+            t.border_alpha = 0.32f;
             t.radius = 4.0f;
-            t.top_accent = true;
             t.segmented_bars = true;
             break;
         case HudTheme::Ring:
             t.bg = {0.01f, 0.015f, 0.025f, 0.44f};
-            t.border = st.accent.with(0.30f);
+            t.border_alpha = 0.24f;
             t.border_w = 1.0f;
             t.radius = 8.0f;
             break;
         case HudTheme::Minimal:
             t.bg = {0.03f, 0.04f, 0.06f, 0.76f};
-            t.border = st.accent.with(0.34f);
+            t.border_alpha = 0.28f;
             t.radius = 7.0f;
             break;
         case HudTheme::Classic:
         default:
             t.bg = {0.035f, 0.035f, 0.05f, 0.62f};
-            t.border = st.text.with(0.22f);
+            t.border_alpha = 0.22f;
             t.radius = 5.0f;
             break;
     }
     return t;
 }
 
-void draw_themed_card(const Painter& p, const HudRect& r, const WidgetThemeTokens& tok, Rgba accent_override) {
+void draw_themed_card(const Painter& p, const HudRect& r, const WidgetThemeTokens& tok, Rgba semantic_tint) {
     p.d->draw_rect(p.d->ctx, r.x, r.y, r.w, r.h, tok.bg.r, tok.bg.g, tok.bg.b, tok.bg.a, tok.radius);
     if (p.d->draw_rect_outline != nullptr) {
-        p.d->draw_rect_outline(p.d->ctx, r.x, r.y, r.w, r.h, tok.border.r, tok.border.g, tok.border.b, tok.border.a,
-                               tok.radius, tok.border_w);
+        p.d->draw_rect_outline(p.d->ctx, r.x, r.y, r.w, r.h, semantic_tint.r, semantic_tint.g, semantic_tint.b,
+                               tok.border_alpha, tok.radius, tok.border_w);
         if (tok.double_border && r.w > 10.0f && r.h > 10.0f) {
-            p.d->draw_rect_outline(p.d->ctx, r.x + 2.5f, r.y + 2.5f, r.w - 5.0f, r.h - 5.0f, accent_override.r,
-                                   accent_override.g, accent_override.b, 0.24f, std::max(1.0f, tok.radius - 1.0f),
-                                   1.0f);
+            p.d->draw_rect_outline(p.d->ctx, r.x + 2.5f, r.y + 2.5f, r.w - 5.0f, r.h - 5.0f, semantic_tint.r,
+                                   semantic_tint.g, semantic_tint.b, 0.20f, std::max(1.0f, tok.radius - 1.0f), 1.0f);
         }
-    }
-    if (tok.left_accent) {
-        p.d->draw_rect(p.d->ctx, r.x + 1.5f, r.y + 3.0f, 2.8f, std::max(4.0f, r.h - 6.0f), accent_override.r,
-                       accent_override.g, accent_override.b, 0.90f, 1.5f);
-    } else if (tok.top_accent) {
-        p.d->draw_rect(p.d->ctx, r.x + 2.0f, r.y + 1.0f, std::max(4.0f, r.w - 4.0f), 2.4f, accent_override.r,
-                       accent_override.g, accent_override.b, 0.92f, 1.0f);
     }
 }
 
@@ -1130,29 +1113,29 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
         const float share = std::clamp(rpm / top_rpm, 0.0f, 1.05f);
         const HudRect backing{lay.shift_light.x - 4.0f, lay.shift_light.y - 3.0f, lay.shift_light.w + 8.0f,
                               lay.shift_light.h + 6.0f};
-        draw_themed_card(p, backing, tok, style.accent);
+        draw_themed_card(p, backing, tok, kWhite);
         constexpr int kLeds = 8;
         const float gap_px = 0.02f * sl_u;
         const float led_w = (lay.shift_light.w - gap_px * (kLeds - 1)) / kLeds;
         for (int i = 0; i < kLeds; ++i) {
             const float thresh = 0.55f + (static_cast<float>(i) / static_cast<float>(kLeds - 1)) * 0.42f;
             const bool lit = w.launch_staged ? w.launch_ready : (share >= thresh);
-            Rgba c = (i < 4) ? style.needle : (i < 6 ? kSportAmber : kRed);
-            if (w.launch_staged) c = w.launch_ready ? style.accent : kYellow;
+            Rgba c = (i < 4) ? kGreen : (i < 6 ? kYellow : kRed);
+            if (w.launch_staged) c = w.launch_ready ? kPink : kYellow;
             const float a = lit ? 0.96f : 0.16f;
             p.d->draw_rect(p.d->ctx, lay.shift_light.x + i * (led_w + gap_px), lay.shift_light.y, led_w,
                            lay.shift_light.h, c.r, c.g, c.b, a, 2.0f);
         }
         if (w.launch_staged) {
             p.text_px(w.launch_ready ? "LAUNCH READY" : "STAGING", lay.shift_light.x + lay.shift_light.w * 0.5f,
-                      lay.shift_light.y - 0.062f * sl_u, 0.055f * sl_u, w.launch_ready ? style.accent : kYellow);
+                      lay.shift_light.y - 0.062f * sl_u, 0.055f * sl_u, w.launch_ready ? kPink : kYellow);
         }
     }
 
     // 2. Live Pedal Bars (themed mini-housing + crisp C / B / G micro-labels)
     if (w.show_pedals) {
         const HudRect& pr = lay.pedals;
-        draw_themed_card(p, pr, tok, style.accent);
+        draw_themed_card(p, pr, tok, kWhite);
         const float pad_x = pr.w * 0.13f;
         const float pad_y = pr.h * 0.09f;
         const float lbl_h = pr.h * 0.15f;
@@ -1173,37 +1156,36 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
                                0.95f, 2.0f);
             }
             p.text_px(kLbls[i], bx + bw_px * 0.5f, pr.y + pr.h - pad_y * 0.55f - lbl_h * 0.35f, lbl_h * 0.72f,
-                      style.text.with(0.68f));
+                      style.text.with(0.76f));
         }
     }
 
     // 3. Active Assist / Launch / Burnout / Brake Fade status badge strip
     draw_status_badges(p, lay.badges, w, style);
 
-    // 4. Boost Gauge (themed card + structured header + themed bar)
+    // 4. Boost Gauge (semantic Cyan boost color + themed surface & bar)
     if (w.show_boost) {
         const HudRect& r = lay.boost;
         const float su = ws * lay.s_boost * base_u;
         const float psi = w.boost_psi;
         const float frac = std::clamp((psi + 8.0f) / 30.0f, 0.0f, 1.0f);
-        const Rgba bc = psi > 0.5f ? style.accent : style.text.with(0.85f);
-        draw_themed_card(p, r, tok, bc);
+        const Rgba bc = psi > 0.5f ? kCyan : style.text.with(0.90f);
+        draw_themed_card(p, r, tok, kCyan);
         char buf[32];
         std::snprintf(buf, sizeof(buf), "BOOST  %+.1f PSI", static_cast<double>(psi));
         p.text_px(buf, r.x + r.w * 0.5f, r.y + r.h * 0.33f, 0.058f * su, bc);
         const float bar_pad = 0.06f * su;
-        draw_themed_bar(p, r.x + bar_pad, r.y + r.h * 0.64f, r.w - 2.0f * bar_pad, 0.032f * su, frac, style.accent,
-                        tok);
+        draw_themed_bar(p, r.x + bar_pad, r.y + r.h * 0.64f, r.w - 2.0f * bar_pad, 0.032f * su, frac, kCyan, tok);
     }
 
-    // 5. Fuel Gauge (themed card + accent/red warning unison)
+    // 5. Fuel Gauge (semantic Green normal / Red low-fuel warning + themed surface & bar)
     if (w.show_fuel) {
         const HudRect& r = lay.fuel;
         const float su = ws * lay.s_fuel * base_u;
         const float pct = std::clamp(w.fuel_pct, 0.0f, 100.0f);
         const float fill = pct * 0.01f;
         const bool low = pct <= w.fuel_warn_pct;
-        const Rgba fc = low ? kRed : style.accent;
+        const Rgba fc = low ? kRed : kGreen;
         draw_themed_card(p, r, tok, fc);
         char buf[32];
         std::snprintf(buf, sizeof(buf), "FUEL   %d%%", static_cast<int>(std::lround(pct)));
@@ -1237,7 +1219,7 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
                                : "\xC2\xB0"
                                  "C";
         auto conv_t = [use_f](float c) { return use_f ? (c * 9.0f / 5.0f + 32.0f) : c; };
-        draw_themed_card(p, r, tok, style.accent);
+        draw_themed_card(p, r, tok, kSportAmber);
         char l1[56], l2[56];
         if (std::isfinite(w.coolant_c) && std::isfinite(w.oil_c) && w.oil_c > 1.0f) {
             std::snprintf(l1, sizeof(l1), "CLT %.0f%s  OIL %.0f%s", static_cast<double>(conv_t(w.coolant_c)), tu,
@@ -1257,17 +1239,17 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
             std::snprintf(l2, sizeof(l2), "SENSORS LIVE");
         }
         p.text_px(l1, r.x + r.w * 0.5f, r.y + r.h * 0.33f, 0.055f * su, style.text.with(0.95f));
-        p.text_px(l2, r.x + r.w * 0.5f, r.y + r.h * 0.69f, 0.052f * su, style.accent.with(0.88f));
+        p.text_px(l2, r.x + r.w * 0.5f, r.y + r.h * 0.69f, 0.052f * su, kSportAmber.with(0.92f));
     }
 
-    // 8. Drift Angle & Timer (highlights in active accent while sliding)
+    // 8. Drift Angle & Timer (semantic Pink highlight while actively sliding)
     if (w.show_drift) {
         const HudRect& r = lay.drift;
         const float su = ws * lay.s_drift * base_u;
         const float ang = std::fabs(w.drift_angle_deg);
         const float dsec = w.drift_timer_sec;
         const bool sliding = ang >= 6.0f || dsec > 0.1f;
-        draw_themed_card(p, r, tok, sliding ? style.accent : style.text.with(0.45f));
+        draw_themed_card(p, r, tok, sliding ? kPink : kWhite);
         char buf[40];
         if (sliding) {
             std::snprintf(buf, sizeof(buf), "DRIFT %.0f\xC2\xB0  %.1fs", static_cast<double>(ang),
@@ -1275,11 +1257,10 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
         } else {
             std::snprintf(buf, sizeof(buf), "SLIDE %.0f\xC2\xB0", static_cast<double>(ang));
         }
-        p.text_px(buf, r.x + r.w * 0.5f, r.y + r.h * 0.5f, 0.057f * su,
-                  sliding ? style.accent : style.text.with(0.82f));
+        p.text_px(buf, r.x + r.w * 0.5f, r.y + r.h * 0.5f, 0.057f * su, sliding ? kPink : style.text.with(0.84f));
     }
 
-    // 9. 2D G-Force Globe (themed bezel + glowing accent dot matching active HUD style)
+    // 9. 2D G-Force Globe (restrained themed bezel + crisp Pink telemetry dot, no glow halo)
     if (w.show_gforce) {
         const HudRect& r = lay.gforce;
         const float su = ws * lay.s_gforce * base_u;
@@ -1290,13 +1271,13 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
         const float cy = r.y + rpx + 0.02f * su;
         p.d->draw_rect(p.d->ctx, cx - rpx, cy - rpx, 2 * rpx, 2 * rpx, tok.bg.r, tok.bg.g, tok.bg.b, tok.bg.a, rpx);
         if (p.d->draw_rect_outline) {
-            p.d->draw_rect_outline(p.d->ctx, cx - rpx, cy - rpx, 2 * rpx, 2 * rpx, style.accent.r, style.accent.g,
-                                   style.accent.b, 0.58f, rpx, 1.3f);
-            p.d->draw_rect_outline(p.d->ctx, cx - rpx * 0.5f, cy - rpx * 0.5f, rpx, rpx, style.text.r, style.text.g,
-                                   style.text.b, 0.22f, rpx * 0.5f, 1.0f);
+            p.d->draw_rect_outline(p.d->ctx, cx - rpx, cy - rpx, 2 * rpx, 2 * rpx, kWhite.r, kWhite.g, kWhite.b, 0.36f,
+                                   rpx, 1.2f);
+            p.d->draw_rect_outline(p.d->ctx, cx - rpx * 0.5f, cy - rpx * 0.5f, rpx, rpx, kWhite.r, kWhite.g, kWhite.b,
+                                   0.20f, rpx * 0.5f, 1.0f);
         }
-        p.line(cx - rpx, cy, cx + rpx, cy, style.text.with(0.18f), 0.004f);
-        p.line(cx, cy - rpx, cx, cy + rpx, style.text.with(0.18f), 0.004f);
+        p.line(cx - rpx, cy, cx + rpx, cy, kWhite.with(0.18f), 0.004f);
+        p.line(cx, cy - rpx, cx, cy + rpx, kWhite.with(0.18f), 0.004f);
         float dx = gx * (rpx * 0.88f);
         float dy = -gy * (rpx * 0.88f);
         const float mag = std::hypot(dx, dy);
@@ -1305,22 +1286,19 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
             dx *= max_r / mag;
             dy *= max_r / mag;
         }
-        const float glow_r = 0.044f * su;
-        const float dot_r = 0.024f * su;
-        p.d->draw_rect(p.d->ctx, cx + dx - glow_r, cy + dy - glow_r, 2 * glow_r, 2 * glow_r, style.accent.r,
-                       style.accent.g, style.accent.b, 0.28f, glow_r);
-        p.d->draw_rect(p.d->ctx, cx + dx - dot_r, cy + dy - dot_r, 2 * dot_r, 2 * dot_r, style.accent.r, style.accent.g,
-                       style.accent.b, 0.98f, dot_r);
+        const float dot_r = 0.026f * su;
+        p.d->draw_rect(p.d->ctx, cx + dx - dot_r, cy + dy - dot_r, 2 * dot_r, 2 * dot_r, kPink.r, kPink.g, kPink.b,
+                       0.98f, dot_r);
         char gbuf[24];
         std::snprintf(gbuf, sizeof(gbuf), "%.2f G", static_cast<double>(std::hypot(gx, gy)));
         p.text_px(gbuf, cx, cy + rpx + 0.055f * su, 0.055f * su, style.text.with(0.94f));
     }
 
-    // 10. Drag / Sprint / Braking Timers (themed card + structured 3-row hierarchy)
+    // 10. Drag / Sprint / Braking Timers (semantic Green ARMED / Amber RUNNING / Pink split header)
     if (w.show_drag) {
         const HudRect& r = lay.drag;
         const float su = ws * lay.s_drag * base_u;
-        const Rgba hdr_c = w.drag_armed ? kGreen : style.accent;
+        const Rgba hdr_c = w.drag_armed ? kGreen : (w.drag_running ? kSportAmber : kPink);
         draw_themed_card(p, r, tok, hdr_c);
         char r1[48], r2[48], r3[48];
         if (w.drag_armed) {

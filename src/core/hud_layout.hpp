@@ -125,20 +125,20 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     const float core_y = std::clamp(box.top + (unit - core_h), 10.0f, std::max(10.0f, safe_vh - core_h - 10.0f));
     out.core = {core_x, core_y, core_w, core_h};
 
-    // 2. Speedometer digits (Auto: bottom-right beside core with room for 3 digits like 200+ MPH)
-    const float spd_w = 0.56f * out.s_speed * unit;
+    // 2. Speedometer digits (Auto: snug beside core; digits left-align from speed.x so 3-digit
+    //    speeds like 200+ MPH grow rightward and never clip into the gauge)
+    const float spd_w = 0.54f * out.s_speed * unit;
     const float spd_h = 0.28f * out.s_speed * unit;
-    const float spd_auto_x = core_x + core_w + 0.14f * unit;
-    const float spd_auto_y = core_y + core_h - spd_h + 0.05f * unit;
+    const float spd_auto_x = core_x + core_w + 0.06f * unit;
+    const float spd_auto_y = core_y + core_h - spd_h + 0.03f * unit;
     out.speed =
         place_hud_rect(safe_vw, safe_vh, cfg.hud_speed_x, cfg.hud_speed_y, spd_auto_x, spd_auto_y, spd_w, spd_h, 10.0f);
 
-    // 3. Speed Unit label (Auto: directly above Speedometer's right edge)
+    // 3. Speed Unit label (Auto: left-aligned directly above Speedometer digits)
     const float su_w = 0.22f * out.s_speed_unit * unit;
     const float su_h = 0.07f * out.s_speed_unit * unit;
-    out.speed_unit =
-        place_hud_rect(safe_vw, safe_vh, cfg.hud_speed_unit_x, cfg.hud_speed_unit_y,
-                       out.speed.x + out.speed.w - su_w + 0.005f * unit, out.speed.y - su_h, su_w, su_h, 10.0f);
+    out.speed_unit = place_hud_rect(safe_vw, safe_vh, cfg.hud_speed_unit_x, cfg.hud_speed_unit_y, out.speed.x,
+                                    out.speed.y - su_h - 0.01f * unit, su_w, su_h, 10.0f);
 
     // 4. Shift Light & Launch LED bar (Auto: centered directly above core cluster)
     const float sl_w = 0.72f * out.s_shift_light * unit;
@@ -146,11 +146,13 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     out.shift_light = place_hud_rect(safe_vw, safe_vh, cfg.hud_shift_light_x, cfg.hud_shift_light_y,
                                      core_x + (core_w - sl_w) * 0.5f, core_y - sl_h - 0.068f * unit, sl_w, sl_h, 10.0f);
 
-    // 5. Live Pedal Bars (Auto: right side of core cluster with clean breathing room)
+    // 5. Live Pedal Bars (Auto: stacked cleanly above Speed Unit on tall themes, or placed to the
+    //    right of Speedometer on short themes like Minimal/Rally so pedals never overlap speed)
     const float ped_w = 0.21f * out.s_pedals * unit;
-    const float ped_h = 0.44f * out.s_pedals * unit;
-    const float ped_auto_x = core_x + core_w + 0.08f * unit;
-    const float ped_auto_y = core_y + std::max(0.0f, (core_h - ped_h) * 0.25f);
+    const float ped_h = 0.36f * out.s_pedals * unit;
+    const bool short_core = core_h < 0.72f * unit;
+    const float ped_auto_x = short_core ? (out.speed.x + out.speed.w + 0.06f * unit) : (core_x + core_w + 0.06f * unit);
+    const float ped_auto_y = short_core ? (core_y + core_h - ped_h) : (core_y + 0.03f * unit);
     out.pedals = place_hud_rect(safe_vw, safe_vh, cfg.hud_pedals_x, cfg.hud_pedals_y, ped_auto_x, ped_auto_y, ped_w,
                                 ped_h, 12.0f);
 

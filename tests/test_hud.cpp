@@ -235,6 +235,14 @@ TEST_CASE("hud_layout scales and places status badge strip independently") {
     CHECK(retro.badges.x + retro.badges.w * 0.5f == doctest::Approx(retro.core.x + retro.core.w * 0.5f));
     CHECK(retro.badges.y > retro.core.y + retro.core.h);
 
+    // Short themes (Minimal) place Pedals to the right of Speedometer so they never overlap.
+    Config min_cfg;
+    min_cfg.hud_theme = HudTheme::Minimal;
+    const HudLayout minimal = compute_hud_layout(1920.0f, 1080.0f, min_cfg, true, true, true, true, true, true, true);
+    CHECK(minimal.speed.x > minimal.core.x + minimal.core.w);
+    CHECK(minimal.pedals.x > minimal.speed.x + minimal.speed.w);
+    CHECK(minimal.boost.x > minimal.pedals.x + minimal.pedals.w);
+
     // Color & font helpers
     const HudRgb match_cyan = hud_badge_rgb(0u, 2u);
     const HudRgb direct_cyan = hud_color_rgb(2u);
