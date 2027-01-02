@@ -15,6 +15,7 @@
 
 #include "core/hud.hpp"
 #include "core/hud_layout.hpp"
+#include "core/telemetry_logic.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/input_gameinput.hpp"
 #include "plugin/plugin_state.hpp"
@@ -1278,17 +1279,10 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
         }
         p.line(cx - rpx, cy, cx + rpx, cy, kWhite.with(0.18f), 0.004f);
         p.line(cx, cy - rpx, cx, cy + rpx, kWhite.with(0.18f), 0.004f);
-        float dx = gx * (rpx * 0.88f);
-        float dy = -gy * (rpx * 0.88f);
-        const float mag = std::hypot(dx, dy);
-        const float max_r = rpx * 0.88f;
-        if (mag > max_r && mag > 0.0001f) {
-            dx *= max_r / mag;
-            dy *= max_r / mag;
-        }
+        const GForceDotOffset dot = compute_gforce_dot_offset(gx, gy, rpx * 0.88f);
         const float dot_r = 0.026f * su;
-        p.d->draw_rect(p.d->ctx, cx + dx - dot_r, cy + dy - dot_r, 2 * dot_r, 2 * dot_r, kPink.r, kPink.g, kPink.b,
-                       0.98f, dot_r);
+        p.d->draw_rect(p.d->ctx, cx + dot.dx - dot_r, cy + dot.dy - dot_r, 2 * dot_r, 2 * dot_r, kPink.r, kPink.g,
+                       kPink.b, 0.98f, dot_r);
         char gbuf[24];
         std::snprintf(gbuf, sizeof(gbuf), "%.2f G", static_cast<double>(std::hypot(gx, gy)));
         p.text_px(gbuf, cx, cy + rpx + 0.055f * su, 0.055f * su, style.text.with(0.94f));

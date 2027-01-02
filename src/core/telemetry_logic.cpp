@@ -10,12 +10,22 @@ constexpr float kMph130 = 58.1152f;
 constexpr float kQuarterMileM = 402.336f;
 }  // namespace
 
-void KinematicsTracker::update(float local_vx, float local_vy, float dt_sec) {
+void KinematicsTracker::update(float local_vx, float local_vy, float dt_sec, bool has_fwd, float fwd_x, float fwd_y) {
     if (!std::isfinite(local_vx) || !std::isfinite(local_vy) || !std::isfinite(dt_sec)) return;
     const float dt = std::clamp(dt_sec, 0.001f, 0.2f);
+    const bool fwd_ok = has_fwd && std::isfinite(fwd_x) && std::isfinite(fwd_y) && std::hypot(fwd_x, fwd_y) > 0.1f;
+    float yaw_rate_cw = 0.0f;
+    if (fwd_ok && has_prev_fwd) {
+        // RAGE world XY (+X east, +Y north): clockwise (right) turn yields negative 2D cross product.
+        const float cross = prev_fwd_x * fwd_y - prev_fwd_y * fwd_x;
+        const float dot = prev_fwd_x * fwd_x + prev_fwd_y * fwd_y;
+        const float d_yaw_cw = -std::atan2(cross, dot);
+        yaw_rate_cw = std::clamp(d_yaw_cw / dt, -8.0f, 8.0f);
+    }
     if (has_prev) {
-        const float raw_lat = (local_vx - prev_vx) / (dt * kGravity);
-        const float raw_lon = (local_vy - prev_vy) / (dt * kGravity);
+        // Body-frame acceleration with centripetal term: a_lat = dv_x/dt + omega * v_y, a_lon = dv_y/dt - omega * v_x.
+        const float raw_lat = ((local_vx - prev_vx) / dt + yaw_rate_cw * local_vy) / kGravity;
+        const float raw_lon = ((local_vy - prev_vy) / dt - yaw_rate_cw * local_vx) / kGravity;
         const float clamped_lat = std::clamp(raw_lat, -3.5f, 3.5f);
         const float clamped_lon = std::clamp(raw_lon, -3.5f, 3.5f);
         const float alpha = std::min(1.0f, dt * 14.0f);
@@ -25,6 +35,13 @@ void KinematicsTracker::update(float local_vx, float local_vy, float dt_sec) {
     prev_vx = local_vx;
     prev_vy = local_vy;
     has_prev = true;
+    if (fwd_ok) {
+        prev_fwd_x = fwd_x;
+        prev_fwd_y = fwd_y;
+        has_prev_fwd = true;
+    } else {
+        has_prev_fwd = false;
+    }
 
     const float speed = std::hypot(local_vx, local_vy);
     if (speed >= 2.5f && local_vy > 0.8f) {

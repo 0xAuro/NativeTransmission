@@ -5,6 +5,7 @@
 #include "core/hud.hpp"
 #include "core/hud_layout.hpp"
 #include "core/telemetry_export.hpp"
+#include "core/telemetry_logic.hpp"
 
 using namespace mt;
 
@@ -221,7 +222,21 @@ TEST_CASE("hud_layout scales and places status badge strip independently") {
     CHECK(tel.fuel.x == doctest::Approx(tel.boost.x));
     CHECK(tel.fuel.y > tel.boost.y + tel.boost.h);
     CHECK(tel.gforce.x > tel.boost.x + tel.boost.w);
-    CHECK(tel.gforce.y == doctest::Approx(tel.boost.y));
+    // Column 2 (G-Force + Drag) is vertically centered parallel to Column 1, and G-Force centers horizontally over
+    // Drag.
+    const float col1_mid = (tel.boost.y + (tel.drift.y + tel.drift.h)) * 0.5f;
+    const float col2_mid = (tel.gforce.y + (tel.drag.y + tel.drag.h)) * 0.5f;
+    CHECK(col2_mid == doctest::Approx(col1_mid));
+    CHECK(tel.gforce.x + tel.gforce.w * 0.5f == doctest::Approx(tel.drag.x + tel.drag.w * 0.5f));
+
+    // Auto-hidden Boost (NA car): Column 1 shrinks cleanly while Column 2 stays vertically balanced
+    // and bottom-anchored flush with the core dial baseline (Drag never droops below the dial).
+    const HudLayout na_lay = compute_hud_layout(1920.0f, 1080.0f, base_cfg, false, true, true, true, true, true, true);
+    const float na_col1_mid = (na_lay.fuel.y + (na_lay.drift.y + na_lay.drift.h)) * 0.5f;
+    const float na_col2_mid = (na_lay.gforce.y + (na_lay.drag.y + na_lay.drag.h)) * 0.5f;
+    CHECK(na_col1_mid == doctest::Approx(na_col2_mid));
+    CHECK(na_lay.gforce.x + na_lay.gforce.w * 0.5f == doctest::Approx(na_lay.drag.x + na_lay.drag.w * 0.5f));
+    CHECK(na_lay.drag.y + na_lay.drag.h <= na_lay.core.y + na_lay.core.h + 0.03f * na_lay.unit);
 
     // Wide themes (Retro, Sport, Rally) expand core bounds and push Pedals, Speed, and Telemetry with zero overlap,
     // while Status Badges remain mathematically centered on the active gauge.
@@ -311,4 +326,28 @@ TEST_CASE("build_telemetry_v1 exports gear, assist flags, and drivetrain state c
     CHECK((out.state_flags & NT_STATE_MANUAL) != 0u);
     CHECK(out.rpm == doctest::Approx(5400.0f));
     CHECK(out.brake_peak_temp_c == doctest::Approx(680.0f));
+}
+
+TEST_CASE("G-force dot moves opposite vehicle acceleration and tracks steady-state cornering G") {
+    // Accelerating forward (+g_lon) pushes inertial dot DOWN (+dy); braking (-g_lon) throws dot UP (-dy).
+    const GForceDotOffset accel = compute_gforce_dot_offset(0.0f, 0.8f, 100.0f);
+    CHECK(accel.dx == doctest::Approx(0.0f));
+    CHECK(accel.dy > 0.0f);
+
+    const GForceDotOffset brake = compute_gforce_dot_offset(0.0f, -0.9f, 100.0f);
+    CHECK(brake.dx == doctest::Approx(0.0f));
+    CHECK(brake.dy < 0.0f);
+
+    // Turning right (+g_lat) throws dot LEFT (-dx); turning left (-g_lat) throws dot RIGHT (+dx).
+    const GForceDotOffset right_turn = compute_gforce_dot_offset(0.7f, 0.0f, 100.0f);
+    CHECK(right_turn.dx < 0.0f);
+    const GForceDotOffset left_turn = compute_gforce_dot_offset(-0.7f, 0.0f, 100.0f);
+    CHECK(left_turn.dx > 0.0f);
+
+    // Steady-state grip right turn (local_vx = 0, local_vy = 20 m/s, heading rotating clockwise)
+    // must produce positive lateral G via centripetal term (omega * v_y).
+    KinematicsTracker kt{};
+    kt.update(0.0f, 20.0f, 0.05f, true, 0.0f, 1.0f);
+    kt.update(0.0f, 20.0f, 0.05f, true, std::sin(0.04f), std::cos(0.04f));
+    CHECK(kt.g_lat > 0.5f);
 }

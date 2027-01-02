@@ -253,12 +253,19 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
             stack_x = std::clamp(cluster_left - stack_margin - total_stack_w, pad,
                                  std::max(pad, safe_vw - total_stack_w - pad));
         }
-        stack_y = std::clamp(core_y + 0.02f * unit, pad, std::max(pad, safe_vh - total_stack_h - pad));
+        // Bottom-anchor the telemetry stack cleanly to the core gauge baseline so toggling or
+        // auto-hiding widgets (e.g. Boost on NA/EV cars) keeps Drag and the lower edge flush
+        // with the dial and minimap instead of drooping below them.
+        const float anchor_bottom = std::min(core_y + core_h + 0.02f * unit, safe_vh - pad);
+        stack_y = std::clamp(anchor_bottom - total_stack_h, pad, std::max(pad, safe_vh - total_stack_h - pad));
     }
     out.telemetry_stack = {stack_x, stack_y, total_stack_w, total_stack_h};
 
+    // Vertically center the shorter column parallel to the taller column so Column 1 and
+    // Column 2 stay visually balanced regardless of which widgets are visible or auto-hidden.
     const float col1_x = std::clamp(stack_x, pad, std::max(pad, safe_vw - base_col1_w - pad));
-    float cur_y = std::clamp(stack_y, pad, std::max(pad, safe_vh - std::max(col1_h, h_boost) - pad));
+    const float col1_offset_y = (col1_h > 0.0f && total_stack_h > col1_h) ? (total_stack_h - col1_h) * 0.5f : 0.0f;
+    float cur_y = std::clamp(stack_y + col1_offset_y, pad, std::max(pad, safe_vh - std::max(col1_h, h_boost) - pad));
 
     out.boost =
         place_hud_rect(safe_vw, safe_vh, cfg.hud_boost_x, cfg.hud_boost_y, col1_x, cur_y, w_boost, h_boost, pad);
@@ -280,12 +287,20 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
 
     const float col2_auto_x = (col1_h > 0.0f) ? (col1_x + col1_w + col_gap) : col1_x;
     const float col2_x = std::clamp(col2_auto_x, pad, std::max(pad, safe_vw - base_col2_w - pad));
-    float col2_y = std::clamp(stack_y, pad, std::max(pad, safe_vh - std::max(col2_h, gf_h) - pad));
+    const float col2_offset_y = (col2_h > 0.0f && total_stack_h > col2_h) ? (total_stack_h - col2_h) * 0.5f : 0.0f;
+    float col2_y = std::clamp(stack_y + col2_offset_y, pad, std::max(pad, safe_vh - std::max(col2_h, gf_h) - pad));
 
-    out.gforce = place_hud_rect(safe_vw, safe_vh, cfg.hud_gforce_x, cfg.hud_gforce_y, col2_x, col2_y, gf_w, gf_h, pad);
+    // Horizontally center G-Force and Drag within Column 2 so the circular globe sits
+    // directly centered above the wider Drag Timer card instead of hugging its left edge.
+    const float gf_auto_x = col2_x + std::max(0.0f, col2_w - gf_w) * 0.5f;
+    const float drag_auto_x = col2_x + std::max(0.0f, col2_w - drag_w) * 0.5f;
+
+    out.gforce =
+        place_hud_rect(safe_vw, safe_vh, cfg.hud_gforce_x, cfg.hud_gforce_y, gf_auto_x, col2_y, gf_w, gf_h, pad);
     if (auto_gforce) col2_y += gf_h + gap_v;
 
-    out.drag = place_hud_rect(safe_vw, safe_vh, cfg.hud_drag_x, cfg.hud_drag_y, col2_x, col2_y, drag_w, drag_h, pad);
+    out.drag =
+        place_hud_rect(safe_vw, safe_vh, cfg.hud_drag_x, cfg.hud_drag_y, drag_auto_x, col2_y, drag_w, drag_h, pad);
 
     return out;
 }

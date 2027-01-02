@@ -13,7 +13,10 @@ namespace mt {
 struct KinematicsTracker {
     float prev_vx = 0.0f;
     float prev_vy = 0.0f;
+    float prev_fwd_x = 0.0f;
+    float prev_fwd_y = 0.0f;
     bool has_prev = false;
+    bool has_prev_fwd = false;
     float g_lat = 0.0f;
     float g_lon = 0.0f;
     float drift_angle_deg = 0.0f;
@@ -21,10 +24,37 @@ struct KinematicsTracker {
     float drift_grace_sec = 0.0f;
 
     // local_vx: lateral m/s (+right), local_vy: forward m/s (+forward).
-    void update(float local_vx, float local_vy, float dt_sec);
+    // Optional world XY forward vector (fwd_x, fwd_y) adds true centripetal cornering G (omega * v_y).
+    void update(float local_vx, float local_vy, float dt_sec, bool has_fwd = false, float fwd_x = 0.0f,
+                float fwd_y = 0.0f);
 
     void reset() { *this = {}; }
 };
+
+struct GForceDotOffset {
+    float dx = 0.0f;  // +right on screen (turning left -> dot right; turning right -> dot left)
+    float dy = 0.0f;  // +down on screen  (accelerating -> dot down/back; braking -> dot up/forward)
+};
+
+// Maps car-frame acceleration (g_lat: +right, g_lon: +forward) to inertial G-meter dot pixel offset.
+[[nodiscard]] inline GForceDotOffset compute_gforce_dot_offset(float g_lat, float g_lon, float max_radius_px) noexcept {
+    if (!(max_radius_px > 0.0f) || !std::isfinite(g_lat) || !std::isfinite(g_lon)) return {};
+    const float gx = std::clamp(g_lat, -2.0f, 2.0f);
+    const float gy = std::clamp(g_lon, -2.0f, 2.0f);
+    // Inertial force opposes vehicle acceleration:
+    //   accelerating forward (+g_lon) -> pushes ball backward (+dy, down on screen)
+    //   braking              (-g_lon) -> throws ball forward  (-dy, up on screen)
+    //   turning right        (+g_lat) -> pushes ball outward  (-dx, left on screen)
+    //   turning left         (-g_lat) -> pushes ball outward  (+dx, right on screen)
+    float dx = -gx * max_radius_px;
+    float dy = gy * max_radius_px;
+    const float mag = std::hypot(dx, dy);
+    if (mag > max_radius_px && mag > 0.0001f) {
+        dx *= max_radius_px / mag;
+        dy *= max_radius_px / mag;
+    }
+    return {dx, dy};
+}
 
 // ---- Vehicle Mod Slot & Boost Gauge Helpers ---------------------------------
 // Returns true when VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE reports

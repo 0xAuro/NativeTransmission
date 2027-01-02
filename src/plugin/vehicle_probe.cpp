@@ -601,17 +601,26 @@ bool read_vehicle_speed_vector(std::uint64_t veh_lo, std::uint64_t veh_hi, float
     return std::isfinite(out_vx) && std::isfinite(out_vy);
 }
 
-// Reads the vehicle forward vector's Z component (sin(pitch); > 0 = nose uphill, < 0 = downhill).
-bool read_vehicle_forward_z(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_fwd_z) {
+// Reads the vehicle world-space forward unit vector (fwd_x, fwd_y, fwd_z; fwd_z = sin(pitch)).
+bool read_vehicle_forward_vec(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_x, float& out_y, float& out_z) {
     vise_native_ctx_v1 c{};
     c.arg_count = 2;
     c.args[0] = veh_lo;
     c.args[1] = veh_hi;
     if (!call(native::kGetEntityForwardVector, c) || c.return_count < 2) return false;
-    const float fwd_z = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[1] & 0xFFFFFFFFull));
-    if (!std::isfinite(fwd_z)) return false;
-    out_fwd_z = fwd_z;
+    const float fx = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[0] & 0xFFFFFFFFull));
+    const float fy = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[0] >> 32u));
+    const float fz = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[1] & 0xFFFFFFFFull));
+    if (!std::isfinite(fx) || !std::isfinite(fy) || !std::isfinite(fz)) return false;
+    out_x = fx;
+    out_y = fy;
+    out_z = fz;
     return true;
+}
+
+bool read_vehicle_forward_z(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_fwd_z) {
+    float fx = 0.0f, fy = 0.0f;
+    return read_vehicle_forward_vec(veh_lo, veh_hi, fx, fy, out_fwd_z);
 }
 
 bool read_vehicle_fuel(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_cap, float& out_level) {
@@ -1022,13 +1031,15 @@ InVehicle probe(double dt) {
     if (in_veh == InVehicle::Yes && has_veh) {
         const float dt_f = dt > 0.0 && dt < 0.5 ? static_cast<float>(dt) : 0.016f;
 
-        // 1. Local velocity -> signed forward_speed, G-Force Globe, Drift Angle/Timer, Drag/Sprint/Braking Timers
+        // 1. Local velocity + forward heading -> signed forward_speed, inertial G-Force Globe, Drift & Drag Timers
         float local_vx = 0.0f, local_vy = speed;
         const bool speed_vec_ok = read_vehicle_speed_vector(veh_lo, veh_hi, local_vx, local_vy);
         if (speed_vec_ok) {
+            float fwd_x = 0.0f, fwd_y = 0.0f, fwd_z_unused = 0.0f;
+            const bool fwd_ok = read_vehicle_forward_vec(veh_lo, veh_hi, fwd_x, fwd_y, fwd_z_unused);
             s.forward_speed.store(local_vy);
             s.forward_speed_valid.store(true, std::memory_order_relaxed);
-            g_kinematics.update(local_vx, local_vy, dt_f);
+            g_kinematics.update(local_vx, local_vy, dt_f, fwd_ok, fwd_x, fwd_y);
             s.g_lat.store(g_kinematics.g_lat);
             s.g_lon.store(g_kinematics.g_lon);
             s.drift_angle_deg.store(g_kinematics.drift_angle_deg);
