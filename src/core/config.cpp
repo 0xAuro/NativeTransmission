@@ -220,6 +220,8 @@ KeyMatch apply_widget_pos_key(Config& cfg, std::string_view key, std::string_vie
         {"hud_gforce_y", &Config::hud_gforce_y},
         {"hud_drag_x", &Config::hud_drag_x},
         {"hud_drag_y", &Config::hud_drag_y},
+        {"hud_gear_only_x", &Config::hud_gear_only_x},
+        {"hud_gear_only_y", &Config::hud_gear_only_y},
         {"hud_telemetry_x", &Config::hud_telemetry_x},
         {"hud_telemetry_y", &Config::hud_telemetry_y},
     };
@@ -248,6 +250,7 @@ KeyMatch apply_widget_pos_key(Config& cfg, std::string_view key, std::string_vie
         {"hud_drift_scale", &Config::hud_drift_scale},
         {"hud_gforce_scale", &Config::hud_gforce_scale},
         {"hud_drag_scale", &Config::hud_drag_scale},
+        {"hud_gear_only_scale", &Config::hud_gear_only_scale},
     };
     for (const auto& f : kScaleFields) {
         if (key != f.name) continue;
@@ -1040,6 +1043,12 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"hud_drag_y",
      "; Custom Y position (% of screen height, 0..100) for Drag & Accel Timers card, or auto.\n"
      "hud_drag_y = auto"},
+    {"hud_gear_only_x",
+     "; Custom X position (% of screen width, 0..100) for Minimal (Gear-Only) gauge, or auto.\n"
+     "hud_gear_only_x = auto"},
+    {"hud_gear_only_y",
+     "; Custom Y position (% of screen height, 0..100) for Minimal (Gear-Only) gauge, or auto.\n"
+     "hud_gear_only_y = auto"},
     {"hud_core_scale",
      "; Individual scale multiplier (0.50..2.50) for Core RPM & Gear dial.\n"
      "hud_core_scale = 1.00"},
@@ -1076,6 +1085,9 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"hud_drag_scale",
      "; Individual scale multiplier (0.50..2.50) for Drag & Accel Timers.\n"
      "hud_drag_scale = 1.00"},
+    {"hud_gear_only_scale",
+     "; Individual scale multiplier (0.50..2.50) for Minimal (Gear-Only) gauge.\n"
+     "hud_gear_only_scale = 1.00"},
     {"hud_passenger_mode",
      "; Show the HUD gauge when riding as a passenger (false hides it).\n"
      "hud_passenger_mode = false"},

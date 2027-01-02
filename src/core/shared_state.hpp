@@ -449,6 +449,8 @@ struct SharedState {
     AtomicFloat live_hud_gforce_y;
     AtomicFloat live_hud_drag_x;
     AtomicFloat live_hud_drag_y;
+    AtomicFloat live_hud_gear_only_x;
+    AtomicFloat live_hud_gear_only_y;
     AtomicFloat live_hud_core_scale;
     AtomicFloat live_hud_speed_scale;
     AtomicFloat live_hud_speed_unit_scale;
@@ -461,6 +463,7 @@ struct SharedState {
     AtomicFloat live_hud_drift_scale;
     AtomicFloat live_hud_gforce_scale;
     AtomicFloat live_hud_drag_scale;
+    AtomicFloat live_hud_gear_only_scale;
     std::atomic<std::uint8_t> live_start_gear{0};
     std::atomic<bool> live_auto_park_service_menu{false};
     std::atomic<bool> live_require_clutch{false};

@@ -288,7 +288,26 @@ TEST_CASE("hud_layout scales and places status badge strip independently") {
         CHECK_FALSE(rects_overlap(tl.pedals, tl.shift_light));
         CHECK_FALSE(rects_overlap(tl.pedals, tl.badges));
         CHECK_FALSE(rects_overlap(tl.pedals, tl.telemetry_stack));
+
+        const WidgetThemeSpec spec = widget_theme_spec(theme);
+        CHECK(spec.bg_a > 0.1f);
+        CHECK(spec.bg_a <= 1.0f);
+        CHECK(spec.radius >= 1.0f);
     }
+
+    // Distinct per-design telemetry visual identities (not just opacity/border tweaks).
+    CHECK(widget_theme_spec(HudTheme::Tach).chrome == CardChrome::Instrument);
+    CHECK(widget_theme_spec(HudTheme::Tach).bar == BarStyle::SmoothTicked);
+    CHECK(widget_theme_spec(HudTheme::Minimal).chrome == CardChrome::Frameless);
+    CHECK(widget_theme_spec(HudTheme::Minimal).led == LedStyle::FramelessPip);
+    CHECK(widget_theme_spec(HudTheme::Retro).chrome == CardChrome::CrtBezel);
+    CHECK(widget_theme_spec(HudTheme::Retro).gforce == GForceStyle::SquareOscilloscope);
+    CHECK(widget_theme_spec(HudTheme::Sport).chrome == CardChrome::TopStripe);
+    CHECK(widget_theme_spec(HudTheme::Sport).segmented_pedals);
+    CHECK(widget_theme_spec(HudTheme::Cyber).chrome == CardChrome::TechRails);
+    CHECK(widget_theme_spec(HudTheme::Rally).chrome == CardChrome::HeaderBand);
+    CHECK(widget_theme_spec(HudTheme::Ring).bar == BarStyle::BeadSlider);
+    CHECK(widget_theme_spec(HudTheme::Ring).led == LedStyle::RoundBulb);
 
     // Color & font helpers
     const HudRgb match_cyan = hud_badge_rgb(0u, 2u);
@@ -440,4 +459,32 @@ TEST_CASE("evaluate_shift_light ramps green from idle through full RPM range, ye
     CHECK_FALSE(top_gear.flashing);
     const ShiftLightState top_lim = evaluate_shift_light(9000.0f, 8500.0f, 9800.0f, 9800.0f, 9800.0f, true, 0u, true);
     CHECK(top_lim.flashing);
+}
+
+TEST_CASE("Gear-Only layout supports Auto centering, Custom positioning, and independent scaling") {
+    Config cfg{};
+    const HudLayout auto_lay = compute_hud_layout(1920.0f, 1080.0f, cfg, false, false, false, false, false, false);
+    CHECK(auto_lay.gear_only.w == doctest::Approx(auto_lay.gear_only.h));
+    CHECK(auto_lay.gear_only.x + auto_lay.gear_only.w * 0.5f ==
+          doctest::Approx(auto_lay.core.x + auto_lay.core.w * 0.5f));
+    CHECK(auto_lay.gear_only.y + auto_lay.gear_only.h * 0.5f ==
+          doctest::Approx(auto_lay.core.y + auto_lay.core.h * 0.5f));
+
+    cfg.hud_gear_only_x = 80.0f;
+    cfg.hud_gear_only_y = 75.0f;
+    cfg.hud_gear_only_scale = 1.50f;
+    const HudLayout custom_lay = compute_hud_layout(1920.0f, 1080.0f, cfg, false, false, false, false, false, false);
+    CHECK(custom_lay.gear_only.x == doctest::Approx(0.80f * 1920.0f));
+    CHECK(custom_lay.gear_only.y == doctest::Approx(0.75f * 1080.0f));
+    CHECK(custom_lay.gear_only.w == doctest::Approx(auto_lay.gear_only.w * 1.50f));
+}
+
+TEST_CASE("compute_minimap_guide_rect stays strictly to the left of the default HUD gauge") {
+    Config cfg{};
+    const HudRect map = compute_minimap_guide_rect(1920.0f, 1080.0f);
+    const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, false, false, false, false, false, false);
+    CHECK(map.x > 0.0f);
+    CHECK(map.w > 100.0f);
+    CHECK(map.h > 80.0f);
+    CHECK(map.x + map.w < lay.core.x);
 }

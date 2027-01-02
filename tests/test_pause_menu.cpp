@@ -413,6 +413,8 @@ TEST_CASE("BurbleMaxPops is exposed under OverrunBurble and every PauseRow enum 
     all_on.hud_gforce_y = 10.0f;
     all_on.hud_drag_x = 10.0f;
     all_on.hud_drag_y = 10.0f;
+    all_on.hud_gear_only_x = 10.0f;
+    all_on.hud_gear_only_y = 10.0f;
     st.open_with(all_on);
 
     std::vector<PauseRow> seen;

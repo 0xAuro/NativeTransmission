@@ -2018,6 +2018,9 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
         else if (active_row == PauseRow::PosDragMode || active_row == PauseRow::PosDragX ||
                  active_row == PauseRow::PosDragY || active_row == PauseRow::PosDragScale)
             hl = HudLayoutHighlight::Drag;
+        else if (active_row == PauseRow::PosGearOnlyMode || active_row == PauseRow::PosGearOnlyX ||
+                 active_row == PauseRow::PosGearOnlyY || active_row == PauseRow::PosGearOnlyScale)
+            hl = HudLayoutHighlight::GearOnly;
         hud_draw_layout_preview(d, st.cfg, hl, alpha);
     }
 

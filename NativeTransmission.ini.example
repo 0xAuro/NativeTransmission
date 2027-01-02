@@ -263,6 +263,8 @@ hud_gforce_x = auto
 hud_gforce_y = auto
 hud_drag_x = auto
 hud_drag_y = auto
+hud_gear_only_x = auto
+hud_gear_only_y = auto
 
 ; Per-component independent scale multipliers (0.50 to 2.50).
 hud_core_scale = 1.00
@@ -277,6 +279,7 @@ hud_sensors_scale = 1.00
 hud_drift_scale = 1.00
 hud_gforce_scale = 1.10
 hud_drag_scale = 1.00
+hud_gear_only_scale = 1.00
 
 ; --- Controls -----------------------------------------------------------------
 

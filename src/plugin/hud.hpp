@@ -39,6 +39,7 @@ enum class HudLayoutHighlight : std::uint8_t {
     Gforce,
     Drag,
     TelemetryWidgets,
+    GearOnly,
 };
 
 // Draws all 12 real HUD elements with realistic placeholder values using the exact
