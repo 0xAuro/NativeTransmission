@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/hud_layout.hpp"
+#include "core/settings_lang.hpp"
 
 namespace mt {
 namespace {
@@ -1010,6 +1011,9 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Diagnostic Logging", "DIAGNOSTIC LOGGING",
       "Writes live gearbox and sensor snapshots to vise.log twice a second.",
       "Leave Off for normal play; turn On when capturing a bug report.", "", false, true, false}},
+    {PauseRow::Language,
+     {"Language", "LANGUAGE", "Language for this Settings page. Auto follows the game's own language.",
+      "Re-open this page after changing Language to apply it.", "LANGUAGE", false, false, true}},
     {PauseRow::ResetDefaults,
      {"Reset All to Defaults", "RESET ALL TO DEFAULTS",
       "Restores every Native Transmission setting to its recommended default.",
@@ -1371,7 +1375,7 @@ void append_hud_and_system_rows(PauseTab tab, const Config& cfg, std::vector<Pau
         if (cfg.kb_soft_throttle) rows.push_back(PauseRow::KbSoftThrottleCap);
     }
     rows.insert(rows.end(), {PauseRow::PauseMenuEntry, PauseRow::CheckUpdates, PauseRow::WarnOutdatedVise,
-                             PauseRow::DiagnosticLog, PauseRow::ResetDefaults});
+                             PauseRow::DiagnosticLog, PauseRow::Language, PauseRow::ResetDefaults});
 }
 
 bool reset_binding_pause_row(Config& cfg, PauseRow row, const Config& def) {
@@ -1420,6 +1424,9 @@ bool reset_binding_pause_row(Config& cfg, PauseRow row, const Config& def) {
             return true;
         case PauseRow::KeyGauge:
             cfg.keys.gauge = def.keys.gauge;
+            return true;
+        case PauseRow::Language:
+            cfg.language = def.language;
             return true;
         default:
             return false;
@@ -1819,6 +1826,12 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
         case PauseRow::PowerUnitRow:
             cfg.power_unit = (cfg.power_unit == PowerUnit::Imperial) ? PowerUnit::Metric : PowerUnit::Imperial;
             return true;
+        case PauseRow::Language: {
+            constexpr int kCount = static_cast<int>(kLangCount) + 1;
+            const int next = (lang_to_list_index(cfg.language) + dir + kCount) % kCount;
+            cfg.language = list_index_to_lang(next);
+            return true;
+        }
         default:
             return false;
     }
@@ -2344,6 +2357,8 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
         case PauseRow::KeyGauge:
             return key_binding_pos(cfg.keys.gauge, true,
                                    {cfg.keys.up, cfg.keys.down, cfg.keys.park, cfg.keys.clutch, cfg.keys.toggle});
+        case PauseRow::Language:
+            return {static_cast<std::size_t>(lang_to_list_index(cfg.language)) + 1u, kLangCount + 1u};
         default:
             return {0, 0};
     }
@@ -2714,6 +2729,10 @@ std::string format_system_label(const Config& cfg, PauseRow row, bool is_gamepad
             return std::to_string(static_cast<int>(std::lround(cfg.hud_fuel_warn_pct))) + "%";
         case PauseRow::HudEditPositions:
             return is_gamepad ? "Press X / A" : "Enter";
+        case PauseRow::Language: {
+            const auto idx = static_cast<std::size_t>(lang_to_list_index(cfg.language));
+            return idx == 0u ? "Auto" : std::string(kLanguageAutonyms[idx - 1u]);
+        }
         case PauseRow::ResetDefaults:
             return is_gamepad ? "Press A" : "Enter";
         default:
@@ -2946,6 +2965,7 @@ void append_pos_and_binding_ini_updates(const Config& c, std::vector<std::pair<s
     u.emplace_back("check_updates", ini_bool(c.check_updates));
     u.emplace_back("warn_outdated_vise", ini_bool(c.warn_outdated_vise));
     u.emplace_back("log", ini_bool(c.log));
+    u.emplace_back("language", c.language ? std::string(lang_code(*c.language)) : std::string("auto"));
 }
 
 void rewrite_ini_line(std::string_view bom, std::string_view line,

@@ -16,7 +16,9 @@
 #include <vector>
 
 #include "core/hud_layout.hpp"
+#include "core/lang.hpp"
 #include "core/pause_menu_logic.hpp"
+#include "core/settings_lang.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/hud.hpp"
 #include "plugin/plugin_state.hpp"
@@ -163,39 +165,51 @@ bool resolve_settings_pages_api(SettingsPagesApi& out) noexcept {
     return out.valid();
 }
 
-// ---- Option tables for native choice lists -----------------------------------
+// ---- Option list identifiers (resolved per active Lang when building page) ---
 
-constexpr std::array<const char*, 3> kStartModeOpts = {"Native Auto", "Real Auto (PRND)", "Manual"};
-constexpr std::array<const char*, 4> kStartGearOpts = {"1st Gear", "Neutral (N)", "Park (P)", "Sport (S)"};
-constexpr std::array<const char*, 4> kEngineBrakeOpts = {"Off", "Subtle", "Realistic", "Strong"};
-constexpr std::array<const char*, 4> kBrakeFadeOpts = {"Off", "Carbon Ceramic", "Cast Iron", "Heavy Heat Soak"};
-constexpr std::array<const char*, 4> kBrakeFadeFbOpts = {"Off", "3-Burst Alert", "Slow Pulse", "Timed Pulse"};
-constexpr std::array<const char*, 4> kLaunchModeOpts = {"Off", "Classic", "Sport", "Aggressive"};
-constexpr std::array<const char*, 2> kLaunchTriggerOpts = {"Brake + Gas", "Handbrake + Gas"};
-constexpr std::array<const char*, 3> kRevLimiterOpts = {"Stock", "Soft", "Hard"};
-constexpr std::array<const char*, 3> kExhaustFlameOpts = {"Off", "Quickshift", "Backfire"};
-constexpr std::array<const char*, 4> kExhaustDynamicsOpts = {"Off", "Subtle", "Realistic", "Loud"};
-constexpr std::array<const char*, 3> kExhaustSmokeOpts = {"Off", "Free Rev", "Under Load"};
-constexpr std::array<const char*, 3> kAssistLevelOpts = {"Off", "Sport", "Full"};
-constexpr std::array<const char*, 4> kDriftAssistOpts = {"Off", "Light", "Balanced", "Strong"};
-constexpr std::array<const char*, 4> kTriggerFeedbackOpts = {"Off", "Subtle", "Realistic", "Strong"};
-constexpr std::array<const char*, 3> kTruckModeOpts = {"Off", "Auto", "Always"};
-constexpr std::array<const char*, 2> kSpeedUnitOpts = {"KM/H", "MPH"};
-constexpr std::array<const char*, 3> kHudStartOpts = {"Full", "Minimal", "Off"};
-constexpr std::array<const char*, 10> kHudThemeOpts = {"Classic", "Modern", "Minimal", "Sport", "Retro",
-                                                       "Tach",    "Cyber",  "Horizon", "Rally", "Ring"};
-constexpr std::array<const char*, 8> kHudColorOpts = {"Pink",  "White", "Cyan", "Red",
-                                                      "Amber", "Green", "Blue", "Purple"};
-constexpr std::array<const char*, 5> kHudFontOpts = {"Classic", "Modern", "Digital", "Bold", "Custom"};
-constexpr std::array<const char*, 2> kHudBadgeStyleOpts = {"Text", "Pills"};
-constexpr std::array<const char*, 7> kHudBadgeColorOpts = {"Match Accent", "Pink", "White", "Cyan",
-                                                           "Amber",        "Red",  "Green"};
-constexpr std::array<const char*, 2> kTempUnitOpts = {"Celsius (C)", "Fahrenheit (F)"};
-constexpr std::array<const char*, 2> kPowerUnitOpts = {"HP & lb-ft", "BHP & Nm"};
-// UI display order: Auto (0) -> Gamepad (1) -> Keyboard (2).
-// Mapped explicitly to InputMode enum so NativeTransmission.ini ("auto"/"gamepad"/"keyboard")
-// stays 100% backwards-compatible.
-constexpr std::array<const char*, 3> kInputModeOpts = {"Auto", "Gamepad", "Keyboard"};
+enum class OptionListKind : std::uint8_t {
+    None = 0,
+    StartMode,
+    StartGear,
+    EngineBrake,
+    BrakeFade,
+    BrakeFadeFb,
+    LaunchMode,
+    LaunchTrigger,
+    RevLimiter,
+    ExhaustFlame,
+    ExhaustDynamics,
+    ExhaustSmoke,
+    AssistLevel,
+    DriftAssist,
+    TriggerFeedback,
+    TruckMode,
+    SpeedUnit,
+    HudStart,
+    HudTheme,
+    HudColor,
+    HudFont,
+    HudBadgeStyle,
+    HudBadgeColor,
+    TempUnit,
+    PowerUnit,
+    InputMode,
+    OverRev,
+    PadOpt,
+    PadReq,
+    PadModeSwitch,
+    KeyOpt,
+    KeyReq,
+    Language,
+};
+
+struct DynamicOptionArrays {
+    std::array<const char*, 22> over_rev{};
+    std::array<const char*, 13> pad_opt{};
+    std::array<const char*, 3> pad_mode_switch{};
+    std::array<const char*, 25> key_opt{};
+    std::array<const char*, kLangCount + 1u> language{};
+};
 
 constexpr std::int32_t input_mode_to_opt_idx(InputMode m) noexcept {
     switch (m) {
@@ -307,24 +321,32 @@ constexpr std::string_view native_pad_blip(std::uint32_t bit) noexcept {
     }
 }
 
-std::string resolve_native_help_token(std::string_view tok, const Config& cfg, bool is_pad) {
-    if (tok == "shift_up") return std::string(native_pad_blip(cfg.shift_up));
-    if (tok == "shift_down") return std::string(native_pad_blip(cfg.shift_down));
-    if (tok == "pad_clutch") return std::string(native_pad_blip(cfg.clutch));
-    if (tok == "hands_off") return std::string(native_pad_blip(cfg.hands_off));
-    if (tok == "gauge_pad") return std::string(native_pad_blip(cfg.gauge_toggle));
-    if (tok == "rb") return std::string(native_pad_blip(button::kRB));
-    if (tok == "rs") return std::string(native_pad_blip(button::kRS));
-    if (tok == "a") return std::string(native_pad_blip(button::kA));
-    if (tok == "b") return std::string(native_pad_blip(button::kB));
+std::string resolve_native_help_token(std::string_view tok, const Config& cfg, bool is_pad,
+                                      const LocalizedOptions& opts) {
+    const auto pad_or_off = [&](std::uint32_t bit) -> std::string {
+        return bit != 0u ? std::string(native_pad_blip(bit)) : std::string(opts.off);
+    };
+    const auto key_or_off = [&](std::uint8_t vk) -> std::string {
+        return vk != 0u ? key_name(vk) : std::string(opts.off);
+    };
+    if (tok == "shift_up") return pad_or_off(cfg.shift_up);
+    if (tok == "shift_down") return pad_or_off(cfg.shift_down);
+    if (tok == "pad_clutch") return pad_or_off(cfg.clutch);
+    if (tok == "hands_off") return pad_or_off(cfg.hands_off);
+    if (tok == "gauge_pad") return pad_or_off(cfg.gauge_toggle);
+    if (tok == "rb") return pad_or_off(button::kRB);
+    if (tok == "rs") return pad_or_off(button::kRS);
+    if (tok == "a") return pad_or_off(button::kA);
+    if (tok == "b") return pad_or_off(button::kB);
     if (tok == "dpad_down") return "~INPUT_FRONTEND_DOWN~";
-    if (tok == "dpad_lr") return is_pad ? "~INPUT_FRONTEND_LEFT~ / ~INPUT_FRONTEND_RIGHT~" : "Left/Right";
-    if (tok == "key_up") return cfg.keys.up ? key_name(cfg.keys.up) : "Off";
-    if (tok == "key_down") return cfg.keys.down ? key_name(cfg.keys.down) : "Off";
-    if (tok == "key_park") return cfg.keys.park ? key_name(cfg.keys.park) : "Off";
-    if (tok == "key_clutch") return cfg.keys.clutch ? key_name(cfg.keys.clutch) : "Off";
-    if (tok == "key_toggle") return cfg.keys.toggle ? key_name(cfg.keys.toggle) : "Off";
-    if (tok == "key_gauge") return cfg.keys.gauge ? key_name(cfg.keys.gauge) : "Off";
+    if (tok == "dpad_lr")
+        return is_pad ? "~INPUT_FRONTEND_LEFT~ / ~INPUT_FRONTEND_RIGHT~" : std::string(opts.left_right);
+    if (tok == "key_up") return key_or_off(cfg.keys.up);
+    if (tok == "key_down") return key_or_off(cfg.keys.down);
+    if (tok == "key_park") return key_or_off(cfg.keys.park);
+    if (tok == "key_clutch") return key_or_off(cfg.keys.clutch);
+    if (tok == "key_toggle") return key_or_off(cfg.keys.toggle);
+    if (tok == "key_gauge") return key_or_off(cfg.keys.gauge);
     if (tok == "key_w") return "W";
     if (tok == "key_n") return "N";
     if (tok == "key_l") return "L";
@@ -337,9 +359,9 @@ std::string resolve_native_help_token(std::string_view tok, const Config& cfg, b
         if (tok == "throttle") return "W";
         if (tok == "brake") return "S";
         if (tok == "handbrake") return "Space";
-        if (tok == "active_shift_up") return cfg.keys.up ? key_name(cfg.keys.up) : "Off";
-        if (tok == "active_shift_down") return cfg.keys.down ? key_name(cfg.keys.down) : "Off";
-        if (tok == "clutch") return cfg.keys.clutch ? key_name(cfg.keys.clutch) : "Off";
+        if (tok == "active_shift_up") return key_or_off(cfg.keys.up);
+        if (tok == "active_shift_down") return key_or_off(cfg.keys.down);
+        if (tok == "clutch") return key_or_off(cfg.keys.clutch);
         return std::string(tok);
     }
     if (tok == "accept") return "~INPUT_FRONTEND_ACCEPT~";
@@ -349,13 +371,14 @@ std::string resolve_native_help_token(std::string_view tok, const Config& cfg, b
     if (tok == "throttle") return "~INPUT_VEH_ACCELERATE~";
     if (tok == "brake") return "~INPUT_VEH_BRAKE~";
     if (tok == "handbrake") return "~INPUT_VEH_HANDBRAKE~";
-    if (tok == "active_shift_up") return std::string(native_pad_blip(cfg.shift_up));
-    if (tok == "active_shift_down") return std::string(native_pad_blip(cfg.shift_down));
-    if (tok == "clutch") return std::string(native_pad_blip(cfg.clutch));
+    if (tok == "active_shift_up") return pad_or_off(cfg.shift_up);
+    if (tok == "active_shift_down") return pad_or_off(cfg.shift_down);
+    if (tok == "clutch") return pad_or_off(cfg.clutch);
     return std::string(tok);
 }
 
-std::string expand_native_help_tokens(std::string_view src, const Config& cfg, bool is_pad) {
+std::string expand_native_help_tokens(std::string_view src, const Config& cfg, bool is_pad,
+                                      const LocalizedOptions& opts) {
     std::string out;
     out.reserve(src.size() + 24u);
     std::size_t pos = 0u;
@@ -371,38 +394,39 @@ std::string expand_native_help_tokens(std::string_view src, const Config& cfg, b
             out.append(src.substr(open));
             break;
         }
-        out.append(resolve_native_help_token(src.substr(open + 1u, close - open - 1u), cfg, is_pad));
+        out.append(resolve_native_help_token(src.substr(open + 1u, close - open - 1u), cfg, is_pad, opts));
         pos = close + 1u;
     }
     return out;
 }
 
-std::string build_live_help_text(PauseRow row, const Config& cfg) {
-    const bool is_pad = (cfg.input != InputMode::Keyboard);
-    const PauseRowDesc desc = resolve_pause_row_desc(cfg, row, is_pad);
-    std::string out = expand_native_help_tokens(desc.desc1, cfg, is_pad);
-    if (!desc.desc2.empty()) {
-        std::string second = expand_native_help_tokens(desc.desc2, cfg, is_pad);
-        if (!second.empty()) {
-            if (!out.empty()) out.push_back(' ');
-            out.append(second);
-        }
-    }
-    // Keep within the native Scaleform help-text buffer (~255 bytes) and never truncate
-    // in the middle of a ~TOKEN~ tag (which would display raw tag text).
+void clamp_utf8_help_budget(std::string& out) {
     constexpr std::size_t kMaxHelpBytes = 254u;
-    if (out.size() > kMaxHelpBytes) {
-        std::size_t cut = kMaxHelpBytes;
-        const std::size_t last_tilde = out.rfind('~', cut - 1u);
-        if (last_tilde != std::string::npos) {
-            std::size_t tilde_count = 0u;
-            for (std::size_t i = 0u; i < cut; ++i) {
-                if (out[i] == '~') ++tilde_count;
-            }
-            if ((tilde_count & 1u) != 0u) cut = last_tilde;
+    if (out.size() <= kMaxHelpBytes) return;
+    std::size_t cut = kMaxHelpBytes;
+    while (cut > 0u && (static_cast<unsigned char>(out[cut]) & 0xC0u) == 0x80u) --cut;
+    const std::size_t last_tilde = out.rfind('~', cut > 0u ? cut - 1u : 0u);
+    if (last_tilde != std::string::npos) {
+        std::size_t tilde_count = 0u;
+        for (std::size_t i = 0u; i < cut; ++i) {
+            if (out[i] == '~') ++tilde_count;
         }
-        out.resize(cut);
+        if ((tilde_count & 1u) != 0u) cut = last_tilde;
     }
+    out.resize(cut);
+}
+
+std::string build_live_help_text(PauseRow row, const Config& cfg, Lang lang) {
+    const bool is_pad = (cfg.input != InputMode::Keyboard);
+    const SettingsStrings& strings = settings_strings(lang);
+    std::string out;
+    if (const auto row_id = localized_row_id_for(row)) {
+        const auto idx = static_cast<std::size_t>(*row_id);
+        out = expand_native_help_tokens(strings.rows[idx].help, cfg, is_pad, strings.options);
+    } else if (const auto layout = localized_hud_layout_row(lang, row)) {
+        out = expand_native_help_tokens(layout->help, cfg, is_pad, strings.options);
+    }
+    clamp_utf8_help_budget(out);
     return out;
 }
 
@@ -580,13 +604,108 @@ struct RowSpec {
     float float_min = 0.0f;
     float float_max = 1.0f;
     float float_step = 0.1f;
-    const char* const* options = nullptr;
-    std::uint32_t option_count = 0u;
-    const char* section_override = nullptr;
-    const char* label_override = nullptr;
+    OptionListKind option_list = OptionListKind::None;
     bool triggers_hud_preview = false;
     HudLayoutHighlight preview_hl = HudLayoutHighlight::None;
 };
+
+struct OptionSlice {
+    const char* const* ptrs = nullptr;
+    std::uint32_t count = 0u;
+};
+
+DynamicOptionArrays build_dynamic_options(Lang lang) noexcept {
+    const auto& opts = settings_strings(lang).options;
+    DynamicOptionArrays dyn{};
+    dyn.over_rev = kOverRevOpts;
+    dyn.over_rev[0] = opts.off;
+    dyn.pad_opt = kPadOptionLabels;
+    dyn.pad_opt[0] = opts.off;
+    dyn.pad_mode_switch = kPadModeSwitchOptionLabels;
+    dyn.pad_mode_switch[0] = opts.off;
+    dyn.key_opt = kKeyOptionLabels;
+    dyn.key_opt[0] = opts.off;
+    dyn.language = language_picker_options(lang);
+    return dyn;
+}
+
+template <std::size_t N>
+constexpr OptionSlice slice_of(const std::array<const char*, N>& arr) noexcept {
+    return {arr.data(), static_cast<std::uint32_t>(N)};
+}
+
+OptionSlice resolve_option_slice(OptionListKind kind, const LocalizedOptions& opts,
+                                 const DynamicOptionArrays& dyn) noexcept {
+    switch (kind) {
+        case OptionListKind::StartMode:
+            return slice_of(opts.start_mode);
+        case OptionListKind::StartGear:
+            return slice_of(opts.start_gear);
+        case OptionListKind::EngineBrake:
+            return slice_of(opts.engine_brake);
+        case OptionListKind::BrakeFade:
+            return slice_of(opts.brake_fade);
+        case OptionListKind::BrakeFadeFb:
+            return slice_of(opts.brake_fade_fb);
+        case OptionListKind::LaunchMode:
+            return slice_of(opts.launch_mode);
+        case OptionListKind::LaunchTrigger:
+            return slice_of(opts.launch_trigger);
+        case OptionListKind::RevLimiter:
+            return slice_of(opts.rev_limiter);
+        case OptionListKind::ExhaustFlame:
+            return slice_of(opts.exhaust_flame);
+        case OptionListKind::ExhaustDynamics:
+            return slice_of(opts.exhaust_dynamics);
+        case OptionListKind::ExhaustSmoke:
+            return slice_of(opts.exhaust_smoke);
+        case OptionListKind::AssistLevel:
+            return slice_of(opts.assist_level);
+        case OptionListKind::DriftAssist:
+            return slice_of(opts.drift_assist);
+        case OptionListKind::TriggerFeedback:
+            return slice_of(opts.trigger_feedback);
+        case OptionListKind::TruckMode:
+            return slice_of(opts.truck_mode);
+        case OptionListKind::SpeedUnit:
+            return slice_of(opts.speed_unit);
+        case OptionListKind::HudStart:
+            return slice_of(opts.hud_start);
+        case OptionListKind::HudTheme:
+            return slice_of(opts.hud_theme);
+        case OptionListKind::HudColor:
+            return slice_of(opts.hud_color);
+        case OptionListKind::HudFont:
+            return slice_of(opts.hud_font);
+        case OptionListKind::HudBadgeStyle:
+            return slice_of(opts.hud_badge_style);
+        case OptionListKind::HudBadgeColor:
+            return slice_of(opts.hud_badge_color);
+        case OptionListKind::TempUnit:
+            return slice_of(opts.temp_unit);
+        case OptionListKind::PowerUnit:
+            return slice_of(opts.power_unit);
+        case OptionListKind::InputMode:
+            return slice_of(opts.input_mode);
+        case OptionListKind::OverRev:
+            return slice_of(dyn.over_rev);
+        case OptionListKind::PadOpt:
+            return slice_of(dyn.pad_opt);
+        case OptionListKind::PadReq:
+            return slice_of(kPadReqOptionLabels);
+        case OptionListKind::PadModeSwitch:
+            return slice_of(dyn.pad_mode_switch);
+        case OptionListKind::KeyOpt:
+            return slice_of(dyn.key_opt);
+        case OptionListKind::KeyReq:
+            return slice_of(kKeyReqOptionLabels);
+        case OptionListKind::Language:
+            return slice_of(dyn.language);
+        case OptionListKind::None:
+        default:
+            return {};
+    }
+}
 
 std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
     switch (row) {
@@ -814,6 +933,8 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return c.warn_outdated_vise ? 1 : 0;
         case PauseRow::DiagnosticLog:
             return c.log ? 1 : 0;
+        case PauseRow::Language:
+            return lang_to_list_index(c.language);
         default: {
             for (const auto& w : kNativeWidgetPos) {
                 if (row == w.mode_row) return (c.*(w.x_member) >= 0.0f && c.*(w.y_member) >= 0.0f) ? 1 : 0;
@@ -1264,6 +1385,9 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
         case PauseRow::DiagnosticLog:
             c.log = (iv != 0);
             return false;
+        case PauseRow::Language:
+            c.language = list_index_to_lang(iv);
+            return false;
         case PauseRow::ResetDefaults:
             c = Config{};
             return true;
@@ -1314,18 +1438,15 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
 }
 
 struct TabSpec {
-    const char* label = nullptr;
+    std::size_t tab_idx = 0u;
     const RowSpec* rows = nullptr;
     std::size_t count = 0u;
 };
 
-constexpr RowSpec bool_spec(PauseRow r, bool hud = false, HudLayoutHighlight hl = HudLayoutHighlight::None,
-                            const char* sec_ovr = nullptr, const char* lbl_ovr = nullptr) {
+constexpr RowSpec bool_spec(PauseRow r, bool hud = false, HudLayoutHighlight hl = HudLayoutHighlight::None) {
     RowSpec s{};
     s.row = r;
     s.kind = kRowKindBool;
-    s.section_override = sec_ovr;
-    s.label_override = lbl_ovr;
     s.triggers_hud_preview = hud;
     s.preview_hl = hl;
     return s;
@@ -1345,43 +1466,38 @@ constexpr RowSpec int_spec(PauseRow r, std::int32_t lo, std::int32_t hi, std::in
 }
 
 constexpr RowSpec float_spec(PauseRow r, float lo, float hi, float step, bool hud = false,
-                             HudLayoutHighlight hl = HudLayoutHighlight::None, const char* sec_ovr = nullptr,
-                             const char* lbl_ovr = nullptr) {
+                             HudLayoutHighlight hl = HudLayoutHighlight::None) {
     RowSpec s{};
     s.row = r;
     s.kind = kRowKindFloat;
     s.float_min = lo;
     s.float_max = hi;
     s.float_step = step;
-    s.section_override = sec_ovr;
-    s.label_override = lbl_ovr;
     s.triggers_hud_preview = hud;
     s.preview_hl = hl;
     return s;
 }
 
-template <std::size_t N>
-constexpr RowSpec list_spec(PauseRow r, const std::array<const char*, N>& opts, bool hud = false,
+constexpr RowSpec list_spec(PauseRow r, OptionListKind opts, bool hud = false,
                             HudLayoutHighlight hl = HudLayoutHighlight::None) {
     RowSpec s{};
     s.row = r;
     s.kind = kRowKindList;
-    s.options = opts.data();
-    s.option_count = static_cast<std::uint32_t>(N);
+    s.option_list = opts;
     s.triggers_hud_preview = hud;
     s.preview_hl = hl;
     return s;
 }
 
 constexpr std::array<RowSpec, 22> kTabTransmission = {
-    list_spec(PauseRow::StartManual, kStartModeOpts),
+    list_spec(PauseRow::StartManual, OptionListKind::StartMode),
     bool_spec(PauseRow::RealAutoMode),
-    list_spec(PauseRow::StartGear, kStartGearOpts),
+    list_spec(PauseRow::StartGear, OptionListKind::StartGear),
     bool_spec(PauseRow::AutoParkServiceMenu),
     bool_spec(PauseRow::RequireClutchToShift),
     int_spec(PauseRow::ClutchBite, 10, 90, 5),
     bool_spec(PauseRow::RevRetention),
-    list_spec(PauseRow::OverRevLimit, kOverRevOpts),
+    list_spec(PauseRow::OverRevLimit, OptionListKind::OverRev),
     bool_spec(PauseRow::AutoDownshiftFirst),
     bool_spec(PauseRow::ReverseLockoutMoving),
     bool_spec(PauseRow::AutoSportMode),
@@ -1393,28 +1509,28 @@ constexpr std::array<RowSpec, 22> kTabTransmission = {
     bool_spec(PauseRow::FastManualShifts),
     bool_spec(PauseRow::IdleCreep),
     float_spec(PauseRow::CreepStrength, 0.2f, 2.0f, 0.1f),
-    list_spec(PauseRow::EngineBraking, kEngineBrakeOpts),
+    list_spec(PauseRow::EngineBraking, OptionListKind::EngineBrake),
     bool_spec(PauseRow::EngineBrakingInAutoD),
     bool_spec(PauseRow::AutoBrakeLights),
 };
 
 constexpr std::array<RowSpec, 10> kTabPerformance = {
     bool_spec(PauseRow::TyreHeat),
-    list_spec(PauseRow::BrakeHeatFade, kBrakeFadeOpts),
-    list_spec(PauseRow::BrakeFadeFeedback, kBrakeFadeFbOpts),
+    list_spec(PauseRow::BrakeHeatFade, OptionListKind::BrakeFade),
+    list_spec(PauseRow::BrakeFadeFeedback, OptionListKind::BrakeFadeFb),
     bool_spec(PauseRow::RearWheelSteering),
-    list_spec(PauseRow::LaunchControl, kLaunchModeOpts),
-    list_spec(PauseRow::LaunchTriggerRow, kLaunchTriggerOpts),
+    list_spec(PauseRow::LaunchControl, OptionListKind::LaunchMode),
+    list_spec(PauseRow::LaunchTriggerRow, OptionListKind::LaunchTrigger),
     int_spec(PauseRow::LaunchRpmPct, 30, 90, 5),
     bool_spec(PauseRow::LaunchTurboSpool),
-    list_spec(PauseRow::RevLimiter, kRevLimiterOpts),
+    list_spec(PauseRow::RevLimiter, OptionListKind::RevLimiter),
     bool_spec(PauseRow::FreeRevAudio),
 };
 
 constexpr std::array<RowSpec, 23> kTabExhaust = {
     float_spec(PauseRow::ExhaustVolumeBoost, 0.0f, 8.0f, 0.5f),
     bool_spec(PauseRow::ExhaustOpenValvesManual),
-    list_spec(PauseRow::ExhaustDynamics, kExhaustDynamicsOpts),
+    list_spec(PauseRow::ExhaustDynamics, OptionListKind::ExhaustDynamics),
     bool_spec(PauseRow::ExhaustOnStock),
     bool_spec(PauseRow::ExhaustPops),
     int_spec(PauseRow::ExhaustPopMin, 0, 6, 1),
@@ -1431,19 +1547,19 @@ constexpr std::array<RowSpec, 23> kTabExhaust = {
     int_spec(PauseRow::BurbleDurationMs, 200, 3000, 100),
     int_spec(PauseRow::BurbleMinRpmPct, 20, 85, 5),
     int_spec(PauseRow::BurbleMinSpeedMph, 0, 80, 5),
-    list_spec(PauseRow::ExhaustFlames, kExhaustFlameOpts),
+    list_spec(PauseRow::ExhaustFlames, OptionListKind::ExhaustFlame),
     int_spec(PauseRow::ExhaustFlameScale, 25, 200, 5),
     int_spec(PauseRow::ExhaustFlameIntervalMs, 100, 1200, 20),
-    list_spec(PauseRow::ExhaustSmoke, kExhaustSmokeOpts),
+    list_spec(PauseRow::ExhaustSmoke, OptionListKind::ExhaustSmoke),
 };
 
 constexpr std::array<RowSpec, 17> kTabAssists = {
-    list_spec(PauseRow::TcsMode, kAssistLevelOpts),
-    list_spec(PauseRow::EscMode, kAssistLevelOpts),
-    list_spec(PauseRow::AbsMode, kAssistLevelOpts),
-    list_spec(PauseRow::DriftAssist, kDriftAssistOpts),
-    list_spec(PauseRow::TriggerGripFeedback, kTriggerFeedbackOpts),
-    list_spec(PauseRow::RevLimiterVibration, kTriggerFeedbackOpts),
+    list_spec(PauseRow::TcsMode, OptionListKind::AssistLevel),
+    list_spec(PauseRow::EscMode, OptionListKind::AssistLevel),
+    list_spec(PauseRow::AbsMode, OptionListKind::AssistLevel),
+    list_spec(PauseRow::DriftAssist, OptionListKind::DriftAssist),
+    list_spec(PauseRow::TriggerGripFeedback, OptionListKind::TriggerFeedback),
+    list_spec(PauseRow::RevLimiterVibration, OptionListKind::TriggerFeedback),
     bool_spec(PauseRow::PowerSlideProtection),
     bool_spec(PauseRow::AutoClutchArmed),
     bool_spec(PauseRow::AutoSwitchWeaponManual),
@@ -1451,23 +1567,23 @@ constexpr std::array<RowSpec, 17> kTabAssists = {
     bool_spec(PauseRow::StallEngine),
     bool_spec(PauseRow::EngineDamage),
     float_spec(PauseRow::EngineDamageScale, 0.1f, 5.0f, 0.1f),
-    list_spec(PauseRow::TruckRangeSplitter, kTruckModeOpts),
+    list_spec(PauseRow::TruckRangeSplitter, OptionListKind::TruckMode),
     bool_spec(PauseRow::JakeBrake),
     bool_spec(PauseRow::PlaneThrottleHold),
     int_spec(PauseRow::PlaneThrottlePreset, 20, 90, 5),
 };
 
 constexpr std::array<RowSpec, 25> kTabHud = {
-    list_spec(PauseRow::SpeedUnit, kSpeedUnitOpts, true, HudLayoutHighlight::SpeedUnit),
-    list_spec(PauseRow::HudStartMode, kHudStartOpts, true, HudLayoutHighlight::Core),
-    list_spec(PauseRow::HudThemeRow, kHudThemeOpts, true, HudLayoutHighlight::Core),
-    list_spec(PauseRow::HudAccentColorRow, kHudColorOpts, true, HudLayoutHighlight::Core),
-    list_spec(PauseRow::HudNeedleColorRow, kHudColorOpts, true, HudLayoutHighlight::CoreDial),
-    list_spec(PauseRow::HudTextColorRow, kHudColorOpts, true, HudLayoutHighlight::Speed),
-    list_spec(PauseRow::HudFontRow, kHudFontOpts, true, HudLayoutHighlight::Core),
+    list_spec(PauseRow::SpeedUnit, OptionListKind::SpeedUnit, true, HudLayoutHighlight::SpeedUnit),
+    list_spec(PauseRow::HudStartMode, OptionListKind::HudStart, true, HudLayoutHighlight::Core),
+    list_spec(PauseRow::HudThemeRow, OptionListKind::HudTheme, true, HudLayoutHighlight::Core),
+    list_spec(PauseRow::HudAccentColorRow, OptionListKind::HudColor, true, HudLayoutHighlight::Core),
+    list_spec(PauseRow::HudNeedleColorRow, OptionListKind::HudColor, true, HudLayoutHighlight::CoreDial),
+    list_spec(PauseRow::HudTextColorRow, OptionListKind::HudColor, true, HudLayoutHighlight::Speed),
+    list_spec(PauseRow::HudFontRow, OptionListKind::HudFont, true, HudLayoutHighlight::Core),
     bool_spec(PauseRow::HudStatusBadges, true, HudLayoutHighlight::Badges),
-    list_spec(PauseRow::HudBadgeStyleRow, kHudBadgeStyleOpts, true, HudLayoutHighlight::Badges),
-    list_spec(PauseRow::HudBadgeColorRow, kHudBadgeColorOpts, true, HudLayoutHighlight::Badges),
+    list_spec(PauseRow::HudBadgeStyleRow, OptionListKind::HudBadgeStyle, true, HudLayoutHighlight::Badges),
+    list_spec(PauseRow::HudBadgeColorRow, OptionListKind::HudBadgeColor, true, HudLayoutHighlight::Badges),
     bool_spec(PauseRow::HudSpeedometer, true, HudLayoutHighlight::Speed),
     int_spec(PauseRow::HudSize, 75, 400, 5, true, HudLayoutHighlight::Core),
     float_spec(PauseRow::HudWidgetScale, 0.75f, 2.00f, 0.05f, true, HudLayoutHighlight::TelemetryWidgets),
@@ -1476,8 +1592,8 @@ constexpr std::array<RowSpec, 25> kTabHud = {
     bool_spec(PauseRow::HudFuelGauge, true, HudLayoutHighlight::Fuel),
     int_spec(PauseRow::HudFuelWarnPct, 5, 40, 1, true, HudLayoutHighlight::Fuel),
     bool_spec(PauseRow::HudEngineSensors, true, HudLayoutHighlight::Sensors),
-    list_spec(PauseRow::TempUnitRow, kTempUnitOpts, true, HudLayoutHighlight::Sensors),
-    list_spec(PauseRow::PowerUnitRow, kPowerUnitOpts, true, HudLayoutHighlight::Sensors),
+    list_spec(PauseRow::TempUnitRow, OptionListKind::TempUnit, true, HudLayoutHighlight::Sensors),
+    list_spec(PauseRow::PowerUnitRow, OptionListKind::PowerUnit, true, HudLayoutHighlight::Sensors),
     bool_spec(PauseRow::HudShiftLight, true, HudLayoutHighlight::ShiftLight),
     bool_spec(PauseRow::HudPedalBars, true, HudLayoutHighlight::Pedals),
     bool_spec(PauseRow::HudGforceGlobe, true, HudLayoutHighlight::Gforce),
@@ -1486,116 +1602,93 @@ constexpr std::array<RowSpec, 25> kTabHud = {
 };
 
 constexpr std::array<RowSpec, 54> kTabHudLayout = {
-    float_spec(PauseRow::PosCoreX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Core, "CORE GAUGE",
-               "Core Position X (%)"),
-    float_spec(PauseRow::PosCoreY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Core, "", "Core Position Y (%)"),
-    float_spec(PauseRow::PosCoreScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::CoreDial, "",
-               "Core Gauge Size (x)"),
-    bool_spec(PauseRow::PosSpeedMode, true, HudLayoutHighlight::Speed, "SPEEDOMETER", "Custom Position"),
-    float_spec(PauseRow::PosSpeedX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Speed, "", "Speedometer X (%)"),
-    float_spec(PauseRow::PosSpeedY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Speed, "", "Speedometer Y (%)"),
-    float_spec(PauseRow::PosSpeedScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Speed, "",
-               "Speedometer Size (x)"),
-    bool_spec(PauseRow::PosSpeedUnitMode, true, HudLayoutHighlight::SpeedUnit, "SPEED UNIT", "Custom Position"),
-    float_spec(PauseRow::PosSpeedUnitX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::SpeedUnit, "",
-               "Speed Unit X (%)"),
-    float_spec(PauseRow::PosSpeedUnitY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::SpeedUnit, "",
-               "Speed Unit Y (%)"),
-    float_spec(PauseRow::PosSpeedUnitScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::SpeedUnit, "",
-               "Speed Unit Size (x)"),
-    bool_spec(PauseRow::PosShiftLightMode, true, HudLayoutHighlight::ShiftLight, "SHIFT LIGHT", "Custom Position"),
-    float_spec(PauseRow::PosShiftLightX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::ShiftLight, "",
-               "Shift Light X (%)"),
-    float_spec(PauseRow::PosShiftLightY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::ShiftLight, "",
-               "Shift Light Y (%)"),
-    float_spec(PauseRow::PosShiftLightScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::ShiftLight, "",
-               "Shift Light Size (x)"),
-    bool_spec(PauseRow::PosPedalsMode, true, HudLayoutHighlight::Pedals, "PEDAL BARS", "Custom Position"),
-    float_spec(PauseRow::PosPedalsX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Pedals, "", "Pedal Bars X (%)"),
-    float_spec(PauseRow::PosPedalsY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Pedals, "", "Pedal Bars Y (%)"),
-    float_spec(PauseRow::PosPedalsScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Pedals, "",
-               "Pedal Bars Size (x)"),
-    bool_spec(PauseRow::PosBadgesMode, true, HudLayoutHighlight::Badges, "STATUS BADGES", "Custom Position"),
-    float_spec(PauseRow::PosBadgesX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Badges, "", "Status Badges X (%)"),
-    float_spec(PauseRow::PosBadgesY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Badges, "", "Status Badges Y (%)"),
-    float_spec(PauseRow::PosBadgesScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Badges, "",
-               "Status Badges Size (x)"),
-    bool_spec(PauseRow::PosTelemetryMode, true, HudLayoutHighlight::TelemetryWidgets, "TELEMETRY STACK",
-              "Custom Position"),
-    float_spec(PauseRow::PosTelemetryX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::TelemetryWidgets, "",
-               "Telemetry Stack X (%)"),
-    float_spec(PauseRow::PosTelemetryY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::TelemetryWidgets, "",
-               "Telemetry Stack Y (%)"),
-    bool_spec(PauseRow::PosBoostMode, true, HudLayoutHighlight::Boost, "BOOST GAUGE", "Custom Position"),
-    float_spec(PauseRow::PosBoostX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Boost, "", "Boost Gauge X (%)"),
-    float_spec(PauseRow::PosBoostY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Boost, "", "Boost Gauge Y (%)"),
-    float_spec(PauseRow::PosBoostScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Boost, "",
-               "Boost Gauge Size (x)"),
-    bool_spec(PauseRow::PosFuelMode, true, HudLayoutHighlight::Fuel, "FUEL GAUGE", "Custom Position"),
-    float_spec(PauseRow::PosFuelX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Fuel, "", "Fuel Gauge X (%)"),
-    float_spec(PauseRow::PosFuelY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Fuel, "", "Fuel Gauge Y (%)"),
-    float_spec(PauseRow::PosFuelScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Fuel, "", "Fuel Gauge Size (x)"),
-    bool_spec(PauseRow::PosSensorsMode, true, HudLayoutHighlight::Sensors, "ENGINE SENSORS", "Custom Position"),
-    float_spec(PauseRow::PosSensorsX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Sensors, "",
-               "Engine Sensors X (%)"),
-    float_spec(PauseRow::PosSensorsY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Sensors, "",
-               "Engine Sensors Y (%)"),
-    float_spec(PauseRow::PosSensorsScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Sensors, "",
-               "Engine Sensors Size (x)"),
-    bool_spec(PauseRow::PosDriftMode, true, HudLayoutHighlight::Drift, "DRIFT TELEMETRY", "Custom Position"),
-    float_spec(PauseRow::PosDriftX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Drift, "", "Drift Telemetry X (%)"),
-    float_spec(PauseRow::PosDriftY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Drift, "", "Drift Telemetry Y (%)"),
-    float_spec(PauseRow::PosDriftScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Drift, "",
-               "Drift Telemetry Size (x)"),
-    bool_spec(PauseRow::PosGforceMode, true, HudLayoutHighlight::Gforce, "G-FORCE GLOBE", "Custom Position"),
-    float_spec(PauseRow::PosGforceX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Gforce, "", "G-Force Globe X (%)"),
-    float_spec(PauseRow::PosGforceY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Gforce, "", "G-Force Globe Y (%)"),
-    float_spec(PauseRow::PosGforceScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Gforce, "",
-               "G-Force Globe Size (x)"),
-    bool_spec(PauseRow::PosDragMode, true, HudLayoutHighlight::Drag, "DRAG TIMERS", "Custom Position"),
-    float_spec(PauseRow::PosDragX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Drag, "", "Drag Timers X (%)"),
-    float_spec(PauseRow::PosDragY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Drag, "", "Drag Timers Y (%)"),
-    float_spec(PauseRow::PosDragScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Drag, "", "Drag Timers Size (x)"),
-    bool_spec(PauseRow::PosGearOnlyMode, true, HudLayoutHighlight::GearOnly, "MINIMAL GAUGE (GEAR ONLY)",
-              "Custom Position"),
-    float_spec(PauseRow::PosGearOnlyX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::GearOnly, "",
-               "Minimal Gauge X (%)"),
-    float_spec(PauseRow::PosGearOnlyY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::GearOnly, "",
-               "Minimal Gauge Y (%)"),
-    float_spec(PauseRow::PosGearOnlyScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::GearOnly, "",
-               "Minimal Gauge Size (x)"),
+    float_spec(PauseRow::PosCoreX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Core),
+    float_spec(PauseRow::PosCoreY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Core),
+    float_spec(PauseRow::PosCoreScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::CoreDial),
+    bool_spec(PauseRow::PosSpeedMode, true, HudLayoutHighlight::Speed),
+    float_spec(PauseRow::PosSpeedX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Speed),
+    float_spec(PauseRow::PosSpeedY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Speed),
+    float_spec(PauseRow::PosSpeedScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Speed),
+    bool_spec(PauseRow::PosSpeedUnitMode, true, HudLayoutHighlight::SpeedUnit),
+    float_spec(PauseRow::PosSpeedUnitX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::SpeedUnit),
+    float_spec(PauseRow::PosSpeedUnitY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::SpeedUnit),
+    float_spec(PauseRow::PosSpeedUnitScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::SpeedUnit),
+    bool_spec(PauseRow::PosShiftLightMode, true, HudLayoutHighlight::ShiftLight),
+    float_spec(PauseRow::PosShiftLightX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::ShiftLight),
+    float_spec(PauseRow::PosShiftLightY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::ShiftLight),
+    float_spec(PauseRow::PosShiftLightScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::ShiftLight),
+    bool_spec(PauseRow::PosPedalsMode, true, HudLayoutHighlight::Pedals),
+    float_spec(PauseRow::PosPedalsX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Pedals),
+    float_spec(PauseRow::PosPedalsY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Pedals),
+    float_spec(PauseRow::PosPedalsScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Pedals),
+    bool_spec(PauseRow::PosBadgesMode, true, HudLayoutHighlight::Badges),
+    float_spec(PauseRow::PosBadgesX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Badges),
+    float_spec(PauseRow::PosBadgesY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Badges),
+    float_spec(PauseRow::PosBadgesScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Badges),
+    bool_spec(PauseRow::PosTelemetryMode, true, HudLayoutHighlight::TelemetryWidgets),
+    float_spec(PauseRow::PosTelemetryX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::TelemetryWidgets),
+    float_spec(PauseRow::PosTelemetryY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::TelemetryWidgets),
+    bool_spec(PauseRow::PosBoostMode, true, HudLayoutHighlight::Boost),
+    float_spec(PauseRow::PosBoostX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Boost),
+    float_spec(PauseRow::PosBoostY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Boost),
+    float_spec(PauseRow::PosBoostScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Boost),
+    bool_spec(PauseRow::PosFuelMode, true, HudLayoutHighlight::Fuel),
+    float_spec(PauseRow::PosFuelX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Fuel),
+    float_spec(PauseRow::PosFuelY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Fuel),
+    float_spec(PauseRow::PosFuelScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Fuel),
+    bool_spec(PauseRow::PosSensorsMode, true, HudLayoutHighlight::Sensors),
+    float_spec(PauseRow::PosSensorsX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Sensors),
+    float_spec(PauseRow::PosSensorsY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Sensors),
+    float_spec(PauseRow::PosSensorsScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Sensors),
+    bool_spec(PauseRow::PosDriftMode, true, HudLayoutHighlight::Drift),
+    float_spec(PauseRow::PosDriftX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Drift),
+    float_spec(PauseRow::PosDriftY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Drift),
+    float_spec(PauseRow::PosDriftScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Drift),
+    bool_spec(PauseRow::PosGforceMode, true, HudLayoutHighlight::Gforce),
+    float_spec(PauseRow::PosGforceX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Gforce),
+    float_spec(PauseRow::PosGforceY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Gforce),
+    float_spec(PauseRow::PosGforceScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Gforce),
+    bool_spec(PauseRow::PosDragMode, true, HudLayoutHighlight::Drag),
+    float_spec(PauseRow::PosDragX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Drag),
+    float_spec(PauseRow::PosDragY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Drag),
+    float_spec(PauseRow::PosDragScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Drag),
+    bool_spec(PauseRow::PosGearOnlyMode, true, HudLayoutHighlight::GearOnly),
+    float_spec(PauseRow::PosGearOnlyX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::GearOnly),
+    float_spec(PauseRow::PosGearOnlyY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::GearOnly),
+    float_spec(PauseRow::PosGearOnlyScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::GearOnly),
 };
 
-constexpr std::array<RowSpec, 19> kTabControls = {
-    list_spec(PauseRow::InputModeRow, kInputModeOpts),
-    list_spec(PauseRow::PadShiftUp, kPadReqOptionLabels),
-    list_spec(PauseRow::PadShiftDown, kPadReqOptionLabels),
-    list_spec(PauseRow::PadClutch, kPadOptionLabels),
-    list_spec(PauseRow::PadHandsOff, kPadOptionLabels),
+constexpr std::array<RowSpec, 20> kTabControls = {
+    list_spec(PauseRow::InputModeRow, OptionListKind::InputMode),
+    list_spec(PauseRow::PadShiftUp, OptionListKind::PadReq),
+    list_spec(PauseRow::PadShiftDown, OptionListKind::PadReq),
+    list_spec(PauseRow::PadClutch, OptionListKind::PadOpt),
+    list_spec(PauseRow::PadHandsOff, OptionListKind::PadOpt),
     bool_spec(PauseRow::PadGaugeToggle),
-    list_spec(PauseRow::PadHandsOffModeSwitch, kPadModeSwitchOptionLabels),
-    list_spec(PauseRow::KeyShiftUp, kKeyReqOptionLabels),
-    list_spec(PauseRow::KeyShiftDown, kKeyReqOptionLabels),
-    list_spec(PauseRow::KeyPark, kKeyOptionLabels),
-    list_spec(PauseRow::KeyClutch, kKeyOptionLabels),
-    list_spec(PauseRow::KeyToggle, kKeyOptionLabels),
-    list_spec(PauseRow::KeyGauge, kKeyOptionLabels),
+    list_spec(PauseRow::PadHandsOffModeSwitch, OptionListKind::PadModeSwitch),
+    list_spec(PauseRow::KeyShiftUp, OptionListKind::KeyReq),
+    list_spec(PauseRow::KeyShiftDown, OptionListKind::KeyReq),
+    list_spec(PauseRow::KeyPark, OptionListKind::KeyOpt),
+    list_spec(PauseRow::KeyClutch, OptionListKind::KeyOpt),
+    list_spec(PauseRow::KeyToggle, OptionListKind::KeyOpt),
+    list_spec(PauseRow::KeyGauge, OptionListKind::KeyOpt),
     bool_spec(PauseRow::KbSoftThrottle),
     int_spec(PauseRow::KbSoftThrottleCap, 20, 85, 5),
     bool_spec(PauseRow::PauseMenuEntry),
     bool_spec(PauseRow::CheckUpdates),
     bool_spec(PauseRow::WarnOutdatedVise),
     bool_spec(PauseRow::DiagnosticLog),
+    list_spec(PauseRow::Language, OptionListKind::Language),
 };
 
-constexpr std::array<TabSpec, 7> kTabs = {{
-    {"Transmission", kTabTransmission.data(), kTabTransmission.size()},
-    {"Performance", kTabPerformance.data(), kTabPerformance.size()},
-    {"Exhaust", kTabExhaust.data(), kTabExhaust.size()},
-    {"Assists", kTabAssists.data(), kTabAssists.size()},
-    {"HUD & Gauges", kTabHud.data(), kTabHud.size()},
-    {"HUD Layout", kTabHudLayout.data(), kTabHudLayout.size()},
-    {"Controls", kTabControls.data(), kTabControls.size()},
+constexpr std::array<TabSpec, kNativeTabCount> kTabs = {{
+    {0u, kTabTransmission.data(), kTabTransmission.size()},
+    {1u, kTabPerformance.data(), kTabPerformance.size()},
+    {2u, kTabExhaust.data(), kTabExhaust.size()},
+    {3u, kTabAssists.data(), kTabAssists.size()},
+    {4u, kTabHud.data(), kTabHud.size()},
+    {5u, kTabHudLayout.data(), kTabHudLayout.size()},
+    {6u, kTabControls.data(), kTabControls.size()},
 }};
 
 // ---- Runtime state -----------------------------------------------------------
@@ -1604,6 +1697,8 @@ std::mutex g_native_mu;
 SettingsPagesApi g_api{};
 std::uint32_t g_page_id = 0u;
 bool g_built_with_drivelab = false;
+std::optional<Lang> g_built_lang;
+DynamicOptionArrays g_built_options{};
 std::vector<RowBinding> g_rows;
 std::atomic<bool> g_native_active{false};
 TimePoint g_opened_at{};
@@ -1637,8 +1732,9 @@ bool is_binding_or_input_row(PauseRow row) noexcept {
 
 void sync_all_help_texts_locked(const Config& c) noexcept {
     if (g_api.row_set_help == nullptr) return;
+    const Lang lang = g_built_lang.value_or(Lang::En);
     for (RowBinding& b : g_rows) {
-        std::string next = build_live_help_text(b.row, c);
+        std::string next = build_live_help_text(b.row, c, lang);
         if (next != b.last_help) {
             if (g_api.row_set_help(g_api.ctx, b.row_id, next.c_str()) == VISE_OK) {
                 b.last_help = std::move(next);
@@ -1647,25 +1743,54 @@ void sync_all_help_texts_locked(const Config& c) noexcept {
     }
 }
 
+struct ResolvedRowStrings {
+    std::string section;
+    std::string label;
+    std::string help;
+};
+
+ResolvedRowStrings resolve_row_strings(Lang lang, PauseRow row, const Config& cfg) {
+    const SettingsStrings& strings = settings_strings(lang);
+    ResolvedRowStrings out{};
+    if (const auto row_id = localized_row_id_for(row)) {
+        if (const auto sec = settings_section_for(row)) {
+            out.section = strings.sections[static_cast<std::size_t>(*sec)];
+        }
+        out.label = strings.rows[static_cast<std::size_t>(*row_id)].label;
+        out.help = build_live_help_text(row, cfg, lang);
+        return out;
+    }
+    if (const auto layout = localized_hud_layout_row(lang, row)) {
+        out.section = layout->section;
+        out.label = layout->label;
+        out.help = build_live_help_text(row, cfg, lang);
+    }
+    return out;
+}
+
 bool ensure_native_page_built_locked(const Config& initial) {
     const bool dl_present = poll_drivelab_detected(now_ms());
-    if (g_page_id != 0u && g_built_with_drivelab == dl_present) return true;
+    const Lang target_lang = current_lang();
+    if (g_page_id != 0u && g_built_with_drivelab == dl_present && g_built_lang == target_lang) return true;
     if (g_page_id != 0u && g_api.valid()) {
         (void)g_api.page_destroy(g_api.ctx, g_page_id);
         g_page_id = 0u;
+        g_built_lang.reset();
         g_rows.clear();
     }
     if (!resolve_settings_pages_api(g_api)) return false;
 
     std::uint32_t page_id = 0u;
-    if (g_api.page_create(g_api.ctx, "Native Transmission", &page_id) != VISE_OK || page_id == 0u) {
+    if (g_api.page_create(g_api.ctx, kSettingsPageTitle, &page_id) != VISE_OK || page_id == 0u) {
         g_api = {};
         return false;
     }
 
+    const SettingsStrings& strings = settings_strings(target_lang);
+    g_built_options = build_dynamic_options(target_lang);
     const Config defaults{};
     std::vector<RowBinding> built_rows;
-    built_rows.reserve(136u);
+    built_rows.reserve(176u);
 
     auto fail = [&]() {
         (void)g_api.page_destroy(g_api.ctx, page_id);
@@ -1674,29 +1799,27 @@ bool ensure_native_page_built_locked(const Config& initial) {
     };
 
     for (const TabSpec& tab : kTabs) {
+        const char* tab_label = strings.tabs[tab.tab_idx];
         std::uint32_t tab_id = 0u;
-        if (g_api.tab_add(g_api.ctx, page_id, tab.label, &tab_id) != VISE_OK || tab_id == 0u) return fail();
+        if (g_api.tab_add(g_api.ctx, page_id, tab_label, &tab_id) != VISE_OK || tab_id == 0u) return fail();
         std::uint32_t section_id = 0u;
         for (std::size_t i = 0; i < tab.count; ++i) {
             const RowSpec& spec = tab.rows[i];
             if (dl_present && is_drivelab_deferred_row(spec.row)) continue;
-            const PauseRowMeta meta = pause_row_meta(spec.row);
-            std::string_view section_name =
-                (spec.section_override != nullptr) ? std::string_view(spec.section_override) : meta.section;
-            if (!section_name.empty() || section_id == 0u) {
-                std::string sec_str(section_name.empty() ? std::string_view(tab.label) : section_name);
-                if (g_api.section_add(g_api.ctx, tab_id, sec_str.c_str(), &section_id) != VISE_OK || section_id == 0u) {
+            ResolvedRowStrings row_text = resolve_row_strings(target_lang, spec.row, initial);
+            if (!row_text.section.empty() || section_id == 0u) {
+                const char* sec_cstr = row_text.section.empty() ? tab_label : row_text.section.c_str();
+                if (g_api.section_add(g_api.ctx, tab_id, sec_cstr, &section_id) != VISE_OK || section_id == 0u) {
                     return fail();
                 }
             }
 
-            std::string label_str(spec.label_override != nullptr ? std::string_view(spec.label_override) : meta.label);
-            std::string help_str = build_live_help_text(spec.row, initial);
+            const OptionSlice opt_slice = resolve_option_slice(spec.option_list, strings.options, g_built_options);
             SettingsRowDesc desc{};
             desc.size = sizeof(desc);
             desc.kind = spec.kind;
-            desc.label = label_str.c_str();
-            desc.help = help_str.empty() ? nullptr : help_str.c_str();
+            desc.label = row_text.label.c_str();
+            desc.help = row_text.help.empty() ? nullptr : row_text.help.c_str();
             if (spec.kind == kRowKindFloat) {
                 desc.float_value = read_float_from_config(spec.row, initial, g_last_vw, g_last_vh);
                 desc.float_min = spec.float_min;
@@ -1710,20 +1833,23 @@ bool ensure_native_page_built_locked(const Config& initial) {
                 desc.int_step = spec.int_step;
                 desc.int_default = read_int_from_config(spec.row, defaults);
             }
-            desc.options = spec.options;
-            desc.option_count = spec.option_count;
+            desc.options = opt_slice.ptrs;
+            desc.option_count = opt_slice.count;
 
             std::uint32_t row_id = 0u;
             if (g_api.row_add(g_api.ctx, section_id, &desc, &row_id) != VISE_OK || row_id == 0u) return fail();
             built_rows.push_back(RowBinding{spec.row, row_id, spec.kind, spec.triggers_hud_preview, spec.preview_hl,
-                                            std::move(help_str)});
+                                            std::move(row_text.help)});
         }
     }
 
     g_page_id = page_id;
     g_built_with_drivelab = dl_present;
+    g_built_lang = target_lang;
     g_rows = std::move(built_rows);
-    MT_INFO("pause menu: registered Native Transmission native Settings page (%zu rows)", g_rows.size());
+    const auto code = lang_code(target_lang);
+    MT_INFO("pause menu: registered Native Transmission native Settings page (%zu rows, lang=%.*s)", g_rows.size(),
+            static_cast<int>(code.size()), code.data());
     return true;
 }
 
@@ -1882,6 +2008,7 @@ void native_settings_shutdown() {
         (void)g_api.page_destroy(g_api.ctx, g_page_id);
     }
     g_page_id = 0u;
+    g_built_lang.reset();
     g_rows.clear();
     g_api = {};
     g_seen_open = false;

@@ -212,6 +212,7 @@ enum class PauseRow : std::size_t {
     CheckUpdates,
     WarnOutdatedVise,
     DiagnosticLog,
+    Language,
     ResetDefaults,
 
     Count

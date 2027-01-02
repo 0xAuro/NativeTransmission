@@ -18,7 +18,9 @@
 #include <thread>
 #include <vector>
 
+#include "core/game_facts.hpp"
 #include "core/hud_layout.hpp"
+#include "core/lang.hpp"
 #include "core/pause_menu_logic.hpp"
 #include "plugin/button_icons.hpp"
 #include "plugin/host_log.hpp"
@@ -65,6 +67,36 @@ std::atomic<bool> g_input_is_gamepad{false};
 std::atomic<std::uint8_t> g_gamepad_kind{0};  // 0 = Xbox, 1 = PlayStation, 2 = Nintendo
 std::atomic<bool> g_input_device_init{false};
 std::atomic<std::uint64_t> g_last_tick_ms{0};
+std::atomic<std::uint64_t> g_last_lang_poll_ms{0};
+std::atomic<std::uint32_t> g_last_raw_lang_id{0};
+
+constexpr std::uint64_t kLangPollIntervalMs = 10000u;
+constexpr std::uint64_t kLangRetryIntervalMs = 1000u;
+
+void poll_game_language(std::uint64_t now) {
+    if (!g_host) return;
+    const std::uint64_t interval = detected_lang().has_value() ? kLangPollIntervalMs : kLangRetryIntervalMs;
+    const std::uint64_t last = g_last_lang_poll_ms.load(std::memory_order_relaxed);
+    if (last != 0u && now >= last && (now - last) < interval) return;
+    g_last_lang_poll_ms.store(now, std::memory_order_relaxed);
+
+    vise_native_ctx_v1 call{};
+    call.return_count = 1u;
+    if (!call_native(g_host, game::native::kGetCurrentLanguage, call) || call.return_count < 1u) return;
+
+    const auto raw = static_cast<std::uint32_t>(call.returns[0]);
+    const std::uint32_t prev_raw = g_last_raw_lang_id.exchange(raw, std::memory_order_relaxed);
+    if (const auto detected = lang_from_native_id(raw)) {
+        const auto prev_lang = detected_lang();
+        set_detected_lang(*detected);
+        if (prev_lang != detected) {
+            const auto code = lang_code(*detected);
+            MT_INFO("game language is %.*s", static_cast<int>(code.size()), code.data());
+        }
+    } else if (prev_raw != raw) {
+        MT_WARN("unrecognized game language id 0x%08x", raw);
+    }
+}
 
 std::uint64_t monotonic_ms() {
     return static_cast<std::uint64_t>(
@@ -2094,12 +2126,14 @@ void sync_pause_entry() {
 }
 
 void VISE_CALL sync_tick(void* /*user*/, double /*dt*/) {
-    g_last_tick_ms.store(monotonic_ms(), std::memory_order_relaxed);
+    const std::uint64_t now = monotonic_ms();
+    g_last_tick_ms.store(now, std::memory_order_relaxed);
     native_settings_on_tick_resumed(request_ini_flush_now);
     if (g_visible.load(std::memory_order_acquire)) {
         // Game unpaused externally: clear pause-page active without trying to re-focus the pause entry.
         close_pause_page_now(false);
     }
+    poll_game_language(now);
     sync_pause_entry();
 }
 
@@ -2167,6 +2201,8 @@ void pause_menu_shutdown(const vise_host_api_v1* host) {
     g_hud = {};
     g_host = nullptr;
     g_has_pause_cap = false;
+    g_last_lang_poll_ms.store(0u, std::memory_order_relaxed);
+    g_last_raw_lang_id.store(0u, std::memory_order_relaxed);
 }
 
 }  // namespace mt::plugin

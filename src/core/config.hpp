@@ -10,6 +10,7 @@
 
 #include "core/game_facts.hpp"
 #include "core/keyboard.hpp"
+#include "core/lang.hpp"
 #include "core/pad.hpp"
 #include "core/shared_state.hpp"
 
@@ -250,6 +251,7 @@ struct Config {
     bool check_updates = true;                  // one-shot startup GitHub release check
     bool warn_outdated_vise = true;             // startup VISE version check against vise-compat.json
     bool log = false;                           // VICTORY_MANUAL_LOG=1
+    std::optional<Lang> language;               // std::nullopt = auto (follow game language)
 };
 
 struct ConfigResult {
