@@ -32,9 +32,18 @@
   <a href="README.ru.md">Русский</a> | <a href="README.ko.md">한국어</a> | <a href="README.ja.md">日本語</a> | <a href="README.zh.md">简体中文</a> | <a href="README.zh-tw.md">繁體中文</a> | <strong>Türkçe</strong>
 </p>
 
-<p align="center">
-  <a href="#kurulum">Kurulum</a> &nbsp;&middot;&nbsp; <a href="#kontroller">Kontroller</a> &nbsp;&middot;&nbsp; <a href="#özellikler">Özellikler</a> &nbsp;&middot;&nbsp; <a href="#oyun-içi-ayarlar">Oyun içi ayarlar</a> &nbsp;&middot;&nbsp; <a href="#build-from-source">Kaynaktan derleme</a> &nbsp;&middot;&nbsp; <a href="#emeği-geçenler">Emeği geçenler</a>
-</p>
+<div align="center">
+<table>
+  <tr>
+    <td><a href="#kurulum"><strong>Kurulum</strong></a></td>
+    <td><a href="#kontroller"><strong>Kontroller</strong></a></td>
+    <td><a href="#özellikler"><strong>Özellikler</strong></a></td>
+    <td><a href="#oyun-içi-ayarlar"><strong>Oyun içi ayarlar</strong></a></td>
+    <td><a href="#build-from-source"><strong>Kaynaktan derleme</strong></a></td>
+    <td><a href="#emeği-geçenler"><strong>Emeği geçenler</strong></a></td>
+  </tr>
+</table>
+</div>
 
 ## Kurulum
 

@@ -32,9 +32,18 @@
   <a href="README.ru.md">Русский</a> | <a href="README.ko.md">한국어</a> | <a href="README.ja.md">日本語</a> | <a href="README.zh.md">简体中文</a> | <a href="README.zh-tw.md">繁體中文</a> | <a href="README.tr.md">Türkçe</a>
 </p>
 
-<p align="center">
-  <a href="#installation">Installation</a> &nbsp;&middot;&nbsp; <a href="#commandes">Commandes</a> &nbsp;&middot;&nbsp; <a href="#fonctionnalités">Fonctionnalités</a> &nbsp;&middot;&nbsp; <a href="#paramètres-en-jeu">Paramètres en jeu</a> &nbsp;&middot;&nbsp; <a href="#build-from-source">Compiler depuis les sources</a> &nbsp;&middot;&nbsp; <a href="#crédits">Crédits</a>
-</p>
+<div align="center">
+<table>
+  <tr>
+    <td><a href="#installation"><strong>Installation</strong></a></td>
+    <td><a href="#commandes"><strong>Commandes</strong></a></td>
+    <td><a href="#fonctionnalités"><strong>Fonctionnalités</strong></a></td>
+    <td><a href="#paramètres-en-jeu"><strong>Paramètres en jeu</strong></a></td>
+    <td><a href="#build-from-source"><strong>Compiler depuis les sources</strong></a></td>
+    <td><a href="#crédits"><strong>Crédits</strong></a></td>
+  </tr>
+</table>
+</div>
 
 ## Installation
 

@@ -32,9 +32,18 @@
   <a href="docs/i18n/README.ru.md">Русский</a> | <a href="docs/i18n/README.ko.md">한국어</a> | <a href="docs/i18n/README.ja.md">日本語</a> | <a href="docs/i18n/README.zh.md">简体中文</a> | <a href="docs/i18n/README.zh-tw.md">繁體中文</a> | <a href="docs/i18n/README.tr.md">Türkçe</a>
 </p>
 
-<p align="center">
-  <a href="#install">Install</a> &nbsp;&middot;&nbsp; <a href="#controls">Controls</a> &nbsp;&middot;&nbsp; <a href="#features">Features</a> &nbsp;&middot;&nbsp; <a href="#in-game-settings">In-game settings</a> &nbsp;&middot;&nbsp; <a href="#build-from-source">Build from source</a> &nbsp;&middot;&nbsp; <a href="#credits">Credits</a>
-</p>
+<div align="center">
+<table>
+  <tr>
+    <td><a href="#install"><strong>Install</strong></a></td>
+    <td><a href="#controls"><strong>Controls</strong></a></td>
+    <td><a href="#features"><strong>Features</strong></a></td>
+    <td><a href="#in-game-settings"><strong>In-game settings</strong></a></td>
+    <td><a href="#build-from-source"><strong>Build from source</strong></a></td>
+    <td><a href="#credits"><strong>Credits</strong></a></td>
+  </tr>
+</table>
+</div>
 
 ## Install
 
