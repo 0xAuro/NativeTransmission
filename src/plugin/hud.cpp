@@ -322,16 +322,40 @@ struct StaticDialCache {
         constexpr float R = 0.47f;
         auto add_arc = [&](float radius, float from, float to, Rgba c, float thickness) {
             const float a0 = dial_angle_deg(from), a1 = dial_angle_deg(to);
-            const int n = static_cast<int>(std::ceil(std::fabs(a1 - a0) / 3.0f));
+            const float span_deg = std::fabs(a1 - a0);
+            const int n = std::max(1, static_cast<int>(std::ceil(span_deg / 1.5f)));
+            const float step_rad = (span_deg / static_cast<float>(n)) * (kPi / 180.0f);
+            const float thick_px = thickness * p.unit;
+            const float overhang_px = (n > 1) ? (0.5f * thick_px * std::tan(step_rad * 0.5f) + 0.75f) : 0.0f;
             for (int i = 0; i < n; ++i) {
                 const float s0 = a0 + (a1 - a0) * static_cast<float>(i) / static_cast<float>(n);
                 const float s1 = a0 + (a1 - a0) * static_cast<float>(i + 1) / static_cast<float>(n);
-                segs.push_back(DialSeg{p.px(s0, radius), p.py(s0, radius), p.px(s1, radius), p.py(s1, radius), c,
-                                       thickness * p.unit});
+                float x1 = p.px(s0, radius);
+                float y1 = p.py(s0, radius);
+                float x2 = p.px(s1, radius);
+                float y2 = p.py(s1, radius);
+                if (overhang_px > 0.0f) {
+                    const float dx = x2 - x1;
+                    const float dy = y2 - y1;
+                    const float len = std::hypot(dx, dy);
+                    if (len > 1e-4f) {
+                        const float ux = dx / len;
+                        const float uy = dy / len;
+                        if (i > 0) {
+                            x1 -= ux * overhang_px;
+                            y1 -= uy * overhang_px;
+                        }
+                        if (i + 1 < n) {
+                            x2 += ux * overhang_px;
+                            y2 += uy * overhang_px;
+                        }
+                    }
+                }
+                segs.push_back(DialSeg{x1, y1, x2, y2, c, thick_px});
             }
         };
-        add_arc(R, 0.0f, 1.0f, kWhite.with(0.45f), 0.005f);
-        add_arc(R - 0.015f, dial.red_from, 1.0f, kRed.with(0.9f), 0.022f);
+        add_arc(R, 0.0f, 1.0f, Rgba{0.45f, 0.45f, 0.45f, 0.96f}, 0.005f);
+        add_arc(R - 0.015f, dial.red_from, 1.0f, kRed.with(1.0f), 0.022f);
 
         const int ticks = dial.top_k * 5;
         for (int m = 0; m <= ticks; ++m) {
@@ -408,15 +432,48 @@ void draw_dial(const Painter& p, const HudLayout& lay, const DialScale& dial, fl
     }
 }
 
+Rgba blend_rgb_over(Rgba bg, Rgba fg, float out_alpha = 1.0f) noexcept {
+    const float a = std::clamp(fg.a, 0.0f, 1.0f);
+    return {bg.r * (1.0f - a) + fg.r * a, bg.g * (1.0f - a) + fg.g * a, bg.b * (1.0f - a) + fg.b * a, out_alpha};
+}
+
+// Smooth, gap-free circular arc tessellated at <= 1.5 deg per chord with exact miter overhang
+// on interior joints so butt-capped DX12/ImGui lines seal completely at the outer rim with zero
+// dark triangular wedge notches or dead-pixel smudges.
 void draw_arc_live(const Painter& p, float radius, float from_share, float to_share, Rgba c, float thickness) {
     if (to_share <= from_share + 0.002f) return;
     const float a0 = dial_angle_deg(from_share);
     const float a1 = dial_angle_deg(to_share);
-    const int n = std::max(1, static_cast<int>(std::ceil(std::fabs(a1 - a0) / 4.0f)));
+    const float span_deg = std::fabs(a1 - a0);
+    const int n = std::max(1, static_cast<int>(std::ceil(span_deg / 1.5f)));
+    const float step_rad = (span_deg / static_cast<float>(n)) * (kPi / 180.0f);
+    const float thick_px = thickness * p.unit;
+    const float overhang_px = (n > 1) ? (0.5f * thick_px * std::tan(step_rad * 0.5f) + 0.75f) : 0.0f;
     for (int i = 0; i < n; ++i) {
         const float s0 = a0 + (a1 - a0) * static_cast<float>(i) / static_cast<float>(n);
         const float s1 = a0 + (a1 - a0) * static_cast<float>(i + 1) / static_cast<float>(n);
-        p.line(p.px(s0, radius), p.py(s0, radius), p.px(s1, radius), p.py(s1, radius), c, thickness);
+        float x1 = p.px(s0, radius);
+        float y1 = p.py(s0, radius);
+        float x2 = p.px(s1, radius);
+        float y2 = p.py(s1, radius);
+        if (overhang_px > 0.0f) {
+            const float dx = x2 - x1;
+            const float dy = y2 - y1;
+            const float len = std::hypot(dx, dy);
+            if (len > 1e-4f) {
+                const float ux = dx / len;
+                const float uy = dy / len;
+                if (i > 0) {
+                    x1 -= ux * overhang_px;
+                    y1 -= uy * overhang_px;
+                }
+                if (i + 1 < n) {
+                    x2 += ux * overhang_px;
+                    y2 += uy * overhang_px;
+                }
+            }
+        }
+        p.d->draw_line(p.d->ctx, x1, y1, x2, y2, c.r, c.g, c.b, c.a, thick_px);
     }
 }
 
@@ -425,24 +482,25 @@ void draw_dial_modern(const Painter& p, const HudLayout& lay, const DialScale& d
     constexpr float R = 0.46f;
     const float top_rpm = static_cast<float>(dial.top_k) * 1000.0f;
     const float share = std::clamp(rpm / top_rpm, 0.0f, 1.02f);
+    constexpr Rgba kDiscBg{0.03f, 0.04f, 0.06f, 0.72f};
 
     // Frosted dark glass bezel + crisp outer accent ring
-    p.disc(R + 0.03f, Rgba{0.03f, 0.04f, 0.06f, 0.72f});
+    p.disc(R + 0.03f, kDiscBg);
     p.ring(R + 0.028f, style.accent.with(0.32f), 0.007f);
 
-    // Dim full-sweep track + redzone track
-    draw_arc_live(p, R - 0.035f, 0.0f, dial.red_from, style.text.with(0.14f), 0.046f);
-    draw_arc_live(p, R - 0.035f, dial.red_from, 1.0f, kRed.with(0.28f), 0.046f);
+    // Pre-blended opaque track & redzone so segment overlaps produce zero radial alpha banding
+    draw_arc_live(p, R - 0.035f, 0.0f, dial.red_from, blend_rgb_over(kDiscBg, style.text.with(0.16f)), 0.046f);
+    draw_arc_live(p, R - 0.035f, dial.red_from, 1.0f, blend_rgb_over(kDiscBg, kRed.with(0.30f)), 0.046f);
 
-    // Active glowing RPM progress arc
+    // Active glowing RPM progress arc (opaque pre-blended halo + solid core)
     const float main_end = std::min(share, dial.red_from);
     if (main_end > 0.005f) {
-        draw_arc_live(p, R - 0.035f, 0.0f, main_end, style.needle.with(0.22f), 0.064f);
-        draw_arc_live(p, R - 0.035f, 0.0f, main_end, style.needle.with(0.95f), 0.042f);
+        draw_arc_live(p, R - 0.035f, 0.0f, main_end, blend_rgb_over(kDiscBg, style.needle.with(0.24f)), 0.060f);
+        draw_arc_live(p, R - 0.035f, 0.0f, main_end, style.needle.with(1.0f), 0.042f);
     }
     if (share > dial.red_from) {
-        draw_arc_live(p, R - 0.035f, dial.red_from, share, kRed.with(0.28f), 0.068f);
-        draw_arc_live(p, R - 0.035f, dial.red_from, share, kRed.with(0.98f), 0.044f);
+        draw_arc_live(p, R - 0.035f, dial.red_from, share, blend_rgb_over(kDiscBg, kRed.with(0.30f)), 0.064f);
+        draw_arc_live(p, R - 0.035f, dial.red_from, share, kRed.with(1.0f), 0.044f);
     }
 
     // Crisp major thousand ticks + numerals inside the arc
@@ -684,21 +742,22 @@ void draw_dial_tach(const Painter& p, const HudLayout& lay, const DialScale& dia
     const float share = std::clamp(rpm / top_rpm, 0.0f, 1.03f);
 
     // Supercar dual-ring brushed bezel
-    p.disc(R + 0.025f, Rgba{0.02f, 0.025f, 0.035f, 0.86f});
+    constexpr Rgba kDiscBg{0.02f, 0.025f, 0.035f, 0.86f};
+    p.disc(R + 0.025f, kDiscBg);
     p.ring(R + 0.022f, style.accent.with(0.62f), 0.012f);
     p.ring(R - 0.012f, style.text.with(0.24f), 0.005f);
 
-    // Subtle sweep trail behind the needle + bold redzone band
+    // Subtle sweep trail behind the needle (pre-blended solid to avoid radial alpha banding) + bold redzone band
     if (share > 0.01f) {
         const float trail_end = std::min(share, dial.red_from);
         if (trail_end > 0.01f) {
-            draw_arc_live(p, R - 0.048f, 0.0f, trail_end, style.needle.with(0.18f), 0.052f);
+            draw_arc_live(p, R - 0.048f, 0.0f, trail_end, blend_rgb_over(kDiscBg, style.needle.with(0.20f)), 0.052f);
         }
         if (share > dial.red_from) {
-            draw_arc_live(p, R - 0.048f, dial.red_from, share, kRed.with(0.32f), 0.056f);
+            draw_arc_live(p, R - 0.048f, dial.red_from, share, blend_rgb_over(kDiscBg, kRed.with(0.32f)), 0.056f);
         }
     }
-    draw_arc_live(p, R - 0.022f, dial.red_from, 1.0f, kRed.with(0.92f), 0.024f);
+    draw_arc_live(p, R - 0.022f, dial.red_from, 1.0f, kRed.with(1.0f), 0.024f);
 
     // Radial major + minor ticks & numerals
     const int ticks = dial.top_k * 4;
@@ -752,7 +811,8 @@ void draw_dial_cyber(const Painter& p, const HudLayout& lay, const DialScale& di
     const float share = std::clamp(rpm / top_rpm, 0.0f, 1.02f);
 
     // Clean translucent HUD disc (no corner brackets) + subtle outer accent hairline
-    p.disc(R + 0.015f, Rgba{0.015f, 0.03f, 0.05f, 0.68f});
+    constexpr Rgba kDiscBg{0.015f, 0.03f, 0.05f, 0.68f};
+    p.disc(R + 0.015f, kDiscBg);
     p.ring(R + 0.014f, style.accent.with(0.28f), 0.005f);
 
     // 24 discrete glowing radial energy segments around the 255-degree sweep
@@ -766,10 +826,11 @@ void draw_dial_cyber(const Painter& p, const HudLayout& lay, const DialScale& di
         const bool lit = share >= (s0 - 0.015f);
         const Rgba sc = is_red ? kRed : style.needle;
         if (lit) {
-            draw_arc_live(p, R - 0.042f, s0, s1, sc.with(0.24f), 0.072f);
-            draw_arc_live(p, R - 0.042f, s0, s1, sc.with(0.96f), 0.046f);
+            draw_arc_live(p, R - 0.042f, s0, s1, blend_rgb_over(kDiscBg, sc.with(0.26f)), 0.064f);
+            draw_arc_live(p, R - 0.042f, s0, s1, sc.with(1.0f), 0.046f);
         } else {
-            draw_arc_live(p, R - 0.042f, s0, s1, (is_red ? kRed : style.text).with(0.14f), 0.042f);
+            draw_arc_live(p, R - 0.042f, s0, s1, blend_rgb_over(kDiscBg, (is_red ? kRed : style.text).with(0.16f)),
+                          0.042f);
         }
     }
 
@@ -792,19 +853,20 @@ void draw_dial_horizon(const Painter& p, const HudLayout& lay, const DialScale& 
     const float top_rpm = static_cast<float>(dial.top_k) * 1000.0f;
     const float share = std::clamp(rpm / top_rpm, 0.0f, 1.02f);
 
-    // Open street-racer sweeping ribbon (no heavy full disc, airy shadow behind arc)
-    p.disc(R + 0.01f, Rgba{0.02f, 0.025f, 0.04f, 0.44f});
-    draw_arc_live(p, R - 0.032f, 0.0f, dial.red_from, style.text.with(0.16f), 0.056f);
-    draw_arc_live(p, R - 0.032f, dial.red_from, 1.0f, kRed.with(0.30f), 0.056f);
+    // Open street-racer sweeping ribbon (airy translucent disc + crisp opaque arc ribbon)
+    constexpr Rgba kDiscBg{0.02f, 0.025f, 0.04f, 0.44f};
+    p.disc(R + 0.01f, kDiscBg);
+    draw_arc_live(p, R - 0.032f, 0.0f, dial.red_from, blend_rgb_over(kDiscBg, style.text.with(0.18f), 0.96f), 0.056f);
+    draw_arc_live(p, R - 0.032f, dial.red_from, 1.0f, blend_rgb_over(kDiscBg, kRed.with(0.32f), 0.96f), 0.056f);
 
     const float main_end = std::min(share, dial.red_from);
     if (main_end > 0.005f) {
-        draw_arc_live(p, R - 0.032f, 0.0f, main_end, style.needle.with(0.22f), 0.074f);
-        draw_arc_live(p, R - 0.032f, 0.0f, main_end, style.needle.with(0.96f), 0.052f);
+        draw_arc_live(p, R - 0.032f, 0.0f, main_end, blend_rgb_over(kDiscBg, style.needle.with(0.26f), 0.96f), 0.068f);
+        draw_arc_live(p, R - 0.032f, 0.0f, main_end, style.needle.with(1.0f), 0.052f);
     }
     if (share > dial.red_from) {
-        draw_arc_live(p, R - 0.032f, dial.red_from, share, kRed.with(0.30f), 0.078f);
-        draw_arc_live(p, R - 0.032f, dial.red_from, share, kRed.with(0.98f), 0.054f);
+        draw_arc_live(p, R - 0.032f, dial.red_from, share, blend_rgb_over(kDiscBg, kRed.with(0.32f), 0.96f), 0.072f);
+        draw_arc_live(p, R - 0.032f, dial.red_from, share, kRed.with(1.0f), 0.054f);
     }
 
     // Crisp outer crest ticks + bright leading tip marker
@@ -889,18 +951,17 @@ void draw_dial_ring(const Painter& p, const HudLayout& lay, const DialScale& dia
     const float share = std::clamp(rpm / top_rpm, 0.0f, 1.02f);
 
     // Hypercar minimalist edge-lit halo (whisper-subtle glass shadow, razor-thin ring)
-    p.disc(R, Rgba{0.01f, 0.015f, 0.025f, 0.34f});
-    draw_arc_live(p, R - 0.012f, 0.0f, 1.0f, style.text.with(0.16f), 0.014f);
-    draw_arc_live(p, R - 0.012f, dial.red_from, 1.0f, kRed.with(0.36f), 0.016f);
+    constexpr Rgba kDiscBg{0.01f, 0.015f, 0.025f, 0.34f};
+    p.disc(R, kDiscBg);
+    draw_arc_live(p, R - 0.012f, 0.0f, 1.0f, blend_rgb_over(kDiscBg, style.text.with(0.18f), 0.96f), 0.014f);
+    draw_arc_live(p, R - 0.012f, dial.red_from, 1.0f, blend_rgb_over(kDiscBg, kRed.with(0.38f), 0.96f), 0.016f);
 
     const float main_end = std::min(share, dial.red_from);
     if (main_end > 0.005f) {
-        draw_arc_live(p, R - 0.012f, 0.0f, main_end, style.needle.with(0.24f), 0.036f);
-        draw_arc_live(p, R - 0.012f, 0.0f, main_end, style.needle.with(0.98f), 0.016f);
+        draw_arc_live(p, R - 0.012f, 0.0f, main_end, style.needle.with(1.0f), 0.017f);
     }
     if (share > dial.red_from) {
-        draw_arc_live(p, R - 0.012f, dial.red_from, share, kRed.with(0.32f), 0.040f);
-        draw_arc_live(p, R - 0.012f, dial.red_from, share, kRed.with(0.98f), 0.018f);
+        draw_arc_live(p, R - 0.012f, dial.red_from, share, kRed.with(1.0f), 0.019f);
     }
 
     // Minimalist thousand pips inside the halo
@@ -1058,11 +1119,10 @@ void draw_themed_card(const Painter& p, const HudRect& r, const WidgetThemeSpec&
     }
 
     if (tok.chrome == CardChrome::Glass) {
-        if (!tok.gradient_horizontal && r.w > 6.0f && r.h > 8.0f) {
-            // Modern: subtle inset rounded upper glass sheen + top gloss rim strictly inside corners.
-            const float irad = std::max(1.0f, rad - 1.2f);
-            p.d->draw_rect(p.d->ctx, r.x + 1.2f, r.y + 1.2f, r.w - 2.4f, r.h * 0.46f, semantic_tint.r, semantic_tint.g,
-                           semantic_tint.b, 0.065f, irad);
+        if (!tok.gradient_horizontal && r.w > rad * 2.0f + 4.0f) {
+            // Modern: uniform ultra-subtle frosted tint strictly inside the rounded body (no
+            // mid-card horizontal shelf cutting across text/bars) + crisp top specular rim.
+            p.d->draw_rect(p.d->ctx, r.x, r.y, r.w, r.h, semantic_tint.r, semantic_tint.g, semantic_tint.b, 0.03f, rad);
             p.line_px(r.x + rad, r.y + 1.1f, r.x + r.w - rad, r.y + 1.1f, kWhite.with(0.18f), 1.0f);
         } else if (r.w > rad * 2.0f + 4.0f) {
             // Horizon: airy open glass with crisp bottom semantic horizon glow strictly inside corners.
