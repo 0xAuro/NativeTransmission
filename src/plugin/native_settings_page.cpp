@@ -416,7 +416,7 @@ struct NativeWidgetPosSpec {
     const char* section;
 };
 
-constexpr std::array<NativeWidgetPosSpec, 13> kNativeWidgetPos = {{
+constexpr std::array<NativeWidgetPosSpec, 12> kNativeWidgetPos = {{
     {PauseRow::PosSpeedMode, PauseRow::PosSpeedX, PauseRow::PosSpeedY, &Config::hud_speed_x, &Config::hud_speed_y,
      &HudLayout::speed, HudLayoutHighlight::Speed, "SPEEDOMETER"},
     {PauseRow::PosSpeedUnitMode, PauseRow::PosSpeedUnitX, PauseRow::PosSpeedUnitY, &Config::hud_speed_unit_x,
@@ -433,8 +433,6 @@ constexpr std::array<NativeWidgetPosSpec, 13> kNativeWidgetPos = {{
      &HudLayout::boost, HudLayoutHighlight::Boost, "BOOST GAUGE"},
     {PauseRow::PosFuelMode, PauseRow::PosFuelX, PauseRow::PosFuelY, &Config::hud_fuel_x, &Config::hud_fuel_y,
      &HudLayout::fuel, HudLayoutHighlight::Fuel, "FUEL GAUGE"},
-    {PauseRow::PosPreviewMode, PauseRow::PosPreviewX, PauseRow::PosPreviewY, &Config::hud_preview_x,
-     &Config::hud_preview_y, &HudLayout::preview, HudLayoutHighlight::Preview, "SHIFT PREVIEW"},
     {PauseRow::PosSensorsMode, PauseRow::PosSensorsX, PauseRow::PosSensorsY, &Config::hud_sensors_x,
      &Config::hud_sensors_y, &HudLayout::sensors, HudLayoutHighlight::Sensors, "ENGINE SENSORS"},
     {PauseRow::PosDriftMode, PauseRow::PosDriftX, PauseRow::PosDriftY, &Config::hud_drift_x, &Config::hud_drift_y,
@@ -450,7 +448,7 @@ struct NativeWidgetScaleSpec {
     float Config::* member;
 };
 
-constexpr std::array<NativeWidgetScaleSpec, 13> kNativeWidgetScale = {{
+constexpr std::array<NativeWidgetScaleSpec, 12> kNativeWidgetScale = {{
     {PauseRow::PosCoreScale, &Config::hud_core_scale},
     {PauseRow::PosSpeedScale, &Config::hud_speed_scale},
     {PauseRow::PosSpeedUnitScale, &Config::hud_speed_unit_scale},
@@ -459,7 +457,6 @@ constexpr std::array<NativeWidgetScaleSpec, 13> kNativeWidgetScale = {{
     {PauseRow::PosBadgesScale, &Config::hud_badges_scale},
     {PauseRow::PosBoostScale, &Config::hud_boost_scale},
     {PauseRow::PosFuelScale, &Config::hud_fuel_scale},
-    {PauseRow::PosPreviewScale, &Config::hud_preview_scale},
     {PauseRow::PosSensorsScale, &Config::hud_sensors_scale},
     {PauseRow::PosDriftScale, &Config::hud_drift_scale},
     {PauseRow::PosGforceScale, &Config::hud_gforce_scale},
@@ -468,8 +465,7 @@ constexpr std::array<NativeWidgetScaleSpec, 13> kNativeWidgetScale = {{
 
 HudLayout compute_preview_layout(const Config& c, float vw, float vh) noexcept {
     return compute_hud_layout(std::max(640.0f, vw), std::max(360.0f, vh), c, c.hud_boost_gauge, c.hud_fuel_gauge,
-                              c.hud_shift_preview, c.hud_engine_sensors, c.hud_drift_telemetry, c.hud_gforce_globe,
-                              c.hud_drag_timers);
+                              c.hud_engine_sensors, c.hud_drift_telemetry, c.hud_gforce_globe, c.hud_drag_timers);
 }
 
 constexpr std::array<const char*, 22> kOverRevOpts = {
@@ -772,8 +768,6 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return c.hud_gforce_globe ? 1 : 0;
         case PauseRow::HudDriftTelemetry:
             return c.hud_drift_telemetry ? 1 : 0;
-        case PauseRow::HudShiftPreview:
-            return c.hud_shift_preview ? 1 : 0;
         case PauseRow::HudDragTimers:
             return c.hud_drag_timers ? 1 : 0;
         case PauseRow::InputModeRow:
@@ -1171,9 +1165,6 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
         case PauseRow::HudDriftTelemetry:
             c.hud_drift_telemetry = (iv != 0);
             return false;
-        case PauseRow::HudShiftPreview:
-            c.hud_shift_preview = (iv != 0);
-            return false;
         case PauseRow::HudDragTimers:
             c.hud_drag_timers = (iv != 0);
             return false;
@@ -1199,8 +1190,6 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             c.hud_boost_y = def.hud_boost_y;
             c.hud_fuel_x = def.hud_fuel_x;
             c.hud_fuel_y = def.hud_fuel_y;
-            c.hud_preview_x = def.hud_preview_x;
-            c.hud_preview_y = def.hud_preview_y;
             c.hud_sensors_x = def.hud_sensors_x;
             c.hud_sensors_y = def.hud_sensors_y;
             c.hud_drift_x = def.hud_drift_x;
@@ -1475,7 +1464,7 @@ constexpr std::array<RowSpec, 17> kTabAssists = {
     int_spec(PauseRow::PlaneThrottlePreset, 20, 90, 5),
 };
 
-constexpr std::array<RowSpec, 25> kTabHud = {
+constexpr std::array<RowSpec, 24> kTabHud = {
     list_spec(PauseRow::SpeedUnit, kSpeedUnitOpts, true, HudLayoutHighlight::SpeedUnit),
     list_spec(PauseRow::HudStartMode, kHudStartOpts, true, HudLayoutHighlight::Core),
     list_spec(PauseRow::HudThemeRow, kHudThemeOpts, true, HudLayoutHighlight::Core),
@@ -1499,11 +1488,10 @@ constexpr std::array<RowSpec, 25> kTabHud = {
     bool_spec(PauseRow::HudPedalBars, true, HudLayoutHighlight::Pedals),
     bool_spec(PauseRow::HudGforceGlobe, true, HudLayoutHighlight::Gforce),
     bool_spec(PauseRow::HudDriftTelemetry, true, HudLayoutHighlight::Drift),
-    bool_spec(PauseRow::HudShiftPreview, true, HudLayoutHighlight::Preview),
     bool_spec(PauseRow::HudDragTimers, true, HudLayoutHighlight::Drag),
 };
 
-constexpr std::array<RowSpec, 54> kTabHudLayout = {
+constexpr std::array<RowSpec, 50> kTabHudLayout = {
     float_spec(PauseRow::PosCoreX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Core, "CORE GAUGE",
                "Core Position X (%)"),
     float_spec(PauseRow::PosCoreY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Core, "", "Core Position Y (%)"),
@@ -1553,11 +1541,6 @@ constexpr std::array<RowSpec, 54> kTabHudLayout = {
     float_spec(PauseRow::PosFuelX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Fuel, "", "Fuel Gauge X (%)"),
     float_spec(PauseRow::PosFuelY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Fuel, "", "Fuel Gauge Y (%)"),
     float_spec(PauseRow::PosFuelScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Fuel, "", "Fuel Gauge Size (x)"),
-    bool_spec(PauseRow::PosPreviewMode, true, HudLayoutHighlight::Preview, "SHIFT PREVIEW", "Custom Position"),
-    float_spec(PauseRow::PosPreviewX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Preview, "", "Shift Preview X (%)"),
-    float_spec(PauseRow::PosPreviewY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Preview, "", "Shift Preview Y (%)"),
-    float_spec(PauseRow::PosPreviewScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Preview, "",
-               "Shift Preview Size (x)"),
     bool_spec(PauseRow::PosSensorsMode, true, HudLayoutHighlight::Sensors, "ENGINE SENSORS", "Custom Position"),
     float_spec(PauseRow::PosSensorsX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Sensors, "",
                "Engine Sensors X (%)"),

@@ -26,8 +26,8 @@ void KinematicsTracker::update(float local_vx, float local_vy, float dt_sec, boo
         // Body-frame acceleration with centripetal term: a_lat = dv_x/dt + omega * v_y, a_lon = dv_y/dt - omega * v_x.
         const float raw_lat = ((local_vx - prev_vx) / dt + yaw_rate_cw * local_vy) / kGravity;
         const float raw_lon = ((local_vy - prev_vy) / dt - yaw_rate_cw * local_vx) / kGravity;
-        const float clamped_lat = std::clamp(raw_lat, -3.5f, 3.5f);
-        const float clamped_lon = std::clamp(raw_lon, -3.5f, 3.5f);
+        const float clamped_lat = std::clamp(raw_lat, -12.0f, 12.0f);
+        const float clamped_lon = std::clamp(raw_lon, -12.0f, 12.0f);
         const float alpha = std::min(1.0f, dt * 14.0f);
         g_lat += (clamped_lat - g_lat) * alpha;
         g_lon += (clamped_lon - g_lon) * alpha;

@@ -95,12 +95,12 @@ TEST_CASE("the gauge prompt stays on the screen") {
     CHECK(prompt_row(0.0f, 1080.0f, 50.0f, 50.0f).px == 0.0f);
 }
 
-TEST_CASE("hud_layout keeps all 12 components inside viewport at large widget scales") {
+TEST_CASE("hud_layout keeps all 11 components inside viewport at large widget scales") {
     Config cfg;
     cfg.hud_widget_scale = 2.0f;
-    const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, true, true, true, true, true, true, true);
-    const HudRect all[] = {lay.core, lay.speed,   lay.speed_unit, lay.shift_light, lay.pedals, lay.badges, lay.boost,
-                           lay.fuel, lay.preview, lay.sensors,    lay.drift,       lay.gforce, lay.drag};
+    const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, true, true, true, true, true, true);
+    const HudRect all[] = {lay.core,  lay.speed, lay.speed_unit, lay.shift_light, lay.pedals, lay.badges,
+                           lay.boost, lay.fuel,  lay.sensors,    lay.drift,       lay.gforce, lay.drag};
     for (const HudRect& r : all) {
         CHECK(r.x >= 0.0f);
         CHECK(r.y >= 0.0f);
@@ -115,19 +115,19 @@ TEST_CASE("hud_layout honors custom per-component placement and clamps out-of-bo
     cfg.hud_speed_y = 20.0f;
     cfg.hud_boost_x = 120.0f;  // intentionally beyond right edge
     cfg.hud_boost_y = 120.0f;  // intentionally beyond bottom edge
-    const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, true, false, false, false, false, false, false);
+    const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, true, false, false, false, false, false);
     CHECK(lay.speed.x == doctest::Approx(960.0f));
     CHECK(lay.speed.y == doctest::Approx(216.0f));
     CHECK(lay.boost.x + lay.boost.w <= 1920.0f - 15.9f);
     CHECK(lay.boost.y + lay.boost.h <= 1080.0f - 15.9f);
 }
 
-TEST_CASE("core_group_bounds encloses all 12 components when all are Auto") {
+TEST_CASE("core_group_bounds encloses all 11 components when all are Auto") {
     Config cfg;
-    const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, true, true, true, true, true, true, true);
+    const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, true, true, true, true, true, true);
     const HudRect bounds = core_group_bounds(lay, cfg);
-    const HudRect all[] = {lay.core, lay.speed,   lay.speed_unit, lay.shift_light, lay.pedals, lay.badges, lay.boost,
-                           lay.fuel, lay.preview, lay.sensors,    lay.drift,       lay.gforce, lay.drag};
+    const HudRect all[] = {lay.core,  lay.speed, lay.speed_unit, lay.shift_light, lay.pedals, lay.badges,
+                           lay.boost, lay.fuel,  lay.sensors,    lay.drift,       lay.gforce, lay.drag};
     float expected_min_x = lay.core.x;
     float expected_min_y = lay.core.y;
     float expected_max_x = lay.core.x + lay.core.w;
@@ -153,7 +153,7 @@ TEST_CASE("core_group_bounds excludes components pinned to Custom positions") {
     cfg.hud_speed_y = 1.0f;
     cfg.hud_drag_x = 2.0f;
     cfg.hud_drag_y = 2.0f;
-    const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, true, true, true, true, true, true, true);
+    const HudLayout lay = compute_hud_layout(1920.0f, 1080.0f, cfg, true, true, true, true, true, true);
     const HudRect bounds = core_group_bounds(lay, cfg);
     // Core is near bottom-right, so bounds must not stretch to top-left where Speed/Drag are pinned.
     CHECK(bounds.x > lay.speed.x + lay.speed.w);
@@ -164,13 +164,13 @@ TEST_CASE("core_group_bounds excludes components pinned to Custom positions") {
 
 TEST_CASE("hud_layout scales each HUD element independently without altering others") {
     Config base_cfg;
-    const HudLayout base = compute_hud_layout(1920.0f, 1080.0f, base_cfg, true, true, true, true, true, true, true);
+    const HudLayout base = compute_hud_layout(1920.0f, 1080.0f, base_cfg, true, true, true, true, true, true);
 
     Config scaled_cfg;
     scaled_cfg.hud_speed_scale = 2.0f;
     scaled_cfg.hud_core_scale = 0.75f;
     scaled_cfg.hud_drag_scale = 1.5f;
-    const HudLayout scaled = compute_hud_layout(1920.0f, 1080.0f, scaled_cfg, true, true, true, true, true, true, true);
+    const HudLayout scaled = compute_hud_layout(1920.0f, 1080.0f, scaled_cfg, true, true, true, true, true, true);
 
     CHECK(scaled.speed.w == doctest::Approx(base.speed.w * 2.0f));
     CHECK(scaled.speed.h == doctest::Approx(base.speed.h * 2.0f));
@@ -187,7 +187,7 @@ TEST_CASE("hud_layout scales each HUD element independently without altering oth
 
 TEST_CASE("hud_layout scales and places status badge strip independently") {
     Config base_cfg;
-    const HudLayout base = compute_hud_layout(1920.0f, 1080.0f, base_cfg, true, true, true, true, true, true, true);
+    const HudLayout base = compute_hud_layout(1920.0f, 1080.0f, base_cfg, true, true, true, true, true, true);
     CHECK(base.badges.w > 0.0f);
     CHECK(base.badges.h > 0.0f);
 
@@ -195,7 +195,7 @@ TEST_CASE("hud_layout scales and places status badge strip independently") {
     custom_cfg.hud_badges_x = 50.0f;
     custom_cfg.hud_badges_y = 20.0f;
     custom_cfg.hud_badges_scale = 2.4f;  // 2x default 1.20
-    const HudLayout custom = compute_hud_layout(1920.0f, 1080.0f, custom_cfg, true, true, true, true, true, true, true);
+    const HudLayout custom = compute_hud_layout(1920.0f, 1080.0f, custom_cfg, true, true, true, true, true, true);
     CHECK(custom.badges.w == doctest::Approx(base.badges.w * 2.0f));
     CHECK(custom.badges.h == doctest::Approx(base.badges.h * 2.0f));
     CHECK(custom.badges.x == doctest::Approx(960.0f));
@@ -205,8 +205,7 @@ TEST_CASE("hud_layout scales and places status badge strip independently") {
     Config shifted_spd;
     shifted_spd.hud_speed_x = 32.0f;
     shifted_spd.hud_speed_y = 92.2f;
-    const HudLayout pushed =
-        compute_hud_layout(1920.0f, 1080.0f, shifted_spd, true, true, true, true, true, true, true);
+    const HudLayout pushed = compute_hud_layout(1920.0f, 1080.0f, shifted_spd, true, true, true, true, true, true);
     CHECK(pushed.boost.x > pushed.speed.x + pushed.speed.w);
     CHECK(pushed.gforce.x > pushed.boost.x + pushed.boost.w);
     CHECK(pushed.boost.x > base.boost.x);
@@ -216,9 +215,10 @@ TEST_CASE("hud_layout scales and places status badge strip independently") {
     Config tel_cfg;
     tel_cfg.hud_telemetry_x = 55.0f;
     tel_cfg.hud_telemetry_y = 40.0f;
-    const HudLayout tel = compute_hud_layout(1920.0f, 1080.0f, tel_cfg, true, true, true, true, true, true, true);
+    const HudLayout tel = compute_hud_layout(1920.0f, 1080.0f, tel_cfg, true, true, true, true, true, true);
     CHECK(tel.boost.x == doctest::Approx(1920.0f * 0.55f));
-    CHECK(tel.boost.y == doctest::Approx(1080.0f * 0.40f));
+    CHECK(tel.telemetry_stack.y == doctest::Approx(1080.0f * 0.40f));
+    CHECK(std::min(tel.boost.y, tel.gforce.y) == doctest::Approx(1080.0f * 0.40f));
     CHECK(tel.fuel.x == doctest::Approx(tel.boost.x));
     CHECK(tel.fuel.y > tel.boost.y + tel.boost.h);
     CHECK(tel.gforce.x > tel.boost.x + tel.boost.w);
@@ -231,7 +231,7 @@ TEST_CASE("hud_layout scales and places status badge strip independently") {
 
     // Auto-hidden Boost (NA car): Column 1 shrinks cleanly while Column 2 stays vertically balanced
     // and bottom-anchored flush with the core dial baseline (Drag never droops below the dial).
-    const HudLayout na_lay = compute_hud_layout(1920.0f, 1080.0f, base_cfg, false, true, true, true, true, true, true);
+    const HudLayout na_lay = compute_hud_layout(1920.0f, 1080.0f, base_cfg, false, true, true, true, true, true);
     const float na_col1_mid = (na_lay.fuel.y + (na_lay.drift.y + na_lay.drift.h)) * 0.5f;
     const float na_col2_mid = (na_lay.gforce.y + (na_lay.drag.y + na_lay.drag.h)) * 0.5f;
     CHECK(na_col1_mid == doctest::Approx(na_col2_mid));
@@ -242,7 +242,7 @@ TEST_CASE("hud_layout scales and places status badge strip independently") {
     // while Status Badges remain mathematically centered on the active gauge.
     Config retro_cfg;
     retro_cfg.hud_theme = HudTheme::Retro;
-    const HudLayout retro = compute_hud_layout(1920.0f, 1080.0f, retro_cfg, true, true, true, true, true, true, true);
+    const HudLayout retro = compute_hud_layout(1920.0f, 1080.0f, retro_cfg, true, true, true, true, true, true);
     CHECK(retro.core.w > base.core.w);
     CHECK(retro.pedals.x > retro.core.x + retro.core.w);
     CHECK(retro.speed.x > retro.core.x + retro.core.w);
@@ -254,18 +254,18 @@ TEST_CASE("hud_layout scales and places status badge strip independently") {
     // whenever Pedals would collide vertically with Speed Unit; hiding Pedals/Speed compacts Telemetry inward.
     Config min_cfg;
     min_cfg.hud_theme = HudTheme::Minimal;
-    const HudLayout minimal = compute_hud_layout(1920.0f, 1080.0f, min_cfg, true, true, true, true, true, true, true);
+    const HudLayout minimal = compute_hud_layout(1920.0f, 1080.0f, min_cfg, true, true, true, true, true, true);
     CHECK(minimal.speed.x > minimal.core.x + minimal.core.w);
     CHECK(minimal.pedals.x > minimal.speed.x + minimal.speed.w);
     CHECK(minimal.boost.x > minimal.pedals.x + minimal.pedals.w);
 
     const HudLayout compact_no_pedals =
-        compute_hud_layout(1920.0f, 1080.0f, min_cfg, true, true, true, true, true, true, true, true, false);
+        compute_hud_layout(1920.0f, 1080.0f, min_cfg, true, true, true, true, true, true, true, false);
     CHECK(compact_no_pedals.boost.x < minimal.boost.x);
     CHECK(compact_no_pedals.boost.x > compact_no_pedals.speed.x + compact_no_pedals.speed.w);
 
     const HudLayout compact_core_only =
-        compute_hud_layout(1920.0f, 1080.0f, min_cfg, true, true, true, true, true, true, true, false, false);
+        compute_hud_layout(1920.0f, 1080.0f, min_cfg, true, true, true, true, true, true, false, false);
     CHECK(compact_core_only.boost.x < compact_no_pedals.boost.x);
     CHECK(compact_core_only.boost.x > compact_core_only.core.x + compact_core_only.core.w);
 
@@ -345,9 +345,33 @@ TEST_CASE("G-force dot moves opposite vehicle acceleration and tracks steady-sta
     CHECK(left_turn.dx > 0.0f);
 
     // Steady-state grip right turn (local_vx = 0, local_vy = 20 m/s, heading rotating clockwise)
-    // must produce positive lateral G via centripetal term (omega * v_y).
+    // must produce positive lateral G via centripetal term (omega * v_y), uncapped past 2.0 G.
     KinematicsTracker kt{};
     kt.update(0.0f, 20.0f, 0.05f, true, 0.0f, 1.0f);
     kt.update(0.0f, 20.0f, 0.05f, true, std::sin(0.04f), std::cos(0.04f));
     CHECK(kt.g_lat > 0.5f);
+
+    // Extreme > 2.0 G pull keeps dot clamped cleanly to bezel rim while raw G stays uncapped.
+    const GForceDotOffset extreme = compute_gforce_dot_offset(0.0f, 3.2f, 100.0f);
+    CHECK(extreme.dy == doctest::Approx(100.0f));
+}
+
+TEST_CASE("evaluate_shift_light aligns red LEDs to optimal shift window and flashes red at peak") {
+    // Low RPM -> 0 LEDs lit, not flashing.
+    const ShiftLightState idle = evaluate_shift_light(2000.0f, 8000.0f, 6800.0f, 7400.0f, 7900.0f, false, 0u);
+    CHECK(idle.lit_count == 0);
+    CHECK_FALSE(idle.flashing);
+
+    // Just entering shift_start_rpm -> amber/red transition, not yet flashing.
+    const ShiftLightState warn = evaluate_shift_light(7450.0f, 8000.0f, 6800.0f, 7400.0f, 7900.0f, false, 0u);
+    CHECK(warn.lit_count >= 6);
+    CHECK_FALSE(warn.flashing);
+
+    // At optimal_rpm -> all 8 LEDs flashing red, alternating phase every 65 ms.
+    const ShiftLightState flash_a = evaluate_shift_light(7920.0f, 8000.0f, 6800.0f, 7400.0f, 7900.0f, false, 0u);
+    const ShiftLightState flash_b = evaluate_shift_light(7920.0f, 8000.0f, 6800.0f, 7400.0f, 7900.0f, false, 70u);
+    CHECK(flash_a.flashing);
+    CHECK(flash_a.flash_on);
+    CHECK(flash_b.flashing);
+    CHECK_FALSE(flash_b.flash_on);
 }

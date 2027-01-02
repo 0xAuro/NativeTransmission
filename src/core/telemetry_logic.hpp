@@ -37,17 +37,12 @@ struct GForceDotOffset {
 };
 
 // Maps car-frame acceleration (g_lat: +right, g_lon: +forward) to inertial G-meter dot pixel offset.
+// Inner ring = 1.0 G, outer rim = 2.0 G (dot clamps cleanly to rim while text displays uncapped Gs).
 [[nodiscard]] inline GForceDotOffset compute_gforce_dot_offset(float g_lat, float g_lon, float max_radius_px) noexcept {
     if (!(max_radius_px > 0.0f) || !std::isfinite(g_lat) || !std::isfinite(g_lon)) return {};
-    const float gx = std::clamp(g_lat, -2.0f, 2.0f);
-    const float gy = std::clamp(g_lon, -2.0f, 2.0f);
-    // Inertial force opposes vehicle acceleration:
-    //   accelerating forward (+g_lon) -> pushes ball backward (+dy, down on screen)
-    //   braking              (-g_lon) -> throws ball forward  (-dy, up on screen)
-    //   turning right        (+g_lat) -> pushes ball outward  (-dx, left on screen)
-    //   turning left         (-g_lat) -> pushes ball outward  (+dx, right on screen)
-    float dx = -gx * max_radius_px;
-    float dy = gy * max_radius_px;
+    constexpr float kRimG = 2.0f;
+    float dx = -(g_lat / kRimG) * max_radius_px;
+    float dy = (g_lon / kRimG) * max_radius_px;
     const float mag = std::hypot(dx, dy);
     if (mag > max_radius_px && mag > 0.0001f) {
         dx *= max_radius_px / mag;
@@ -108,11 +103,5 @@ struct DragTimerState {
 
     void reset() { *this = {}; }
 };
-
-// ---- Next-Gear Projected RPM Preview ----------------------------------------
-inline float compute_next_gear_rpm(float current_rpm, float current_ratio, float next_ratio) {
-    if (!(current_rpm > 0.0f) || !(current_ratio > 0.001f) || !(next_ratio > 0.001f)) return 0.0f;
-    return current_rpm * (next_ratio / current_ratio);
-}
 
 }  // namespace mt

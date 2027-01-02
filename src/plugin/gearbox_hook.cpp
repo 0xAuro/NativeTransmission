@@ -543,17 +543,14 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         s.total_drive_ratio.store((cur_r > 0.01f) ? std::clamp(cur_r * fd, 1.0f, 25.0f) : 0.0f);
         if (b.engaged + 1 < b.count) {
             const float nxt_r = table[b.engaged + 1];
-            s.next_gear_rpm.store(compute_next_gear_rpm(speed * kRadPerSecToRpm, cur_r, nxt_r));
             const float step = (cur_r > 0.01f && nxt_r > 0.01f && nxt_r < cur_r) ? (nxt_r / cur_r) : 0.0f;
             s.next_gear_ratio_step.store(step);
             s.gear_ratio_shortness.store(compute_gear_shortness(cur_r, table[b.first], top_r));
         } else {
-            s.next_gear_rpm.store(0.0f);
             s.next_gear_ratio_step.store(0.0f);
             s.gear_ratio_shortness.store(0.0f);
         }
     } else if (player) {
-        s.next_gear_rpm.store(0.0f);
         s.next_gear_ratio_step.store(0.0f);
         s.gear_ratio_shortness.store(0.0f);
         s.gear_ratio_mult.store(0.0f);
@@ -902,8 +899,6 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     const std::int32_t shift_target = g_shift_target_idx.load(kRelaxed);
     const std::uint64_t shift_req = g_shift_req_ms.load(kRelaxed);
     if (shift_target >= 0 && b.engaged == shift_target && shift_req > 0 && now >= shift_req) {
-        const std::uint64_t lat = now - shift_req;
-        if (lat <= 2000u) s.last_shift_ms.store(static_cast<std::uint32_t>(lat), kRelaxed);
         g_shift_req_ms.store(0, kRelaxed);
         g_shift_target_idx.store(-1, kRelaxed);
     }

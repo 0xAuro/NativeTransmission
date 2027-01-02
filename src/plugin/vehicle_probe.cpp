@@ -1527,6 +1527,21 @@ InVehicle probe(double dt) {
                                              ? 1.18f
                                              : ((g_cached_veh_engine_modded || has_turbo) ? 1.10f : 1.0f);
                 const GripRumbleOut rev_rumble = g_rev_haptics.step(rhi);
+                // Publish the exact car/gear-aware optimal shift point window to the HUD Shift Light bar
+                // (even when trigger haptics are Off) so red LEDs and shift flash match haptics 1:1.
+                if (rhi.top_rpm > 100.0f) {
+                    const float eff_ceil = std::max(rhi.top_rpm, g_rev_haptics.learned_ceiling_rpm);
+                    const ShiftPointWindow sl_win =
+                        compute_shift_point_window(eff_ceil, rhi.next_gear_ratio_step, rhi.in_top_gear,
+                                                   g_rev_haptics.rpm_rate_smooth, rhi.gear_shortness);
+                    s.shift_light_pre_rpm.store(sl_win.pre_start_rpm);
+                    s.shift_light_start_rpm.store(sl_win.shift_start_rpm);
+                    s.shift_light_opt_rpm.store(sl_win.optimal_rpm);
+                } else {
+                    s.shift_light_pre_rpm.store(0.0f);
+                    s.shift_light_start_rpm.store(0.0f);
+                    s.shift_light_opt_rpm.store(0.0f);
+                }
                 s.haptic_rumble_low.store(rev_rumble.low);
                 s.haptic_rumble_high.store(rev_rumble.high);
                 if (rev_rumble.exclusive_rt) {

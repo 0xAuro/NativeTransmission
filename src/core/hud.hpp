@@ -143,4 +143,52 @@ inline constexpr std::string_view hud_font_relative_path(std::uint8_t font_prese
     }
 }
 
+struct ShiftLightState {
+    int lit_count = 0;      // 0..8 LEDs lit (0..3 green, 4..5 amber, 6..7 red)
+    bool flashing = false;  // true at/past optimal shift point or on limiter
+    bool flash_on = false;  // strobe phase (~7.7 Hz) for peripheral-vision red flash
+};
+
+// Evaluates the 8-LED shift light bar using the same car/gear-aware optimal shift window
+// as trigger haptics (pre_start_rpm -> shift_start_rpm -> optimal_rpm):
+//   - Green (LEDs 1..4): ramp approaching pre_start_rpm
+//   - Amber (LEDs 5..6): pre_start_rpm .. shift_start_rpm
+//   - Red   (LEDs 7..8): shift_start_rpm .. optimal_rpm (exact shift-now window)
+//   - Flash (all 8 red): strobes at ~7.7 Hz once rpm >= optimal_rpm or limiter_cutting
+inline ShiftLightState evaluate_shift_light(float rpm, float top_rpm, float pre_start_rpm, float shift_start_rpm,
+                                            float optimal_rpm, bool limiter_cutting, std::uint64_t now_ms) noexcept {
+    ShiftLightState out{};
+    if (!(top_rpm > 100.0f) || !(rpm > 0.0f)) return out;
+    const bool valid_win = (optimal_rpm > 100.0f && shift_start_rpm > 0.0f && pre_start_rpm > 0.0f &&
+                            pre_start_rpm < shift_start_rpm && shift_start_rpm < optimal_rpm);
+    const float pre = valid_win ? pre_start_rpm : (top_rpm * 0.80f);
+    const float shift = valid_win ? shift_start_rpm : (top_rpm * 0.90f);
+    const float opt = valid_win ? optimal_rpm : (top_rpm * 0.97f);
+
+    if (limiter_cutting || rpm >= opt) {
+        out.lit_count = 8;
+        out.flashing = true;
+        out.flash_on = ((now_ms / 65u) % 2u) == 0u;
+        return out;
+    }
+
+    const float green_lo = pre - (opt - pre) * 0.85f;
+    const float thresholds[8] = {
+        green_lo,
+        green_lo + (pre - green_lo) * 0.33f,
+        green_lo + (pre - green_lo) * 0.66f,
+        pre,
+        pre + (shift - pre) * 0.50f,
+        shift,
+        shift + (opt - shift) * 0.45f,
+        shift + (opt - shift) * 0.85f,
+    };
+    int lit = 0;
+    for (int i = 0; i < 8; ++i) {
+        if (rpm >= thresholds[i]) lit = i + 1;
+    }
+    out.lit_count = lit;
+    return out;
+}
+
 }  // namespace mt

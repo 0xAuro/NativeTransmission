@@ -371,30 +371,31 @@ struct SharedState {
     AtomicFloat boost_peak_psi;                      // session peak boost (PSI)
     std::atomic<bool> turbo_fitted{false};
     std::atomic<bool> drivetrain_modded{false};
-    AtomicFloat fuel_level;                       // current fuel level
-    AtomicFloat fuel_capacity;                    // fuel tank capacity (0 = unavailable)
-    AtomicFloat coolant_temp_c;                   // engine coolant temp (C, NaN = unavailable)
-    AtomicFloat oil_temp_c;                       // oil temp (C, NaN = unavailable)
-    AtomicFloat outside_temp_c;                   // ambient outside temp (C, NaN = unavailable)
-    AtomicFloat battery_volts;                    // battery/alternator voltage (V, NaN = unavailable)
-    AtomicFloat engine_load_pct;                  // engine load (0..100%)
-    AtomicFloat g_lat;                            // lateral G-force
-    AtomicFloat g_lon;                            // longitudinal G-force
-    AtomicFloat drift_angle_deg;                  // current drift slip angle (degrees)
-    AtomicFloat drift_timer_sec;                  // active drift chain duration (seconds)
-    AtomicFloat next_gear_rpm;                    // projected RPM in next upshift gear
-    AtomicFloat next_gear_ratio_step;             // live next_ratio / cur_ratio in (0, 1); 0 when top gear/unknown
-    AtomicFloat gear_ratio_shortness;             // log-normalized current gear leverage in [0, 1] (1=1st, 0=top)
-    AtomicFloat gear_ratio_mult;                  // current gear ratio / top gear ratio (>= 1.0; 0 when unknown)
-    AtomicFloat total_drive_ratio;                // live cur_gear_ratio * final_drive (0 when unknown)
-    AtomicFloat idle_rpm;                         // vehicle factory idle RPM from gearbox update
-    std::atomic<std::uint32_t> last_shift_ms{0};  // measured shift latency in milliseconds
-    AtomicFloat drag_0_60_sec;                    // best/last 0-60 mph (or 0-100 km/h) time
-    AtomicFloat drag_0_100_sec;                   // best/last 0-100 mph time
-    AtomicFloat drag_60_130_sec;                  // best/last 60-130 mph time
-    AtomicFloat drag_qmile_sec;                   // best/last 1/4 mile elapsed time
-    AtomicFloat drag_qmile_trap;                  // 1/4 mile trap speed (m/s)
-    AtomicFloat drag_brake_m;                     // last 60-0 braking distance (meters)
+    AtomicFloat fuel_level;             // current fuel level
+    AtomicFloat fuel_capacity;          // fuel tank capacity (0 = unavailable)
+    AtomicFloat coolant_temp_c;         // engine coolant temp (C, NaN = unavailable)
+    AtomicFloat oil_temp_c;             // oil temp (C, NaN = unavailable)
+    AtomicFloat outside_temp_c;         // ambient outside temp (C, NaN = unavailable)
+    AtomicFloat battery_volts;          // battery/alternator voltage (V, NaN = unavailable)
+    AtomicFloat engine_load_pct;        // engine load (0..100%)
+    AtomicFloat g_lat;                  // lateral G-force
+    AtomicFloat g_lon;                  // longitudinal G-force
+    AtomicFloat drift_angle_deg;        // current drift slip angle (degrees)
+    AtomicFloat drift_timer_sec;        // active drift chain duration (seconds)
+    AtomicFloat shift_light_pre_rpm;    // optimal shift window: pre-warning onset RPM
+    AtomicFloat shift_light_start_rpm;  // optimal shift window: red shift-now onset RPM
+    AtomicFloat shift_light_opt_rpm;    // optimal shift window: flash/shift peak RPM
+    AtomicFloat next_gear_ratio_step;   // live next_ratio / cur_ratio in (0, 1); 0 when top gear/unknown
+    AtomicFloat gear_ratio_shortness;   // log-normalized current gear leverage in [0, 1] (1=1st, 0=top)
+    AtomicFloat gear_ratio_mult;        // current gear ratio / top gear ratio (>= 1.0; 0 when unknown)
+    AtomicFloat total_drive_ratio;      // live cur_gear_ratio * final_drive (0 when unknown)
+    AtomicFloat idle_rpm;               // vehicle factory idle RPM from gearbox update
+    AtomicFloat drag_0_60_sec;          // best/last 0-60 mph (or 0-100 km/h) time
+    AtomicFloat drag_0_100_sec;         // best/last 0-100 mph time
+    AtomicFloat drag_60_130_sec;        // best/last 60-130 mph time
+    AtomicFloat drag_qmile_sec;         // best/last 1/4 mile elapsed time
+    AtomicFloat drag_qmile_trap;        // 1/4 mile trap speed (m/s)
+    AtomicFloat drag_brake_m;           // last 60-0 braking distance (meters)
     std::atomic<bool> drag_armed{false};
     std::atomic<bool> drag_running{false};
     std::atomic<std::uint32_t> exhaust_pop_seq{0};    // bumped to trigger native exhaust pop
@@ -436,8 +437,6 @@ struct SharedState {
     AtomicFloat live_hud_boost_y;
     AtomicFloat live_hud_fuel_x;
     AtomicFloat live_hud_fuel_y;
-    AtomicFloat live_hud_preview_x;
-    AtomicFloat live_hud_preview_y;
     AtomicFloat live_hud_sensors_x;
     AtomicFloat live_hud_sensors_y;
     AtomicFloat live_hud_drift_x;
@@ -454,7 +453,6 @@ struct SharedState {
     AtomicFloat live_hud_badges_scale;
     AtomicFloat live_hud_boost_scale;
     AtomicFloat live_hud_fuel_scale;
-    AtomicFloat live_hud_preview_scale;
     AtomicFloat live_hud_sensors_scale;
     AtomicFloat live_hud_drift_scale;
     AtomicFloat live_hud_gforce_scale;
@@ -523,7 +521,6 @@ struct SharedState {
     std::atomic<bool> live_hud_pedal_bars{false};
     std::atomic<bool> live_hud_gforce_globe{false};
     std::atomic<bool> live_hud_drift_telemetry{false};
-    std::atomic<bool> live_hud_shift_preview{false};
     std::atomic<bool> live_hud_drag_timers{false};
     std::atomic<bool> live_auto_brake_lights{true};
     std::atomic<bool> live_idle_creep{true};
@@ -993,7 +990,9 @@ struct SharedState {
         g_lon.store(0.0f);
         drift_angle_deg.store(0.0f);
         drift_timer_sec.store(0.0f);
-        next_gear_rpm.store(0.0f);
+        shift_light_pre_rpm.store(0.0f);
+        shift_light_start_rpm.store(0.0f);
+        shift_light_opt_rpm.store(0.0f);
         next_gear_ratio_step.store(0.0f);
         gear_ratio_shortness.store(0.0f);
         gear_ratio_mult.store(0.0f);

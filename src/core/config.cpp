@@ -106,7 +106,6 @@ KeyMatch apply_bool_key(Config& cfg, std::string_view key, std::string_view valu
         {"hud_pedal_bars", &Config::hud_pedal_bars},
         {"hud_gforce_globe", &Config::hud_gforce_globe},
         {"hud_drift_telemetry", &Config::hud_drift_telemetry},
-        {"hud_shift_preview", &Config::hud_shift_preview},
         {"hud_drag_timers", &Config::hud_drag_timers},
         {"hud", &Config::hud},
         {"pause_menu", &Config::pause_menu},
@@ -213,8 +212,6 @@ KeyMatch apply_widget_pos_key(Config& cfg, std::string_view key, std::string_vie
         {"hud_boost_y", &Config::hud_boost_y},
         {"hud_fuel_x", &Config::hud_fuel_x},
         {"hud_fuel_y", &Config::hud_fuel_y},
-        {"hud_preview_x", &Config::hud_preview_x},
-        {"hud_preview_y", &Config::hud_preview_y},
         {"hud_sensors_x", &Config::hud_sensors_x},
         {"hud_sensors_y", &Config::hud_sensors_y},
         {"hud_drift_x", &Config::hud_drift_x},
@@ -247,7 +244,6 @@ KeyMatch apply_widget_pos_key(Config& cfg, std::string_view key, std::string_vie
         {"hud_badges_scale", &Config::hud_badges_scale},
         {"hud_boost_scale", &Config::hud_boost_scale},
         {"hud_fuel_scale", &Config::hud_fuel_scale},
-        {"hud_preview_scale", &Config::hud_preview_scale},
         {"hud_sensors_scale", &Config::hud_sensors_scale},
         {"hud_drift_scale", &Config::hud_drift_scale},
         {"hud_gforce_scale", &Config::hud_gforce_scale},
@@ -1011,12 +1007,6 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"hud_fuel_y",
      "; Custom Y position (% of screen height, 0..100) for Fuel Gauge, or auto.\n"
      "hud_fuel_y = auto"},
-    {"hud_preview_x",
-     "; Custom X position (% of screen width, 0..100) for Next-Gear RPM & Latency card, or auto.\n"
-     "hud_preview_x = auto"},
-    {"hud_preview_y",
-     "; Custom Y position (% of screen height, 0..100) for Next-Gear RPM & Latency card, or auto.\n"
-     "hud_preview_y = auto"},
     {"hud_sensors_x",
      "; Custom X position (% of screen width, 0..100) for Engine & Climate Sensors card, or auto.\n"
      "hud_sensors_x = auto"},
@@ -1065,9 +1055,6 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"hud_fuel_scale",
      "; Individual scale multiplier (0.50..2.50) for Fuel Gauge.\n"
      "hud_fuel_scale = 1.00"},
-    {"hud_preview_scale",
-     "; Individual scale multiplier (0.50..2.50) for Next-Gear RPM & Shift Preview.\n"
-     "hud_preview_scale = 1.00"},
     {"hud_sensors_scale",
      "; Individual scale multiplier (0.50..2.50) for Engine & Climate Sensors.\n"
      "hud_sensors_scale = 1.00"},
@@ -1135,9 +1122,6 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"hud_drift_telemetry",
      "; Show drift slide angle and active drift timer.\n"
      "hud_drift_telemetry = false"},
-    {"hud_shift_preview",
-     "; Show next-gear projected RPM preview and shift latency feedback.\n"
-     "hud_shift_preview = false"},
     {"hud_drag_timers",
      "; Show acceleration, sprint, quarter-mile, and braking timers.\n"
      "hud_drag_timers = false"},
@@ -1268,8 +1252,9 @@ constexpr IniTemplateEntry kIniTemplate[] = {
 // Explicitly retired keys pruned automatically from outdated NativeTransmission.ini files.
 // Unknown/custom user keys not listed here are never removed.
 constexpr std::string_view kDeprecatedIniKeys[] = {
-    "enabled",    "prompt_x",   "prompt_y",     "hud_widgets_x", "hud_widgets_y",
-    "hud_perf_x", "hud_perf_y", "burnout_mode", "start_manual",  "exhaust_pop_count",
+    "enabled",           "prompt_x",      "prompt_y",      "hud_widgets_x",     "hud_widgets_y",
+    "hud_perf_x",        "hud_perf_y",    "burnout_mode",  "start_manual",      "exhaust_pop_count",
+    "hud_shift_preview", "hud_preview_x", "hud_preview_y", "hud_preview_scale",
 };
 
 bool is_section_divider_comment(std::string_view trimmed) {

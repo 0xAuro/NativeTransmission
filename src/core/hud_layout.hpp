@@ -28,7 +28,6 @@ struct HudLayout {
     float s_badges = 1.0f;
     float s_boost = 1.0f;
     float s_fuel = 1.0f;
-    float s_preview = 1.0f;
     float s_sensors = 1.0f;
     float s_drift = 1.0f;
     float s_gforce = 1.0f;
@@ -42,7 +41,6 @@ struct HudLayout {
     HudRect telemetry_stack{};
     HudRect boost{};
     HudRect fuel{};
-    HudRect preview{};
     HudRect sensors{};
     HudRect drift{};
     HudRect gforce{};
@@ -92,7 +90,7 @@ inline constexpr ThemeCoreAspect hud_theme_core_aspect(HudTheme theme) noexcept 
 }
 
 inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool vis_boost, bool vis_fuel,
-                                    bool vis_preview, bool vis_sensors, bool vis_drift, bool vis_gforce, bool vis_drag,
+                                    bool vis_sensors, bool vis_drift, bool vis_gforce, bool vis_drag,
                                     bool vis_speed = true, bool vis_pedals = true) {
     HudLayout out{};
     const float safe_vw = std::max(640.0f, vw);
@@ -110,7 +108,6 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     out.s_badges = clamp_elem_scale(cfg.hud_badges_scale);
     out.s_boost = clamp_elem_scale(cfg.hud_boost_scale);
     out.s_fuel = clamp_elem_scale(cfg.hud_fuel_scale);
-    out.s_preview = clamp_elem_scale(cfg.hud_preview_scale);
     out.s_sensors = clamp_elem_scale(cfg.hud_sensors_scale);
     out.s_drift = clamp_elem_scale(cfg.hud_drift_scale);
     out.s_gforce = clamp_elem_scale(cfg.hud_gforce_scale);
@@ -173,8 +170,6 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     const float h_boost = 0.165f * ws * out.s_boost * unit;
     const float w_fuel = 0.84f * ws * out.s_fuel * unit;
     const float h_fuel = 0.165f * ws * out.s_fuel * unit;
-    const float w_preview = 0.84f * ws * out.s_preview * unit;
-    const float h_preview = 0.14f * ws * out.s_preview * unit;
     const float w_sensors = 0.84f * ws * out.s_sensors * unit;
     const float h_sensors = 0.25f * ws * out.s_sensors * unit;
     const float w_drift = 0.84f * ws * out.s_drift * unit;
@@ -187,7 +182,6 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
 
     const bool auto_boost = vis_boost && (cfg.hud_boost_x < 0.0f || cfg.hud_boost_y < 0.0f);
     const bool auto_fuel = vis_fuel && (cfg.hud_fuel_x < 0.0f || cfg.hud_fuel_y < 0.0f);
-    const bool auto_preview = vis_preview && (cfg.hud_preview_x < 0.0f || cfg.hud_preview_y < 0.0f);
     const bool auto_sensors = vis_sensors && (cfg.hud_sensors_x < 0.0f || cfg.hud_sensors_y < 0.0f);
     const bool auto_drift = vis_drift && (cfg.hud_drift_x < 0.0f || cfg.hud_drift_y < 0.0f);
     const bool auto_gforce = vis_gforce && (cfg.hud_gforce_x < 0.0f || cfg.hud_gforce_y < 0.0f);
@@ -201,7 +195,6 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     };
     if (auto_boost) add1(w_boost, h_boost);
     if (auto_fuel) add1(w_fuel, h_fuel);
-    if (auto_preview) add1(w_preview, h_preview);
     if (auto_sensors) add1(w_sensors, h_sensors);
     if (auto_drift) add1(w_drift, h_drift);
 
@@ -274,10 +267,6 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     out.fuel = place_hud_rect(safe_vw, safe_vh, cfg.hud_fuel_x, cfg.hud_fuel_y, col1_x, cur_y, w_fuel, h_fuel, pad);
     if (auto_fuel) cur_y += h_fuel + gap_v;
 
-    out.preview = place_hud_rect(safe_vw, safe_vh, cfg.hud_preview_x, cfg.hud_preview_y, col1_x, cur_y, w_preview,
-                                 h_preview, pad);
-    if (auto_preview) cur_y += h_preview + gap_v;
-
     out.sensors = place_hud_rect(safe_vw, safe_vh, cfg.hud_sensors_x, cfg.hud_sensors_y, col1_x, cur_y, w_sensors,
                                  h_sensors, pad);
     if (auto_sensors) cur_y += h_sensors + gap_v;
@@ -333,7 +322,6 @@ inline HudRect core_group_bounds(const HudLayout& lay, const Config& cfg) {
     const bool tel_auto = is_auto(cfg.hud_telemetry_x, cfg.hud_telemetry_y);
     if (tel_auto && is_auto(cfg.hud_boost_x, cfg.hud_boost_y)) include(lay.boost);
     if (tel_auto && is_auto(cfg.hud_fuel_x, cfg.hud_fuel_y)) include(lay.fuel);
-    if (tel_auto && is_auto(cfg.hud_preview_x, cfg.hud_preview_y)) include(lay.preview);
     if (tel_auto && is_auto(cfg.hud_sensors_x, cfg.hud_sensors_y)) include(lay.sensors);
     if (tel_auto && is_auto(cfg.hud_drift_x, cfg.hud_drift_y)) include(lay.drift);
     if (tel_auto && is_auto(cfg.hud_gforce_x, cfg.hud_gforce_y)) include(lay.gforce);

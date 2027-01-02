@@ -2006,9 +2006,6 @@ void VISE_CALL draw_pause_page(void* /*user*/, const vise_draw_api_v1* d) {
         else if (active_row == PauseRow::PosFuelMode || active_row == PauseRow::PosFuelX ||
                  active_row == PauseRow::PosFuelY || active_row == PauseRow::PosFuelScale)
             hl = HudLayoutHighlight::Fuel;
-        else if (active_row == PauseRow::PosPreviewMode || active_row == PauseRow::PosPreviewX ||
-                 active_row == PauseRow::PosPreviewY || active_row == PauseRow::PosPreviewScale)
-            hl = HudLayoutHighlight::Preview;
         else if (active_row == PauseRow::PosSensorsMode || active_row == PauseRow::PosSensorsX ||
                  active_row == PauseRow::PosSensorsY || active_row == PauseRow::PosSensorsScale)
             hl = HudLayoutHighlight::Sensors;

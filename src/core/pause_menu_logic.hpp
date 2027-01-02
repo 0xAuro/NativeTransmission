@@ -131,7 +131,6 @@ enum class PauseRow : std::size_t {
     HudPedalBars,
     HudGforceGlobe,
     HudDriftTelemetry,
-    HudShiftPreview,
     HudDragTimers,
     HudEditPositions,
 
@@ -170,10 +169,6 @@ enum class PauseRow : std::size_t {
     PosFuelX,
     PosFuelY,
     PosFuelScale,
-    PosPreviewMode,
-    PosPreviewX,
-    PosPreviewY,
-    PosPreviewScale,
     PosSensorsMode,
     PosSensorsX,
     PosSensorsY,

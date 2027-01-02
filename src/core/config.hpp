@@ -168,7 +168,6 @@ struct Config {
     bool hud_pedal_bars = false;             // live throttle, brake & clutch input bars
     bool hud_gforce_globe = false;           // 2D lateral/longitudinal G-force meter
     bool hud_drift_telemetry = false;        // drift slide angle (deg) & active drift timer
-    bool hud_shift_preview = false;          // next-gear projected RPM & shift latency ms
     bool hud_drag_timers = false;            // 0-60, 0-100, 60-130, 1/4-mile & braking timers
 
     InputMode input = InputMode::Auto;    // auto (gamepad + keyboard), gamepad, or keyboard
@@ -207,8 +206,6 @@ struct Config {
     float hud_boost_y = -1.0f;
     float hud_fuel_x = -1.0f;
     float hud_fuel_y = -1.0f;
-    float hud_preview_x = -1.0f;
-    float hud_preview_y = -1.0f;
     float hud_sensors_x = -1.0f;
     float hud_sensors_y = -1.0f;
     float hud_drift_x = -1.0f;
@@ -226,7 +223,6 @@ struct Config {
     float hud_badges_scale = 1.20f;
     float hud_boost_scale = 1.0f;
     float hud_fuel_scale = 1.0f;
-    float hud_preview_scale = 1.0f;
     float hud_sensors_scale = 1.0f;
     float hud_drift_scale = 1.0f;
     float hud_gforce_scale = 1.10f;

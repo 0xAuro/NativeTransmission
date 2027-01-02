@@ -234,7 +234,6 @@ hud_shift_light = false
 hud_pedal_bars = false
 hud_gforce_globe = false
 hud_drift_telemetry = false
-hud_shift_preview = false
 hud_drag_timers = false
 
 ; Per-component HUD positions (% of screen 0..100, or "auto" for automatic layout).
@@ -255,8 +254,6 @@ hud_boost_x = auto
 hud_boost_y = auto
 hud_fuel_x = auto
 hud_fuel_y = auto
-hud_preview_x = auto
-hud_preview_y = auto
 hud_sensors_x = auto
 hud_sensors_y = auto
 hud_drift_x = auto
@@ -275,7 +272,6 @@ hud_pedals_scale = 1.10
 hud_badges_scale = 1.20
 hud_boost_scale = 1.00
 hud_fuel_scale = 1.00
-hud_preview_scale = 1.00
 hud_sensors_scale = 1.00
 hud_drift_scale = 1.00
 hud_gforce_scale = 1.10
