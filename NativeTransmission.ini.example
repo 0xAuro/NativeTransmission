@@ -20,7 +20,7 @@
 ; Startup transmission mode: native_auto, real_auto (PRND), or manual.
 start_mode = native_auto
 
-; 3-step transmission toggle: Native Auto -> Real Auto (PRND) -> Manual.
+; 3-step transmission toggle: Native Auto, Real Auto (PRND), and Manual.
 real_auto_mode = true
 
 ; Gear selected when entering Manual or Real Auto: first, neutral, park, or sport (falls back to 1st/Drive if Sport mode is off).
@@ -164,12 +164,12 @@ power_slide_protection = false
 
 ; Automatically return the clutch button (LB) to the game when armed in a vehicle.
 auto_clutch_when_armed = true
-; Automatically switch Manual -> Native Auto while a weapon is equipped in a vehicle,
+; Automatically switch from Manual to Native Auto while a weapon is equipped in a vehicle,
 ; and restore Manual when holstered (frees RB/LB for drive-by shooting).
 auto_switch_weapon_manual = false
 
-; Automatically switch Manual -> Native Auto while using the phone or on a call,
-; and restore Manual cleanly when the phone closes.
+; Automatically switch from Manual to Native Auto while using the phone or on a call,
+; and restore Manual when the phone closes.
 auto_switch_phone_manual = true
 
 ; Opt-in: stall the engine when lugging to a stop in 2nd+ gear without clutch.
@@ -238,7 +238,7 @@ hud_drift_telemetry = false
 hud_drag_timers = false
 
 ; Per-component HUD positions (% of screen 0..100, or "auto" for automatic layout).
-; Tune live with a 12-element preview via Pause Menu -> Native Transmission -> HUD & Gauges -> Positions.
+; Tune live with a 12-element preview in Pause Menu under VISE Plugins, Native Transmission, HUD Layout.
 hud_speed_x = auto
 hud_speed_y = auto
 hud_speed_unit_x = auto

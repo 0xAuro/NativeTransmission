@@ -7,7 +7,7 @@
   and controller layout) from Manual-6 and its SPEC.md (reference commit `b81bb192aa336523c74605e4d77ef92b6b6534c8`).
   Manual-6 in turn credits VIctory for its hook code, and the dial gauge follows Manual-6's `extras/larp-gauge`.
 - **NativeTransmission** by **0xAuro**: https://github.com/0xAuro/NativeTransmission (GPL-3.0-or-later).
-  Auto-detecting controller/keyboard input (`input = auto`), true manual reverse shifting (`1st <-> R`) with dedicated
+  Auto-detecting controller and keyboard input (`input = auto`), true manual reverse shifting (1st to Reverse) with dedicated
   accelerator/brake pedal routing, native stopped brake hold & brake lights, persistent reverse lights, 3-phase gauge
   toggle (Full / Gear-only / Off), NativeFirstPerson camera-prompt coexistence, and startup mod/VISE update alerts.
 - **VISE** (VI Script Extender) by **letilav0**: https://github.com/letilav0/VISE (MIT). Plugin host, hooks,

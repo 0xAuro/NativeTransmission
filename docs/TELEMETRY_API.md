@@ -1,17 +1,17 @@
-# NativeTransmission External Telemetry C API
+# NativeTransmission external telemetry C API
 
-NativeTransmission exports two lock-free, zero-dependency C functions from `NativeTransmission.asi` so companion mods and custom HUDs (such as DriveLab or Drive HUD) can display live gear, drive mode, and active assist alerts without linking against NativeTransmission.
+NativeTransmission exports two lock-free, zero-dependency C functions from `NativeTransmission.asi`. Companion mods and custom HUDs such as DriveLab can read live gear, drive mode, and active assist alerts without linking against NativeTransmission.
 
-Both exports are safe to call from any thread (including overlay render threads).
+Both exports are safe to call from any thread, including overlay render threads.
 
-## 1. Current Driver Gear (`NativeTransmission_GetDriverGear`)
+## 1. Current driver gear (`NativeTransmission_GetDriverGear`)
 
 ```cpp
 using NtGetDriverGearFn = int32_t(__cdecl*)();
 // Returns: -2 = Park, -1 = Reverse, 0 = Neutral, 1..N = forward gear, INT32_MIN = not driving.
 ```
 
-## 2. Full Assist & Drivetrain Telemetry (`NativeTransmission_GetTelemetryV1`)
+## 2. Full assist and drivetrain telemetry (`NativeTransmission_GetTelemetryV1`)
 
 ```cpp
 #include <cstdint>
@@ -57,7 +57,7 @@ struct NtTelemetryV1 {
 using NtGetTelemetryV1Fn = int32_t(__cdecl*)(NtTelemetryV1* out);
 ```
 
-### Example Lookup
+### Example lookup
 
 ```cpp
 HMODULE nt = GetModuleHandleW(L"NativeTransmission.asi");
