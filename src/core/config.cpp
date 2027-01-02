@@ -1045,7 +1045,7 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "hud_shift_light_scale = 1.10"},
     {"hud_pedals_scale",
      "; Individual scale multiplier (0.50..2.50) for Live Pedal Bars.\n"
-     "hud_pedals_scale = 1.10"},
+     "hud_pedals_scale = 1.30"},
     {"hud_badges_scale",
      "; Individual scale multiplier (0.50..2.50) for Status Badge Strip.\n"
      "hud_badges_scale = 1.20"},

@@ -269,6 +269,27 @@ TEST_CASE("hud_layout scales and places status badge strip independently") {
     CHECK(compact_core_only.boost.x < compact_no_pedals.boost.x);
     CHECK(compact_core_only.boost.x > compact_core_only.core.x + compact_core_only.core.w);
 
+    // Default Pedal Bars scale is 1.30x (crisp C/B/G font rendering) and never overlaps Core, Speed,
+    // Speed Unit, Shift Light, Status Badges, or Telemetry Stack across all 10 HUD designs.
+    CHECK(base_cfg.hud_pedals_scale == doctest::Approx(1.30f));
+    const auto rects_overlap = [](const HudRect& a, const HudRect& b) {
+        return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    };
+    const HudTheme all_themes[] = {HudTheme::Classic, HudTheme::Modern, HudTheme::Minimal, HudTheme::Sport,
+                                   HudTheme::Retro,   HudTheme::Tach,   HudTheme::Cyber,   HudTheme::Horizon,
+                                   HudTheme::Rally,   HudTheme::Ring};
+    for (HudTheme theme : all_themes) {
+        Config tc;
+        tc.hud_theme = theme;
+        const HudLayout tl = compute_hud_layout(1920.0f, 1080.0f, tc, true, true, true, true, true, true);
+        CHECK_FALSE(rects_overlap(tl.pedals, tl.core));
+        CHECK_FALSE(rects_overlap(tl.pedals, tl.speed));
+        CHECK_FALSE(rects_overlap(tl.pedals, tl.speed_unit));
+        CHECK_FALSE(rects_overlap(tl.pedals, tl.shift_light));
+        CHECK_FALSE(rects_overlap(tl.pedals, tl.badges));
+        CHECK_FALSE(rects_overlap(tl.pedals, tl.telemetry_stack));
+    }
+
     // Color & font helpers
     const HudRgb match_cyan = hud_badge_rgb(0u, 2u);
     const HudRgb direct_cyan = hud_color_rgb(2u);

@@ -219,7 +219,7 @@ struct Config {
     float hud_speed_scale = 1.0f;
     float hud_speed_unit_scale = 1.45f;
     float hud_shift_light_scale = 1.10f;
-    float hud_pedals_scale = 1.10f;
+    float hud_pedals_scale = 1.30f;
     float hud_badges_scale = 1.20f;
     float hud_boost_scale = 1.0f;
     float hud_fuel_scale = 1.0f;

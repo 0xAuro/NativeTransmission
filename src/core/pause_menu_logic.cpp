@@ -892,7 +892,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::PosPedalsScale,
      {"Pedal Bars Size", "PEDAL BARS SIZE",
       "Independently scales the live throttle, brake, and clutch bars (0.50x to 2.50x).",
-      "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
+      "Default 1.30x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
     {PauseRow::PosBadgesScale,
      {"Status Badges Size", "STATUS BADGE STRIP SIZE",
       "Independently scales the active assist and status badge strip (0.50x to 2.50x).",
