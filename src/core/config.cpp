@@ -786,7 +786,7 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Startup transmission mode: native_auto, real_auto (PRND), or manual.\n"
      "start_mode = native_auto"},
     {"real_auto_mode",
-     "; 3-step transmission toggle: Native Auto -> Real Auto (PRND) -> Manual.\n"
+     "; 3-step transmission toggle: Native Auto, Real Auto (PRND), and Manual.\n"
      "real_auto_mode = true"},
     {"auto_downshift_first",
      "; Automatically downshift back to 1st gear when braking to a sudden stop in manual.\n"
@@ -1163,12 +1163,12 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Automatically return the clutch button (LB) to the game when armed in a vehicle.\n"
      "auto_clutch_when_armed = true"},
     {"auto_switch_weapon_manual",
-     "; Automatically switch Manual -> Native Auto while a weapon is equipped in a vehicle,\n"
+     "; Automatically switch from Manual to Native Auto while a weapon is equipped in a vehicle,\n"
      "; and restore Manual when holstered (frees RB/LB for drive-by shooting).\n"
      "auto_switch_weapon_manual = false"},
     {"auto_switch_phone_manual",
-     "; Automatically switch Manual -> Native Auto while using the phone or on a call,\n"
-     "; and restore Manual cleanly when the phone closes.\n"
+     "; Automatically switch from Manual to Native Auto while using the phone or on a call,\n"
+     "; and restore Manual when the phone closes.\n"
      "auto_switch_phone_manual = true"},
     {"stall_engine",
      "; Opt-in: stall the engine when lugging to a stop in 2nd+ gear without clutch.\n"

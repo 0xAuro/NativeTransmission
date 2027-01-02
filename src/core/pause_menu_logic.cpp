@@ -329,7 +329,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Switch modes anytime with Shift Up + Shift Down (or keyboard toggle).", "MODE & STARTUP", false, false, true}},
     {PauseRow::RealAutoMode,
      {"3-Mode Cycle (Real Auto)", "3-MODE CYCLE (PRND REAL AUTO)",
-      "Cycles through 3 modes: Native Auto -> Real Auto (PRND) -> Manual.",
+      "Cycles through 3 modes: Native Auto, Real Auto (PRND), and Manual.",
       "In Real Auto, tap shifts R/N/D, hold Shift Down while stopped for Park (P), and LT only brakes.", "", false,
       true, false}},
     {PauseRow::StartGear,
@@ -591,9 +591,8 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Phone use, carjacking, and grapples are also automatically protected.", "COMBAT & REALISM", false, true, false}},
     {PauseRow::AutoSwitchWeaponManual,
      {"Auto-Switch on Weapon", "AUTO-SWITCH TO AUTO WHEN ARMED",
-      "Temporarily switches Manual -> Native Auto while a weapon is equipped in a vehicle.",
-      "Restores Manual automatically when you holster so drive-by shooting stays conflict-free.", "", false, true,
-      false}},
+      "Temporarily switches from Manual to Native Auto while a weapon is equipped in a vehicle.",
+      "Restores Manual when you holster so drive-by shooting has no button conflicts.", "", false, true, false}},
     {PauseRow::AutoSwitchPhoneManual,
      {"Auto-Switch on Phone", "AUTO-SWITCH TO AUTO ON PHONE",
       "Temporarily switches Manual to Native Auto while using the phone or on a call.",
@@ -637,7 +636,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Hold D-Pad Down + B (or 0 on keyboard) to cycle anytime.", "", false, false, true}},
     {PauseRow::HudThemeRow,
      {"HUD Design", "HUD VISUAL DESIGN",
-      "10 cohesive styles: Tach, Classic, Modern, Minimal, Sport, Retro, Cyber, Horizon, Rally, Ring.",
+      "10 styles: Tach, Classic, Modern, Minimal, Sport, Retro, Cyber, Horizon, Rally, Ring.",
       "Matches both the main dial and every telemetry widget in real time.", "APPEARANCE", false, false, true}},
     {PauseRow::HudAccentColorRow,
      {"Accent Color", "HUD ACCENT COLOR",
@@ -927,7 +926,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
 
     // ---- TAB 4: CONTROLS & SYSTEM ----
     {PauseRow::InputModeRow,
-     {"Input Mode", "INPUT MODE", "Auto: both controller and keyboard work seamlessly together.",
+     {"Input Mode", "INPUT MODE", "Auto lets controller and keyboard work together at the same time.",
       "Choose Gamepad or Keyboard to restrict shifting to one device.", "CONTROLS", false, false, true}},
     {PauseRow::PadShiftUp,
      {"Shift Up (Pad)", "GAMEPAD SHIFT UP",
@@ -944,7 +943,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "While held, all shift/clutch buttons pass through to normal game actions.",
       "Also reveals the Gauge Cycle prompt when held inside a vehicle.", "", false, false, true}},
     {PauseRow::PadGaugeToggle,
-     {"Gauge Cycle (B)", "GAMEPAD GAUGE CYCLE (B)", "Hold Hands-Off and press B in a car to cycle Full -> Gear -> Off.",
+     {"Gauge Cycle (B)", "GAMEPAD GAUGE CYCLE (B)", "Hold Hands-Off and press B in a car to cycle Full, Gear, and Off.",
       "Set to Off to disable controller gauge cycling.", "", false, true, false}},
     {PauseRow::PadHandsOffModeSwitch,
      {"Hands-Off Mode Switch", "HANDS-OFF MODE SWITCH (OFF / A / R3)",
@@ -3148,12 +3147,12 @@ namespace {
 
 void apply_real_auto_desc(const Config& cfg, bool is_pad, PauseRowDesc& out) {
     if (is_pad) {
-        out.desc1 = "Press {shift_up} + {shift_down} to cycle: Native Auto -> Real Auto (PRND) -> Manual.";
+        out.desc1 = "Press {shift_up} + {shift_down} to cycle Native Auto, Real Auto (PRND), and Manual.";
         out.desc2 = "Tap {shift_up} / {shift_down} for R/N/D, hold {shift_down} stopped for Park, {brake} brakes.";
         return;
     }
-    out.desc1 = cfg.keys.toggle != 0 ? "Press {key_toggle} to cycle: Native Auto -> Real Auto (PRND) -> Manual."
-                                     : "Cycles Native Auto -> Real Auto (PRND) -> Manual (bind toggle in Controls).";
+    out.desc1 = cfg.keys.toggle != 0 ? "Press {key_toggle} to cycle Native Auto, Real Auto (PRND), and Manual."
+                                     : "Cycles Native Auto, Real Auto (PRND), and Manual (bind toggle in Controls).";
     out.desc2 = cfg.keys.park != 0
                     ? "Tap {key_up} / {key_down} for R/N/D, {key_park} (or hold {key_down}) for Park, {brake} brakes."
                     : "Tap {key_up} / {key_down} for R/N/D, hold {key_down} stopped for Park, {brake} brakes.";
@@ -3315,7 +3314,7 @@ bool apply_binding_desc(const Config& cfg, PauseRow row, bool is_pad, PauseRowDe
             out.desc2 = "Use {dpad_lr} to rebind live. Also toggles Plane Throttle Hold if enabled.";
             return true;
         case PauseRow::KeyGauge:
-            out.desc1 = cfg.keys.gauge != 0 ? "Press {key_gauge} in a car to cycle the HUD gauge: Full -> Gear -> Off."
+            out.desc1 = cfg.keys.gauge != 0 ? "Press {key_gauge} in a car to cycle the HUD gauge: Full, Gear, and Off."
                                             : "Keyboard gauge key is Off. Use {dpad_lr} to assign a key.";
             out.desc2 = "Use {dpad_lr} to rebind live. Applies immediately.";
             return true;
