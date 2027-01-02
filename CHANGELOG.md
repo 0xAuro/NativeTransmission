@@ -5,6 +5,47 @@ All notable changes to NativeTransmission will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0](https://github.com/0xAuro/NativeTransmission/compare/v0.9.1...v0.10.0) (2027-01-02)
+
+
+### Features
+
+* add a customizable Status Badge Strip (Text or Pills for ABS, ABS-CBC, TCS, ESC, PSP, LAUNCH, LC READY, BRK HOT, and BRK FADE) plus smart HUD compaction and collective Telemetry Stack movement in HUD Layout ([3a5bdbb](https://github.com/0xAuro/NativeTransmission/commit/3a5bdbb545446ec14649af45f641752cc4028821))
+* add a Sport (S) option to Start Gear so Real Auto can start directly in Sport mode ([26ecca5](https://github.com/0xAuro/NativeTransmission/commit/26ecca57c54c05c40fc3831b44288cf39d20aab1))
+* add an open exhaust valves option for Manual mode matching Sport mode volume ([ee3afe5](https://github.com/0xAuro/NativeTransmission/commit/ee3afe57f77c376bd5a2b76cc54cc6de86cc1547))
+* add Auto-Switch on Phone for Manual mode and let non-conflicting keyboard and back-paddle shift keys work on calls ([c7ee03b](https://github.com/0xAuro/NativeTransmission/commit/c7ee03b8e2099f046239a450426de0e49b71fb4b))
+* add independent position and size controls for the Minimal (Gear-Only) gauge plus a minimap safe-zone outline in HUD Layout previews ([fb63623](https://github.com/0xAuro/NativeTransmission/commit/fb63623dbf7573d99a0113ed2c8e6773183d919d))
+* add Neutral gear between Reverse and 1st in Manual mode for free-revving and coasting ([54ef24e](https://github.com/0xAuro/NativeTransmission/commit/54ef24e918fd94bf63a32ac68c029509ab26ad22))
+* add opt-in Brake Heat and Brake Fade (Carbon Ceramic, Cast Iron, Heavy Heat Soak) driving the glowing disc rotors with per-vehicle brake bias, trigger judder, and faster cooling in cold air, rain, wet roads, and shallow water crossings ([dcde760](https://github.com/0xAuro/NativeTransmission/commit/dcde76048bdb052deda86d9df4bfe9a8cafdc53c))
+* add optional progressive rev-limiter controller vibration scaled per car and gear to the optimal shift point ([7c22dda](https://github.com/0xAuro/NativeTransmission/commit/7c22dda1cdbaff0c6f8d30f57a6cd49602fbb77a))
+* add per-wheel Anti-Lock Brakes (ABS) with Cornering Brake Control (Off, Sport, and Full) for cars, trucks, and motorbikes ([8ba4129](https://github.com/0xAuro/NativeTransmission/commit/8ba4129cc74e80c130a85ee26ce0087c22a1b6f2))
+* allow clutch dumping and neutral drops in Manual mode for aggressive launches and drift clutch-kicks without engine bog ([71596fd](https://github.com/0xAuro/NativeTransmission/commit/71596fd5bbd1d73aa93afacf38a4a5a734033013))
+* automatically detect DriveLab at runtime, hiding and deferring Tyre Heat, Rear-Wheel Steering, Look-Ahead Drift Assist, and tire-slip trigger rumble to DriveLab while keeping Brake Fade trigger feedback and all transmission features active ([7630c24](https://github.com/0xAuro/NativeTransmission/commit/7630c24ea4344d18d2d67580af5992ca2a7cea01))
+* expand Engine and Climate Sensors with live HP and lb-ft or BHP and Nm output, peak brake rotor temperature, engine health percentage, and tire slip percentage ([6ccd7a0](https://github.com/0xAuro/NativeTransmission/commit/6ccd7a0d07a1cfc0923683a7ddd26584db20ed38))
+* overhaul the HUD with 10 gauge designs (Tach, Classic, Modern, Minimal, Sport, Retro, Cyber, Horizon, Rally, and Ring), 5 fonts, custom colors, matching telemetry widget chrome with custom icons, and sharper text at every scale ([3a5bdbb](https://github.com/0xAuro/NativeTransmission/commit/3a5bdbb545446ec14649af45f641752cc4028821))
+* ramp the Shift Light LED bar smoothly from idle through the full rev range and flash red at the optimal shift point ([6ccd7a0](https://github.com/0xAuro/NativeTransmission/commit/6ccd7a0d07a1cfc0923683a7ddd26584db20ed38))
+* remove bundled Real-World Vehicle Tunes in favor of DriveLab (install DriveLab alongside NativeTransmission for per-vehicle real-world tunes) ([7630c24](https://github.com/0xAuro/NativeTransmission/commit/7630c24ea4344d18d2d67580af5992ca2a7cea01))
+* replace brake-pedal engine braking with driven-wheel physics deceleration (Off, Subtle, Realistic, and Strong) plus a toggle for Real Auto Drive (D) ([be8fcdc](https://github.com/0xAuro/NativeTransmission/commit/be8fcdcecf89d09ab3159fcb1f8cfa860f5d0302))
+* share live gear and assist alerts with companion HUD mods ([3a5bdbb](https://github.com/0xAuro/NativeTransmission/commit/3a5bdbb545446ec14649af45f641752cc4028821))
+
+
+### Bug Fixes
+
+* allow third-party HUD mods to display 1st and 2nd gear properly in Manual mode ([cfa6eb5](https://github.com/0xAuro/NativeTransmission/commit/cfa6eb5a8109e7b38a13f9d5a2e6a75ba4871498))
+* automatically repair broken gear ratios on vehicles whose transmission upgrades leave an earlier gear longer than later gears ([6ccd7a0](https://github.com/0xAuro/NativeTransmission/commit/6ccd7a0d07a1cfc0923683a7ddd26584db20ed38))
+* correct G-Force meter inertia direction and uncap live G readings above 2.0 G ([6ccd7a0](https://github.com/0xAuro/NativeTransmission/commit/6ccd7a0d07a1cfc0923683a7ddd26584db20ed38))
+* keep brake lights lit steadily instead of flickering when holding the brake and lightly feathering throttle while inching forward ([71596fd](https://github.com/0xAuro/NativeTransmission/commit/71596fd5bbd1d73aa93afacf38a4a5a734033013))
+* keep reverse lights solidly lit while in Reverse gear (even while braking or creeping) and stop brake-light blips when shifting out of Neutral in Real Auto ([99ca273](https://github.com/0xAuro/NativeTransmission/commit/99ca273cf4bb62ead08edd3ffdb7ad72bc39c5d3))
+* keep turbo boost spooled during Launch Control staging for full-power launches ([6ea3a64](https://github.com/0xAuro/NativeTransmission/commit/6ea3a64c3a46c9523a486ba53603ca04b2a7c211))
+* limit engine wear strictly to sustained rev-limiter, rev-bomb, bad downshift, or moving-reverse abuse so normal manual shifting causes zero wear ([6ccd7a0](https://github.com/0xAuro/NativeTransmission/commit/6ccd7a0d07a1cfc0923683a7ddd26584db20ed38))
+* prevent Hard and Soft rev limiters from cutting power early on bumps or Sport pulls ([6ea3a64](https://github.com/0xAuro/NativeTransmission/commit/6ea3a64c3a46c9523a486ba53603ca04b2a7c211))
+* prevent manual upshifts from cutting off active NOS or triggering the vehicle horn ([8bfdc40](https://github.com/0xAuro/NativeTransmission/commit/8bfdc4011f2ad053674581ec18618f5a8a4bb316))
+* prevent Power-Slide Protection from unlocking manual gear selection during spinouts on grass or dirt ([be8fcdc](https://github.com/0xAuro/NativeTransmission/commit/be8fcdcecf89d09ab3159fcb1f8cfa860f5d0302))
+* prioritize NPC and passenger dialogue prompts (Greet/Provoke on A/X/B/Y) over overlapping shift buttons when holding D-Pad Up in Manual and Real Auto modes ([e58317c](https://github.com/0xAuro/NativeTransmission/commit/e58317c7d036d787977f539819c366ea29fce032))
+* restore Trigger Grip Feedback vibration for tire slip, TCS, and ABS on standard controllers ([7c22dda](https://github.com/0xAuro/NativeTransmission/commit/7c22dda1cdbaff0c6f8d30f57a6cd49602fbb77a))
+* smooth Sport traction control launch fade-in so hard launches never suddenly bog ([6ea3a64](https://github.com/0xAuro/NativeTransmission/commit/6ea3a64c3a46c9523a486ba53603ca04b2a7c211))
+* stop controller trigger and grip vibration immediately when pausing the game, opening menus, or losing window focus ([347beaa](https://github.com/0xAuro/NativeTransmission/commit/347beaa9458984f2041f4d6b9167f14bb5f4d1ed))
+
 ## [0.9.1](https://github.com/0xAuro/NativeTransmission/compare/v0.9.0...v0.9.1) (2026-12-31)
 
 
