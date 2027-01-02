@@ -471,11 +471,12 @@ std::optional<ToastSlot> g_vise_toast;
 std::optional<ToastSlot> g_feature_toast;
 vise_handle_t g_toast_hud{};
 
-std::vector<std::filesystem::path> vise_manifest_candidates(const std::wstring& ini_path) {
+std::vector<std::filesystem::path> vise_manifest_candidates(const std::wstring& ini_path,
+                                                            const ViseHostInfoSnapshot* host_info) {
     namespace fs = std::filesystem;
     const fs::path plugin_dir = ini_path.empty() ? fs::path{} : fs::path(ini_path).parent_path();
     std::vector<fs::path> out;
-    for (const auto& root : vise_root_candidates(plugin_dir)) {
+    for (const auto& root : vise_root_candidates(plugin_dir, host_info)) {
         out.push_back(root / L"vise-bundle.json");
     }
     return out;
@@ -816,12 +817,18 @@ void update_check_start(const vise_host_api_v1* host, bool overlay_draw, const s
     }
 
     if (c.warn_outdated_vise) {
+        const auto host_info = query_vise_host_info(host);
         std::optional<std::string> installed;
-        for (const auto& p : vise_manifest_candidates(ini_path)) {
-            if (const auto text = read_text_file(p.wstring())) {
-                if (auto v = extract_json_string(*text, "version")) {
-                    installed = std::move(*v);
-                    break;
+        if (host_info && !host_info->version.empty() && parse_semver(host_info->version).has_value()) {
+            installed = host_info->version;
+        }
+        if (!installed) {
+            for (const auto& p : vise_manifest_candidates(ini_path, host_info ? &*host_info : nullptr)) {
+                if (const auto text = read_text_file(p.wstring())) {
+                    if (auto v = extract_json_string(*text, "version")) {
+                        installed = std::move(*v);
+                        break;
+                    }
                 }
             }
         }

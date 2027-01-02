@@ -1,7 +1,10 @@
 #include <doctest/doctest.h>
 
+#include <array>
 #include <limits>
 
+#include "core/game_facts.hpp"
+#include "core/hook_match.hpp"
 #include "core/update_compat.hpp"
 
 using namespace mt;
@@ -108,8 +111,89 @@ TEST_CASE("toast board clamps poisoned heights and expires future-skewed timesta
     CHECK(b.high_prio_wait_until_ms == 0u);
 }
 
-TEST_CASE("fallback VISE compatibility pin targets v1.2.0 while keeping min 0.9.10") {
+TEST_CASE("fallback VISE compatibility pin targets v1.3.0 while keeping min 0.9.10") {
     const auto [min_v, rec_v] = parse_vise_compat_json("{}");
     CHECK(min_v == "0.9.10");
-    CHECK(rec_v == "1.2.0");
+    CHECK(rec_v == "1.3.0");
+}
+
+TEST_CASE("match_prologue_or_detour accepts exact stock bytes and chained external detours") {
+    constexpr std::array<std::uint8_t, 32> kTorqueStock = {
+        0x48, 0x83, 0xec, 0x58, 0xc5, 0xf8, 0x29, 0x74, 0x24, 0x40, 0xc5, 0xfa, 0x10, 0x99, 0xc4, 0x00,
+        0x00, 0x00, 0xc5, 0xfa, 0x10, 0x81, 0xbc, 0x00, 0x00, 0x00, 0xc5, 0xfa, 0x10, 0xa1, 0xc0, 0x00,
+    };
+    CHECK(match_prologue_or_detour(kTorqueStock, kTorqueStock, 10u, 18u) == PrologueMatch::Exact);
+
+    // 5-byte E9 near jump leaving stolen tail untouched (MinHook style)
+    auto e9_raw = kTorqueStock;
+    e9_raw[0] = 0xE9u;
+    e9_raw[1] = 0x11u;
+    e9_raw[2] = 0x22u;
+    e9_raw[3] = 0x33u;
+    e9_raw[4] = 0x00u;
+    CHECK(match_prologue_or_detour(e9_raw, kTorqueStock, 10u, 18u) == PrologueMatch::ChainedDetour);
+
+    // 5-byte E9 near jump with NOP-padded remainder (SafetyHook style)
+    auto e9_nop = e9_raw;
+    for (std::size_t i = 5u; i < 10u; ++i) e9_nop[i] = 0x90u;
+    CHECK(match_prologue_or_detour(e9_nop, kTorqueStock, 10u, 18u) == PrologueMatch::ChainedDetour);
+
+    // 14-byte FF 25 [rip+0] <u64> with NOP pad to instruction boundary at 18
+    auto abs_jmp = kTorqueStock;
+    abs_jmp[0] = 0xFFu;
+    abs_jmp[1] = 0x25u;
+    abs_jmp[2] = 0u;
+    abs_jmp[3] = 0u;
+    abs_jmp[4] = 0u;
+    abs_jmp[5] = 0u;
+    const std::uint64_t dst = 0x00007FF712340000ull;
+    std::memcpy(abs_jmp.data() + 6u, &dst, sizeof(dst));
+    for (std::size_t i = 14u; i < 18u; ++i) abs_jmp[i] = 0x90u;
+    CHECK(match_prologue_or_detour(abs_jmp, kTorqueStock, 10u, 18u) == PrologueMatch::ChainedDetour);
+
+    // 12-byte 48 B8 <u64> FF E0 on 25-byte exhaust volume prologue (boundary at 12)
+    constexpr std::array<std::uint8_t, 25> kVolStock = {
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48,
+        0x81, 0xec, 0xf8, 0x00, 0x00, 0x00, 0xc5, 0x78, 0x29, 0xbc, 0x24, 0xe0,
+    };
+    auto mov_jmp = kVolStock;
+    mov_jmp[0] = 0x48u;
+    mov_jmp[1] = 0xB8u;
+    std::memcpy(mov_jmp.data() + 2u, &dst, sizeof(dst));
+    mov_jmp[10] = 0xFFu;
+    mov_jmp[11] = 0xE0u;
+    CHECK(match_prologue_or_detour(mov_jmp, kVolStock, 6u, 19u, 12u) == PrologueMatch::ChainedDetour);
+
+    // Corrupted trailing stock byte must be rejected
+    auto bad_tail = e9_nop;
+    bad_tail[20] ^= 0xFFu;
+    CHECK(match_prologue_or_detour(bad_tail, kTorqueStock, 10u, 18u) == PrologueMatch::Mismatch);
+
+    // Non-canonical jump destination must be rejected
+    auto bad_dst = abs_jmp;
+    const std::uint64_t zero = 0ull;
+    std::memcpy(bad_dst.data() + 6u, &zero, sizeof(zero));
+    CHECK(match_prologue_or_detour(bad_dst, kTorqueStock, 10u, 18u) == PrologueMatch::Mismatch);
+}
+
+TEST_CASE("is_canonical_gearbox_detour validates E9 and FF 25 detours while rejecting garbage") {
+    std::array<std::uint8_t, 14> e9_nop = {
+        0xE9, 0x10, 0x20, 0x30, 0x00, 0x90, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81,
+    };
+    CHECK(is_canonical_gearbox_detour(e9_nop, game::kGearboxUpdatePrologue));
+
+    // Wrong byte at [6..8) after E9 must be rejected
+    auto e9_bad = e9_nop;
+    e9_bad[6] = 0x00u;
+    CHECK_FALSE(is_canonical_gearbox_detour(e9_bad, game::kGearboxUpdatePrologue));
+
+    // Canonical 14-byte FF 25 [rip+0] <u64>
+    std::array<std::uint8_t, 14> ff25 = {0xFF, 0x25, 0, 0, 0, 0};
+    const std::uint64_t dst = 0x00007FF744550000ull;
+    std::memcpy(ff25.data() + 6u, &dst, sizeof(dst));
+    CHECK(is_canonical_gearbox_detour(ff25, game::kGearboxUpdatePrologue));
+
+    // Arbitrary unrelated prologue must be rejected
+    std::array<std::uint8_t, 14> unrelated = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0, 0, 0, 0};
+    CHECK_FALSE(is_canonical_gearbox_detour(unrelated, game::kGearboxUpdatePrologue));
 }
