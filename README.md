@@ -27,6 +27,14 @@
 
 </div>
 
+<p align="center">
+  <strong>English</strong> | <a href="docs/i18n/README.fr.md">Français</a> | <a href="docs/i18n/README.de.md">Deutsch</a> | <a href="docs/i18n/README.it.md">Italiano</a> | <a href="docs/i18n/README.es.md">Español</a> | <a href="docs/i18n/README.pt.md">Português</a> | <a href="docs/i18n/README.pl.md">Polski</a> | <a href="docs/i18n/README.ru.md">Русский</a> | <a href="docs/i18n/README.ko.md">한국어</a> | <a href="docs/i18n/README.ja.md">日本語</a> | <a href="docs/i18n/README.zh.md">简体中文</a> | <a href="docs/i18n/README.zh-tw.md">繁體中文</a> | <a href="docs/i18n/README.tr.md">Türkçe</a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> &nbsp;&middot;&nbsp; <a href="#controls">Controls</a> &nbsp;&middot;&nbsp; <a href="#features">Features</a> &nbsp;&middot;&nbsp; <a href="#in-game-settings">In-game settings</a> &nbsp;&middot;&nbsp; <a href="#build-from-source">Build from source</a> &nbsp;&middot;&nbsp; <a href="#credits">Credits</a>
+</p>
+
 ## Install
 
 Requires Windows 10 or 11 x64, supported title build `1.0.2.1`, and [VISE](https://github.com/letilav0/VISE) `v1.2.0+` (ABI 1.10 or newer).
@@ -252,6 +260,7 @@ All options live in 7 Pause Menu tabs under VISE Plugins, Native Transmission. C
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
+<a id="build-from-source"></a>
 ## Build from source ![Static Badge](https://img.shields.io/badge/Devs-o?color=purple)
 
 Requires Visual Studio 2022 or newer (MSVC C++20) and CMake 3.24 or newer:
