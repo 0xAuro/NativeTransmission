@@ -26,8 +26,19 @@ struct BrakeHeatInput {
     std::uint8_t wheel_count = 4;     // 2..8 wheels
     std::array<bool, 8> grounded{};   // per-wheel ground contact
     std::array<bool, 8> driven{};     // per-wheel driven flags (live FWD/RWD/AWD brake-bias detection)
+    float ambient_temp_c = 25.0f;     // live outside air temperature (C; NaN falls back to 25 C)
+    float rain_level = 0.0f;          // 0..1 live rainfall intensity (MISC::GET_RAIN_LEVEL)
+    float puddle_level = 0.0f;        // 0..1 live road wetness / puddles (MISC::_GET_RAIN_PUDDLE_LEVEL)
     bool exempt = false;              // true during Launch Control staging or standing Burnout
 };
+
+// Convective cooling speed multiplier from live ambient temperature (air density scaling relative
+// to 25 C) and per-material rain / wet-road wheel-well spray cooling:
+//   - Carbon Ceramic (Subtle):    +15% at full wet exposure (high-flow vented/drilled rotor vanes)
+//   - Cast Iron (Realistic):      +12% at full wet exposure (standard vented street iron)
+//   - Heavy Heat Soak (Strong):   +8%  at full wet exposure (poorly vented economy iron traps heat)
+[[nodiscard]] float brake_convective_cooling_mult(BrakeFadeMode mode, float ambient_temp_c, float rain_level,
+                                                  float puddle_level, float speed_mps) noexcept;
 
 struct BrakeHeatOutput {
     std::array<float, 8> wheel_temp_c{};  // 25..1100 C physical rotor surface temperature per wheel

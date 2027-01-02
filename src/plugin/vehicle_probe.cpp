@@ -623,6 +623,13 @@ bool read_vehicle_forward_z(std::uint64_t veh_lo, std::uint64_t veh_hi, float& o
     return read_vehicle_forward_vec(veh_lo, veh_hi, fx, fy, out_fwd_z);
 }
 
+float read_weather_float_native(std::uint64_t hash) {
+    vise_native_ctx_v1 c{};
+    if (!call(hash, c) || c.return_count < 1) return 0.0f;
+    const float v = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[0] & 0xFFFFFFFFull));
+    return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f;
+}
+
 bool read_vehicle_fuel(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_cap, float& out_level) {
     alignas(16) float cap[4]{};
     alignas(16) float lvl[4]{};
@@ -1422,6 +1429,14 @@ InVehicle probe(double dt) {
                         }
                         g_brake_heat.seed_from_native(seed_temps, wheels.sample_count);
                     }
+                    static std::uint64_t last_weather_ms = 0;
+                    static float cached_rain = 0.0f;
+                    static float cached_puddle = 0.0f;
+                    if (last_weather_ms == 0 || now_t >= last_weather_ms + 250u) {
+                        last_weather_ms = now_t;
+                        cached_rain = read_weather_float_native(native::kGetRainLevel);
+                        cached_puddle = read_weather_float_native(native::kGetRainPuddleLevel);
+                    }
                     BrakeHeatInput bhi{};
                     bhi.mode = brake_fade_mode;
                     bhi.brake_input = eff_brake;
@@ -1429,6 +1444,9 @@ InVehicle probe(double dt) {
                     bhi.speed_mps = speed;
                     bhi.vehicle_mass_kg = g_cached_veh_mass_kg;
                     bhi.wheel_count = wheels.sample_count;
+                    bhi.ambient_temp_c = s.outside_temp_c.load();
+                    bhi.rain_level = cached_rain;
+                    bhi.puddle_level = cached_puddle;
                     bhi.exempt = staged_lc || bo.active;
                     const std::size_t bn = std::min<std::size_t>(wheels.sample_count, bhi.grounded.size());
                     for (std::size_t wi = 0; wi < bn; ++wi) {
