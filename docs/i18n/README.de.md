@@ -31,6 +31,10 @@
   <a href="../../README.md">English</a> | <a href="README.fr.md">Français</a> | <strong>Deutsch</strong> | <a href="README.it.md">Italiano</a> | <a href="README.es.md">Español</a> | <a href="README.pt.md">Português</a> | <a href="README.pl.md">Polski</a> | <a href="README.ru.md">Русский</a> | <a href="README.ko.md">한국어</a> | <a href="README.ja.md">日本語</a> | <a href="README.zh.md">简体中文</a> | <a href="README.zh-tw.md">繁體中文</a> | <a href="README.tr.md">Türkçe</a>
 </p>
 
+<p align="center">
+  <a href="#installation">Installation</a> &nbsp;&middot;&nbsp; <a href="#steuerung">Steuerung</a> &nbsp;&middot;&nbsp; <a href="#funktionen">Funktionen</a> &nbsp;&middot;&nbsp; <a href="#einstellungen-im-spiel">Einstellungen im Spiel</a> &nbsp;&middot;&nbsp; <a href="#build-from-source">Aus dem Quellcode kompilieren</a> &nbsp;&middot;&nbsp; <a href="#danksagung">Danksagung</a>
+</p>
+
 ## Installation
 
 Erfordert Windows 10 oder 11 x64, die unterstützte Spielversion `1.0.2.1` sowie [VISE](https://github.com/letilav0/VISE) `v1.2.0+` (ABI 1.10 oder neuer).
@@ -254,6 +258,7 @@ Alle Optionen befinden sich in 7 Reitern im Pausenmenü unter VISE Plugins, Nati
 
 Die vollständige Versionshistorie findest du in [CHANGELOG.md](../../CHANGELOG.md).
 
+<a id="build-from-source"></a>
 ## Aus dem Quellcode kompilieren ![Static Badge](https://img.shields.io/badge/Devs-o?color=purple)
 
 Erfordert Visual Studio 2022 oder neuer (MSVC C++20) und CMake 3.24 oder neuer:

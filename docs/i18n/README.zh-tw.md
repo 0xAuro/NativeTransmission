@@ -31,6 +31,10 @@
   <a href="../../README.md">English</a> | <a href="README.fr.md">Français</a> | <a href="README.de.md">Deutsch</a> | <a href="README.it.md">Italiano</a> | <a href="README.es.md">Español</a> | <a href="README.pt.md">Português</a> | <a href="README.pl.md">Polski</a> | <a href="README.ru.md">Русский</a> | <a href="README.ko.md">한국어</a> | <a href="README.ja.md">日本語</a> | <a href="README.zh.md">简体中文</a> | <strong>繁體中文</strong> | <a href="README.tr.md">Türkçe</a>
 </p>
 
+<p align="center">
+  <a href="#安裝方式">安裝方式</a> &nbsp;&middot;&nbsp; <a href="#操作說明">操作說明</a> &nbsp;&middot;&nbsp; <a href="#功能介紹">功能介紹</a> &nbsp;&middot;&nbsp; <a href="#遊戲內設定">遊戲內設定</a> &nbsp;&middot;&nbsp; <a href="#build-from-source">從原始碼建置</a> &nbsp;&middot;&nbsp; <a href="#致謝">致謝</a>
+</p>
+
 ## 安裝方式
 
 需要 Windows 10 或 11 x64、支援的遊戲版本 `1.0.2.1` 以及 [VISE](https://github.com/letilav0/VISE) `v1.2.0+`（ABI 1.10 或更新版本）。
@@ -254,6 +258,7 @@ NPC 對話提示優先於共用換檔鍵，避免在打招呼或挑釁時誤降�
 
 完整更新歷史請參閱 [CHANGELOG.md](../../CHANGELOG.md)。
 
+<a id="build-from-source"></a>
 ## 從原始碼建置 ![Static Badge](https://img.shields.io/badge/Devs-o?color=purple)
 
 需要 Visual Studio 2022 或更新版本（MSVC C++20）以及 CMake 3.24 或更新版本：

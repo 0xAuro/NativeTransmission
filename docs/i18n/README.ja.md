@@ -31,6 +31,10 @@
   <a href="../../README.md">English</a> | <a href="README.fr.md">Français</a> | <a href="README.de.md">Deutsch</a> | <a href="README.it.md">Italiano</a> | <a href="README.es.md">Español</a> | <a href="README.pt.md">Português</a> | <a href="README.pl.md">Polski</a> | <a href="README.ru.md">Русский</a> | <a href="README.ko.md">한국어</a> | <strong>日本語</strong> | <a href="README.zh.md">简体中文</a> | <a href="README.zh-tw.md">繁體中文</a> | <a href="README.tr.md">Türkçe</a>
 </p>
 
+<p align="center">
+  <a href="#インストール">インストール</a> &nbsp;&middot;&nbsp; <a href="#操作方法">操作方法</a> &nbsp;&middot;&nbsp; <a href="#主な機能">主な機能</a> &nbsp;&middot;&nbsp; <a href="#ゲーム内設定">ゲーム内設定</a> &nbsp;&middot;&nbsp; <a href="#build-from-source">ソースからビルド</a> &nbsp;&middot;&nbsp; <a href="#クレジット">クレジット</a>
+</p>
+
 ## インストール
 
 Windows 10 または 11 x64、対応ビルド `1.0.2.1`、[VISE](https://github.com/letilav0/VISE) `v1.2.0+`（ABI 1.10以降）が必要です。
@@ -254,6 +258,7 @@ Exhaustタブでプリセットを選ぶと下表のカーブ全体がスケー�
 
 完全な更新履歴は [CHANGELOG.md](../../CHANGELOG.md) を参照してください。
 
+<a id="build-from-source"></a>
 ## ソースからビルド ![Static Badge](https://img.shields.io/badge/Devs-o?color=purple)
 
 Visual Studio 2022以降（MSVC C++20）とCMake 3.24以降が必要です：

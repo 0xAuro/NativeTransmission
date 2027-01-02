@@ -31,6 +31,10 @@
   <a href="../../README.md">English</a> | <a href="README.fr.md">Français</a> | <a href="README.de.md">Deutsch</a> | <a href="README.it.md">Italiano</a> | <a href="README.es.md">Español</a> | <a href="README.pt.md">Português</a> | <a href="README.pl.md">Polski</a> | <strong>Русский</strong> | <a href="README.ko.md">한국어</a> | <a href="README.ja.md">日本語</a> | <a href="README.zh.md">简体中文</a> | <a href="README.zh-tw.md">繁體中文</a> | <a href="README.tr.md">Türkçe</a>
 </p>
 
+<p align="center">
+  <a href="#установка">Установка</a> &nbsp;&middot;&nbsp; <a href="#управление">Управление</a> &nbsp;&middot;&nbsp; <a href="#возможности">Возможности</a> &nbsp;&middot;&nbsp; <a href="#настройки-в-игре">Настройки в игре</a> &nbsp;&middot;&nbsp; <a href="#build-from-source">Сборка из исходников</a> &nbsp;&middot;&nbsp; <a href="#благодарности">Благодарности</a>
+</p>
+
 ## Установка
 
 Требуются Windows 10 или 11 x64, поддерживаемая сборка `1.0.2.1` и [VISE](https://github.com/letilav0/VISE) `v1.2.0+` (ABI 1.10 или новее).
@@ -254,6 +258,7 @@
 
 Полную историю изменений смотрите в [CHANGELOG.md](../../CHANGELOG.md).
 
+<a id="build-from-source"></a>
 ## Сборка из исходников ![Static Badge](https://img.shields.io/badge/Devs-o?color=purple)
 
 Требуются Visual Studio 2022 или новее (MSVC C++20) и CMake 3.24 или новее:

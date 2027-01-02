@@ -31,6 +31,10 @@
   <a href="../../README.md">English</a> | <a href="README.fr.md">Français</a> | <a href="README.de.md">Deutsch</a> | <a href="README.it.md">Italiano</a> | <a href="README.es.md">Español</a> | <a href="README.pt.md">Português</a> | <a href="README.pl.md">Polski</a> | <a href="README.ru.md">Русский</a> | <a href="README.ko.md">한국어</a> | <a href="README.ja.md">日本語</a> | <a href="README.zh.md">简体中文</a> | <a href="README.zh-tw.md">繁體中文</a> | <strong>Türkçe</strong>
 </p>
 
+<p align="center">
+  <a href="#kurulum">Kurulum</a> &nbsp;&middot;&nbsp; <a href="#kontroller">Kontroller</a> &nbsp;&middot;&nbsp; <a href="#özellikler">Özellikler</a> &nbsp;&middot;&nbsp; <a href="#oyun-içi-ayarlar">Oyun içi ayarlar</a> &nbsp;&middot;&nbsp; <a href="#build-from-source">Kaynaktan derleme</a> &nbsp;&middot;&nbsp; <a href="#emeği-geçenler">Emeği geçenler</a>
+</p>
+
 ## Kurulum
 
 Windows 10 veya 11 x64, desteklenen sürüm `1.0.2.1` ve [VISE](https://github.com/letilav0/VISE) `v1.2.0+` (ABI 1.10 veya üzeri) gerektirir.
@@ -254,6 +258,7 @@ Tüm seçenekler Duraklatma Menüsünde VISE Plugins, Native Transmission altın
 
 Tam sürüm geçmişi için [CHANGELOG.md](../../CHANGELOG.md) dosyasına bakın.
 
+<a id="build-from-source"></a>
 ## Kaynaktan derleme ![Static Badge](https://img.shields.io/badge/Devs-o?color=purple)
 
 Visual Studio 2022 veya üzeri (MSVC C++20) ve CMake 3.24 veya üzeri gerekir:

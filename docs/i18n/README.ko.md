@@ -31,6 +31,10 @@
   <a href="../../README.md">English</a> | <a href="README.fr.md">Français</a> | <a href="README.de.md">Deutsch</a> | <a href="README.it.md">Italiano</a> | <a href="README.es.md">Español</a> | <a href="README.pt.md">Português</a> | <a href="README.pl.md">Polski</a> | <a href="README.ru.md">Русский</a> | <strong>한국어</strong> | <a href="README.ja.md">日本語</a> | <a href="README.zh.md">简体中文</a> | <a href="README.zh-tw.md">繁體中文</a> | <a href="README.tr.md">Türkçe</a>
 </p>
 
+<p align="center">
+  <a href="#설치">설치</a> &nbsp;&middot;&nbsp; <a href="#조작법">조작법</a> &nbsp;&middot;&nbsp; <a href="#주요-기능">주요 기능</a> &nbsp;&middot;&nbsp; <a href="#게임-내-설정">게임 내 설정</a> &nbsp;&middot;&nbsp; <a href="#build-from-source">소스에서 빌드하기</a> &nbsp;&middot;&nbsp; <a href="#크레딧">크레딧</a>
+</p>
+
 ## 설치
 
 Windows 10 또는 11 x64, 지원 빌드 `1.0.2.1`, [VISE](https://github.com/letilav0/VISE) `v1.2.0+` (ABI 1.10 이상)가 필요합니다.
@@ -254,6 +258,7 @@ Exhaust 탭에서 음향 프리셋을 선택해 아래 곡선을 조절할 수 �
 
 전체 버전 기록은 [CHANGELOG.md](../../CHANGELOG.md)에서 확인할 수 있습니다.
 
+<a id="build-from-source"></a>
 ## 소스에서 빌드하기 ![Static Badge](https://img.shields.io/badge/Devs-o?color=purple)
 
 Visual Studio 2022 이상(MSVC C++20)과 CMake 3.24 이상이 필요합니다:

@@ -31,6 +31,10 @@
   <a href="../../README.md">English</a> | <a href="README.fr.md">Français</a> | <a href="README.de.md">Deutsch</a> | <a href="README.it.md">Italiano</a> | <a href="README.es.md">Español</a> | <strong>Português</strong> | <a href="README.pl.md">Polski</a> | <a href="README.ru.md">Русский</a> | <a href="README.ko.md">한국어</a> | <a href="README.ja.md">日本語</a> | <a href="README.zh.md">简体中文</a> | <a href="README.zh-tw.md">繁體中文</a> | <a href="README.tr.md">Türkçe</a>
 </p>
 
+<p align="center">
+  <a href="#instalação">Instalação</a> &nbsp;&middot;&nbsp; <a href="#controles">Controles</a> &nbsp;&middot;&nbsp; <a href="#recursos">Recursos</a> &nbsp;&middot;&nbsp; <a href="#configurações-no-jogo">Configurações no jogo</a> &nbsp;&middot;&nbsp; <a href="#build-from-source">Compilar a partir do código-fonte</a> &nbsp;&middot;&nbsp; <a href="#créditos">Créditos</a>
+</p>
+
 ## Instalação
 
 Requer Windows 10 ou 11 x64, build compatível `1.0.2.1` e [VISE](https://github.com/letilav0/VISE) `v1.2.0+` (ABI 1.10 ou mais recente).
@@ -254,6 +258,7 @@ Todas as opções ficam em 7 abas do menu de Pausa em VISE Plugins, Native Trans
 
 Veja [CHANGELOG.md](../../CHANGELOG.md) para o histórico completo de lançamentos.
 
+<a id="build-from-source"></a>
 ## Compilar a partir do código-fonte ![Static Badge](https://img.shields.io/badge/Devs-o?color=purple)
 
 Requer Visual Studio 2022 ou mais recente (MSVC C++20) e CMake 3.24 ou mais recente:

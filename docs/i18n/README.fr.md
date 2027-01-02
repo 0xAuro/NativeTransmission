@@ -31,6 +31,10 @@
   <a href="../../README.md">English</a> | <strong>Français</strong> | <a href="README.de.md">Deutsch</a> | <a href="README.it.md">Italiano</a> | <a href="README.es.md">Español</a> | <a href="README.pt.md">Português</a> | <a href="README.pl.md">Polski</a> | <a href="README.ru.md">Русский</a> | <a href="README.ko.md">한국어</a> | <a href="README.ja.md">日本語</a> | <a href="README.zh.md">简体中文</a> | <a href="README.zh-tw.md">繁體中文</a> | <a href="README.tr.md">Türkçe</a>
 </p>
 
+<p align="center">
+  <a href="#installation">Installation</a> &nbsp;&middot;&nbsp; <a href="#commandes">Commandes</a> &nbsp;&middot;&nbsp; <a href="#fonctionnalités">Fonctionnalités</a> &nbsp;&middot;&nbsp; <a href="#paramètres-en-jeu">Paramètres en jeu</a> &nbsp;&middot;&nbsp; <a href="#build-from-source">Compiler depuis les sources</a> &nbsp;&middot;&nbsp; <a href="#crédits">Crédits</a>
+</p>
+
 ## Installation
 
 Nécessite Windows 10 ou 11 x64, la version prise en charge `1.0.2.1` et [VISE](https://github.com/letilav0/VISE) `v1.2.0+` (ABI 1.10 ou plus récent).
@@ -254,6 +258,7 @@ Toutes les options sont regroupées dans 7 onglets du menu Pause sous VISE Plugi
 
 Consultez [CHANGELOG.md](../../CHANGELOG.md) pour l'historique complet des versions.
 
+<a id="build-from-source"></a>
 ## Compiler depuis les sources ![Static Badge](https://img.shields.io/badge/Devs-o?color=purple)
 
 Nécessite Visual Studio 2022 ou plus récent (MSVC C++20) et CMake 3.24 ou plus récent :
