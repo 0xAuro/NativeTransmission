@@ -253,10 +253,11 @@ void step_wheel_2node(float& t_surf, float& t_core, bool grounded, bool is_rear,
 }  // namespace
 
 float brake_convective_cooling_mult(BrakeFadeMode mode, float ambient_temp_c, float rain_level, float puddle_level,
-                                    float speed_mps) noexcept {
+                                    float speed_mps, float water_submerged) noexcept {
     const float amb = finite_clamped(ambient_temp_c, -20.0f, 50.0f, kBrakeAmbientC);
     const float rain = finite_clamped(rain_level, 0.0f, 1.0f, 0.0f);
     const float puddle = finite_clamped(puddle_level, 0.0f, 1.0f, 0.0f);
+    const float sub = finite_clamped(water_submerged, 0.0f, 1.0f, 0.0f);
     const float speed = finite_clamped(speed_mps, 0.0f, 150.0f, 0.0f);
     // Ideal-gas air density scaling relative to 25 C (298.15 K): colder denser air carries more heat.
     const float density_scale = (kBrakeAmbientC + 273.15f) / (amb + 273.15f);
@@ -266,7 +267,11 @@ float brake_convective_cooling_mult(BrakeFadeMode mode, float ambient_temp_c, fl
     const float rain_spray = rain * (0.35f + 0.65f * roll_u);
     const float puddle_spray = puddle * 0.70f * roll_u;
     const float wet_exposure = std::clamp(std::max(rain_spray, puddle_spray), 0.0f, 1.0f);
-    return density_scale * (1.0f + brake_wet_cooling_bonus(mode) * wet_exposure);
+    const float spray_bonus = brake_wet_cooling_bonus(mode) * wet_exposure;
+    // Direct shallow creek / flooded road crossing immerses rotors in liquid water (even in clear weather).
+    const float sub_u = std::clamp((sub - 0.03f) / 0.22f, 0.0f, 1.0f);
+    const float water_bonus = (mode != BrakeFadeMode::Off) ? (1.50f * sub_u * (0.75f + 0.25f * roll_u)) : 0.0f;
+    return density_scale * (1.0f + std::max(spray_bonus, water_bonus));
 }
 
 void BrakeHeatModel::seed_from_native(const std::array<float, 8>& native_temps_c, std::uint8_t count) noexcept {
@@ -309,8 +314,8 @@ BrakeHeatOutput BrakeHeatModel::step(const BrakeHeatInput& in, float dt_sec) noe
     const std::size_t count = std::clamp<std::size_t>(in.wheel_count, 2u, 8u);
     const AxleBrakeBias bias = detect_axle_brake_bias(count, in.driven);
     const float amb_c = finite_clamped(in.ambient_temp_c, -20.0f, 50.0f, kBrakeAmbientC);
-    const BrakeEnvParams env{amb_c,
-                             brake_convective_cooling_mult(in.mode, amb_c, in.rain_level, in.puddle_level, speed)};
+    const BrakeEnvParams env{amb_c, brake_convective_cooling_mult(in.mode, amb_c, in.rain_level, in.puddle_level, speed,
+                                                                  in.water_submerged)};
 
     float front_peak = amb_c;
     float all_peak = amb_c;

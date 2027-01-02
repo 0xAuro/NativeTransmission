@@ -29,16 +29,19 @@ struct BrakeHeatInput {
     float ambient_temp_c = 25.0f;     // live outside air temperature (C; NaN falls back to 25 C)
     float rain_level = 0.0f;          // 0..1 live rainfall intensity (MISC::GET_RAIN_LEVEL)
     float puddle_level = 0.0f;        // 0..1 live road wetness / puddles (MISC::_GET_RAIN_PUDDLE_LEVEL)
+    float water_submerged = 0.0f;     // 0..1 vehicle water immersion (ENTITY::GET_ENTITY_SUBMERGED_LEVEL)
     bool exempt = false;              // true during Launch Control staging or standing Burnout
 };
 
 // Convective cooling speed multiplier from live ambient temperature (air density scaling relative
-// to 25 C) and per-material rain / wet-road wheel-well spray cooling:
-//   - Carbon Ceramic (Subtle):    +15% at full wet exposure (high-flow vented/drilled rotor vanes)
-//   - Cast Iron (Realistic):      +12% at full wet exposure (standard vented street iron)
-//   - Heavy Heat Soak (Strong):   +8%  at full wet exposure (poorly vented economy iron traps heat)
+// to 25 C), per-material rain / wet-road spray cooling, and shallow water / flooded crossing quench:
+//   - Carbon Ceramic (Subtle):    +15% at full wet spray exposure
+//   - Cast Iron (Realistic):      +12% at full wet spray exposure
+//   - Heavy Heat Soak (Strong):   +8%  at full wet spray exposure
+//   - Shallow creek / water crossing (water_submerged > 0.03): liquid quenching up to 2.50x at rotor depth
 [[nodiscard]] float brake_convective_cooling_mult(BrakeFadeMode mode, float ambient_temp_c, float rain_level,
-                                                  float puddle_level, float speed_mps) noexcept;
+                                                  float puddle_level, float speed_mps,
+                                                  float water_submerged = 0.0f) noexcept;
 
 struct BrakeHeatOutput {
     std::array<float, 8> wheel_temp_c{};  // 25..1100 C physical rotor surface temperature per wheel

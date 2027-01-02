@@ -171,7 +171,9 @@ inline constexpr std::uint64_t kDrawScriptSpriteWithUv = 0x9F47B86CD5A28148ull;
 inline constexpr std::uint64_t kGetFrameCount = 0x030EFF3E882056A7ull;       // MISC::GET_FRAME_COUNT () -> int
 inline constexpr std::uint64_t kGetRainLevel = 0x3ECFDDB46CE4A0B3ull;        // MISC::GET_RAIN_LEVEL () -> float (0..1)
 inline constexpr std::uint64_t kGetRainPuddleLevel = 0xDBF781FADEF18E60ull;  // MISC::_GET_RAIN_PUDDLE_LEVEL () -> float
-inline constexpr std::uint64_t kIsWaypointActive = 0x3954A11BDFD4E440ull;    // MAP::IS_WAYPOINT_ACTIVE () -> bool
+inline constexpr std::uint64_t kGetEntitySubmergedLevel =
+    0xC02617CEB5883C08ull;  // ENTITY::GET_ENTITY_SUBMERGED_LEVEL (ent) -> float (0..1)
+inline constexpr std::uint64_t kIsWaypointActive = 0x3954A11BDFD4E440ull;  // MAP::IS_WAYPOINT_ACTIVE () -> bool
 // HUD::* native UI prompt lifecycle (uses game's own internal UI lock, immune to host TTAS spinfix on 0x4B40)
 inline constexpr std::uint64_t kUiPromptRegisterBegin = 0xA5AE6BE6FB06821Bull;     // () -> i32 handle
 inline constexpr std::uint64_t kUiPromptSetType = 0x6406DC4E0B5A3BAFull;           // (i32, i32) -> void

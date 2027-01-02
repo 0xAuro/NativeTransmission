@@ -623,9 +623,27 @@ bool read_vehicle_forward_z(std::uint64_t veh_lo, std::uint64_t veh_hi, float& o
     return read_vehicle_forward_vec(veh_lo, veh_hi, fx, fy, out_fwd_z);
 }
 
-float read_weather_float_native(std::uint64_t hash) {
+float read_weather_float_native(std::uint64_t hash, bool* out_ok = nullptr) {
     vise_native_ctx_v1 c{};
-    if (!call(hash, c) || c.return_count < 1) return 0.0f;
+    if (!call(hash, c) || c.return_count < 1) {
+        if (out_ok != nullptr) *out_ok = false;
+        return 0.0f;
+    }
+    if (out_ok != nullptr) *out_ok = true;
+    const float v = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[0] & 0xFFFFFFFFull));
+    return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f;
+}
+
+float read_entity_submerged_level(std::uint64_t veh_lo, std::uint64_t veh_hi, bool* out_ok = nullptr) {
+    vise_native_ctx_v1 c{};
+    c.arg_count = 2;
+    c.args[0] = veh_lo;
+    c.args[1] = veh_hi;
+    if (!call(native::kGetEntitySubmergedLevel, c) || c.return_count < 1) {
+        if (out_ok != nullptr) *out_ok = false;
+        return 0.0f;
+    }
+    if (out_ok != nullptr) *out_ok = true;
     const float v = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[0] & 0xFFFFFFFFull));
     return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f;
 }
@@ -1432,10 +1450,15 @@ InVehicle probe(double dt) {
                     static std::uint64_t last_weather_ms = 0;
                     static float cached_rain = 0.0f;
                     static float cached_puddle = 0.0f;
+                    static float cached_submerged = 0.0f;
+                    static bool cached_rain_ok = false;
+                    static bool cached_puddle_ok = false;
+                    static bool cached_sub_ok = false;
                     if (last_weather_ms == 0 || now_t >= last_weather_ms + 250u) {
                         last_weather_ms = now_t;
-                        cached_rain = read_weather_float_native(native::kGetRainLevel);
-                        cached_puddle = read_weather_float_native(native::kGetRainPuddleLevel);
+                        cached_rain = read_weather_float_native(native::kGetRainLevel, &cached_rain_ok);
+                        cached_puddle = read_weather_float_native(native::kGetRainPuddleLevel, &cached_puddle_ok);
+                        cached_submerged = read_entity_submerged_level(veh_lo, veh_hi, &cached_sub_ok);
                     }
                     BrakeHeatInput bhi{};
                     bhi.mode = brake_fade_mode;
@@ -1447,6 +1470,7 @@ InVehicle probe(double dt) {
                     bhi.ambient_temp_c = s.outside_temp_c.load();
                     bhi.rain_level = cached_rain;
                     bhi.puddle_level = cached_puddle;
+                    bhi.water_submerged = cached_submerged;
                     bhi.exempt = staged_lc || bo.active;
                     const std::size_t bn = std::min<std::size_t>(wheels.sample_count, bhi.grounded.size());
                     for (std::size_t wi = 0; wi < bn; ++wi) {
@@ -1454,6 +1478,29 @@ InVehicle probe(double dt) {
                         bhi.driven[wi] = wheels.samples[wi].valid && wheels.samples[wi].driven;
                     }
                     bh_out = g_brake_heat.step(bhi, dt_f);
+                    if (s.live_log.load(std::memory_order_relaxed)) {
+                        static std::uint64_t last_benv_log_ms = 0;
+                        if (last_benv_log_ms == 0 || now_t >= last_benv_log_ms + 1000u) {
+                            last_benv_log_ms = now_t;
+                            const float cmult =
+                                brake_convective_cooling_mult(bhi.mode, bhi.ambient_temp_c, bhi.rain_level,
+                                                              bhi.puddle_level, speed, bhi.water_submerged);
+                            const float rear_c = (wheels.sample_count == 2u)
+                                                     ? bh_out.wheel_temp_c[1]
+                                                     : std::max(bh_out.wheel_temp_c[2], bh_out.wheel_temp_c[3]);
+                            MT_INFO(
+                                "brake-env: amb=%.1fC rain=%.2f(ok=%d) puddle=%.2f(ok=%d) sub=%.2f(ok=%d) mph=%.0f "
+                                "mult=%.3fx peak=%.0fC front=%.0fC rear=%.0fC brk=%.2f mode=%d",
+                                static_cast<double>(bhi.ambient_temp_c), static_cast<double>(bhi.rain_level),
+                                cached_rain_ok ? 1 : 0, static_cast<double>(bhi.puddle_level), cached_puddle_ok ? 1 : 0,
+                                static_cast<double>(bhi.water_submerged), cached_sub_ok ? 1 : 0,
+                                static_cast<double>(speed * 2.2369363f), static_cast<double>(cmult),
+                                static_cast<double>(bh_out.peak_temp_c),
+                                static_cast<double>(std::max(bh_out.wheel_temp_c[0], bh_out.wheel_temp_c[1])),
+                                static_cast<double>(rear_c), static_cast<double>(eff_brake),
+                                static_cast<int>(bhi.mode));
+                        }
+                    }
                     mid_hooks_set_brake_heat_override(true, bh_out.wheel_glow_c.data(), wheels.sample_count);
                     s.brake_hot_active.store(bh_out.hot, std::memory_order_relaxed);
                     s.brake_fade_active.store(bh_out.fading, std::memory_order_relaxed);
