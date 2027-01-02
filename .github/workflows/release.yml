@@ -164,7 +164,7 @@ jobs:
             echo "## Install"
             echo
             echo "* Download \`NativeTransmission-v${VER}.zip\` from the assets below and extract \`NativeTransmission.asi\` and \`NativeTransmission.ini\` into your \`plugins/\` folder next to other VISE modules."
-            echo "* Optional: install standalone [DriveLab](https://codefloe.com/eswrg1243124srg/DriveLab) into your \`mods/\` folder for per-vehicle real-world tunes and extra handling physics."
+            echo "* *Optional:* install standalone [DriveLab](https://codefloe.com/eswrg1243124srg/DriveLab) into your \`mods/\` folder for per-vehicle real-world tunes and extra handling physics."
             echo
             if [[ -n "${CHANGELOG_SECTION}" ]]; then
               echo "## Changelog"

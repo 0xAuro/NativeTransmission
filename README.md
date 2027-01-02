@@ -33,7 +33,7 @@ Requires Windows 10 or 11 x64, supported title build `1.0.2.1`, and [VISE](https
 
 1. Download `NativeTransmission-vX.Y.Z.zip` from [Releases](https://github.com/0xAuro/NativeTransmission/releases).
 2. Extract `NativeTransmission.asi` and `NativeTransmission.ini` into your `plugins/` folder.
-3. Optional: install [DriveLab](https://codefloe.com/eswrg1243124srg/DriveLab) into your `mods/` folder for per-vehicle real-world tunes and extra handling physics. Both mods detect each other at startup and disable overlapping options automatically.
+3. *Optional:* install [DriveLab](https://codefloe.com/eswrg1243124srg/DriveLab) into your `mods/` folder for per-vehicle real-world tunes and extra handling physics. Both mods detect each other at startup and disable overlapping options automatically.
 
 ## Controls
 
