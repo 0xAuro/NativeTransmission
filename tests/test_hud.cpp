@@ -416,22 +416,28 @@ TEST_CASE("evaluate_shift_light ramps green from idle through full RPM range, ye
     CHECK(mid.lit_count <= 4);
     CHECK_FALSE(mid.flashing);
 
-    // Approaching redline (~7500 RPM) -> enters yellow zone (LED 5..6).
-    const ShiftLightState yellow = evaluate_shift_light(7500.0f, 9500.0f, 8600.0f, 8950.0f, 9300.0f, false, 0u);
+    // Approaching pre_start_rpm (~7600 RPM) -> yellow zone (LED 5..6).
+    const ShiftLightState yellow = evaluate_shift_light(7600.0f, 9500.0f, 8600.0f, 8950.0f, 9300.0f, false, 0u);
     CHECK(yellow.lit_count >= 5);
     CHECK(yellow.lit_count <= 6);
     CHECK_FALSE(yellow.flashing);
 
-    // Entering shift_start_rpm -> red zone (LED 7..8), not yet flashing.
-    const ShiftLightState warn = evaluate_shift_light(9000.0f, 9500.0f, 8600.0f, 8950.0f, 9300.0f, false, 0u);
+    // Entering pre_start_rpm -> solid red shift prep (LED 7..8), not yet flashing.
+    const ShiftLightState warn = evaluate_shift_light(8700.0f, 9500.0f, 8600.0f, 8950.0f, 9300.0f, false, 0u);
     CHECK(warn.lit_count >= 7);
     CHECK_FALSE(warn.flashing);
 
-    // At optimal_rpm -> all 8 LEDs flashing red, alternating phase every 65 ms.
-    const ShiftLightState flash_a = evaluate_shift_light(9320.0f, 9500.0f, 8600.0f, 8950.0f, 9300.0f, false, 0u);
-    const ShiftLightState flash_b = evaluate_shift_light(9320.0f, 9500.0f, 8600.0f, 8950.0f, 9300.0f, false, 70u);
+    // At shift_start_rpm -> preemptive red strobe matching right-trigger haptic shift-now cue 1:1.
+    const ShiftLightState flash_a = evaluate_shift_light(8960.0f, 9500.0f, 8600.0f, 8950.0f, 9300.0f, false, 0u);
+    const ShiftLightState flash_b = evaluate_shift_light(8960.0f, 9500.0f, 8600.0f, 8950.0f, 9300.0f, false, 70u);
     CHECK(flash_a.flashing);
     CHECK(flash_a.flash_on);
     CHECK(flash_b.flashing);
     CHECK_FALSE(flash_b.flash_on);
+
+    // Top gear (in_top_gear == true): never flashes early for an upshift; only flashes on limiter.
+    const ShiftLightState top_gear = evaluate_shift_light(9000.0f, 8500.0f, 9800.0f, 9800.0f, 9800.0f, false, 0u, true);
+    CHECK_FALSE(top_gear.flashing);
+    const ShiftLightState top_lim = evaluate_shift_light(9000.0f, 8500.0f, 9800.0f, 9800.0f, 9800.0f, true, 0u, true);
+    CHECK(top_lim.flashing);
 }

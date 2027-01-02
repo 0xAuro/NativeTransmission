@@ -1023,6 +1023,7 @@ struct WidgetSample {
     float shift_start_rpm = 0.0f;
     float shift_opt_rpm = 0.0f;
     bool limiter_cutting = false;
+    bool in_top_gear = false;
     std::uint64_t now_ms = 0;
     bool show_sensors = false;
     bool use_fahrenheit = false;
@@ -1122,7 +1123,7 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
     if (w.show_shift_light && top_rpm > 100.0f) {
         const float sl_u = base_u * lay.s_shift_light;
         const ShiftLightState sl = evaluate_shift_light(rpm, top_rpm, w.shift_pre_rpm, w.shift_start_rpm,
-                                                        w.shift_opt_rpm, w.limiter_cutting, w.now_ms);
+                                                        w.shift_opt_rpm, w.limiter_cutting, w.now_ms, w.in_top_gear);
         const HudRect backing{lay.shift_light.x - 4.0f, lay.shift_light.y - 3.0f, lay.shift_light.w + 8.0f,
                               lay.shift_light.h + 6.0f};
         draw_themed_card(p, backing, tok, sl.flashing && sl.flash_on ? kRed : kWhite);
@@ -1237,34 +1238,40 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
             std::snprintf(l1, sizeof(l1), "%d HP  %d lb-ft", hp_i, lbft_i);
         }
 
-        // Row 2: Coolant & Peak Brake Rotor Temp
-        char l2[56];
+        // Row 2: Coolant (left) & Peak Brake Rotor Temp (right) -- independently color-coded
+        char clt_buf[24], brk_buf[24];
+        const bool has_clt = std::isfinite(w.coolant_c);
         const bool has_brk = std::isfinite(w.brake_temp_c) && w.brake_temp_c > 1.0f;
-        if (std::isfinite(w.coolant_c) && has_brk) {
-            std::snprintf(l2, sizeof(l2), "CLT %.0f%s  BRK %.0f%s", static_cast<double>(conv_t(w.coolant_c)), tu,
-                          static_cast<double>(conv_t(w.brake_temp_c)), tu);
-        } else if (std::isfinite(w.coolant_c)) {
-            std::snprintf(l2, sizeof(l2), "CLT %.0f%s  BRK --", static_cast<double>(conv_t(w.coolant_c)), tu);
-        } else if (has_brk) {
-            std::snprintf(l2, sizeof(l2), "BRK %.0f%s", static_cast<double>(conv_t(w.brake_temp_c)), tu);
+        if (has_clt) {
+            std::snprintf(clt_buf, sizeof(clt_buf), "CLT %.0f%s", static_cast<double>(conv_t(w.coolant_c)), tu);
         } else {
-            std::snprintf(l2, sizeof(l2), "CLT --  BRK --");
+            std::snprintf(clt_buf, sizeof(clt_buf), "CLT --");
         }
-        const Rgba l2_c = w.brake_fade ? kRed : (w.brake_hot ? kSportAmber : style.text.with(0.92f));
+        if (has_brk) {
+            std::snprintf(brk_buf, sizeof(brk_buf), "BRK %.0f%s", static_cast<double>(conv_t(w.brake_temp_c)), tu);
+        } else {
+            std::snprintf(brk_buf, sizeof(brk_buf), "BRK --");
+        }
+        const Rgba clt_c = (has_clt && w.coolant_c >= 120.0f)
+                               ? kRed
+                               : ((has_clt && w.coolant_c > 105.0f) ? kSportAmber : style.text.with(0.92f));
+        const Rgba brk_c = w.brake_fade ? kRed : (w.brake_hot ? kSportAmber : style.text.with(0.92f));
 
-        // Row 3: Engine Health % & Combined Tire Slip %
-        char l3[56];
+        // Row 3: Engine Health % (left) & Combined Tire Slip % (right) -- independently color-coded
+        char eng_buf[24], slp_buf[24];
         const bool has_eng = std::isfinite(w.engine_health_pct) && w.engine_health_pct >= 0.0f;
         const int slp_i = static_cast<int>(std::lround(std::clamp(w.wheel_slip_pct, 0.0f, 100.0f)));
         if (has_eng) {
             const int eng_i = static_cast<int>(std::lround(std::clamp(w.engine_health_pct, 0.0f, 100.0f)));
-            std::snprintf(l3, sizeof(l3), "ENG %d%%   SLP %d%%", eng_i, slp_i);
+            std::snprintf(eng_buf, sizeof(eng_buf), "ENG %d%%", eng_i);
         } else {
-            std::snprintf(l3, sizeof(l3), "ENG --   SLP %d%%", slp_i);
+            std::snprintf(eng_buf, sizeof(eng_buf), "ENG --");
         }
-        const bool low_eng_crit = has_eng && w.engine_health_pct < 30.0f;
-        const bool low_eng_warn = has_eng && w.engine_health_pct < 60.0f;
-        const Rgba l3_c = low_eng_crit ? kRed : ((low_eng_warn || slp_i >= 25) ? kSportAmber : style.text.with(0.88f));
+        std::snprintf(slp_buf, sizeof(slp_buf), "SLP %d%%", slp_i);
+        const Rgba eng_c = (has_eng && w.engine_health_pct < 30.0f)
+                               ? kRed
+                               : ((has_eng && w.engine_health_pct < 60.0f) ? kSportAmber : style.text.with(0.90f));
+        const Rgba slp_c = (slp_i >= 60) ? kRed : ((slp_i >= 25) ? kSportAmber : style.text.with(0.90f));
 
         // Row 4: Engine Load, Battery Volts, & Ambient Climate
         char l4[64];
@@ -1278,9 +1285,13 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
         }
 
         const float fs = 0.047f * su;
+        const float col_l = r.x + r.w * 0.27f;
+        const float col_r = r.x + r.w * 0.73f;
         p.text_px(l1, r.x + r.w * 0.5f, r.y + r.h * 0.16f, fs * 1.06f, style.text.with(0.97f));
-        p.text_px(l2, r.x + r.w * 0.5f, r.y + r.h * 0.39f, fs, l2_c);
-        p.text_px(l3, r.x + r.w * 0.5f, r.y + r.h * 0.62f, fs, l3_c);
+        p.text_px(clt_buf, col_l, r.y + r.h * 0.39f, fs, clt_c);
+        p.text_px(brk_buf, col_r, r.y + r.h * 0.39f, fs, brk_c);
+        p.text_px(eng_buf, col_l, r.y + r.h * 0.62f, fs, eng_c);
+        p.text_px(slp_buf, col_r, r.y + r.h * 0.62f, fs, slp_c);
         p.text_px(l4, r.x + r.w * 0.5f, r.y + r.h * 0.85f, fs * 0.96f, kSportAmber.with(0.92f));
     }
 
@@ -1601,6 +1612,7 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         w.shift_start_rpm = s.shift_light_start_rpm.load();
         w.shift_opt_rpm = s.shift_light_opt_rpm.load();
         w.limiter_cutting = s.limiter_cutting.load(kRelaxed);
+        w.in_top_gear = s.in_top_gear.load(kRelaxed);
         w.now_ms = now_t;
         w.show_sensors = show_sensors;
         w.use_fahrenheit = s.live_temp_unit.load(kRelaxed) == static_cast<std::uint8_t>(TempUnit::Fahrenheit);

@@ -713,9 +713,9 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                     const bool ra_lim_ok = ra_park || ra_neu || s.launch_staged.load(kRelaxed) ||
                                            s.burnout_active.load(kRelaxed) || (b.engaged >= b.count - 1);
                     if (ra_lim_ok) {
-                        const RevLimiterOutput rl =
-                            g_limiter.step(static_cast<RevLimiterMode>(s.live_rev_limiter.load(kRelaxed)),
-                                           speed * kRadPerSecToRpm, top * kRadPerSecToRpm, drv_gas, now);
+                        const RevLimiterOutput rl = g_limiter.step(
+                            static_cast<RevLimiterMode>(s.live_rev_limiter.load(kRelaxed)), speed * kRadPerSecToRpm,
+                            top * kRadPerSecToRpm, drv_gas, now, s.gear_ratio_shortness.load());
                         s.limiter_throttle_cut.store(0.0f);
                         s.limiter_target_rpm.store(rl.target_rpm > 0.0f ? rl.target_rpm : 0.0f);
                         s.limiter_cutting.store(rl.cutting, kRelaxed);
@@ -1035,7 +1035,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         }
 
         const RevLimiterOutput rl = g_limiter.step(static_cast<RevLimiterMode>(s.live_rev_limiter.load(kRelaxed)),
-                                                   engine_rpm, max_rpm, drv_gas, now);
+                                                   engine_rpm, max_rpm, drv_gas, now, s.gear_ratio_shortness.load());
         s.limiter_throttle_cut.store(0.0f);
         s.limiter_target_rpm.store(rl.target_rpm > 0.0f ? rl.target_rpm : 0.0f);
         s.limiter_cutting.store(rl.cutting, kRelaxed);

@@ -1106,6 +1106,12 @@ InVehicle probe(double dt) {
             const bool want_sensors = s.live_hud_engine_sensors.load(std::memory_order_relaxed);
             const bool want_boost = s.live_hud_boost_gauge.load(std::memory_order_relaxed);
             const bool want_dmg = s.live_engine_damage.load(std::memory_order_relaxed);
+            static float cached_peak_torque_nm = 0.0f;
+            static std::uint64_t cached_peak_torque_veh = 0;
+            if (cached_peak_torque_veh != veh_lo) {
+                cached_peak_torque_veh = veh_lo;
+                cached_peak_torque_nm = 0.0f;
+            }
             if (want_sensors || want_boost || want_dmg) {
                 const std::uint64_t eng_interval_ms = want_boost ? 50u : 100u;
                 if (g_last_eng_probe_ms == 0 || now_t >= g_last_eng_probe_ms + eng_interval_ms) {
@@ -1118,13 +1124,9 @@ InVehicle probe(double dt) {
                         s.engine_load_pct.store(eng_probe.load_pct);
                         s.battery_volts.store(dash.valid && std::isfinite(dash.voltage) ? dash.voltage
                                                                                         : eng_probe.voltage);
-                        const float hook_tq = mid_hooks_last_engine_torque();
-                        const float avail_tq =
-                            (std::isfinite(hook_tq) && hook_tq > 1.0f) ? hook_tq : eng_probe.peak_torque_nm;
-                        const EngineOutput eng_out =
-                            compute_live_engine_output(avail_tq, eng_probe.load_pct, s.rpm.load());
-                        s.engine_torque_nm.store(eng_out.torque_nm);
-                        s.engine_hp.store(eng_out.horsepower);
+                        if (std::isfinite(eng_probe.peak_torque_nm) && eng_probe.peak_torque_nm > 1.0f) {
+                            cached_peak_torque_nm = eng_probe.peak_torque_nm;
+                        }
                     }
                     if (dash.valid) {
                         s.oil_temp_c.store(dash.oil_temp_c);
@@ -1133,6 +1135,24 @@ InVehicle probe(double dt) {
             }
 
             if (want_sensors) {
+                // Compute smooth, live HP & torque every probe tick using analog throttle blended
+                // with ECS drivetrain load (since RAGE eng+0x44 often reads 0% under light throttle).
+                const bool eng_on = s.engine_running.load(std::memory_order_relaxed);
+                const bool coupled = !s.parked.load(std::memory_order_relaxed) &&
+                                     !s.neutral_gear.load(std::memory_order_relaxed) &&
+                                     !s.clutch.load(std::memory_order_relaxed);
+                const float drv_thr_pct = std::clamp(s.effective_driver_gas(), 0.0f, 1.0f) * 100.0f;
+                const float raw_load_pct = s.engine_load_pct.load();
+                const float eff_load_pct =
+                    (!eng_on || s.limiter_cut_phase.load(std::memory_order_relaxed))
+                        ? 0.0f
+                        : (coupled ? std::max(raw_load_pct, drv_thr_pct) : (drv_thr_pct * 0.25f));
+                const float hook_tq = mid_hooks_last_engine_torque();
+                const float avail_tq = (std::isfinite(hook_tq) && hook_tq > 1.0f) ? hook_tq : cached_peak_torque_nm;
+                const EngineOutput eng_out = compute_live_engine_output(avail_tq, eff_load_pct, s.rpm.load());
+                s.engine_torque_nm.store(eng_out.torque_nm);
+                s.engine_hp.store(eng_out.horsepower);
+
                 static std::uint64_t last_eng_hp_ms = 0;
                 static std::uint64_t last_eng_hp_veh = 0;
                 if (last_eng_hp_veh != veh_lo || last_eng_hp_ms == 0 || now_t >= last_eng_hp_ms + 250u) {

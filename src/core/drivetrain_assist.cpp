@@ -191,7 +191,8 @@ BurnoutOutput evaluate_burnout(bool parked, bool neutral, bool in_reverse, float
     return out;
 }
 
-RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm, float raw_rt, std::uint64_t now_ms) {
+RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm, float raw_rt, std::uint64_t now_ms,
+                                  float gear_shortness) {
     RevLimiterOutput out{};
     if (mode == RevLimiterMode::Stock || top_rpm <= 100.0f || raw_rt < 0.20f) {
         reset();
@@ -206,16 +207,20 @@ RevLimiterOutput RevLimiter::step(RevLimiterMode mode, float rpm, float top_rpm,
 
     // While accelerating past ENGINE_MAX (top_rpm), let the engine pull freely just like Stock
     // (where inertia/boost naturally climbs past top_rpm up to ~120% before the stock governor
-    // catches). Engage Soft/Hard only once RPM genuinely plateaus (>= 140 ms without a new peak,
-    // ignoring single-frame bump/wheelspin RPM jitter) or hits the 1.25x safety ceiling.
+    // catches). Scale plateau confirmation by gear leverage: short 1st gear confirms in 160 ms
+    // (+22 RPM step) while tall overdrive gears (4th-6th) wait up to 550 ms (+12 RPM step) so
+    // slower high-speed climbs past top_rpm never false-trip the limiter early.
     if (!limiter_engaged) {
         if (rpm < top_rpm) return out;
-        if (peak_rpm <= 0.0f || rpm > peak_rpm + 25.0f) {
+        const float s = std::isfinite(gear_shortness) ? std::clamp(gear_shortness, 0.0f, 1.0f) : 1.0f;
+        const float climb_step_rpm = 12.0f + 10.0f * s;
+        const auto plateau_ms = static_cast<std::uint64_t>(550.0f - 410.0f * s);
+        if (peak_rpm <= 0.0f || rpm > peak_rpm + climb_step_rpm) {
             peak_rpm = rpm;
             peak_seen_ms = now_ms;
             return out;
         }
-        const bool plateaued = (now_ms >= peak_seen_ms && (now_ms - peak_seen_ms) >= 140u);
+        const bool plateaued = (now_ms >= peak_seen_ms && (now_ms - peak_seen_ms) >= plateau_ms);
         const bool hit_ceiling = (rpm >= top_rpm * 1.25f);
         if (!plateaued && !hit_ceiling) return out;
         limiter_engaged = true;
