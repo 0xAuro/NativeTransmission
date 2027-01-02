@@ -330,4 +330,210 @@ inline HudRect core_group_bounds(const HudLayout& lay, const Config& cfg) {
     return {min_x, min_y, std::max(0.0f, max_x - min_x), std::max(0.0f, max_y - min_y)};
 }
 
+// Per-theme telemetry widget styling tokens (shared across all 10 HUD designs so switching
+// HUD Design transforms card chrome, bar geometry, shift LEDs, pedals, and G-force styling
+// cohesively while each telemetry card keeps its own semantic accent color).
+enum class CardChrome : std::uint8_t {
+    Instrument = 0,  // Tach: dark housing + subtle top gloss rim + full border
+    Classic = 1,     // Classic: warm translucent charcoal + subtle hairline divider
+    Glass = 2,       // Modern / Horizon: hardware linear gradient glass + soft rim
+    Frameless = 3,   // Minimal: ultra-light tint, no box border, bottom accent hairline
+    TopStripe = 4,   // Sport: high-contrast carbon box + full-width top 2.5px semantic strip
+    CrtBezel = 5,    // Retro: sharp CRT bezel + double inner outline + subtle scanlines
+    TechRails = 6,   // Cyber: dark neon-navy + bright top & bottom horizontal rail hairlines
+    HeaderBand = 7,  // Rally: matte dark co-driver box + tinted upper header band
+    PillGlass = 8,   // Ring: rounded pill-glass capsule + razor-thin 1px rim
+};
+
+enum class BarStyle : std::uint8_t {
+    SmoothTicked = 0,  // Tach: rounded pill bar with bright tip cap + 25/50/75% micro-ticks
+    Solid = 1,         // Classic: clean flat-end solid bar
+    Capsule = 2,       // Modern / Horizon: full-pill smooth capsule
+    Hairline = 3,      // Minimal: ultra-thin 2.5px razor hairline bar
+    Seg14 = 4,         // Sport: 14 high-density motorsport segments
+    Seg10Block = 5,    // Retro: 10 chunky 80s VFD digital blocks
+    Seg16Eq = 6,       // Cyber: 16 fine technical equalizer bars
+    Seg8Rally = 7,     // Rally: 8 bold chunky rally stage blocks
+    BeadSlider = 8,    // Ring: sleek thin track + glowing circular bead knob at fill tip
+};
+
+enum class LedStyle : std::uint8_t {
+    RoundedRect = 0,    // Tach / Modern / Horizon: crisp rounded LEDs
+    RoundBulb = 1,      // Classic / Ring: circular shift bulbs
+    FramelessPip = 2,   // Minimal: floating LED pips without outer housing box
+    MotorsportBar = 3,  // Sport / Cyber: sharp tight-gap lightbar
+    SquareLamp = 4,     // Retro / Rally: chunky square shift lamps
+};
+
+enum class GForceStyle : std::uint8_t {
+    PrecisionDial = 0,       // Tach / Modern / Horizon: concentric 1G/2G rings + vector trace
+    AnalogRing = 1,          // Classic: clean analog circle + crosshair + origin ring
+    FloatingRing = 2,        // Minimal / Ring: ultra-light frameless ring + vector trace
+    MotorsportScope = 3,     // Sport / Cyber: outer circle + 45-deg compass ticks + vector trace
+    SquareOscilloscope = 4,  // Retro: square CRT oscilloscope box + 3x3 phosphor grid + square pip
+    RallyCompass = 5,        // Rally: rugged matte dial + bold N/S/E/W cardinal ticks + vector trace
+};
+
+struct WidgetThemeSpec {
+    float bg_r = 0.03f;
+    float bg_g = 0.035f;
+    float bg_b = 0.055f;
+    float bg_a = 0.72f;
+    float border_alpha = 0.28f;
+    float border_w = 1.2f;
+    float radius = 5.0f;
+    CardChrome chrome = CardChrome::Classic;
+    BarStyle bar = BarStyle::Solid;
+    LedStyle led = LedStyle::RoundedRect;
+    GForceStyle gforce = GForceStyle::PrecisionDial;
+    bool segmented_pedals = false;
+    bool gradient_horizontal = false;
+};
+
+inline constexpr WidgetThemeSpec widget_theme_spec(HudTheme theme) noexcept {
+    switch (theme) {
+        case HudTheme::Tach:
+            return {0.020f,
+                    0.025f,
+                    0.038f,
+                    0.85f,
+                    0.38f,
+                    1.30f,
+                    6.0f,
+                    CardChrome::Instrument,
+                    BarStyle::SmoothTicked,
+                    LedStyle::RoundedRect,
+                    GForceStyle::PrecisionDial,
+                    false,
+                    false};
+        case HudTheme::Modern:
+            return {0.030f,
+                    0.042f,
+                    0.068f,
+                    0.76f,
+                    0.30f,
+                    1.15f,
+                    8.0f,
+                    CardChrome::Glass,
+                    BarStyle::Capsule,
+                    LedStyle::RoundedRect,
+                    GForceStyle::PrecisionDial,
+                    false,
+                    false};
+        case HudTheme::Minimal:
+            return {0.015f,
+                    0.020f,
+                    0.030f,
+                    0.22f,
+                    0.00f,
+                    0.00f,
+                    3.0f,
+                    CardChrome::Frameless,
+                    BarStyle::Hairline,
+                    LedStyle::FramelessPip,
+                    GForceStyle::FloatingRing,
+                    false,
+                    false};
+        case HudTheme::Sport:
+            return {0.028f,
+                    0.032f,
+                    0.046f,
+                    0.88f,
+                    0.36f,
+                    1.25f,
+                    4.0f,
+                    CardChrome::TopStripe,
+                    BarStyle::Seg14,
+                    LedStyle::MotorsportBar,
+                    GForceStyle::MotorsportScope,
+                    true,
+                    false};
+        case HudTheme::Retro:
+            return {0.024f,
+                    0.018f,
+                    0.046f,
+                    0.88f,
+                    0.56f,
+                    1.40f,
+                    2.0f,
+                    CardChrome::CrtBezel,
+                    BarStyle::Seg10Block,
+                    LedStyle::SquareLamp,
+                    GForceStyle::SquareOscilloscope,
+                    true,
+                    false};
+        case HudTheme::Cyber:
+            return {0.012f,
+                    0.026f,
+                    0.048f,
+                    0.78f,
+                    0.34f,
+                    1.15f,
+                    2.5f,
+                    CardChrome::TechRails,
+                    BarStyle::Seg16Eq,
+                    LedStyle::MotorsportBar,
+                    GForceStyle::MotorsportScope,
+                    true,
+                    false};
+        case HudTheme::Horizon:
+            return {0.022f,
+                    0.028f,
+                    0.046f,
+                    0.62f,
+                    0.28f,
+                    1.10f,
+                    7.0f,
+                    CardChrome::Glass,
+                    BarStyle::Capsule,
+                    LedStyle::RoundedRect,
+                    GForceStyle::PrecisionDial,
+                    false,
+                    true};
+        case HudTheme::Rally:
+            return {0.026f,
+                    0.030f,
+                    0.040f,
+                    0.90f,
+                    0.42f,
+                    1.35f,
+                    3.0f,
+                    CardChrome::HeaderBand,
+                    BarStyle::Seg8Rally,
+                    LedStyle::SquareLamp,
+                    GForceStyle::RallyCompass,
+                    true,
+                    false};
+        case HudTheme::Ring:
+            return {0.012f,
+                    0.018f,
+                    0.028f,
+                    0.50f,
+                    0.30f,
+                    1.00f,
+                    10.0f,
+                    CardChrome::PillGlass,
+                    BarStyle::BeadSlider,
+                    LedStyle::RoundBulb,
+                    GForceStyle::FloatingRing,
+                    false,
+                    false};
+        case HudTheme::Classic:
+        default:
+            return {0.035f,
+                    0.035f,
+                    0.050f,
+                    0.68f,
+                    0.26f,
+                    1.15f,
+                    5.0f,
+                    CardChrome::Classic,
+                    BarStyle::Solid,
+                    LedStyle::RoundBulb,
+                    GForceStyle::AnalogRing,
+                    false,
+                    false};
+    }
+}
+
 }  // namespace mt

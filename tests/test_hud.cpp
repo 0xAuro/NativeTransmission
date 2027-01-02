@@ -288,7 +288,26 @@ TEST_CASE("hud_layout scales and places status badge strip independently") {
         CHECK_FALSE(rects_overlap(tl.pedals, tl.shift_light));
         CHECK_FALSE(rects_overlap(tl.pedals, tl.badges));
         CHECK_FALSE(rects_overlap(tl.pedals, tl.telemetry_stack));
+
+        const WidgetThemeSpec spec = widget_theme_spec(theme);
+        CHECK(spec.bg_a > 0.1f);
+        CHECK(spec.bg_a <= 1.0f);
+        CHECK(spec.radius >= 1.0f);
     }
+
+    // Distinct per-design telemetry visual identities (not just opacity/border tweaks).
+    CHECK(widget_theme_spec(HudTheme::Tach).chrome == CardChrome::Instrument);
+    CHECK(widget_theme_spec(HudTheme::Tach).bar == BarStyle::SmoothTicked);
+    CHECK(widget_theme_spec(HudTheme::Minimal).chrome == CardChrome::Frameless);
+    CHECK(widget_theme_spec(HudTheme::Minimal).led == LedStyle::FramelessPip);
+    CHECK(widget_theme_spec(HudTheme::Retro).chrome == CardChrome::CrtBezel);
+    CHECK(widget_theme_spec(HudTheme::Retro).gforce == GForceStyle::SquareOscilloscope);
+    CHECK(widget_theme_spec(HudTheme::Sport).chrome == CardChrome::TopStripe);
+    CHECK(widget_theme_spec(HudTheme::Sport).segmented_pedals);
+    CHECK(widget_theme_spec(HudTheme::Cyber).chrome == CardChrome::TechRails);
+    CHECK(widget_theme_spec(HudTheme::Rally).chrome == CardChrome::HeaderBand);
+    CHECK(widget_theme_spec(HudTheme::Ring).bar == BarStyle::BeadSlider);
+    CHECK(widget_theme_spec(HudTheme::Ring).led == LedStyle::RoundBulb);
 
     // Color & font helpers
     const HudRgb match_cyan = hud_badge_rgb(0u, 2u);
