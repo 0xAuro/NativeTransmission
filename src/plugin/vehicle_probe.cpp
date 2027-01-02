@@ -68,7 +68,7 @@ bool g_cached_veh_induction_modded = false;
 std::uint64_t g_last_mod_probe_ms = 0;
 std::uint64_t g_last_veh_lo = 0;
 std::uint64_t g_last_veh_hi = 0;
-float g_redline_sec = 0.0f;
+RedlineWearState g_redline_wear{};
 float g_accum_damage_hp = 0.0f;
 float g_stall_sec = 0.0f;
 float g_coast_rpm_cap = 0.0f;
@@ -601,17 +601,26 @@ bool read_vehicle_speed_vector(std::uint64_t veh_lo, std::uint64_t veh_hi, float
     return std::isfinite(out_vx) && std::isfinite(out_vy);
 }
 
-// Reads the vehicle forward vector's Z component (sin(pitch); > 0 = nose uphill, < 0 = downhill).
-bool read_vehicle_forward_z(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_fwd_z) {
+// Reads the vehicle world-space forward unit vector (fwd_x, fwd_y, fwd_z; fwd_z = sin(pitch)).
+bool read_vehicle_forward_vec(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_x, float& out_y, float& out_z) {
     vise_native_ctx_v1 c{};
     c.arg_count = 2;
     c.args[0] = veh_lo;
     c.args[1] = veh_hi;
     if (!call(native::kGetEntityForwardVector, c) || c.return_count < 2) return false;
-    const float fwd_z = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[1] & 0xFFFFFFFFull));
-    if (!std::isfinite(fwd_z)) return false;
-    out_fwd_z = fwd_z;
+    const float fx = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[0] & 0xFFFFFFFFull));
+    const float fy = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[0] >> 32u));
+    const float fz = std::bit_cast<float>(static_cast<std::uint32_t>(c.returns[1] & 0xFFFFFFFFull));
+    if (!std::isfinite(fx) || !std::isfinite(fy) || !std::isfinite(fz)) return false;
+    out_x = fx;
+    out_y = fy;
+    out_z = fz;
     return true;
+}
+
+bool read_vehicle_forward_z(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_fwd_z) {
+    float fx = 0.0f, fy = 0.0f;
+    return read_vehicle_forward_vec(veh_lo, veh_hi, fx, fy, out_fwd_z);
 }
 
 bool read_vehicle_fuel(std::uint64_t veh_lo, std::uint64_t veh_hi, float& out_cap, float& out_level) {
@@ -714,7 +723,7 @@ InVehicle probe(double dt) {
         g_cached_veh_induction_modded = false;
         g_last_mod_probe_ms = 0;
         shared().in_plane.store(false, std::memory_order_relaxed);
-        g_redline_sec = 0.0f;
+        g_redline_wear.reset();
         g_accum_damage_hp = 0.0f;
         reset_vehicle_caches();
     };
@@ -1022,13 +1031,15 @@ InVehicle probe(double dt) {
     if (in_veh == InVehicle::Yes && has_veh) {
         const float dt_f = dt > 0.0 && dt < 0.5 ? static_cast<float>(dt) : 0.016f;
 
-        // 1. Local velocity -> signed forward_speed, G-Force Globe, Drift Angle/Timer, Drag/Sprint/Braking Timers
+        // 1. Local velocity + forward heading -> signed forward_speed, inertial G-Force Globe, Drift & Drag Timers
         float local_vx = 0.0f, local_vy = speed;
         const bool speed_vec_ok = read_vehicle_speed_vector(veh_lo, veh_hi, local_vx, local_vy);
         if (speed_vec_ok) {
+            float fwd_x = 0.0f, fwd_y = 0.0f, fwd_z_unused = 0.0f;
+            const bool fwd_ok = read_vehicle_forward_vec(veh_lo, veh_hi, fwd_x, fwd_y, fwd_z_unused);
             s.forward_speed.store(local_vy);
             s.forward_speed_valid.store(true, std::memory_order_relaxed);
-            g_kinematics.update(local_vx, local_vy, dt_f);
+            g_kinematics.update(local_vx, local_vy, dt_f, fwd_ok, fwd_x, fwd_y);
             s.g_lat.store(g_kinematics.g_lat);
             s.g_lon.store(g_kinematics.g_lon);
             s.drift_angle_deg.store(g_kinematics.drift_angle_deg);
@@ -1095,6 +1106,14 @@ InVehicle probe(double dt) {
             const bool want_sensors = s.live_hud_engine_sensors.load(std::memory_order_relaxed);
             const bool want_boost = s.live_hud_boost_gauge.load(std::memory_order_relaxed);
             const bool want_dmg = s.live_engine_damage.load(std::memory_order_relaxed);
+            static float cached_peak_torque_nm = 0.0f;
+            static float cached_raw_load_pct = 0.0f;
+            static std::uint64_t cached_peak_torque_veh = 0;
+            if (cached_peak_torque_veh != veh_lo) {
+                cached_peak_torque_veh = veh_lo;
+                cached_peak_torque_nm = 0.0f;
+                cached_raw_load_pct = 0.0f;
+            }
             if (want_sensors || want_boost || want_dmg) {
                 const std::uint64_t eng_interval_ms = want_boost ? 50u : 100u;
                 if (g_last_eng_probe_ms == 0 || now_t >= g_last_eng_probe_ms + eng_interval_ms) {
@@ -1104,14 +1123,70 @@ InVehicle probe(double dt) {
                     if (eng_probe.valid) {
                         s.coolant_temp_c.store(eng_probe.coolant_c);
                         s.outside_temp_c.store(eng_probe.outside_c);
-                        s.engine_load_pct.store(eng_probe.load_pct);
+                        cached_raw_load_pct = std::clamp(eng_probe.load_pct, 0.0f, 100.0f);
+                        if (!want_sensors) {
+                            s.engine_load_pct.store(cached_raw_load_pct);
+                        }
                         s.battery_volts.store(dash.valid && std::isfinite(dash.voltage) ? dash.voltage
                                                                                         : eng_probe.voltage);
+                        if (std::isfinite(eng_probe.peak_torque_nm) && eng_probe.peak_torque_nm > 1.0f) {
+                            cached_peak_torque_nm = eng_probe.peak_torque_nm;
+                        }
                     }
                     if (dash.valid) {
                         s.oil_temp_c.store(dash.oil_temp_c);
                     }
                 }
+            }
+
+            if (want_sensors) {
+                // Compute smooth, live load, HP & torque every probe tick using analog throttle blended
+                // with ECS drivetrain load (since RAGE eng+0x44 often reads 0% under light throttle).
+                const bool eng_on = s.engine_running.load(std::memory_order_relaxed);
+                const bool coupled = !s.parked.load(std::memory_order_relaxed) &&
+                                     !s.neutral_gear.load(std::memory_order_relaxed) &&
+                                     !s.clutch.load(std::memory_order_relaxed);
+                const float drv_thr_pct = std::clamp(s.effective_driver_gas(), 0.0f, 1.0f) * 100.0f;
+                const float eff_load_pct =
+                    (!eng_on || s.limiter_cut_phase.load(std::memory_order_relaxed))
+                        ? 0.0f
+                        : (coupled ? std::max(cached_raw_load_pct, drv_thr_pct) : (drv_thr_pct * 0.25f));
+                s.engine_load_pct.store(eff_load_pct);
+                const float hook_tq = mid_hooks_last_engine_torque();
+                const float avail_tq = (std::isfinite(hook_tq) && hook_tq > 1.0f) ? hook_tq : cached_peak_torque_nm;
+                const EngineOutput eng_out = compute_live_engine_output(avail_tq, eff_load_pct, s.rpm.load());
+                s.engine_torque_nm.store(eng_out.torque_nm);
+                s.engine_hp.store(eng_out.horsepower);
+
+                static std::uint64_t last_eng_hp_ms = 0;
+                static std::uint64_t last_eng_hp_veh = 0;
+                if (last_eng_hp_veh != veh_lo || last_eng_hp_ms == 0 || now_t >= last_eng_hp_ms + 250u) {
+                    last_eng_hp_veh = veh_lo;
+                    last_eng_hp_ms = now_t;
+                    float raw_hp = 0.0f;
+                    if (get_vehicle_engine_health(veh_lo, veh_hi, raw_hp)) {
+                        s.engine_health_pct.store(normalize_engine_health_pct(raw_hp), std::memory_order_relaxed);
+                    }
+                }
+                const WheelSpeeds sensor_wheels = mid_hooks_poll_wheels();
+                float peak_slip = 0.0f;
+                const std::size_t swn = std::min<std::size_t>(sensor_wheels.sample_count, sensor_wheels.samples.size());
+                for (std::size_t wi = 0; wi < swn; ++wi) {
+                    const WheelSample& wsamp = sensor_wheels.samples[wi];
+                    if (!wsamp.valid) continue;
+                    peak_slip = std::max(peak_slip, compute_wheel_slip_pct(wsamp.grounded, wsamp.longitudinal_mps,
+                                                                           wsamp.lateral_mps, wsamp.rolling_mps));
+                }
+                if (swn == 0u && speed > 1.5f) {
+                    const float drift_rad =
+                        std::clamp(std::fabs(g_kinematics.drift_angle_deg), 0.0f, 90.0f) * (3.14159265f / 180.0f);
+                    peak_slip = std::sin(drift_rad) * 100.0f;
+                }
+                static float smooth_slip_pct = 0.0f;
+                const float tau = (peak_slip > smooth_slip_pct) ? 0.04f : 0.16f;
+                smooth_slip_pct += (peak_slip - smooth_slip_pct) * (1.0f - std::exp(-dt_f / tau));
+                if (smooth_slip_pct < 0.4f) smooth_slip_pct = 0.0f;
+                s.tire_slip_pct.store(std::clamp(smooth_slip_pct, 0.0f, 100.0f));
             }
 
             if (want_boost && !ecs.is_electric) {
@@ -1516,6 +1591,21 @@ InVehicle probe(double dt) {
                                              ? 1.18f
                                              : ((g_cached_veh_engine_modded || has_turbo) ? 1.10f : 1.0f);
                 const GripRumbleOut rev_rumble = g_rev_haptics.step(rhi);
+                // Publish the exact car/gear-aware optimal shift point window to the HUD Shift Light bar
+                // (even when trigger haptics are Off) so red LEDs and shift flash match haptics 1:1.
+                if (rhi.top_rpm > 100.0f) {
+                    const float eff_ceil = std::max(rhi.top_rpm, g_rev_haptics.learned_ceiling_rpm);
+                    const ShiftPointWindow sl_win =
+                        compute_shift_point_window(eff_ceil, rhi.next_gear_ratio_step, rhi.in_top_gear,
+                                                   g_rev_haptics.rpm_rate_smooth, rhi.gear_shortness);
+                    s.shift_light_pre_rpm.store(sl_win.pre_start_rpm);
+                    s.shift_light_start_rpm.store(sl_win.shift_start_rpm);
+                    s.shift_light_opt_rpm.store(sl_win.optimal_rpm);
+                } else {
+                    s.shift_light_pre_rpm.store(0.0f);
+                    s.shift_light_start_rpm.store(0.0f);
+                    s.shift_light_opt_rpm.store(0.0f);
+                }
                 s.haptic_rumble_low.store(rev_rumble.low);
                 s.haptic_rumble_high.store(rev_rumble.high);
                 if (rev_rumble.exclusive_rt) {
@@ -1793,17 +1883,18 @@ InVehicle probe(double dt) {
         wear_in.is_electric = s.is_electric.load(std::memory_order_relaxed);
         wear_in.soft_limiter = (lim_mode == RevLimiterMode::Soft);
         wear_in.hard_limiter = (lim_mode == RevLimiterMode::Hard);
-        wear_in.limiter_cutting = s.limiter_throttle_cut.load() > 0.001f;
+        wear_in.limiter_cutting = s.limiter_cutting.load(std::memory_order_relaxed);
         wear_in.in_top_gear = s.in_top_gear.load(std::memory_order_relaxed);
         wear_in.unloaded = s.parked.load(std::memory_order_relaxed) || s.neutral_gear.load(std::memory_order_relaxed) ||
                            s.clutch.load(std::memory_order_relaxed) || (user_hb_held && speed <= 0.5f);
+        wear_in.gear = s.gear.load(std::memory_order_relaxed);
         wear_in.scale = s.live_engine_damage_scale.load();
         wear_in.rpm = s.rpm.load();
         wear_in.top_rpm = s.top_rpm.load();
         wear_in.throttle = eff_gas;
         wear_in.coolant_temp_c = s.coolant_temp_c.load();
         wear_in.dt_sec = dt_f;
-        const RedlineWearResult redline_res = evaluate_redline_wear(wear_in, g_redline_sec);
+        const RedlineWearResult redline_res = evaluate_redline_wear(wear_in, g_redline_wear);
         g_accum_damage_hp += redline_res.damage_hp;
         g_accum_damage_hp += static_cast<float>(shift_u) * 1e-6f;
         if (g_accum_damage_hp >= 0.001f) {
@@ -1812,6 +1903,7 @@ InVehicle probe(double dt) {
                 const float next_hp = apply_engine_damage_floor(hp, g_accum_damage_hp);
                 if (next_hp < hp) {
                     set_vehicle_engine_health(veh_lo, veh_hi, next_hp);
+                    s.engine_health_pct.store(normalize_engine_health_pct(next_hp), std::memory_order_relaxed);
                     const char* cause_str =
                         shift_u > 0
                             ? "bad-shift"
@@ -1834,7 +1926,7 @@ InVehicle probe(double dt) {
         if (!manual_in_car || !dmg_enabled) {
             s.pending_shift_damage_mhp.store(0, std::memory_order_relaxed);
         }
-        g_redline_sec = 0.0f;
+        g_redline_wear.reset();
         g_accum_damage_hp = 0.0f;
     }
 

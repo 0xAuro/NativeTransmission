@@ -83,8 +83,6 @@ void set_config(const Config& c) {
     g_shared.live_hud_boost_y.store(c.hud_boost_y);
     g_shared.live_hud_fuel_x.store(c.hud_fuel_x);
     g_shared.live_hud_fuel_y.store(c.hud_fuel_y);
-    g_shared.live_hud_preview_x.store(c.hud_preview_x);
-    g_shared.live_hud_preview_y.store(c.hud_preview_y);
     g_shared.live_hud_sensors_x.store(c.hud_sensors_x);
     g_shared.live_hud_sensors_y.store(c.hud_sensors_y);
     g_shared.live_hud_drift_x.store(c.hud_drift_x);
@@ -101,7 +99,6 @@ void set_config(const Config& c) {
     g_shared.live_hud_badges_scale.store(c.hud_badges_scale);
     g_shared.live_hud_boost_scale.store(c.hud_boost_scale);
     g_shared.live_hud_fuel_scale.store(c.hud_fuel_scale);
-    g_shared.live_hud_preview_scale.store(c.hud_preview_scale);
     g_shared.live_hud_sensors_scale.store(c.hud_sensors_scale);
     g_shared.live_hud_drift_scale.store(c.hud_drift_scale);
     g_shared.live_hud_gforce_scale.store(c.hud_gforce_scale);
@@ -170,11 +167,11 @@ void set_config(const Config& c) {
     g_shared.live_hud_fuel_warn_pct.store(c.hud_fuel_warn_pct);
     g_shared.live_hud_engine_sensors.store(c.hud_engine_sensors, std::memory_order_relaxed);
     g_shared.live_temp_unit.store(static_cast<std::uint8_t>(c.temp_unit), std::memory_order_relaxed);
+    g_shared.live_power_unit.store(static_cast<std::uint8_t>(c.power_unit), std::memory_order_relaxed);
     g_shared.live_hud_shift_light.store(c.hud_shift_light, std::memory_order_relaxed);
     g_shared.live_hud_pedal_bars.store(c.hud_pedal_bars, std::memory_order_relaxed);
     g_shared.live_hud_gforce_globe.store(c.hud_gforce_globe, std::memory_order_relaxed);
     g_shared.live_hud_drift_telemetry.store(c.hud_drift_telemetry, std::memory_order_relaxed);
-    g_shared.live_hud_shift_preview.store(c.hud_shift_preview, std::memory_order_relaxed);
     g_shared.live_hud_drag_timers.store(c.hud_drag_timers, std::memory_order_relaxed);
     g_shared.live_auto_brake_lights.store(c.auto_brake_lights, std::memory_order_relaxed);
     g_shared.live_idle_creep.store(c.idle_creep, std::memory_order_relaxed);

@@ -135,6 +135,14 @@ TEST_CASE("RevLimiter, EngineBraking, ClutchBite, AutoTempManual, and BoostTrack
     CHECK(hard2.target_rpm < 0.0f);
     CHECK_FALSE(rl.step(RevLimiterMode::Hard, 6200.0f, 7000.0f, 1.0f, 2300).cutting);
 
+    // Tall overdrive gear (s = 0.15) climbing slowly (~80 RPM/sec) past top_rpm must NOT false-trip at 140 ms.
+    rl.reset();
+    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 8510.0f, 8500.0f, 1.0f, 3000, 0.15f).cutting);
+    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 8526.0f, 8500.0f, 1.0f, 3200, 0.15f).cutting);
+    CHECK_FALSE(rl.step(RevLimiterMode::Hard, 8542.0f, 8500.0f, 1.0f, 3400, 0.15f).cutting);
+    // Once RPM genuinely stops climbing for >= 500 ms in a tall gear, limiter engages cleanly.
+    CHECK(rl.step(RevLimiterMode::Hard, 8542.0f, 8500.0f, 1.0f, 3950, 0.15f).cutting);
+
     const auto jake_hi = evaluate_engine_braking(EngineBrakeMode::Off, true, true, true, false, false, false, false,
                                                  0.0f, 0.0f, 20.0f, 3500.0f, 5000.0f, 130);
     const auto jake_lo = evaluate_engine_braking(EngineBrakeMode::Off, true, true, true, false, false, false, false,

@@ -59,4 +59,93 @@ bool should_snap_manual_shift(bool fast_manual_shifts, bool shift_throttle_cut, 
     return (now_ms - shift_req_ms) >= static_cast<std::uint64_t>(shift_cut_ms);
 }
 
+namespace {
+
+constexpr float kMinValidForwardRatio = 0.05f;
+constexpr float kMaxValidForwardRatio = 25.0f;
+constexpr float kMonotonicMargin = 1.005f;
+
+bool forward_ratios_valid(std::span<const float> ratios, std::int32_t first, std::int32_t count) noexcept {
+    if (first < 0 || count < first + 2) return false;
+    if (static_cast<std::size_t>(count) > ratios.size()) return false;
+    for (std::int32_t i = first; i < count; ++i) {
+        const float r = ratios[static_cast<std::size_t>(i)];
+        if (!std::isfinite(r) || r <= kMinValidForwardRatio || r >= kMaxValidForwardRatio) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool has_non_monotonic_forward_ratios(std::span<const float> ratios, std::int32_t first, std::int32_t count) noexcept {
+    if (!forward_ratios_valid(ratios, first, count)) return false;
+    const auto begin = static_cast<std::size_t>(first);
+    const auto end = static_cast<std::size_t>(count);
+    for (std::size_t i = begin; i + 1u < end; ++i) {
+        if (ratios[i] <= ratios[i + 1u] * kMonotonicMargin) return true;
+    }
+    return false;
+}
+
+bool repair_non_monotonic_forward_ratios(std::span<float> ratios, std::int32_t first, std::int32_t count) noexcept {
+    if (!has_non_monotonic_forward_ratios(ratios, first, count)) return false;
+
+    const auto begin = static_cast<std::size_t>(first);
+    const auto end = static_cast<std::size_t>(count);
+    const std::size_t last = end - 1u;
+
+    // Locate the earliest forward gear that is not strictly shorter than every gear above it.
+    std::size_t k = last;
+    float suffix_max = ratios[last];
+    for (std::size_t i = last; i-- > begin;) {
+        const float r = ratios[i];
+        if (r <= suffix_max * kMonotonicMargin) {
+            k = i;
+        }
+        suffix_max = std::max(suffix_max, r);
+    }
+
+    float lo = ratios[k];
+    for (std::size_t i = k + 1u; i < end; ++i) {
+        lo = std::min(lo, ratios[i]);
+    }
+
+    float hi = 0.0f;
+    if (k > begin) {
+        hi = ratios[k - 1u];
+        if (!(hi > lo * kMonotonicMargin)) {
+            k = begin;
+        }
+    }
+    if (k == begin) {
+        hi = ratios[begin];
+        lo = hi;
+        for (std::size_t i = begin + 1u; i < end; ++i) {
+            const float r = ratios[i];
+            hi = std::max(hi, r);
+            lo = std::min(lo, r);
+        }
+        if (!(hi > lo * kMonotonicMargin)) return false;
+    }
+
+    const float ratio_span = lo / hi;
+    if (k > begin) {
+        const std::size_t steps = end - k;
+        for (std::size_t j = k; j < last; ++j) {
+            const float t = static_cast<float>(j - (k - 1u)) / static_cast<float>(steps);
+            ratios[j] = hi * std::pow(ratio_span, t);
+        }
+        ratios[last] = lo;
+    } else {
+        const std::size_t steps = last - begin;
+        ratios[begin] = hi;
+        for (std::size_t j = begin + 1u; j < last; ++j) {
+            const float t = static_cast<float>(j - begin) / static_cast<float>(steps);
+            ratios[j] = hi * std::pow(ratio_span, t);
+        }
+        ratios[last] = lo;
+    }
+    return true;
+}
+
 }  // namespace mt

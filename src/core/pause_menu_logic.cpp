@@ -607,7 +607,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Clamped at 10% health floor so the vehicle never explodes.", "", false, true, false}},
     {PauseRow::EngineDamageScale,
      {"Engine Wear Scale", "ENGINE WEAR SCALE", "Multiplier for engine wear rate (0.1x gentle to 5.0x punishing).",
-      "Default 1.0x (~0.4% per second on limiter after 2.5s grace).", "", true, false, false, true}},
+      "Default 1.0x (~1.0% per second pinned at gear peak after 3.0s grace).", "", true, false, false, true}},
     {PauseRow::TruckRangeSplitter,
      {"Range & Splitter", "HEAVY TRUCK RANGE & SPLITTER",
       "Press L for Low/High Range (1.55x hill-climb torque) and K for Splitter Lo/Hi half-steps.",
@@ -692,16 +692,18 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       true, false, false, true}},
     {PauseRow::HudEngineSensors,
      {"Engine & Climate Sensors", "UNDER-THE-HOOD SENSORS",
-      "Shows live coolant temp, engine load %, battery voltage, and ambient outside temp.",
-      "Toggle On to choose Celsius (\xC2\xB0"
-      "C) or Fahrenheit (\xC2\xB0"
-      "F) directly below.",
-      "", false, true, false}},
+      "Shows live HP/lb-ft or BHP/Nm output, coolant and brake temps, engine health %, tire slip %, volts, and "
+      "ambient temp.",
+      "Toggle On to choose Temperature Unit and Power & Torque Unit directly below.", "", false, true, false}},
     {PauseRow::TempUnitRow,
      {"Temperature Unit", "SENSOR TEMPERATURE UNIT",
       "Choose Celsius (\xC2\xB0"
       "C) or Fahrenheit (\xC2\xB0"
-      "F) for coolant and ambient temperatures.",
+      "F) for coolant, brake rotor, and ambient temperatures.",
+      "Applies immediately to the Engine & Climate Sensors HUD card.", "", false, false, true, true}},
+    {PauseRow::PowerUnitRow,
+     {"Power & Torque Unit", "ENGINE OUTPUT UNIT",
+      "Choose US Imperial (HP & lb-ft) or Metric/EU (BHP & Nm) for live engine output.",
       "Applies immediately to the Engine & Climate Sensors HUD card.", "", false, false, true, true}},
     {PauseRow::HudShiftLight,
      {"Shift Light & Launch LED", "SHIFT LIGHT & LAUNCH INDICATOR",
@@ -717,10 +719,6 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Drift Angle & Timer", "DRIFT SLIDE ANGLE & TIMER",
       "Displays live slip angle in degrees and active drift chain duration.",
       "Appears cleanly whenever the rear steps out past 8 degrees.", "", false, true, false}},
-    {PauseRow::HudShiftPreview,
-     {"Next-Gear RPM & Latency", "NEXT-GEAR RPM & SHIFT LATENCY",
-      "Shows projected RPM in the next gear and your last shift time in ms.",
-      "Helps time upshifts right into the meat of the powerband.", "", false, true, false}},
     {PauseRow::HudDragTimers,
      {"Drag & Accel Timers", "ACCELERATION & BRAKING TIMERS",
       "Automatic 0-60, 0-100, 60-130, 1/4-mile trap, and 60-0 braking splits.",
@@ -837,16 +835,6 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Fuel Gauge Y", "FUEL GAUGE Y (PIXELS)",
       "Vertical position of the Fuel Gauge card in pixels, clamped inside window.",
       "D-Pad Left/Right steps 10 px; Hold A + D-Pad Left/Right steps 50 px.", "", false, false, true, true}},
-    {PauseRow::PosPreviewMode,
-     {"Next-Gear RPM Placement", "NEXT-GEAR RPM & LATENCY PLACEMENT",
-      "Auto stacks Next-Gear RPM & Shift Latency beside the dial; Custom unlocks free placement.",
-      "Switch to Custom to place this card anywhere on screen.", "NEXT-GEAR & LATENCY", false, false, true}},
-    {PauseRow::PosPreviewX,
-     {"Next-Gear RPM X", "NEXT-GEAR RPM & LATENCY X (PIXELS)", "Horizontal position in pixels, clamped inside window.",
-      "D-Pad Left/Right steps 10 px; Hold A + D-Pad Left/Right steps 50 px.", "", false, false, true, true}},
-    {PauseRow::PosPreviewY,
-     {"Next-Gear RPM Y", "NEXT-GEAR RPM & LATENCY Y (PIXELS)", "Vertical position in pixels, clamped inside window.",
-      "D-Pad Left/Right steps 10 px; Hold A + D-Pad Left/Right steps 50 px.", "", false, false, true, true}},
     {PauseRow::PosSensorsMode,
      {"Engine Sensors Placement", "ENGINE & CLIMATE SENSORS PLACEMENT",
       "Auto stacks Engine & Climate Sensors beside the dial; Custom unlocks free placement.",
@@ -906,7 +894,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::PosPedalsScale,
      {"Pedal Bars Size", "PEDAL BARS SIZE",
       "Independently scales the live throttle, brake, and clutch bars (0.50x to 2.50x).",
-      "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
+      "Default 1.30x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
     {PauseRow::PosBadgesScale,
      {"Status Badges Size", "STATUS BADGE STRIP SIZE",
       "Independently scales the active assist and status badge strip (0.50x to 2.50x).",
@@ -916,10 +904,6 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
     {PauseRow::PosFuelScale,
      {"Fuel Gauge Size", "FUEL GAUGE SIZE", "Independently scales the Fuel Gauge card (0.50x to 2.50x).",
-      "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
-    {PauseRow::PosPreviewScale,
-     {"Shift Preview Size", "SHIFT PREVIEW SIZE",
-      "Independently scales the Next-Gear RPM & Shift Latency card (0.50x to 2.50x).",
       "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
     {PauseRow::PosSensorsScale,
      {"Engine Sensors Size", "ENGINE SENSORS SIZE",
@@ -1047,8 +1031,6 @@ bool is_pixel_stepper_row(PauseRow row) {
         case PauseRow::PosBoostY:
         case PauseRow::PosFuelX:
         case PauseRow::PosFuelY:
-        case PauseRow::PosPreviewX:
-        case PauseRow::PosPreviewY:
         case PauseRow::PosSensorsX:
         case PauseRow::PosSensorsY:
         case PauseRow::PosDriftX:
@@ -1121,8 +1103,6 @@ constexpr WidgetPosDescriptor kWidgetPosTable[] = {
      &Config::hud_boost_y, &HudLayout::boost, 16.0f},
     {PauseRow::PosFuelMode, PauseRow::PosFuelX, PauseRow::PosFuelY, PauseRow::PosFuelScale, &Config::hud_fuel_x,
      &Config::hud_fuel_y, &HudLayout::fuel, 16.0f},
-    {PauseRow::PosPreviewMode, PauseRow::PosPreviewX, PauseRow::PosPreviewY, PauseRow::PosPreviewScale,
-     &Config::hud_preview_x, &Config::hud_preview_y, &HudLayout::preview, 16.0f},
     {PauseRow::PosSensorsMode, PauseRow::PosSensorsX, PauseRow::PosSensorsY, PauseRow::PosSensorsScale,
      &Config::hud_sensors_x, &Config::hud_sensors_y, &HudLayout::sensors, 16.0f},
     {PauseRow::PosDriftMode, PauseRow::PosDriftX, PauseRow::PosDriftY, PauseRow::PosDriftScale, &Config::hud_drift_x,
@@ -1148,7 +1128,6 @@ constexpr WidgetScaleDescriptor kWidgetScaleTable[] = {
     {PauseRow::PosBadgesScale, &Config::hud_badges_scale, "hud_badges_scale"},
     {PauseRow::PosBoostScale, &Config::hud_boost_scale, "hud_boost_scale"},
     {PauseRow::PosFuelScale, &Config::hud_fuel_scale, "hud_fuel_scale"},
-    {PauseRow::PosPreviewScale, &Config::hud_preview_scale, "hud_preview_scale"},
     {PauseRow::PosSensorsScale, &Config::hud_sensors_scale, "hud_sensors_scale"},
     {PauseRow::PosDriftScale, &Config::hud_drift_scale, "hud_drift_scale"},
     {PauseRow::PosGforceScale, &Config::hud_gforce_scale, "hud_gforce_scale"},
@@ -1204,7 +1183,6 @@ constexpr ToggleRowBinding kToggleRowBindings[] = {
     {PauseRow::HudPedalBars, &Config::hud_pedal_bars},
     {PauseRow::HudGforceGlobe, &Config::hud_gforce_globe},
     {PauseRow::HudDriftTelemetry, &Config::hud_drift_telemetry},
-    {PauseRow::HudShiftPreview, &Config::hud_shift_preview},
     {PauseRow::HudDragTimers, &Config::hud_drag_timers},
     {PauseRow::PauseMenuEntry, &Config::pause_menu},
     {PauseRow::CheckUpdates, &Config::check_updates},
@@ -1245,7 +1223,6 @@ constexpr FloatSliderRowBinding kFloatSliderRows[] = {
     {PauseRow::PosBadgesScale, &Config::hud_badges_scale, 0.05f, 0.50f, 2.50f},
     {PauseRow::PosBoostScale, &Config::hud_boost_scale, 0.05f, 0.50f, 2.50f},
     {PauseRow::PosFuelScale, &Config::hud_fuel_scale, 0.05f, 0.50f, 2.50f},
-    {PauseRow::PosPreviewScale, &Config::hud_preview_scale, 0.05f, 0.50f, 2.50f},
     {PauseRow::PosSensorsScale, &Config::hud_sensors_scale, 0.05f, 0.50f, 2.50f},
     {PauseRow::PosDriftScale, &Config::hud_drift_scale, 0.05f, 0.50f, 2.50f},
     {PauseRow::PosGforceScale, &Config::hud_gforce_scale, 0.05f, 0.50f, 2.50f},
@@ -1357,10 +1334,12 @@ void append_hud_and_system_rows(PauseTab tab, const Config& cfg, std::vector<Pau
                                  PauseRow::HudPassengerMode, PauseRow::HudBoostGauge, PauseRow::HudFuelGauge});
         if (cfg.hud_fuel_gauge) rows.push_back(PauseRow::HudFuelWarnPct);
         rows.push_back(PauseRow::HudEngineSensors);
-        if (cfg.hud_engine_sensors) rows.push_back(PauseRow::TempUnitRow);
+        if (cfg.hud_engine_sensors) {
+            rows.push_back(PauseRow::TempUnitRow);
+            rows.push_back(PauseRow::PowerUnitRow);
+        }
         rows.insert(rows.end(), {PauseRow::HudShiftLight, PauseRow::HudPedalBars, PauseRow::HudGforceGlobe,
-                                 PauseRow::HudDriftTelemetry, PauseRow::HudShiftPreview, PauseRow::HudDragTimers,
-                                 PauseRow::HudEditPositions});
+                                 PauseRow::HudDriftTelemetry, PauseRow::HudDragTimers, PauseRow::HudEditPositions});
         return;
     }
     rows.push_back(PauseRow::InputModeRow);
@@ -1578,6 +1557,9 @@ bool reset_single_pause_row(Config& cfg, PauseRow row) {
         case PauseRow::TempUnitRow:
             cfg.temp_unit = def.temp_unit;
             return true;
+        case PauseRow::PowerUnitRow:
+            cfg.power_unit = def.power_unit;
+            return true;
         default:
             return false;
     }
@@ -1592,9 +1574,8 @@ void step_hud_position_pct(float& pct, float dim, float box_sz, float pad, bool 
 }
 
 HudLayout compute_current_hud_layout(const PauseMenuState& st, float vw, float vh) {
-    return compute_hud_layout(vw, vh, st.cfg, st.cfg.hud_boost_gauge, st.cfg.hud_fuel_gauge, st.cfg.hud_shift_preview,
-                              st.cfg.hud_engine_sensors, st.cfg.hud_drift_telemetry, st.cfg.hud_gforce_globe,
-                              st.cfg.hud_drag_timers);
+    return compute_hud_layout(vw, vh, st.cfg, st.cfg.hud_boost_gauge, st.cfg.hud_fuel_gauge, st.cfg.hud_engine_sensors,
+                              st.cfg.hud_drift_telemetry, st.cfg.hud_gforce_globe, st.cfg.hud_drag_timers);
 }
 
 void toggle_widget_custom_mode(PauseMenuState& st, const WidgetPosDescriptor& w, float vw, float vh) {
@@ -1816,6 +1797,9 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
             return true;
         case PauseRow::TempUnitRow:
             cfg.temp_unit = (cfg.temp_unit == TempUnit::Celsius) ? TempUnit::Fahrenheit : TempUnit::Celsius;
+            return true;
+        case PauseRow::PowerUnitRow:
+            cfg.power_unit = (cfg.power_unit == PowerUnit::Imperial) ? PowerUnit::Metric : PowerUnit::Imperial;
             return true;
         default:
             return false;
@@ -2292,6 +2276,8 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
             return {cfg.speed_unit == SpeedUnit::Mph ? 1u : 2u, 2};
         case PauseRow::TempUnitRow:
             return {cfg.temp_unit == TempUnit::Celsius ? 1u : 2u, 2};
+        case PauseRow::PowerUnitRow:
+            return {cfg.power_unit == PowerUnit::Imperial ? 1u : 2u, 2};
         case PauseRow::HudStartMode:
             return {static_cast<std::size_t>(cfg.hud_start_mode) + 1, 3};
         case PauseRow::HudThemeRow:
@@ -2698,6 +2684,8 @@ std::string format_system_label(const Config& cfg, PauseRow row, bool is_gamepad
                                                         "C)"
                                                       : "Fahrenheit (\xC2\xB0"
                                                         "F)";
+        case PauseRow::PowerUnitRow:
+            return cfg.power_unit == PowerUnit::Imperial ? "HP & lb-ft" : "BHP & Nm";
         case PauseRow::HudStartMode:
             return gauge_start_label(cfg.hud_start_mode);
         case PauseRow::HudSize:
@@ -2839,11 +2827,11 @@ void append_hud_and_system_ini_updates(const Config& c, std::vector<std::pair<st
     u.emplace_back("hud_fuel_warn_pct", fmt_fixed1(c.hud_fuel_warn_pct));
     u.emplace_back("hud_engine_sensors", ini_bool(c.hud_engine_sensors));
     u.emplace_back("temp_unit", c.temp_unit == TempUnit::Celsius ? "celsius" : "fahrenheit");
+    u.emplace_back("power_unit", c.power_unit == PowerUnit::Imperial ? "imperial" : "metric");
     u.emplace_back("hud_shift_light", ini_bool(c.hud_shift_light));
     u.emplace_back("hud_pedal_bars", ini_bool(c.hud_pedal_bars));
     u.emplace_back("hud_gforce_globe", ini_bool(c.hud_gforce_globe));
     u.emplace_back("hud_drift_telemetry", ini_bool(c.hud_drift_telemetry));
-    u.emplace_back("hud_shift_preview", ini_bool(c.hud_shift_preview));
     u.emplace_back("hud_drag_timers", ini_bool(c.hud_drag_timers));
     {
         static constexpr const char* kThemes[10] = {"classic", "modern", "minimal", "sport", "retro",
@@ -2904,7 +2892,6 @@ void append_pos_and_binding_ini_updates(const Config& c, std::vector<std::pair<s
         {"hud_telemetry_x", "hud_telemetry_y", &Config::hud_telemetry_x, &Config::hud_telemetry_y},
         {"hud_boost_x", "hud_boost_y", &Config::hud_boost_x, &Config::hud_boost_y},
         {"hud_fuel_x", "hud_fuel_y", &Config::hud_fuel_x, &Config::hud_fuel_y},
-        {"hud_preview_x", "hud_preview_y", &Config::hud_preview_x, &Config::hud_preview_y},
         {"hud_sensors_x", "hud_sensors_y", &Config::hud_sensors_x, &Config::hud_sensors_y},
         {"hud_drift_x", "hud_drift_y", &Config::hud_drift_x, &Config::hud_drift_y},
         {"hud_gforce_x", "hud_gforce_y", &Config::hud_gforce_x, &Config::hud_gforce_y},

@@ -405,8 +405,6 @@ TEST_CASE("BurbleMaxPops is exposed under OverrunBurble and every PauseRow enum 
     all_on.hud_boost_y = 10.0f;
     all_on.hud_fuel_x = 10.0f;
     all_on.hud_fuel_y = 10.0f;
-    all_on.hud_preview_x = 10.0f;
-    all_on.hud_preview_y = 10.0f;
     all_on.hud_sensors_x = 10.0f;
     all_on.hud_sensors_y = 10.0f;
     all_on.hud_drift_x = 10.0f;

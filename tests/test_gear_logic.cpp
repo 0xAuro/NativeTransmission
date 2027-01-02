@@ -210,3 +210,55 @@ TEST_CASE("should_snap_manual_shift handles Fast Manual Shifts and Shift Cut Dur
     CHECK_FALSE(should_snap_manual_shift(false, true, 20u, 2, 3, 0u, 1050u));
     CHECK_FALSE(should_snap_manual_shift(false, true, 20u, 2, 3, 1100u, 1050u));
 }
+
+TEST_CASE("repair_non_monotonic_forward_ratios fixes tuned transmissions universally and leaves healthy cars alone") {
+    // 1. Healthy close-ratio 8-speed gearbox -> untouched (returns false).
+    std::array<float, 9> healthy = {-2.80f, 3.60f, 2.45f, 1.85f, 1.48f, 1.22f, 1.02f, 0.88f, 0.78f};
+    const auto healthy_orig = healthy;
+    CHECK_FALSE(has_non_monotonic_forward_ratios(healthy, 1, 9));
+    CHECK_FALSE(repair_non_monotonic_forward_ratios(healthy, 1, 9));
+    CHECK(healthy == healthy_orig);
+
+    // 2. Revenant Gauntlet scenario (Issue #146): 3-speed stock tuned to 6-speed where
+    //    old 3rd gear (0.88) stays longer than newly appended 4th (1.15) and 5th (0.98).
+    std::array<float, 7> gauntlet = {-2.50f, 3.33f, 1.95f, 0.88f, 1.15f, 0.98f, 0.85f};
+    CHECK(has_non_monotonic_forward_ratios(gauntlet, 1, 7));
+    CHECK(repair_non_monotonic_forward_ratios(gauntlet, 1, 7));
+    CHECK(gauntlet[0] == doctest::Approx(-2.50f));  // reverse untouched
+    CHECK(gauntlet[1] == doctest::Approx(3.33f));   // 1st untouched
+    CHECK(gauntlet[2] == doctest::Approx(1.95f));   // 2nd untouched
+    CHECK(gauntlet[6] == doctest::Approx(0.85f));   // top speed preserved
+    CHECK_FALSE(has_non_monotonic_forward_ratios(gauntlet, 1, 7));
+    for (std::size_t i = 1; i + 1 < gauntlet.size(); ++i) {
+        CHECK(gauntlet[i] > gauntlet[i + 1] * 1.10f);
+    }
+
+    // 3. Old 3rd gear is even taller (0.82) than every appended gear (1.30, 1.10, 0.95):
+    //    top gear preserves the tallest 0.82 ratio so top speed never drops.
+    std::array<float, 7> tall_old_top = {-2.50f, 3.33f, 1.95f, 0.82f, 1.30f, 1.10f, 0.95f};
+    CHECK(repair_non_monotonic_forward_ratios(tall_old_top, 1, 7));
+    CHECK(tall_old_top[1] == doctest::Approx(3.33f));
+    CHECK(tall_old_top[2] == doctest::Approx(1.95f));
+    CHECK(tall_old_top[6] == doctest::Approx(0.82f));
+    CHECK_FALSE(has_non_monotonic_forward_ratios(tall_old_top, 1, 7));
+
+    // 4. Infernus-like case where added 6th gear (2.40) is shorter than 2nd gear (1.95).
+    std::array<float, 7> infernus = {-2.80f, 3.33f, 1.95f, 1.45f, 1.12f, 0.90f, 2.40f};
+    CHECK(repair_non_monotonic_forward_ratios(infernus, 1, 7));
+    CHECK(infernus[1] == doctest::Approx(3.33f));
+    CHECK(infernus[6] == doctest::Approx(0.90f));
+    CHECK_FALSE(has_non_monotonic_forward_ratios(infernus, 1, 7));
+
+    // 5. Inverted 1st gear (k == first) still repairs cleanly from max down to min.
+    std::array<float, 5> bad_first = {-2.20f, 0.90f, 2.60f, 1.50f, 0.85f};
+    CHECK(repair_non_monotonic_forward_ratios(bad_first, 1, 5));
+    CHECK(bad_first[1] == doctest::Approx(2.60f));
+    CHECK(bad_first[4] == doctest::Approx(0.85f));
+    CHECK_FALSE(has_non_monotonic_forward_ratios(bad_first, 1, 5));
+
+    // 6. All-identical or corrupt/NaN tables are safely ignored without modification.
+    std::array<float, 4> flat = {-2.0f, 1.0f, 1.0f, 1.0f};
+    CHECK_FALSE(repair_non_monotonic_forward_ratios(flat, 1, 4));
+    std::array<float, 4> with_nan = {-2.0f, 3.0f, std::numeric_limits<float>::quiet_NaN(), 1.0f};
+    CHECK_FALSE(repair_non_monotonic_forward_ratios(with_nan, 1, 4));
+}

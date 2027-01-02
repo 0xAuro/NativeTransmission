@@ -145,7 +145,8 @@ struct RevLimiter {
     bool limiter_engaged = false;
     bool cut_phase = false;
 
-    RevLimiterOutput step(RevLimiterMode mode, float rpm, float top_rpm, float raw_rt, std::uint64_t now_ms);
+    RevLimiterOutput step(RevLimiterMode mode, float rpm, float top_rpm, float raw_rt, std::uint64_t now_ms,
+                          float gear_shortness = 1.0f);
 
     void reset() {
         next_bounce_ms = 0;

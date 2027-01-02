@@ -325,15 +325,24 @@ DirectEngineProbe ecs_probe_engine(const EcsVehicleInfo& info) {
         if (n <= 0 || n > 16) return out;
         float load = 0.0f;
         float motor = 0.0f;
+        float peak_tq = 0.0f;
         bool combustion = false;
         for (int i = 0; i < n; ++i) {
             const std::uintptr_t eng = info.engine + 0x120 * static_cast<std::size_t>(i);
             motor += read_mem<float>(eng, 0x68);
             load += read_mem<float>(eng, 0x44);
+            const std::uintptr_t defp = read_mem<std::uintptr_t>(eng, 0x10u);
+            if (ptr_ok(defp)) {
+                const float tq = read_mem<float>(defp, 0x20u);
+                if (std::isfinite(tq) && tq > 1.0f && tq < 10000.0f) {
+                    peak_tq += tq;
+                }
+            }
             combustion |= read_mem<std::uint8_t>(eng, 0xed) == 0;
         }
         out.coolant_c = clean_range(motor / static_cast<float>(n), -90.0f, 350.0f);
         out.load_pct = std::clamp(load * 100.0f, 0.0f, 100.0f);
+        out.peak_torque_nm = peak_tq;
         if (combustion) {
             const bool running = (read_mem<std::uint32_t>(drive, 0x10) & 4u) != 0;
             out.voltage = clean_range(

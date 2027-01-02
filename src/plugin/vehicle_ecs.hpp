@@ -27,6 +27,7 @@ struct DirectEngineProbe {
     float outside_c = std::numeric_limits<float>::quiet_NaN();
     float voltage = std::numeric_limits<float>::quiet_NaN();
     float load_pct = 0.0f;
+    float peak_torque_nm = 0.0f;
     bool valid = false;
 };
 

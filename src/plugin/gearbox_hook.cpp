@@ -76,6 +76,61 @@ std::atomic<std::int32_t> g_shift_target_idx{-1};
 std::atomic_flag g_final_drive_lock = ATOMIC_FLAG_INIT;
 std::atomic<std::uintptr_t> g_stock_final_box{0};
 float g_stock_final_val = 0.0f;
+std::atomic<std::uintptr_t> g_unwritable_ratio_table{0};
+
+bool write_repaired_ratios_safe(float* table, const std::array<float, kMaxGears>& repaired, std::int32_t first,
+                                std::int32_t count) noexcept {
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(table, &mbi, sizeof(mbi)) == 0 || mbi.State != MEM_COMMIT) return false;
+    const DWORD prot = mbi.Protect & 0xFFu;
+    const bool writable = (prot == PAGE_READWRITE || prot == PAGE_EXECUTE_READWRITE || prot == PAGE_WRITECOPY ||
+                           prot == PAGE_EXECUTE_WRITECOPY) &&
+                          (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0;
+    if (!writable) return false;
+    __try {
+        for (std::int32_t i = first; i < count; ++i) {
+            table[i] = repaired[static_cast<std::size_t>(i)];
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void maybe_repair_non_monotonic_ratios(const GearboxView& b, float* table) {
+    const auto count_sz = static_cast<std::size_t>(b.count);
+    if (!has_non_monotonic_forward_ratios(std::span<const float>(table, count_sz), b.first, b.count)) return;
+    const auto table_addr = reinterpret_cast<std::uintptr_t>(table);
+    if (g_unwritable_ratio_table.load(kRelaxed) == table_addr) return;
+
+    std::array<float, kMaxGears> orig{};
+    std::array<float, kMaxGears> fixed{};
+    std::copy_n(table, b.count, orig.begin());
+    fixed = orig;
+    if (!repair_non_monotonic_forward_ratios(std::span<float>(fixed.data(), count_sz), b.first, b.count)) return;
+
+    if (!write_repaired_ratios_safe(table, fixed, b.first, b.count)) {
+        g_unwritable_ratio_table.store(table_addr, kRelaxed);
+        return;
+    }
+    char before_buf[128]{};
+    char after_buf[128]{};
+    int bp = 0, ap = 0;
+    for (std::int32_t i = b.first; i < b.count; ++i) {
+        const auto idx = static_cast<std::size_t>(i);
+        const char* sep = (i == b.first) ? "" : ",";
+        if (bp < static_cast<int>(sizeof(before_buf)) - 12) {
+            bp += std::snprintf(before_buf + bp, sizeof(before_buf) - static_cast<std::size_t>(bp), "%s%.2f", sep,
+                                static_cast<double>(orig[idx]));
+        }
+        if (ap < static_cast<int>(sizeof(after_buf)) - 12) {
+            ap += std::snprintf(after_buf + ap, sizeof(after_buf) - static_cast<std::size_t>(ap), "%s%.2f", sep,
+                                static_cast<double>(fixed[idx]));
+        }
+    }
+    MT_INFO("gearbox: repaired non-monotonic forward ratios (%d fwd): [%s] -> [%s]", b.count - b.first, before_buf,
+            after_buf);
+}
 
 float step_dt_seconds() noexcept {
     LARGE_INTEGER now_qpc{};
@@ -471,9 +526,11 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
 
     const bool act = player && s.player.load(kRelaxed) == key && s.input_ready.load(kRelaxed) &&
                      s.manual.load(kRelaxed) && s.vehicle() != InVehicle::No && is_sane(b) && b.count <= kMaxGears;
-    const auto* table =
-        (player && is_sane(b) && b.count <= kMaxGears) ? field<const float*>(gearbox, gb::kRatios) : nullptr;
+    auto* table = (player && is_sane(b) && b.count <= kMaxGears) ? field<float*>(gearbox, gb::kRatios) : nullptr;
     const bool table_ok = table != nullptr && pointer_ok(reinterpret_cast<std::uintptr_t>(table) & ~std::uintptr_t{7});
+    if (player && table_ok) {
+        maybe_repair_non_monotonic_ratios(b, table);
+    }
 
     // Compute next-gear projected RPM preview, live ratio step, gear leverage, total drive ratio, and shortness.
     if (player && table_ok && b.engaged >= b.first && b.engaged < b.count) {
@@ -486,17 +543,14 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         s.total_drive_ratio.store((cur_r > 0.01f) ? std::clamp(cur_r * fd, 1.0f, 25.0f) : 0.0f);
         if (b.engaged + 1 < b.count) {
             const float nxt_r = table[b.engaged + 1];
-            s.next_gear_rpm.store(compute_next_gear_rpm(speed * kRadPerSecToRpm, cur_r, nxt_r));
             const float step = (cur_r > 0.01f && nxt_r > 0.01f && nxt_r < cur_r) ? (nxt_r / cur_r) : 0.0f;
             s.next_gear_ratio_step.store(step);
             s.gear_ratio_shortness.store(compute_gear_shortness(cur_r, table[b.first], top_r));
         } else {
-            s.next_gear_rpm.store(0.0f);
             s.next_gear_ratio_step.store(0.0f);
             s.gear_ratio_shortness.store(0.0f);
         }
     } else if (player) {
-        s.next_gear_rpm.store(0.0f);
         s.next_gear_ratio_step.store(0.0f);
         s.gear_ratio_shortness.store(0.0f);
         s.gear_ratio_mult.store(0.0f);
@@ -659,9 +713,9 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
                     const bool ra_lim_ok = ra_park || ra_neu || s.launch_staged.load(kRelaxed) ||
                                            s.burnout_active.load(kRelaxed) || (b.engaged >= b.count - 1);
                     if (ra_lim_ok) {
-                        const RevLimiterOutput rl =
-                            g_limiter.step(static_cast<RevLimiterMode>(s.live_rev_limiter.load(kRelaxed)),
-                                           speed * kRadPerSecToRpm, top * kRadPerSecToRpm, drv_gas, now);
+                        const RevLimiterOutput rl = g_limiter.step(
+                            static_cast<RevLimiterMode>(s.live_rev_limiter.load(kRelaxed)), speed * kRadPerSecToRpm,
+                            top * kRadPerSecToRpm, drv_gas, now, s.gear_ratio_shortness.load());
                         s.limiter_throttle_cut.store(0.0f);
                         s.limiter_target_rpm.store(rl.target_rpm > 0.0f ? rl.target_rpm : 0.0f);
                         s.limiter_cutting.store(rl.cutting, kRelaxed);
@@ -806,6 +860,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         b_eff.reverse < b_eff.first) {
         init_held = b_eff.reverse;
     }
+    const bool was_in_rev = s.in_reverse.load(kRelaxed);
     const ParkStep park_step = step_park_state(s.parked.load(kRelaxed), init_held, raw_pending, req_park,
                                                s.road_speed.load(), b_eff.first, b_eff.reverse);
     const bool is_parked = park_step.parked;
@@ -844,8 +899,6 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     const std::int32_t shift_target = g_shift_target_idx.load(kRelaxed);
     const std::uint64_t shift_req = g_shift_req_ms.load(kRelaxed);
     if (shift_target >= 0 && b.engaged == shift_target && shift_req > 0 && now >= shift_req) {
-        const std::uint64_t lat = now - shift_req;
-        if (lat <= 2000u) s.last_shift_ms.store(static_cast<std::uint32_t>(lat), kRelaxed);
         g_shift_req_ms.store(0, kRelaxed);
         g_shift_target_idx.store(-1, kRelaxed);
     }
@@ -858,9 +911,16 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
     if (c.refused > 0) s.refused.fetch_add(static_cast<std::uint32_t>(c.refused), kRelaxed);
     const bool dmg_on = s.live_engine_damage.load(kRelaxed) && !s.is_electric.load(kRelaxed);
     const float dmg_scale = s.live_engine_damage_scale.load();
-    const bool moving_rev_slam =
-        is_moving_reverse_slam(is_parked, pending, b.engaged, c.gear, b_eff.first, b_eff.reverse, fwd_spd_manual);
-    if (!is_parked && dmg_on && dmg_scale > 0.0f && pending < 0) {
+    // step_manual_neutral consumes pending into held_in = reverse_gear when shifting Neutral -> Reverse
+    // (or double-downshifting past 1st) with reverse_lockout_moving = false. Preserve raw_pending so
+    // slamming Reverse while rolling forward still triggers moving-reverse gear-grind damage.
+    const bool entered_rev_from_downshift = !is_parked && !is_neutral && !was_in_rev && raw_pending < 0 &&
+                                            b_eff.reverse >= 0 && b_eff.reverse < b_eff.first &&
+                                            c.gear == b_eff.reverse;
+    const std::int32_t shift_dmg_pending = (entered_rev_from_downshift && pending == 0) ? raw_pending : pending;
+    const bool moving_rev_slam = is_moving_reverse_slam(is_parked, shift_dmg_pending, b.engaged, c.gear, b_eff.first,
+                                                        b_eff.reverse, fwd_spd_manual);
+    if (!is_parked && dmg_on && dmg_scale > 0.0f && shift_dmg_pending < 0) {
         const float scale = dmg_scale;
         float dmg_norm = 0.0f;
         if (c.refused > 0) {
@@ -975,7 +1035,7 @@ void detour(void* gearbox, float throttle, float idle, float top, float speed, s
         }
 
         const RevLimiterOutput rl = g_limiter.step(static_cast<RevLimiterMode>(s.live_rev_limiter.load(kRelaxed)),
-                                                   engine_rpm, max_rpm, drv_gas, now);
+                                                   engine_rpm, max_rpm, drv_gas, now, s.gear_ratio_shortness.load());
         s.limiter_throttle_cut.store(0.0f);
         s.limiter_target_rpm.store(rl.target_rpm > 0.0f ? rl.target_rpm : 0.0f);
         s.limiter_cutting.store(rl.cutting, kRelaxed);
@@ -1176,6 +1236,7 @@ void gearbox_shutdown(const vise_host_api_v1* host) {
         if (recent) restore_drive_entry_safe(key, entry);
     });
     clear_stock_final_drive(0, recent);
+    g_unwritable_ratio_table.store(0, kRelaxed);
     g_auto_fast_settle_ms.store(0, kRelaxed);
     g_shift_req_ms.store(0, kRelaxed);
     g_shift_target_idx.store(-1, kRelaxed);

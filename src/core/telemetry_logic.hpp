@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace mt {
 
@@ -13,7 +14,10 @@ namespace mt {
 struct KinematicsTracker {
     float prev_vx = 0.0f;
     float prev_vy = 0.0f;
+    float prev_fwd_x = 0.0f;
+    float prev_fwd_y = 0.0f;
     bool has_prev = false;
+    bool has_prev_fwd = false;
     float g_lat = 0.0f;
     float g_lon = 0.0f;
     float drift_angle_deg = 0.0f;
@@ -21,10 +25,32 @@ struct KinematicsTracker {
     float drift_grace_sec = 0.0f;
 
     // local_vx: lateral m/s (+right), local_vy: forward m/s (+forward).
-    void update(float local_vx, float local_vy, float dt_sec);
+    // Optional world XY forward vector (fwd_x, fwd_y) adds true centripetal cornering G (omega * v_y).
+    void update(float local_vx, float local_vy, float dt_sec, bool has_fwd = false, float fwd_x = 0.0f,
+                float fwd_y = 0.0f);
 
     void reset() { *this = {}; }
 };
+
+struct GForceDotOffset {
+    float dx = 0.0f;  // +right on screen (turning left -> dot right; turning right -> dot left)
+    float dy = 0.0f;  // +down on screen  (accelerating -> dot down/back; braking -> dot up/forward)
+};
+
+// Maps car-frame acceleration (g_lat: +right, g_lon: +forward) to inertial G-meter dot pixel offset.
+// Inner ring = 1.0 G, outer rim = 2.0 G (dot clamps cleanly to rim while text displays uncapped Gs).
+[[nodiscard]] inline GForceDotOffset compute_gforce_dot_offset(float g_lat, float g_lon, float max_radius_px) noexcept {
+    if (!(max_radius_px > 0.0f) || !std::isfinite(g_lat) || !std::isfinite(g_lon)) return {};
+    constexpr float kRimG = 2.0f;
+    float dx = -(g_lat / kRimG) * max_radius_px;
+    float dy = (g_lon / kRimG) * max_radius_px;
+    const float mag = std::hypot(dx, dy);
+    if (mag > max_radius_px && mag > 0.0001f) {
+        dx *= max_radius_px / mag;
+        dy *= max_radius_px / mag;
+    }
+    return {dx, dy};
+}
 
 // ---- Vehicle Mod Slot & Boost Gauge Helpers ---------------------------------
 // Returns true when VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE reports
@@ -79,10 +105,53 @@ struct DragTimerState {
     void reset() { *this = {}; }
 };
 
-// ---- Next-Gear Projected RPM Preview ----------------------------------------
-inline float compute_next_gear_rpm(float current_rpm, float current_ratio, float next_ratio) {
-    if (!(current_rpm > 0.0f) || !(current_ratio > 0.001f) || !(next_ratio > 0.001f)) return 0.0f;
-    return current_rpm * (next_ratio / current_ratio);
+// ---- Live Engine Output (Torque Nm / Mechanical HP) & Health ----------------
+struct EngineOutput {
+    float torque_nm = 0.0f;
+    float horsepower = 0.0f;
+};
+
+// Computes live delivered engine torque (Nm) and mechanical horsepower (HP) from
+// available torque (Nm), engine load (0..100%), and RPM.
+// P[W] = T[Nm] * (2 * pi * RPM / 60), 1 mechanical HP = 745.699872 W -> divisor 7120.89.
+[[nodiscard]] inline EngineOutput compute_live_engine_output(float avail_torque_nm, float load_pct,
+                                                             float rpm) noexcept {
+    if (!std::isfinite(avail_torque_nm) || !(avail_torque_nm > 0.0f)) return {};
+    const float tq_cap = std::clamp(avail_torque_nm, 0.0f, 10000.0f);
+    const float load = std::isfinite(load_pct) ? std::clamp(load_pct * 0.01f, 0.0f, 1.0f) : 0.0f;
+    const float safe_rpm = std::isfinite(rpm) ? std::clamp(rpm, 0.0f, 25000.0f) : 0.0f;
+    const float live_tq = tq_cap * load;
+    const float live_hp = (live_tq * safe_rpm) / 7120.89f;
+    return {live_tq, live_hp};
+}
+
+// Normalizes the game's 0.0..1.0 engine health scale into 0..100% (< 0 when unavailable).
+[[nodiscard]] inline float normalize_engine_health_pct(float raw_health) noexcept {
+    if (!std::isfinite(raw_health)) return -1.0f;
+    return std::clamp(raw_health * 100.0f, 0.0f, 100.0f);
+}
+
+// Converts torque from Newton-meters (Nm) to pound-feet (lb-ft).
+[[nodiscard]] inline float torque_nm_to_lbft(float nm) noexcept {
+    return std::isfinite(nm) ? (nm * 0.73756215f) : 0.0f;
+}
+
+// Computes a single grounded wheel's combined tire slip percentage (0..100%) across
+// acceleration wheelspin, braking/handbrake lockup, and lateral drift scrub.
+[[nodiscard]] inline float compute_wheel_slip_pct(bool grounded, float longitudinal_mps, float lateral_mps,
+                                                  float rolling_mps) noexcept {
+    if (!grounded || !std::isfinite(longitudinal_mps) || !std::isfinite(lateral_mps) || !std::isfinite(rolling_mps)) {
+        return 0.0f;
+    }
+    const float lon = std::fabs(longitudinal_mps);
+    const float lat = std::fabs(lateral_mps);
+    const float roll = std::fabs(rolling_mps);
+    const float ground = std::hypot(lon, lat);
+    if (std::max(ground, roll) < 0.8f) return 0.0f;
+    const float spin = (roll > lon) ? (roll - lon) / std::max(0.8f, roll) : 0.0f;
+    const float lock = (lon > roll) ? (lon - roll) / std::max(0.8f, lon) : 0.0f;
+    const float lat_slip = (ground >= 1.5f) ? (lat / ground) : 0.0f;
+    return std::clamp(std::max({spin, lock, lat_slip}) * 100.0f, 0.0f, 100.0f);
 }
 
 }  // namespace mt

@@ -28,7 +28,6 @@ struct HudLayout {
     float s_badges = 1.0f;
     float s_boost = 1.0f;
     float s_fuel = 1.0f;
-    float s_preview = 1.0f;
     float s_sensors = 1.0f;
     float s_drift = 1.0f;
     float s_gforce = 1.0f;
@@ -42,7 +41,6 @@ struct HudLayout {
     HudRect telemetry_stack{};
     HudRect boost{};
     HudRect fuel{};
-    HudRect preview{};
     HudRect sensors{};
     HudRect drift{};
     HudRect gforce{};
@@ -92,7 +90,7 @@ inline constexpr ThemeCoreAspect hud_theme_core_aspect(HudTheme theme) noexcept 
 }
 
 inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool vis_boost, bool vis_fuel,
-                                    bool vis_preview, bool vis_sensors, bool vis_drift, bool vis_gforce, bool vis_drag,
+                                    bool vis_sensors, bool vis_drift, bool vis_gforce, bool vis_drag,
                                     bool vis_speed = true, bool vis_pedals = true) {
     HudLayout out{};
     const float safe_vw = std::max(640.0f, vw);
@@ -110,7 +108,6 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     out.s_badges = clamp_elem_scale(cfg.hud_badges_scale);
     out.s_boost = clamp_elem_scale(cfg.hud_boost_scale);
     out.s_fuel = clamp_elem_scale(cfg.hud_fuel_scale);
-    out.s_preview = clamp_elem_scale(cfg.hud_preview_scale);
     out.s_sensors = clamp_elem_scale(cfg.hud_sensors_scale);
     out.s_drift = clamp_elem_scale(cfg.hud_drift_scale);
     out.s_gforce = clamp_elem_scale(cfg.hud_gforce_scale);
@@ -173,10 +170,8 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     const float h_boost = 0.165f * ws * out.s_boost * unit;
     const float w_fuel = 0.84f * ws * out.s_fuel * unit;
     const float h_fuel = 0.165f * ws * out.s_fuel * unit;
-    const float w_preview = 0.84f * ws * out.s_preview * unit;
-    const float h_preview = 0.14f * ws * out.s_preview * unit;
     const float w_sensors = 0.84f * ws * out.s_sensors * unit;
-    const float h_sensors = 0.25f * ws * out.s_sensors * unit;
+    const float h_sensors = 0.42f * ws * out.s_sensors * unit;
     const float w_drift = 0.84f * ws * out.s_drift * unit;
     const float h_drift = 0.14f * ws * out.s_drift * unit;
     const float gr = 0.17f * ws * out.s_gforce * unit;
@@ -187,7 +182,6 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
 
     const bool auto_boost = vis_boost && (cfg.hud_boost_x < 0.0f || cfg.hud_boost_y < 0.0f);
     const bool auto_fuel = vis_fuel && (cfg.hud_fuel_x < 0.0f || cfg.hud_fuel_y < 0.0f);
-    const bool auto_preview = vis_preview && (cfg.hud_preview_x < 0.0f || cfg.hud_preview_y < 0.0f);
     const bool auto_sensors = vis_sensors && (cfg.hud_sensors_x < 0.0f || cfg.hud_sensors_y < 0.0f);
     const bool auto_drift = vis_drift && (cfg.hud_drift_x < 0.0f || cfg.hud_drift_y < 0.0f);
     const bool auto_gforce = vis_gforce && (cfg.hud_gforce_x < 0.0f || cfg.hud_gforce_y < 0.0f);
@@ -201,7 +195,6 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     };
     if (auto_boost) add1(w_boost, h_boost);
     if (auto_fuel) add1(w_fuel, h_fuel);
-    if (auto_preview) add1(w_preview, h_preview);
     if (auto_sensors) add1(w_sensors, h_sensors);
     if (auto_drift) add1(w_drift, h_drift);
 
@@ -253,12 +246,19 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
             stack_x = std::clamp(cluster_left - stack_margin - total_stack_w, pad,
                                  std::max(pad, safe_vw - total_stack_w - pad));
         }
-        stack_y = std::clamp(core_y + 0.02f * unit, pad, std::max(pad, safe_vh - total_stack_h - pad));
+        // Bottom-anchor the telemetry stack cleanly to the core gauge baseline so toggling or
+        // auto-hiding widgets (e.g. Boost on NA/EV cars) keeps Drag and the lower edge flush
+        // with the dial and minimap instead of drooping below them.
+        const float anchor_bottom = std::min(core_y + core_h + 0.02f * unit, safe_vh - pad);
+        stack_y = std::clamp(anchor_bottom - total_stack_h, pad, std::max(pad, safe_vh - total_stack_h - pad));
     }
     out.telemetry_stack = {stack_x, stack_y, total_stack_w, total_stack_h};
 
+    // Vertically center the shorter column parallel to the taller column so Column 1 and
+    // Column 2 stay visually balanced regardless of which widgets are visible or auto-hidden.
     const float col1_x = std::clamp(stack_x, pad, std::max(pad, safe_vw - base_col1_w - pad));
-    float cur_y = std::clamp(stack_y, pad, std::max(pad, safe_vh - std::max(col1_h, h_boost) - pad));
+    const float col1_offset_y = (col1_h > 0.0f && total_stack_h > col1_h) ? (total_stack_h - col1_h) * 0.5f : 0.0f;
+    float cur_y = std::clamp(stack_y + col1_offset_y, pad, std::max(pad, safe_vh - std::max(col1_h, h_boost) - pad));
 
     out.boost =
         place_hud_rect(safe_vw, safe_vh, cfg.hud_boost_x, cfg.hud_boost_y, col1_x, cur_y, w_boost, h_boost, pad);
@@ -266,10 +266,6 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
 
     out.fuel = place_hud_rect(safe_vw, safe_vh, cfg.hud_fuel_x, cfg.hud_fuel_y, col1_x, cur_y, w_fuel, h_fuel, pad);
     if (auto_fuel) cur_y += h_fuel + gap_v;
-
-    out.preview = place_hud_rect(safe_vw, safe_vh, cfg.hud_preview_x, cfg.hud_preview_y, col1_x, cur_y, w_preview,
-                                 h_preview, pad);
-    if (auto_preview) cur_y += h_preview + gap_v;
 
     out.sensors = place_hud_rect(safe_vw, safe_vh, cfg.hud_sensors_x, cfg.hud_sensors_y, col1_x, cur_y, w_sensors,
                                  h_sensors, pad);
@@ -280,12 +276,20 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
 
     const float col2_auto_x = (col1_h > 0.0f) ? (col1_x + col1_w + col_gap) : col1_x;
     const float col2_x = std::clamp(col2_auto_x, pad, std::max(pad, safe_vw - base_col2_w - pad));
-    float col2_y = std::clamp(stack_y, pad, std::max(pad, safe_vh - std::max(col2_h, gf_h) - pad));
+    const float col2_offset_y = (col2_h > 0.0f && total_stack_h > col2_h) ? (total_stack_h - col2_h) * 0.5f : 0.0f;
+    float col2_y = std::clamp(stack_y + col2_offset_y, pad, std::max(pad, safe_vh - std::max(col2_h, gf_h) - pad));
 
-    out.gforce = place_hud_rect(safe_vw, safe_vh, cfg.hud_gforce_x, cfg.hud_gforce_y, col2_x, col2_y, gf_w, gf_h, pad);
+    // Horizontally center G-Force and Drag within Column 2 so the circular globe sits
+    // directly centered above the wider Drag Timer card instead of hugging its left edge.
+    const float gf_auto_x = col2_x + std::max(0.0f, col2_w - gf_w) * 0.5f;
+    const float drag_auto_x = col2_x + std::max(0.0f, col2_w - drag_w) * 0.5f;
+
+    out.gforce =
+        place_hud_rect(safe_vw, safe_vh, cfg.hud_gforce_x, cfg.hud_gforce_y, gf_auto_x, col2_y, gf_w, gf_h, pad);
     if (auto_gforce) col2_y += gf_h + gap_v;
 
-    out.drag = place_hud_rect(safe_vw, safe_vh, cfg.hud_drag_x, cfg.hud_drag_y, col2_x, col2_y, drag_w, drag_h, pad);
+    out.drag =
+        place_hud_rect(safe_vw, safe_vh, cfg.hud_drag_x, cfg.hud_drag_y, drag_auto_x, col2_y, drag_w, drag_h, pad);
 
     return out;
 }
@@ -318,7 +322,6 @@ inline HudRect core_group_bounds(const HudLayout& lay, const Config& cfg) {
     const bool tel_auto = is_auto(cfg.hud_telemetry_x, cfg.hud_telemetry_y);
     if (tel_auto && is_auto(cfg.hud_boost_x, cfg.hud_boost_y)) include(lay.boost);
     if (tel_auto && is_auto(cfg.hud_fuel_x, cfg.hud_fuel_y)) include(lay.fuel);
-    if (tel_auto && is_auto(cfg.hud_preview_x, cfg.hud_preview_y)) include(lay.preview);
     if (tel_auto && is_auto(cfg.hud_sensors_x, cfg.hud_sensors_y)) include(lay.sensors);
     if (tel_auto && is_auto(cfg.hud_drift_x, cfg.hud_drift_y)) include(lay.drift);
     if (tel_auto && is_auto(cfg.hud_gforce_x, cfg.hud_gforce_y)) include(lay.gforce);

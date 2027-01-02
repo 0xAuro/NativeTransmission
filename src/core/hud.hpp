@@ -3,6 +3,7 @@
 // GPL-3.0-or-later). Drawing itself is in src/plugin/hud.cpp.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <string_view>
 
@@ -141,6 +142,62 @@ inline constexpr std::string_view hud_font_relative_path(std::uint8_t font_prese
         default:
             return "NativeTransmission/gauge.ttf";
     }
+}
+
+struct ShiftLightState {
+    int lit_count = 0;      // 0..8 LEDs lit (0..3 green, 4..5 amber, 6..7 red)
+    bool flashing = false;  // true at/past optimal shift point or on limiter
+    bool flash_on = false;  // strobe phase (~7.7 Hz) for peripheral-vision red flash
+};
+
+// Evaluates the 8-LED shift light bar across the full engine RPM range from idle to
+// the car/gear-aware optimal shift window (pre_start_rpm -> shift_start_rpm -> optimal_rpm):
+//   - Green (LEDs 1..4): LED 1 lights as soon as the engine runs (even at idle) and
+//     progressively fills LEDs 2..4 through the lower and mid rev range up to yellow onset
+//   - Amber (LEDs 5..6): approaching shift window (yellow_lo .. pre_start_rpm)
+//   - Red   (LEDs 7..8): immediate shift prep (pre_start_rpm .. shift_start_rpm)
+//   - Flash (all 8 red): strobes at ~7.7 Hz preemptively at rpm >= shift_start_rpm
+//     (matching the right-trigger haptic shift-now cue 1:1) or on limiter_cutting.
+//     In top gear (no next gear), flashes only on actual rev-limiter bounce.
+inline ShiftLightState evaluate_shift_light(float rpm, float top_rpm, float pre_start_rpm, float shift_start_rpm,
+                                            float optimal_rpm, bool limiter_cutting, std::uint64_t now_ms,
+                                            bool in_top_gear = false) noexcept {
+    ShiftLightState out{};
+    if (!(top_rpm > 100.0f) || !(rpm > 0.0f)) return out;
+    const float ceil_rpm = (optimal_rpm > top_rpm) ? optimal_rpm : top_rpm;
+    const bool valid_win = (!in_top_gear && optimal_rpm > 100.0f && shift_start_rpm > 0.0f && pre_start_rpm > 0.0f &&
+                            pre_start_rpm <= shift_start_rpm && shift_start_rpm <= optimal_rpm);
+    const float pre = valid_win ? pre_start_rpm : (ceil_rpm * 0.86f);
+    const float shift = valid_win ? shift_start_rpm : (ceil_rpm * 0.94f);
+    const float flash_at = in_top_gear ? (ceil_rpm * 1.005f) : shift;
+
+    if (limiter_cutting || rpm >= flash_at) {
+        out.lit_count = 8;
+        out.flashing = true;
+        out.flash_on = ((now_ms / 65u) % 2u) == 0u;
+        return out;
+    }
+
+    const float red1 = std::min(pre, shift * 0.985f);
+    const float yellow_lo = std::clamp(std::min(red1 * 0.88f, ceil_rpm * 0.76f), ceil_rpm * 0.50f, red1 * 0.95f);
+    const float green_lo = 100.0f;
+    const float green_span = std::max(1.0f, yellow_lo - green_lo);
+    const float thresholds[8] = {
+        green_lo,
+        green_lo + green_span * 0.28f,
+        green_lo + green_span * 0.54f,
+        green_lo + green_span * 0.78f,
+        yellow_lo,
+        yellow_lo + (red1 - yellow_lo) * 0.50f,
+        red1,
+        red1 + (flash_at - red1) * 0.50f,
+    };
+    int lit = 0;
+    for (int i = 0; i < 8; ++i) {
+        if (rpm >= thresholds[i]) lit = i + 1;
+    }
+    out.lit_count = lit;
+    return out;
 }
 
 }  // namespace mt
