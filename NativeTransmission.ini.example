@@ -316,3 +316,6 @@ plane_throttle_preset = 0.50
 check_updates = true
 warn_outdated_vise = true
 log = false
+
+; Language for the in-game VISE Settings page (auto = follow game language, or en, fr, de, it, es, pt, pl, ru, ko, ja, zh, zh-tw, tr).
+language = auto

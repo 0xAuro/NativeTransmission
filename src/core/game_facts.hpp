@@ -192,6 +192,8 @@ inline constexpr std::uint64_t kGetCurrentModItemInSlotOnVehicle = 0x5F92584040A
 inline constexpr std::uint64_t kPadSetControlShake = 0xECA72F2AB74C7793ull;
 // PAD::STOP_CONTROL_SHAKE (i32 pad_index) -> void
 inline constexpr std::uint64_t kPadStopControlShake = 0xA1732372C73E95CFull;
+// LOCALIZATION::GET_CURRENT_LANGUAGE () -> u32 (joaat32 language hash or legacy id)
+inline constexpr std::uint64_t kGetCurrentLanguage = 0x397CA033246E825Aull;
 }  // namespace native
 
 // ---- Verified CVehicleModComponent drivetrain slot hashes (1.0.2.1) ----------

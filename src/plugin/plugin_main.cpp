@@ -15,6 +15,7 @@
 
 #include "core/config.hpp"
 #include "core/game_facts.hpp"
+#include "core/lang.hpp"
 #include "core/pause_menu_logic.hpp"
 #include "core/telemetry_export.hpp"
 #include "plugin/game_prompt.hpp"
@@ -98,8 +99,20 @@ std::string narrow(const std::wstring& w) {
     return out;
 }
 
+void load_vise_menu_language_fallback(const std::wstring& ini_file) {
+    const auto slash = ini_file.find_last_of(L"\\/");
+    const std::wstring dir = (slash == std::wstring::npos) ? std::wstring{} : ini_file.substr(0u, slash + 1u);
+    const std::wstring settings_path = dir + L"vise-menu-settings.json";
+    if (const auto json = plugin::read_text_file(settings_path)) {
+        set_host_fallback_lang(parse_vise_menu_language(*json));
+    } else {
+        set_host_fallback_lang(std::nullopt);
+    }
+}
+
 void load_config() {
     const std::wstring path = ini_path();
+    load_vise_menu_language_fallback(path);
     auto text = plugin::read_text_file(path);
     if (!text) {
         const std::string defaults = default_ini_text();

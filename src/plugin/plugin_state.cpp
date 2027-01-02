@@ -51,6 +51,7 @@ void set_config(const Config& c) {
     lock_config();
     g_config = c;
     unlock_config();
+    mt::set_pinned_lang(c.language);
     g_shared.live_input_mode.store(static_cast<std::uint8_t>(c.input), std::memory_order_relaxed);
     g_shared.live_hud.store(c.hud, std::memory_order_relaxed);
     g_shared.live_pause_menu.store(c.pause_menu, std::memory_order_relaxed);

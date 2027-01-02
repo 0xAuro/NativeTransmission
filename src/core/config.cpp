@@ -568,6 +568,11 @@ KeyMatch apply_misc_enum_key(Config& cfg, std::string_view key, std::string_view
         };
         return parse_enum_table(cfg.truck_range_splitter, v, kMap);
     }
+    if (key == "language") {
+        if (!is_valid_lang_setting(v)) return KeyMatch::BadValue;
+        cfg.language = parse_lang(v);
+        return KeyMatch::Ok;
+    }
     return KeyMatch::NotMatched;
 }
 
@@ -1272,6 +1277,10 @@ constexpr IniTemplateEntry kIniTemplate[] = {
     {"log",
      "; Write gearbox details to vise.log twice a second (for bug reports).\n"
      "log = false"},
+    {"language",
+     "; Language for the in-game VISE Settings page (auto = follow game language, or en, fr, de, it, es, pt, pl, ru, "
+     "ko, ja, zh, zh-tw, tr).\n"
+     "language = auto"},
 };
 
 // Explicitly retired keys pruned automatically from outdated NativeTransmission.ini files.

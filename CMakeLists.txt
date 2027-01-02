@@ -135,10 +135,25 @@ add_library(mt_core STATIC
     src/core/gear_logic.cpp
     src/core/hud.cpp
     src/core/keyboard.cpp
+    src/core/lang.cpp
     src/core/pad.cpp
     src/core/pad_router.cpp
     src/core/pause_menu_logic.cpp
     src/core/player_detect.cpp
+    src/core/settings_lang.cpp
+    src/core/settings_lang_de.cpp
+    src/core/settings_lang_en.cpp
+    src/core/settings_lang_es.cpp
+    src/core/settings_lang_fr.cpp
+    src/core/settings_lang_it.cpp
+    src/core/settings_lang_ja.cpp
+    src/core/settings_lang_ko.cpp
+    src/core/settings_lang_pl.cpp
+    src/core/settings_lang_pt.cpp
+    src/core/settings_lang_ru.cpp
+    src/core/settings_lang_tr.cpp
+    src/core/settings_lang_zh.cpp
+    src/core/settings_lang_zh_tw.cpp
     src/core/shift_input.cpp
     src/core/sony_hid_parse.cpp
     src/core/telemetry_logic.cpp
@@ -213,6 +228,7 @@ if(MT_BUILD_TESTS)
         tests/test_gear_logic.cpp
         tests/test_hud.cpp
         tests/test_keyboard.cpp
+        tests/test_lang.cpp
         tests/test_pad.cpp
         tests/test_pad_router.cpp
         tests/test_pause_menu.cpp
