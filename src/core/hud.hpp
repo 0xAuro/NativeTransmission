@@ -3,6 +3,7 @@
 // GPL-3.0-or-later). Drawing itself is in src/plugin/hud.cpp.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <string_view>
 
@@ -149,11 +150,12 @@ struct ShiftLightState {
     bool flash_on = false;  // strobe phase (~7.7 Hz) for peripheral-vision red flash
 };
 
-// Evaluates the 8-LED shift light bar using the same car/gear-aware optimal shift window
-// as trigger haptics (pre_start_rpm -> shift_start_rpm -> optimal_rpm):
-//   - Green (LEDs 1..4): ramp approaching pre_start_rpm
-//   - Amber (LEDs 5..6): pre_start_rpm .. shift_start_rpm
-//   - Red   (LEDs 7..8): shift_start_rpm .. optimal_rpm (exact shift-now window)
+// Evaluates the 8-LED shift light bar across the full engine RPM range from idle to
+// the car/gear-aware optimal shift window (pre_start_rpm -> shift_start_rpm -> optimal_rpm):
+//   - Green (LEDs 1..4): LED 1 lights as soon as the engine runs (even at idle) and
+//     progressively fills LEDs 2..4 through the lower and mid rev range up to yellow onset
+//   - Amber (LEDs 5..6): approaching redline (yellow_lo .. shift_start_rpm)
+//   - Red   (LEDs 7..8): exact haptic shift-now window (shift_start_rpm .. optimal_rpm)
 //   - Flash (all 8 red): strobes at ~7.7 Hz once rpm >= optimal_rpm or limiter_cutting
 inline ShiftLightState evaluate_shift_light(float rpm, float top_rpm, float pre_start_rpm, float shift_start_rpm,
                                             float optimal_rpm, bool limiter_cutting, std::uint64_t now_ms) noexcept {
@@ -161,8 +163,8 @@ inline ShiftLightState evaluate_shift_light(float rpm, float top_rpm, float pre_
     if (!(top_rpm > 100.0f) || !(rpm > 0.0f)) return out;
     const bool valid_win = (optimal_rpm > 100.0f && shift_start_rpm > 0.0f && pre_start_rpm > 0.0f &&
                             pre_start_rpm < shift_start_rpm && shift_start_rpm < optimal_rpm);
-    const float pre = valid_win ? pre_start_rpm : (top_rpm * 0.80f);
-    const float shift = valid_win ? shift_start_rpm : (top_rpm * 0.90f);
+    const float pre = valid_win ? pre_start_rpm : (top_rpm * 0.78f);
+    const float shift = valid_win ? shift_start_rpm : (top_rpm * 0.89f);
     const float opt = valid_win ? optimal_rpm : (top_rpm * 0.97f);
 
     if (limiter_cutting || rpm >= opt) {
@@ -172,16 +174,18 @@ inline ShiftLightState evaluate_shift_light(float rpm, float top_rpm, float pre_
         return out;
     }
 
-    const float green_lo = pre - (opt - pre) * 0.85f;
+    const float yellow_lo = std::clamp(std::min(pre, top_rpm * 0.78f), top_rpm * 0.55f, shift * 0.96f);
+    const float green_lo = 100.0f;
+    const float green_span = std::max(1.0f, yellow_lo - green_lo);
     const float thresholds[8] = {
         green_lo,
-        green_lo + (pre - green_lo) * 0.33f,
-        green_lo + (pre - green_lo) * 0.66f,
-        pre,
-        pre + (shift - pre) * 0.50f,
+        green_lo + green_span * 0.28f,
+        green_lo + green_span * 0.54f,
+        green_lo + green_span * 0.78f,
+        yellow_lo,
+        yellow_lo + (shift - yellow_lo) * 0.50f,
         shift,
-        shift + (opt - shift) * 0.45f,
-        shift + (opt - shift) * 0.85f,
+        shift + (opt - shift) * 0.55f,
     };
     int lit = 0;
     for (int i = 0; i < 8; ++i) {

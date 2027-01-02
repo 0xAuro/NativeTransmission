@@ -392,20 +392,37 @@ TEST_CASE("G-force dot moves opposite vehicle acceleration and tracks steady-sta
     CHECK(extreme.dy == doctest::Approx(100.0f));
 }
 
-TEST_CASE("evaluate_shift_light aligns red LEDs to optimal shift window and flashes red at peak") {
-    // Low RPM -> 0 LEDs lit, not flashing.
-    const ShiftLightState idle = evaluate_shift_light(2000.0f, 8000.0f, 6800.0f, 7400.0f, 7900.0f, false, 0u);
-    CHECK(idle.lit_count == 0);
+TEST_CASE("evaluate_shift_light ramps green from idle through full RPM range, yellow near redline, and flashes red") {
+    // Engine off -> 0 LEDs.
+    const ShiftLightState off = evaluate_shift_light(0.0f, 9500.0f, 8600.0f, 8950.0f, 9300.0f, false, 0u);
+    CHECK(off.lit_count == 0);
+    CHECK_FALSE(off.flashing);
+
+    // Idle (~850 RPM on a 9500 RPM Tempesta) -> first green LED lit immediately.
+    const ShiftLightState idle = evaluate_shift_light(850.0f, 9500.0f, 8600.0f, 8950.0f, 9300.0f, false, 0u);
+    CHECK(idle.lit_count == 1);
     CHECK_FALSE(idle.flashing);
 
-    // Just entering shift_start_rpm -> amber/red transition, not yet flashing.
-    const ShiftLightState warn = evaluate_shift_light(7450.0f, 8000.0f, 6800.0f, 7400.0f, 7900.0f, false, 0u);
-    CHECK(warn.lit_count >= 6);
+    // Mid-range (~4500 RPM) -> progressive green fill well before 8000 RPM.
+    const ShiftLightState mid = evaluate_shift_light(4500.0f, 9500.0f, 8600.0f, 8950.0f, 9300.0f, false, 0u);
+    CHECK(mid.lit_count >= 3);
+    CHECK(mid.lit_count <= 4);
+    CHECK_FALSE(mid.flashing);
+
+    // Approaching redline (~7500 RPM) -> enters yellow zone (LED 5..6).
+    const ShiftLightState yellow = evaluate_shift_light(7500.0f, 9500.0f, 8600.0f, 8950.0f, 9300.0f, false, 0u);
+    CHECK(yellow.lit_count >= 5);
+    CHECK(yellow.lit_count <= 6);
+    CHECK_FALSE(yellow.flashing);
+
+    // Entering shift_start_rpm -> red zone (LED 7..8), not yet flashing.
+    const ShiftLightState warn = evaluate_shift_light(9000.0f, 9500.0f, 8600.0f, 8950.0f, 9300.0f, false, 0u);
+    CHECK(warn.lit_count >= 7);
     CHECK_FALSE(warn.flashing);
 
     // At optimal_rpm -> all 8 LEDs flashing red, alternating phase every 65 ms.
-    const ShiftLightState flash_a = evaluate_shift_light(7920.0f, 8000.0f, 6800.0f, 7400.0f, 7900.0f, false, 0u);
-    const ShiftLightState flash_b = evaluate_shift_light(7920.0f, 8000.0f, 6800.0f, 7400.0f, 7900.0f, false, 70u);
+    const ShiftLightState flash_a = evaluate_shift_light(9320.0f, 9500.0f, 8600.0f, 8950.0f, 9300.0f, false, 0u);
+    const ShiftLightState flash_b = evaluate_shift_light(9320.0f, 9500.0f, 8600.0f, 8950.0f, 9300.0f, false, 70u);
     CHECK(flash_a.flashing);
     CHECK(flash_a.flash_on);
     CHECK(flash_b.flashing);
