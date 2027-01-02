@@ -2145,8 +2145,9 @@ bool place_font(const std::filesystem::path& scripts) {
 }
 
 // Takes the UI bridge for loading fonts and puts the gauge's font in VISE's
-// scripts folder. False: no bridge or no font, VISE's own font.
-bool prepare_font(const std::wstring& plugins_dir) {
+// scripts folder (preferring ABI 1.12 host_info scripts_dir / runner_root).
+// False: no bridge or no font, VISE's own font.
+bool prepare_font(const vise_host_api_v1* host, const std::wstring& plugins_dir) {
     namespace fs = std::filesystem;
     const HMODULE core = GetModuleHandleW(L"vise_core.dll");
     const auto get = core ? reinterpret_cast<GetUiBridgeFn>(GetProcAddress(core, "vise_core_get_ui_bridge")) : nullptr;
@@ -2160,17 +2161,24 @@ bool prepare_font(const std::wstring& plugins_dir) {
         MT_INFO("hud: VISE's UI bridge has no fonts; using VISE's own font");
         return false;
     }
-    const std::vector<fs::path> roots = vise_root_candidates(fs::path(plugins_dir));
-    fs::path vise_root = fs::path(plugins_dir).parent_path();
-    std::error_code ec;
-    for (const auto& cand : roots) {
-        if (fs::exists(cand / L"scripts", ec) || fs::exists(cand / L"vise-bundle.json", ec) ||
-            fs::exists(cand / L"vise.ini", ec)) {
-            vise_root = cand;
-            break;
+    const auto host_info = query_vise_host_info(host);
+    fs::path scripts;
+    if (host_info && !host_info->scripts_dir.empty()) {
+        scripts = host_info->scripts_dir;
+    } else {
+        const std::vector<fs::path> roots =
+            vise_root_candidates(fs::path(plugins_dir), host_info ? &*host_info : nullptr);
+        fs::path vise_root = fs::path(plugins_dir).parent_path();
+        std::error_code ec;
+        for (const auto& cand : roots) {
+            if (fs::exists(cand / L"scripts", ec) || fs::exists(cand / L"vise-bundle.json", ec) ||
+                fs::exists(cand / L"vise.ini", ec)) {
+                vise_root = cand;
+                break;
+            }
         }
+        scripts = vise_root / L"scripts";
     }
-    const fs::path scripts = vise_root / L"scripts";
     if (!place_font(scripts)) return false;
     g_bridge = b;
     return true;
@@ -2198,7 +2206,7 @@ void hud_install(const vise_host_api_v1* host, bool overlay_draw, const std::wst
         return;
     }
     const Config cfg = config();
-    g_font_ready = prepare_font(std::filesystem::path(ini_path).parent_path().wstring());
+    g_font_ready = prepare_font(host, std::filesystem::path(ini_path).parent_path().wstring());
     g_live.set(cfg);
     for (std::size_t i = 0; i < 5u; ++i) {
         for (int t = 0; t < 3; ++t) {

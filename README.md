@@ -29,7 +29,7 @@
 
 ## Install
 
-Requires Windows 10 or 11 x64, supported title build `1.0.2.1`, and [VISE](https://github.com/letilav0/VISE) `v1.2.0+` (ABI 1.10 or newer).
+Requires Windows 10 or 11 x64, supported title build `1.0.2.1`, and [VISE](https://github.com/letilav0/VISE) `v1.3.0+` recommended, or `v0.9.10+` minimum (ABI 1.10 or newer for full UI).
 
 1. Download `NativeTransmission-vX.Y.Z.zip` from [Releases](https://github.com/0xAuro/NativeTransmission/releases).
 2. Extract `NativeTransmission.asi` and `NativeTransmission.ini` into your `plugins/` folder.

@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -59,90 +60,333 @@ inline std::atomic<bool>& minhook_hooks_retained() noexcept {
     return flag;
 }
 
-// Coordinates with VISE's process-wide hook-patch mutex, suspends all other threads using
-// a zero-heap stack buffer, verifies inflight == 0 and no thread RIP sits within
-// [target, target + 16) for any hook site, and runs `reset_fn()` while paused.
+namespace detail {
+
+using NtGetNextThreadFn = LONG(NTAPI*)(HANDLE process, HANDLE thread, ACCESS_MASK access, ULONG attributes, ULONG flags,
+                                       HANDLE* next);
+using NtQueryInformationThreadFn = LONG(NTAPI*)(HANDLE thread, ULONG what, void* out, ULONG size, ULONG* needed);
+using NtSuspendThreadFn = LONG(NTAPI*)(HANDLE thread, ULONG* previous_count);
+
+inline constexpr LONG kStatusNoMoreEntries = static_cast<LONG>(0x8000001Au);
+inline constexpr LONG kStatusThreadIsTerminating = static_cast<LONG>(0xC000004Bu);
+inline constexpr DWORD kTerminatingThreadWaitMs = 1000u;
+inline constexpr ULONGLONG kSuspendRetryMs = 1000u;
+
+struct NtdllThreadFns {
+    NtGetNextThreadFn next = nullptr;
+    NtQueryInformationThreadFn query = nullptr;
+    NtSuspendThreadFn suspend = nullptr;
+};
+
+inline NtdllThreadFns resolve_ntdll_thread_fns() noexcept {
+    NtdllThreadFns out{};
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    if (ntdll == nullptr) return out;
+    out.next = reinterpret_cast<NtGetNextThreadFn>(reinterpret_cast<void*>(GetProcAddress(ntdll, "NtGetNextThread")));
+    out.query = reinterpret_cast<NtQueryInformationThreadFn>(
+        reinterpret_cast<void*>(GetProcAddress(ntdll, "NtQueryInformationThread")));
+    out.suspend =
+        reinterpret_cast<NtSuspendThreadFn>(reinterpret_cast<void*>(GetProcAddress(ntdll, "NtSuspendThread")));
+    return out;
+}
+
+// Under Wine a thread can be listed before it starts running: it has no TEB
+// yet and GetThreadContext blocks waiting for it to start.
+inline bool thread_not_started(NtQueryInformationThreadFn query, HANDLE thread) noexcept {
+    if (query == nullptr) return false;
+    struct ThreadBasicInformation {
+        LONG_PTR exit_status;
+        void* teb;
+        ULONG_PTR rest[4];
+    } info{};
+    return query(thread, 0u, &info, static_cast<ULONG>(sizeof(info)), nullptr) >= 0 && info.teb == nullptr;
+}
+
+}  // namespace detail
+
+// Coordinates with VISE's process-wide hook-patch mutex, suspends all other threads via
+// NtGetNextThread (with Toolhelp fallback) using fixed stack buffers, guards unstarted
+// Wine threads and terminating/elevated threads, retries within a bounded window, verifies
+// inflight == 0 and no thread RIP sits within [target, target + 16), and runs `reset_fn()`.
 // Returns true if the hooks were cleanly reset; false if left armed (safe while DLL is pinned).
 template <typename ResetFn>
 inline bool safe_reset_hooks_under_pause(const std::atomic<std::uint32_t>& inflight,
                                          std::span<const std::uintptr_t> targets, ResetFn&& reset_fn) noexcept {
-    wchar_t mtx_name[64]{};
-    std::swprintf(mtx_name, std::size(mtx_name), L"Local\\VISE.HookPatch.%08X",
-                  static_cast<unsigned>(GetCurrentProcessId()));
-    HANDLE mtx = CreateMutexW(nullptr, FALSE, mtx_name);
-    if (mtx == nullptr) return false;
-
-    const DWORD wait_rc = WaitForSingleObject(mtx, 2000u);
-    if (wait_rc != WAIT_OBJECT_0 && wait_rc != WAIT_ABANDONED) {
-        CloseHandle(mtx);
-        return false;
-    }
-
-    constexpr std::size_t kMaxThreads = 1024u;
-    HANDLE handles[kMaxThreads]{};
-    std::size_t count = 0;
-    bool ok = true;
-
+    // Resolve ntdll entrypoints before pausing any thread (takes loader lock).
+    const detail::NtdllThreadFns fns = detail::resolve_ntdll_thread_fns();
     const DWORD self_pid = GetCurrentProcessId();
     const DWORD self_tid = GetCurrentThreadId();
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    if (snap == INVALID_HANDLE_VALUE) {
-        ok = false;
-    } else {
-        THREADENTRY32 te{};
-        te.dwSize = sizeof(te);
-        if (Thread32First(snap, &te)) {
-            do {
-                if (te.th32OwnerProcessID != self_pid || te.th32ThreadID == self_tid) continue;
-                if (count >= kMaxThreads) {
-                    ok = false;
-                    break;
-                }
-                HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, te.th32ThreadID);
-                if (th == nullptr) continue;
-                if (SuspendThread(th) == static_cast<DWORD>(-1)) {
+    wchar_t mtx_name[64]{};
+    std::swprintf(mtx_name, std::size(mtx_name), L"Local\\VISE.HookPatch.%08X", static_cast<unsigned>(self_pid));
+
+    const ULONGLONG retry_start = GetTickCount64();
+    for (;;) {
+        HANDLE mtx = CreateMutexW(nullptr, FALSE, mtx_name);
+        if (mtx != nullptr) {
+            const DWORD wait_rc = WaitForSingleObject(mtx, 2000u);
+            if (wait_rc == WAIT_OBJECT_0 || wait_rc == WAIT_ABANDONED) {
+                constexpr std::size_t kMaxThreads = 1024u;
+                HANDLE handles[kMaxThreads]{};
+                DWORD tids[kMaxThreads]{};
+                DWORD skipped[kMaxThreads]{};
+                std::size_t count = 0u;
+                std::size_t skipped_count = 0u;
+
+                auto already_known = [&](DWORD tid) noexcept {
+                    for (std::size_t i = 0u; i < count; ++i) {
+                        if (tids[i] == tid) return true;
+                    }
+                    for (std::size_t i = 0u; i < skipped_count; ++i) {
+                        if (skipped[i] == tid) return true;
+                    }
+                    return false;
+                };
+
+                auto suspend_one = [&](DWORD tid) noexcept -> bool {
+                    if (tid == 0u) return false;
+                    if (tid == self_tid || already_known(tid)) return true;
+                    if (count >= kMaxThreads) return false;
+
+                    constexpr DWORD kAccess =
+                        SYNCHRONIZE | THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION;
+                    HANDLE th = OpenThread(kAccess, FALSE, tid);
+                    if (th == nullptr) {
+                        const DWORD err = GetLastError();
+                        if (err == ERROR_INVALID_PARAMETER) return true;
+                        if (err == ERROR_ACCESS_DENIED) {
+                            if (skipped_count < kMaxThreads) skipped[skipped_count++] = tid;
+                            return true;
+                        }
+                        return false;
+                    }
+                    const DWORD owner = GetProcessIdOfThread(th);
+                    if (owner != self_pid) {
+                        CloseHandle(th);
+                        return owner != 0u;
+                    }
+                    LONG status = 0;
+                    bool suspended = false;
+                    if (fns.suspend != nullptr) {
+                        ULONG prev = 0u;
+                        status = fns.suspend(th, &prev);
+                        suspended = status >= 0;
+                    } else {
+                        suspended = SuspendThread(th) != static_cast<DWORD>(-1);
+                    }
+                    if (suspended) {
+                        handles[count] = th;
+                        tids[count] = tid;
+                        ++count;
+                        if (detail::thread_not_started(fns.query, th)) return true;
+                        CONTEXT ctx{};
+                        ctx.ContextFlags = CONTEXT_CONTROL;
+                        return GetThreadContext(th, &ctx) != 0 || WaitForSingleObject(th, 0u) == WAIT_OBJECT_0;
+                    }
+                    const DWORD wait =
+                        status == detail::kStatusThreadIsTerminating ? detail::kTerminatingThreadWaitMs : 0u;
+                    const bool exited = WaitForSingleObject(th, wait) == WAIT_OBJECT_0;
                     CloseHandle(th);
-                    continue;
+                    return exited;
+                };
+
+                bool ok = false;
+                for (int pass = 0; pass < 8; ++pass) {
+                    const std::size_t prev_count = count;
+                    bool listed = true;
+                    if (fns.next != nullptr) {
+                        HANDLE at = nullptr;
+                        while (listed) {
+                            HANDLE next = nullptr;
+                            const LONG st =
+                                fns.next(GetCurrentProcess(), at, THREAD_QUERY_LIMITED_INFORMATION, 0u, 0u, &next);
+                            if (at != nullptr) {
+                                CloseHandle(at);
+                                at = nullptr;
+                            }
+                            if (st < 0) {
+                                listed = (st == detail::kStatusNoMoreEntries);
+                                break;
+                            }
+                            at = next;
+                            listed = suspend_one(GetThreadId(at));
+                        }
+                        if (at != nullptr) CloseHandle(at);
+                    } else {
+                        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0u);
+                        if (snap == INVALID_HANDLE_VALUE) {
+                            listed = false;
+                        } else {
+                            THREADENTRY32 te{};
+                            te.dwSize = sizeof(te);
+                            listed = Thread32First(snap, &te) != FALSE;
+                            while (listed) {
+                                if (te.th32OwnerProcessID == self_pid && !suspend_one(te.th32ThreadID)) {
+                                    listed = false;
+                                    break;
+                                }
+                                te.dwSize = sizeof(te);
+                                SetLastError(ERROR_SUCCESS);
+                                if (!Thread32Next(snap, &te)) {
+                                    listed = (GetLastError() == ERROR_NO_MORE_FILES);
+                                    break;
+                                }
+                            }
+                            CloseHandle(snap);
+                        }
+                    }
+                    if (!listed) break;
+                    if (count == prev_count) {
+                        ok = true;
+                        break;
+                    }
                 }
-                handles[count++] = th;
-            } while (Thread32Next(snap, &te));
-        }
-        CloseHandle(snap);
-    }
 
-    if (ok && inflight.load(std::memory_order_acquire) != 0u) {
-        ok = false;
-    }
+                if (ok && inflight.load(std::memory_order_acquire) != 0u) ok = false;
 
-    if (ok && !targets.empty()) {
-        for (std::size_t i = 0; i < count && ok; ++i) {
-            CONTEXT ctx{};
-            ctx.ContextFlags = CONTEXT_CONTROL;
-            if (!GetThreadContext(handles[i], &ctx)) {
-                ok = false;
-                break;
-            }
-            const auto rip = static_cast<std::uintptr_t>(ctx.Rip);
-            for (const std::uintptr_t target : targets) {
-                if (target != 0u && rip >= target && rip < target + 16u) {
-                    ok = false;
-                    break;
+                if (ok && !targets.empty()) {
+                    for (std::size_t i = 0u; i < count && ok; ++i) {
+                        if (detail::thread_not_started(fns.query, handles[i])) continue;
+                        CONTEXT ctx{};
+                        ctx.ContextFlags = CONTEXT_CONTROL;
+                        if (!GetThreadContext(handles[i], &ctx)) {
+                            if (WaitForSingleObject(handles[i], 0u) == WAIT_OBJECT_0) continue;
+                            ok = false;
+                            break;
+                        }
+                        const auto rip = static_cast<std::uintptr_t>(ctx.Rip);
+                        for (const std::uintptr_t target : targets) {
+                            if (target != 0u && rip >= target && rip < target + 16u) {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
                 }
+
+                if (ok) reset_fn();
+
+                for (std::size_t i = 0u; i < count; ++i) {
+                    ResumeThread(handles[i]);
+                    CloseHandle(handles[i]);
+                }
+                ReleaseMutex(mtx);
+                CloseHandle(mtx);
+                if (ok) return true;
+            } else {
+                CloseHandle(mtx);
+            }
+        }
+        if (GetTickCount64() - retry_start >= detail::kSuspendRetryMs) return false;
+        Sleep(5u);
+    }
+}
+
+// ---- VISE ABI 1.12 host_info (safe across older ABI minors) -----------------
+
+struct ViseHostInfoV1 {
+    std::uint32_t size;
+    std::uint32_t reserved;
+    vise_str_view_t version;
+    vise_str_view_t runner_root;
+    vise_str_view_t game_dir;
+    vise_str_view_t config_file;
+    vise_str_view_t plugins_dir;
+    vise_str_view_t scripts_dir;
+    vise_str_view_t packages_dir;
+    vise_str_view_t mods_dir;
+    vise_str_view_t profiles_dir;
+    const vise_str_view_t* features;
+    std::size_t feature_count;
+};
+static_assert(sizeof(ViseHostInfoV1) == 168u, "ViseHostInfoV1 must match VISE ABI 1.12 x64 layout");
+static_assert(offsetof(ViseHostInfoV1, version) == 8u);
+static_assert(offsetof(ViseHostInfoV1, runner_root) == 24u);
+static_assert(offsetof(ViseHostInfoV1, game_dir) == 40u);
+static_assert(offsetof(ViseHostInfoV1, plugins_dir) == 72u);
+static_assert(offsetof(ViseHostInfoV1, scripts_dir) == 88u);
+static_assert(offsetof(ViseHostInfoV1, feature_count) == 160u);
+
+struct ViseHostInfoSnapshot {
+    std::string version;
+    std::filesystem::path runner_root;
+    std::filesystem::path game_dir;
+    std::filesystem::path plugins_dir;
+    std::filesystem::path scripts_dir;
+};
+
+namespace detail {
+
+inline std::string copy_vise_view_utf8(vise_str_view_t v) {
+    if (v.data == nullptr || v.len == 0u || v.len > 4096u) return {};
+    std::string_view s(v.data, v.len);
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) {
+        s.remove_prefix(1u);
+    }
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) {
+        s.remove_suffix(1u);
+    }
+    return std::string(s);
+}
+
+inline std::filesystem::path utf8_view_to_path(vise_str_view_t v) {
+    const std::string utf8 = copy_vise_view_utf8(v);
+    if (utf8.empty()) return {};
+    const int needed = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (needed <= 0) return {};
+    std::wstring wide(static_cast<std::size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), needed);
+    return std::filesystem::path(std::move(wide));
+}
+
+inline std::optional<ViseHostInfoSnapshot> snapshot_from_raw_host_info(const ViseHostInfoV1& raw) {
+    constexpr std::size_t kMinSize = offsetof(ViseHostInfoV1, scripts_dir) + sizeof(ViseHostInfoV1::scripts_dir);
+    if (raw.size < kMinSize) return std::nullopt;
+    ViseHostInfoSnapshot snap{};
+    snap.version = copy_vise_view_utf8(raw.version);
+    snap.runner_root = utf8_view_to_path(raw.runner_root);
+    snap.game_dir = utf8_view_to_path(raw.game_dir);
+    snap.plugins_dir = utf8_view_to_path(raw.plugins_dir);
+    snap.scripts_dir = utf8_view_to_path(raw.scripts_dir);
+    if (snap.version.empty() && snap.runner_root.empty() && snap.game_dir.empty() && snap.plugins_dir.empty() &&
+        snap.scripts_dir.empty()) {
+        return std::nullopt;
+    }
+    return snap;
+}
+
+}  // namespace detail
+
+// Queries VISE ABI 1.12 host->host_info() (slot byte offset 240), falling back to
+// vise_core.dll!vise_core_get_host_info_v1 when present.
+inline std::optional<ViseHostInfoSnapshot> query_vise_host_info(const vise_host_api_v1* host) {
+    using HostInfoFn = vise_status_t(VISE_CALL*)(void* ctx, ViseHostInfoV1* out_info);
+    using CoreGetHostInfoFn = vise_status_t(VISE_CALL*)(ViseHostInfoV1 * out_info);
+    constexpr std::size_t kHostInfoOff = 240u;
+
+    if (host != nullptr && host->size >= kHostInfoOff + sizeof(HostInfoFn)) {
+        HostInfoFn fn = nullptr;
+        std::memcpy(&fn, reinterpret_cast<const std::uint8_t*>(host) + kHostInfoOff, sizeof(fn));
+        if (fn != nullptr) {
+            ViseHostInfoV1 raw{};
+            raw.size = sizeof(raw);
+            if (fn(host->ctx, &raw) == VISE_OK) {
+                if (auto snap = detail::snapshot_from_raw_host_info(raw)) return snap;
             }
         }
     }
 
-    if (ok) {
-        reset_fn();
+    if (const HMODULE core = GetModuleHandleW(L"vise_core.dll"); core != nullptr) {
+        const auto get_info = reinterpret_cast<CoreGetHostInfoFn>(
+            reinterpret_cast<void*>(GetProcAddress(core, "vise_core_get_host_info_v1")));
+        if (get_info != nullptr) {
+            ViseHostInfoV1 raw{};
+            raw.size = sizeof(raw);
+            if (get_info(&raw) == VISE_OK) {
+                return detail::snapshot_from_raw_host_info(raw);
+            }
+        }
     }
-
-    for (std::size_t i = 0; i < count; ++i) {
-        ResumeThread(handles[i]);
-        CloseHandle(handles[i]);
-    }
-    ReleaseMutex(mtx);
-    CloseHandle(mtx);
-    return ok;
+    return std::nullopt;
 }
 
 inline HWND foreground_own_window() noexcept {
@@ -213,9 +457,11 @@ inline bool game_input_focus_allowed() noexcept {
     return game_window_visible_unminimized();
 }
 
-// Resolves candidate VISE installation root directories from vise_core.dll's own directory,
-// a 4-level ancestor walk from plugin_dir (covering packages\<id>\plugins\), and the host exe.
-inline std::vector<std::filesystem::path> vise_root_candidates(const std::filesystem::path& plugin_dir) {
+// Resolves candidate VISE installation root directories from ABI 1.12 host_info
+// (when available), vise_core.dll's own directory, a 4-level ancestor walk from
+// plugin_dir (covering packages\<id>\plugins\), and the host exe.
+inline std::vector<std::filesystem::path> vise_root_candidates(const std::filesystem::path& plugin_dir,
+                                                               const ViseHostInfoSnapshot* host_info = nullptr) {
     namespace fs = std::filesystem;
     std::vector<fs::path> out;
     auto add_unique = [&](const fs::path& p) {
@@ -225,6 +471,10 @@ inline std::vector<std::filesystem::path> vise_root_candidates(const std::filesy
         }
         out.push_back(p);
     };
+
+    if (host_info != nullptr && !host_info->runner_root.empty()) {
+        add_unique(host_info->runner_root);
+    }
 
     if (const HMODULE core = GetModuleHandleW(L"vise_core.dll"); core != nullptr) {
         wchar_t core_path[MAX_PATH * 2]{};

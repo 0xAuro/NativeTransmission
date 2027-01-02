@@ -13,6 +13,7 @@
 #include "core/drivetrain_assist.hpp"
 #include "core/game_facts.hpp"
 #include "core/gear_logic.hpp"
+#include "core/hook_match.hpp"
 #include "core/hud.hpp"
 #include "core/player_detect.hpp"
 #include "core/telemetry_logic.hpp"
@@ -1198,13 +1199,31 @@ void VISE_CALL log_tick(void* /*user*/, double dt) {
         s.clutch.load(kRelaxed), static_cast<int>(s.vehicle()));
 }
 
+bool read_gearbox_entry_seh(std::uintptr_t addr, std::uint8_t* dst, std::size_t len) noexcept {
+    __try {
+        std::memcpy(dst, reinterpret_cast<const void*>(addr), len);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 }  // namespace
 
-bool gearbox_install(const vise_host_api_v1* host) {
+bool gearbox_install(const vise_host_api_v1* host, std::uintptr_t image_base, std::size_t image_size) {
     const vise::Host api(host);
-    const vise_status_t st =
-        api.register_hook<GearboxUpdateFn>(game::kGearboxUpdateRva, &detour, &g_original, &g_hook,
-                                           std::span<const std::uint8_t>(game::kGearboxUpdatePrologue));
+    vise_status_t st = api.register_hook<GearboxUpdateFn>(game::kGearboxUpdateRva, &detour, &g_original, &g_hook,
+                                                          std::span<const std::uint8_t>(game::kGearboxUpdatePrologue));
+    if (st == VISE_ERR_NOT_FOUND && image_base != 0u && game::kGearboxUpdateRva + 14u <= image_size) {
+        std::array<std::uint8_t, 14> observed{};
+        if (read_gearbox_entry_seh(image_base + static_cast<std::uintptr_t>(game::kGearboxUpdateRva), observed.data(),
+                                   observed.size()) &&
+            is_canonical_gearbox_detour(observed, game::kGearboxUpdatePrologue)) {
+            MT_INFO("gearbox: external detour detected at base+0x%llx; retrying register_hook for VISE chaining",
+                    static_cast<unsigned long long>(game::kGearboxUpdateRva));
+            st = api.register_hook<GearboxUpdateFn>(game::kGearboxUpdateRva, &detour, &g_original, &g_hook);
+        }
+    }
     if (st != VISE_OK) {
         MT_WARN("gearbox hook not registered (%s); staying idle", vise_status_name(st));
         return false;

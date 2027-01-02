@@ -207,24 +207,23 @@ bool check_target_image() {
     if (prologue_ok) {
         MT_INFO("gearbox prologue OK at base+0x%llx", static_cast<unsigned long long>(game::kGearboxUpdateRva));
     } else {
-        MT_WARN("gearbox function bytes differ at base+0x%llx (other build, or another mod hooked it); staying idle",
+        MT_INFO("gearbox prologue differs at base+0x%llx; deferring to VISE register_hook chaining",
                 static_cast<unsigned long long>(game::kGearboxUpdateRva));
     }
     const bool hooks = has_capability("hooks");
     const bool overlay_draw = has_capability("overlay_draw");
     MT_INFO("capabilities: hooks=%d fibers=%d overlay_draw=%d", hooks, has_capability("fibers"), overlay_draw);
-    if (!prologue_ok || !hooks) {
-        if (!hooks) MT_WARN("VISE has no hooks capability; staying idle");
+    if (!hooks) {
+        MT_WARN("VISE has no hooks capability; staying idle");
         return true;
     }
-    if (!plugin::gearbox_install(g_host)) return true;
-    plugin::ecs_init(static_cast<std::uintptr_t>(info.base_address), static_cast<std::size_t>(info.image_size));
-    plugin::mid_hooks_install(static_cast<std::uintptr_t>(info.base_address),
-                              static_cast<std::size_t>(info.image_size));
-    g_gameinput.set_target_image(static_cast<std::uintptr_t>(info.base_address),
-                                 static_cast<std::size_t>(info.image_size));
-    g_engine_pad.set_target_image(static_cast<std::uintptr_t>(info.base_address),
-                                  static_cast<std::size_t>(info.image_size));
+    const auto base = static_cast<std::uintptr_t>(info.base_address);
+    const auto image_size = static_cast<std::size_t>(info.image_size);
+    if (!plugin::gearbox_install(g_host, base, image_size)) return true;
+    plugin::ecs_init(base, image_size);
+    plugin::mid_hooks_install(base, image_size);
+    g_gameinput.set_target_image(base, image_size);
+    g_engine_pad.set_target_image(base, image_size);
     plugin::vehicle_probe_install(g_host);
     plugin::hud_install(g_host, overlay_draw, ini_path());
     plugin::pause_menu_install(g_host, overlay_draw, ini_path());

@@ -10,6 +10,7 @@
 
 #include "core/chassis_physics.hpp"
 #include "core/game_facts.hpp"
+#include "core/hook_match.hpp"
 #include "plugin/host_log.hpp"
 #include "plugin/plugin_state.hpp"
 #include "plugin/vise_util.hpp"
@@ -679,16 +680,26 @@ void on_wanted_gear_clamp(SafetyHookContext& ctx) {
     clamp_wanted_gear_seh(ctx.rsi, ctx.rax);
 }
 
-bool engine_torque_layout_ok() {
-    if (!mid_code_ok(game::ecs::kEngineTorqueRva, 32u)) return false;
+bool read_code_bytes_seh(std::uintptr_t addr, std::uint8_t* dst, std::size_t len) noexcept {
     __try {
-        return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kEngineTorqueRva),
-                           "\x48\x83\xec\x58\xc5\xf8\x29\x74\x24\x40\xc5\xfa\x10\x99\xc4\x00"
-                           "\x00\x00\xc5\xfa\x10\x81\xbc\x00\x00\x00\xc5\xfa\x10\xa1\xc0\x00",
-                           32) == 0;
+        std::memcpy(dst, reinterpret_cast<const void*>(addr), len);
+        return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+PrologueMatch engine_torque_layout_match() {
+    static constexpr std::array<std::uint8_t, 32> kStock = {
+        0x48, 0x83, 0xec, 0x58, 0xc5, 0xf8, 0x29, 0x74, 0x24, 0x40, 0xc5, 0xfa, 0x10, 0x99, 0xc4, 0x00,
+        0x00, 0x00, 0xc5, 0xfa, 0x10, 0x81, 0xbc, 0x00, 0x00, 0x00, 0xc5, 0xfa, 0x10, 0xa1, 0xc0, 0x00,
+    };
+    if (!mid_code_ok(game::ecs::kEngineTorqueRva, kStock.size())) return PrologueMatch::Mismatch;
+    std::array<std::uint8_t, kStock.size()> observed{};
+    if (!read_code_bytes_seh(g_base + game::ecs::kEngineTorqueRva, observed.data(), observed.size())) {
+        return PrologueMatch::Mismatch;
+    }
+    return match_prologue_or_detour(observed, kStock, /*near_tail_off=*/10u, /*abs_tail_off=*/18u);
 }
 
 float on_engine_torque(std::uintptr_t engine, float speed, float boost) {
@@ -704,16 +715,18 @@ float on_engine_torque(std::uintptr_t engine, float speed, float boost) {
 }
 
 // ---- 7b. Continuous Native Exhaust & Engine Volume Gain (0x83cad0, MIT DriveLab) ----
-bool exhaust_vol_layout_ok() {
-    if (!mid_code_ok(game::ecs::kAudioVolumesRva, 25u)) return false;
-    __try {
-        return std::memcmp(reinterpret_cast<const void*>(g_base + game::ecs::kAudioVolumesRva),
-                           "\x41\x57\x41\x56\x41\x55\x41\x54\x56\x57\x55\x53\x48\x81\xec\xf8"
-                           "\x00\x00\x00\xc5\x78\x29\xbc\x24\xe0",
-                           25) == 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
+PrologueMatch exhaust_vol_layout_match() {
+    static constexpr std::array<std::uint8_t, 25> kStock = {
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48,
+        0x81, 0xec, 0xf8, 0x00, 0x00, 0x00, 0xc5, 0x78, 0x29, 0xbc, 0x24, 0xe0,
+    };
+    if (!mid_code_ok(game::ecs::kAudioVolumesRva, kStock.size())) return PrologueMatch::Mismatch;
+    std::array<std::uint8_t, kStock.size()> observed{};
+    if (!read_code_bytes_seh(g_base + game::ecs::kAudioVolumesRva, observed.data(), observed.size())) {
+        return PrologueMatch::Mismatch;
     }
+    return match_prologue_or_detour(observed, kStock, /*near_tail_off=*/6u, /*abs_tail_off=*/19u,
+                                    /*mov_jmp_tail_off=*/12u);
 }
 
 void apply_exhaust_vol_seh(std::uintptr_t sound, float* engine_db, float* exhaust_db, float gain_db) {
@@ -1278,7 +1291,11 @@ void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
             MT_WARN("mid_hooks: inline hook gear_shift_sound failed");
         }
     }
-    if (exhaust_vol_layout_ok()) {
+    if (const PrologueMatch vol_match = exhaust_vol_layout_match(); vol_match != PrologueMatch::Mismatch) {
+        if (vol_match == PrologueMatch::ChainedDetour) {
+            MT_INFO("mid_hooks: exhaust_vol at base+0x%llx already detoured; chaining via SafetyHook",
+                    static_cast<unsigned long long>(game::ecs::kAudioVolumesRva));
+        }
         auto res = safetyhook::InlineHook::create(reinterpret_cast<void*>(g_base + game::ecs::kAudioVolumesRva),
                                                   reinterpret_cast<void*>(&on_audio_volumes));
         if (res) {
@@ -1288,7 +1305,11 @@ void mid_hooks_install(std::uintptr_t image_base, std::size_t image_size) {
             MT_WARN("mid_hooks: inline hook exhaust_vol failed");
         }
     }
-    if (engine_torque_layout_ok()) {
+    if (const PrologueMatch tq_match = engine_torque_layout_match(); tq_match != PrologueMatch::Mismatch) {
+        if (tq_match == PrologueMatch::ChainedDetour) {
+            MT_INFO("mid_hooks: engine_torque at base+0x%llx already detoured; chaining via SafetyHook",
+                    static_cast<unsigned long long>(game::ecs::kEngineTorqueRva));
+        }
         auto res = safetyhook::InlineHook::create(reinterpret_cast<void*>(g_base + game::ecs::kEngineTorqueRva),
                                                   reinterpret_cast<void*>(&on_engine_torque));
         if (res) {
