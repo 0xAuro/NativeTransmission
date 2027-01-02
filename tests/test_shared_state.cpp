@@ -334,33 +334,37 @@ TEST_CASE("car-aware engine damage respects per-car redline, top-gear cruising, 
         CHECK(state.timer_sec == 0.0f);
     }
 
-    // Spirited acceleration climbing steadily through the redzone for a clean upshift never causes wear.
+    // Spirited acceleration climbing steadily through redline all the way past nominal top_rpm
+    // to the optimal shift point (even slowly in tall gears) never causes wear, and upshifting
+    // always resets the redline abuse timer cleanly.
     {
         state.reset();
         RedlineWearInput climb = base_input();
         climb.top_rpm = 9500.0f;
         climb.dt_sec = 0.25f;
-        for (int i = 0; i < 16; ++i) {
-            climb.rpm = 8200.0f + static_cast<float>(i) * 70.0f;  // climbing > +45 RPM per tick
+        // Slow tall-gear pull (+35 RPM every 0.25s = 140 RPM/s) all the way from 8500 to 9900 RPM.
+        for (int i = 0; i < 40; ++i) {
+            climb.rpm = 8500.0f + static_cast<float>(i) * 35.0f;
             CHECK(evaluate_redline_wear(climb, state).damage_hp == 0.0f);
         }
         CHECK(state.timer_sec == 0.0f);
     }
 
-    // Dynamic peak-of-gear plateau: a car capped at 8,500 RPM on a 9,500 RPM dial (89.5% share)
-    // still takes wear when held pinned in 1st gear past plateau + grace, and resets on upshift.
+    // Dynamic peak-of-gear wall: a car capped at 8,600 RPM on a 9,500 RPM dial (90.5% share)
+    // still takes wear when held pinned in 1st gear past 1.0s wall confirmation + 3.5s grace,
+    // and resets immediately on upshift.
     {
         state.reset();
         RedlineWearInput cap = base_input();
         cap.top_rpm = 9500.0f;
-        cap.rpm = 8500.0f;  // 89.5% share (inside redzone >= 86%, below nominal 98.5%)
+        cap.rpm = 8600.0f;  // 90.5% share (>= 90% plateau floor, below nominal 98.5%)
         cap.dt_sec = 0.25f;
-        // First 0.25s establishes plateau peak; next 0.50s confirms plateau (>= 0.45s).
-        for (int i = 0; i < 3; ++i) {
+        // 1.0s wall confirmation (first 0.25s seeds peak + 4 ticks = 1.0s hold -> at_peak_plateau on 5th tick).
+        for (int i = 0; i < 4; ++i) {
             CHECK(evaluate_redline_wear(cap, state).damage_hp == 0.0f);
         }
-        // Hold pinned for the 3.0s grace window: still 0 wear inside grace.
-        for (int i = 0; i < 11; ++i) {
+        // Hold pinned for the 3.5s grace window (14 ticks * 0.25s = 3.5s): still 0 wear inside grace.
+        for (int i = 0; i < 14; ++i) {
             CHECK(evaluate_redline_wear(cap, state).damage_hp == 0.0f);
         }
         // Past grace: wear begins!
@@ -368,10 +372,10 @@ TEST_CASE("car-aware engine damage respects per-car redline, top-gear cruising, 
         CHECK(res.cause == RedlineWearCause::SustainedRedline);
         CHECK(res.damage_hp > 0.0f);
 
-        // Clean upshift to 2nd gear drops RPM out of redzone and cools timer back down.
+        // Clean upshift to 2nd gear immediately resets timer_sec to 0.
         cap.gear = 2;
-        cap.rpm = 6000.0f;
-        cap.dt_sec = 2.0f;
+        cap.rpm = 7000.0f;
+        cap.dt_sec = 0.1f;
         CHECK(evaluate_redline_wear(cap, state).damage_hp == 0.0f);
         CHECK(state.timer_sec == 0.0f);
     }
@@ -381,6 +385,7 @@ TEST_CASE("car-aware engine damage respects per-car redline, top-gear cruising, 
         state.reset();
         RedlineWearInput ev = base_input();
         ev.is_electric = true;
+        ev.limiter_cutting = true;
         ev.dt_sec = 6.0f;
         CHECK(evaluate_redline_wear(ev, state).damage_hp == 0.0f);
 
@@ -397,13 +402,15 @@ TEST_CASE("car-aware engine damage respects per-car redline, top-gear cruising, 
         CHECK(soft_wear.damage_hp < kRedlineBasePerSec);
     }
 
-    // Sustained lower-gear redline: respects grace, cools smoothly on lift-off, then applies scaled wear.
+    // Sustained lower-gear limiter hold: respects grace, cools smoothly on lift-off, then applies scaled wear.
     {
         state.reset();
         RedlineWearInput pin = base_input();
+        pin.limiter_cutting = true;
         CHECK(evaluate_redline_wear(pin, state).damage_hp == 0.0f);
         CHECK(state.timer_sec == doctest::Approx(1.0f));
         RedlineWearInput cool = pin;
+        cool.limiter_cutting = false;
         cool.rpm = 5000.0f;
         cool.dt_sec = 0.2f;
         CHECK(evaluate_redline_wear(cool, state).damage_hp == 0.0f);

@@ -43,15 +43,16 @@ inline constexpr float kStallHoldSec = 0.6f;
 // Engine wear tuning (scaled by config.engine_damage_scale).
 // Title build 1.0.2.1 GET/SET_VEHICLE_ENGINE_HEALTH uses normalized [0.0..1.0] (1.0 = pristine).
 inline constexpr float kEngineDamageFloor = 0.10f;       // 10% floor: smoking/struggling, never explodes at 0.0
-inline constexpr float kRedlineGraceSec = 3.0f;          // sustained lower-gear peak/limiter hold before wear begins
+inline constexpr float kRedlineGraceSec = 3.5f;          // sustained lower-gear limiter/wall hold before wear begins
 inline constexpr float kUnloadedRedlineGraceSec = 2.5f;  // neutral/park/clutch/handbrake rev-bomb grace
-inline constexpr float kOverRevGraceSec = 0.35f;         // mechanical over-rev (> 122% top_rpm) grace
-inline constexpr float kRedlinePlateauShare = 0.86f;     // redzone floor for dynamic gear-peak plateau detection
-inline constexpr float kRedlinePlateauHoldSec = 0.45f;   // RPM must stop climbing this long to count as pinned at peak
+inline constexpr float kOverRevGraceSec = 0.50f;         // mechanical over-rev (> 122% top_rpm) grace
+inline constexpr float kRedlinePlateauShare = 0.90f;     // redzone floor for dynamic gear-peak wall detection
+inline constexpr float kRedlinePlateauHoldSec = 1.00f;   // RPM must stop climbing this long to count as pinned at wall
 inline constexpr float kMechanicalOverRevShare =
     1.22f;  // > 122% of nominal top_rpm = true mechanical overspin (Stock pulls reach ~120%)
-inline constexpr float kRedlineWearMinThrottle = 0.35f;    // must actually be on gas (coasting/engine-braking is safe)
-inline constexpr float kRedlineBasePerSec = 0.010f;        // 1.0%/sec at scale 1.0 after grace
+inline constexpr float kRedlineWearMinThrottle = 0.65f;    // must be firmly pinning gas in-gear (casual cruise is safe)
+inline constexpr float kUnloadedWearMinThrottle = 0.45f;   // neutral/clutch rev-bomb throttle floor
+inline constexpr float kRedlineBasePerSec = 0.008f;        // 0.8%/sec at scale 1.0 after grace
 inline constexpr float kMoneyShiftBase = 0.010f;           // 1.0% one-shot hit for an over-revving downshift
 inline constexpr float kRefusedShift = 0.002f;             // 0.2% light grind hit for slamming a refused downshift
 inline constexpr float kReverseShiftDamageSpeedMs = 2.2f;  // > ~5 mph forward when shifting into Reverse deals damage
@@ -145,19 +146,22 @@ inline RedlineWearResult evaluate_redline_wear(const RedlineWearInput& in, Redli
 
     if (in.gear != state.last_gear) {
         clear_plateau();
+        state.timer_sec = 0.0f;
         state.last_gear = in.gear;
     }
 
-    if ((in.in_top_gear && !in.unloaded) || in.throttle < kRedlineWearMinThrottle) {
+    const float min_thr = in.unloaded ? kUnloadedWearMinThrottle : kRedlineWearMinThrottle;
+    if ((in.in_top_gear && !in.unloaded) || in.throttle < min_thr) {
         return cool_down();
     }
 
-    // Dynamic peak-of-gear plateau detector: catches cars whose stock governor or custom tune
-    // caps below nominal top_rpm (e.g. 8,500 RPM on a 9,500 RPM dial) while staying 100% silent
-    // when RPM is still climbing for a normal upshift.
+    // Dynamic peak-of-gear wall detector: catches cars whose stock governor or custom tune
+    // caps below nominal top_rpm (e.g. 8,500 RPM on a 9,500 RPM dial) ONLY once RPM stops
+    // climbing (+25 RPM over a full 1.0s), so normal and tall-gear acceleration through the
+    // optimal shift point stays 100% wear-free.
     bool at_peak_plateau = false;
     if (share >= kRedlinePlateauShare) {
-        if (state.plateau_peak_rpm <= 0.0f || in.rpm > state.plateau_peak_rpm + 45.0f) {
+        if (state.plateau_peak_rpm <= 0.0f || in.rpm > state.plateau_peak_rpm + 25.0f) {
             state.plateau_peak_rpm = in.rpm;
             state.plateau_hold_sec = 0.0f;
         } else if (in.rpm >= state.plateau_peak_rpm * 0.94f) {
@@ -172,7 +176,11 @@ inline RedlineWearResult evaluate_redline_wear(const RedlineWearInput& in, Redli
     }
 
     const float threshold = redline_wear_threshold_for(in.top_rpm, in.hard_limiter);
-    const bool at_redline = share >= threshold || (in.limiter_cutting && share >= 0.85f) || at_peak_plateau;
+    // In-gear driving ONLY counts as abuse when actively pinned on the rev limiter or flat-lined
+    // against the gear's governor wall -- climbing through redline to shift never causes wear.
+    // Unloaded rev-bombing (Neutral/Park/Clutch) also triggers at the redline threshold.
+    const bool at_redline =
+        (in.limiter_cutting && share >= 0.85f) || at_peak_plateau || (in.unloaded && share >= threshold);
     if (!at_redline) {
         state.timer_sec -= in.dt_sec * 2.5f;
         if (state.timer_sec < 0.0f) state.timer_sec = 0.0f;

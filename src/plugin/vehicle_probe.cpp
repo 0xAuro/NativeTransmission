@@ -1143,6 +1143,25 @@ InVehicle probe(double dt) {
                         s.engine_health_pct.store(normalize_engine_health_pct(raw_hp), std::memory_order_relaxed);
                     }
                 }
+                const WheelSpeeds sensor_wheels = mid_hooks_poll_wheels();
+                float peak_slip = 0.0f;
+                const std::size_t swn = std::min<std::size_t>(sensor_wheels.sample_count, sensor_wheels.samples.size());
+                for (std::size_t wi = 0; wi < swn; ++wi) {
+                    const WheelSample& wsamp = sensor_wheels.samples[wi];
+                    if (!wsamp.valid) continue;
+                    peak_slip = std::max(peak_slip, compute_wheel_slip_pct(wsamp.grounded, wsamp.longitudinal_mps,
+                                                                           wsamp.lateral_mps, wsamp.rolling_mps));
+                }
+                if (swn == 0u && speed > 1.5f) {
+                    const float drift_rad =
+                        std::clamp(std::fabs(g_kinematics.drift_angle_deg), 0.0f, 90.0f) * (3.14159265f / 180.0f);
+                    peak_slip = std::sin(drift_rad) * 100.0f;
+                }
+                static float smooth_slip_pct = 0.0f;
+                const float tau = (peak_slip > smooth_slip_pct) ? 0.04f : 0.16f;
+                smooth_slip_pct += (peak_slip - smooth_slip_pct) * (1.0f - std::exp(-dt_f / tau));
+                if (smooth_slip_pct < 0.4f) smooth_slip_pct = 0.0f;
+                s.tire_slip_pct.store(std::clamp(smooth_slip_pct, 0.0f, 100.0f));
             }
 
             if (want_boost && !ecs.is_electric) {

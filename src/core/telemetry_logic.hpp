@@ -131,4 +131,27 @@ struct EngineOutput {
     return std::clamp(raw_health * 100.0f, 0.0f, 100.0f);
 }
 
+// Converts torque from Newton-meters (Nm) to pound-feet (lb-ft).
+[[nodiscard]] inline float torque_nm_to_lbft(float nm) noexcept {
+    return std::isfinite(nm) ? (nm * 0.73756215f) : 0.0f;
+}
+
+// Computes a single grounded wheel's combined tire slip percentage (0..100%) across
+// acceleration wheelspin, braking/handbrake lockup, and lateral drift scrub.
+[[nodiscard]] inline float compute_wheel_slip_pct(bool grounded, float longitudinal_mps, float lateral_mps,
+                                                  float rolling_mps) noexcept {
+    if (!grounded || !std::isfinite(longitudinal_mps) || !std::isfinite(lateral_mps) || !std::isfinite(rolling_mps)) {
+        return 0.0f;
+    }
+    const float lon = std::fabs(longitudinal_mps);
+    const float lat = std::fabs(lateral_mps);
+    const float roll = std::fabs(rolling_mps);
+    const float ground = std::hypot(lon, lat);
+    if (std::max(ground, roll) < 0.8f) return 0.0f;
+    const float spin = (roll > lon) ? (roll - lon) / std::max(0.8f, roll) : 0.0f;
+    const float lock = (lon > roll) ? (lon - roll) / std::max(0.8f, lon) : 0.0f;
+    const float lat_slip = (ground >= 1.5f) ? (lat / ground) : 0.0f;
+    return std::clamp(std::max({spin, lock, lat_slip}) * 100.0f, 0.0f, 100.0f);
+}
+
 }  // namespace mt

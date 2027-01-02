@@ -313,6 +313,13 @@ TEST_CASE("hud_layout scales and places status badge strip independently") {
     CHECK(normalize_engine_health_pct(0.35f) == doctest::Approx(35.0f));
     CHECK(normalize_engine_health_pct(-0.2f) == doctest::Approx(0.0f));
     CHECK(normalize_engine_health_pct(std::numeric_limits<float>::quiet_NaN()) < 0.0f);
+    CHECK(torque_nm_to_lbft(540.0f) == doctest::Approx(398.2836f));
+
+    // Combined tire slip % detects wheelspin, handbrake/brake lockup, and lateral drift scrub.
+    CHECK(compute_wheel_slip_pct(true, 15.0f, 0.0f, 15.0f) == doctest::Approx(0.0f));
+    CHECK(compute_wheel_slip_pct(true, 10.0f, 0.0f, 20.0f) == doctest::Approx(50.0f));      // accel wheelspin
+    CHECK(compute_wheel_slip_pct(true, 20.0f, 0.0f, 0.0f) == doctest::Approx(100.0f));      // handbrake lockup
+    CHECK(compute_wheel_slip_pct(true, 10.0f, 10.0f, 10.0f) == doctest::Approx(70.7107f));  // 45-deg drift slide
 }
 
 TEST_CASE("build_telemetry_v1 exports gear, assist flags, and drivetrain state cleanly") {

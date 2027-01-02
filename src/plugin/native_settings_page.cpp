@@ -191,7 +191,7 @@ constexpr std::array<const char*, 2> kHudBadgeStyleOpts = {"Text", "Pills"};
 constexpr std::array<const char*, 7> kHudBadgeColorOpts = {"Match Accent", "Pink", "White", "Cyan",
                                                            "Amber",        "Red",  "Green"};
 constexpr std::array<const char*, 2> kTempUnitOpts = {"Celsius (C)", "Fahrenheit (F)"};
-constexpr std::array<const char*, 3> kPowerUnitOpts = {"HP & Nm", "HP", "Nm"};
+constexpr std::array<const char*, 2> kPowerUnitOpts = {"HP & lb-ft", "BHP & Nm"};
 // UI display order: Auto (0) -> Gamepad (1) -> Keyboard (2).
 // Mapped explicitly to InputMode enum so NativeTransmission.ini ("auto"/"gamepad"/"keyboard")
 // stays 100% backwards-compatible.
@@ -1157,7 +1157,7 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             c.temp_unit = static_cast<TempUnit>(std::clamp(iv, 0, 1));
             return false;
         case PauseRow::PowerUnitRow:
-            c.power_unit = static_cast<PowerUnit>(std::clamp(iv, 0, 2));
+            c.power_unit = static_cast<PowerUnit>(std::clamp(iv, 0, 1));
             return false;
         case PauseRow::HudShiftLight:
             c.hud_shift_light = (iv != 0);

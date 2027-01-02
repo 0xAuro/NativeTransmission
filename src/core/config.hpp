@@ -18,7 +18,7 @@ namespace mt {
 // The unit road speed is shown in (the gauge and the log). The game gives m/s.
 enum class SpeedUnit : std::uint8_t { Kmh, Mph };
 enum class TempUnit : std::uint8_t { Celsius = 0, Fahrenheit = 1 };
-enum class PowerUnit : std::uint8_t { Both = 0, Hp = 1, Nm = 2 };
+enum class PowerUnit : std::uint8_t { Imperial = 0, Metric = 1 };
 enum class StartMode : std::uint8_t { NativeAuto = 0, RealAuto = 1, Manual = 2 };
 
 enum class StartGear : std::uint8_t { First = 0, Neutral = 1, Park = 2, Sport = 3 };
@@ -165,12 +165,12 @@ struct Config {
     float hud_fuel_warn_pct = 15.0f;         // 5..40 % low-fuel alert threshold
     bool hud_engine_sensors = false;         // coolant, brake temp, engine health, HP/Nm, wheel slip, volts & ambient
     TempUnit temp_unit = TempUnit::Celsius;  // celsius (°C) or fahrenheit (°F) for engine & brake temperatures
-    PowerUnit power_unit = PowerUnit::Both;  // both (HP & Nm), hp, or nm for live engine output readout
-    bool hud_shift_light = false;            // RPM shift bar & launch-ready indicator
-    bool hud_pedal_bars = false;             // live throttle, brake & clutch input bars
-    bool hud_gforce_globe = false;           // 2D lateral/longitudinal G-force meter
-    bool hud_drift_telemetry = false;        // drift slide angle (deg) & active drift timer
-    bool hud_drag_timers = false;            // 0-60, 0-100, 60-130, 1/4-mile & braking timers
+    PowerUnit power_unit = PowerUnit::Imperial;  // imperial (HP & lb-ft) or metric (BHP & Nm) for live engine output
+    bool hud_shift_light = false;                // RPM shift bar & launch-ready indicator
+    bool hud_pedal_bars = false;                 // live throttle, brake & clutch input bars
+    bool hud_gforce_globe = false;               // 2D lateral/longitudinal G-force meter
+    bool hud_drift_telemetry = false;            // drift slide angle (deg) & active drift timer
+    bool hud_drag_timers = false;                // 0-60, 0-100, 60-130, 1/4-mile & braking timers
 
     InputMode input = InputMode::Auto;    // auto (gamepad + keyboard), gamepad, or keyboard
     KeyBindings keys;                     // input = keyboard: [ up, ] down, P park, - clutch, = manual/auto, 0 gauge

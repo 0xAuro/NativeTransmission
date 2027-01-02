@@ -580,8 +580,10 @@ KeyMatch apply_hud_enum_key(Config& cfg, std::string_view key, std::string_view 
     }
     if (key == "power_unit") {
         static constexpr std::pair<std::string_view, PowerUnit> kMap[] = {
-            {"both", PowerUnit::Both}, {"hp_nm", PowerUnit::Both}, {"hp+nm", PowerUnit::Both},
-            {"hp", PowerUnit::Hp},     {"nm", PowerUnit::Nm},      {"torque", PowerUnit::Nm},
+            {"imperial", PowerUnit::Imperial}, {"us", PowerUnit::Imperial},   {"hp", PowerUnit::Imperial},
+            {"lb-ft", PowerUnit::Imperial},    {"lbft", PowerUnit::Imperial}, {"both", PowerUnit::Imperial},
+            {"metric", PowerUnit::Metric},     {"eu", PowerUnit::Metric},     {"bhp", PowerUnit::Metric},
+            {"nm", PowerUnit::Metric},         {"torque", PowerUnit::Metric},
         };
         return parse_enum_table(cfg.power_unit, v, kMap);
     }
@@ -1119,8 +1121,8 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Temperature unit for Engine & Climate Sensors: celsius or fahrenheit.\n"
      "temp_unit = celsius"},
     {"power_unit",
-     "; Engine output unit for Engine & Climate Sensors: both (HP & Nm), hp, or nm.\n"
-     "power_unit = both"},
+     "; Engine output units for Engine & Climate Sensors: imperial (HP & lb-ft) or metric (BHP & Nm).\n"
+     "power_unit = imperial"},
     {"hud_shift_light",
      "; Show RPM shift light strip and launch-ready indicator.\n"
      "hud_shift_light = false"},

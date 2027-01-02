@@ -1026,7 +1026,7 @@ struct WidgetSample {
     std::uint64_t now_ms = 0;
     bool show_sensors = false;
     bool use_fahrenheit = false;
-    PowerUnit power_unit = PowerUnit::Both;
+    PowerUnit power_unit = PowerUnit::Imperial;
     float coolant_c = std::numeric_limits<float>::quiet_NaN();
     float oil_c = std::numeric_limits<float>::quiet_NaN();
     float outside_c = std::numeric_limits<float>::quiet_NaN();
@@ -1225,17 +1225,16 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
         auto conv_t = [use_f](float c) { return use_f ? (c * 9.0f / 5.0f + 32.0f) : c; };
         draw_themed_card(p, r, tok, kSportAmber);
 
-        // Row 1: Live Power & Torque (respects PowerUnit: Both / HP / Nm)
+        // Row 1: Live Power & Torque (Imperial: HP & lb-ft | Metric: BHP & Nm)
         char l1[56];
         const int hp_i = static_cast<int>(std::lround(std::max(0.0f, w.engine_hp)));
-        const int nm_i = static_cast<int>(std::lround(std::max(0.0f, w.engine_torque_nm)));
         const int ld_i = static_cast<int>(std::lround(std::clamp(w.load_pct, 0.0f, 100.0f)));
-        if (w.power_unit == PowerUnit::Hp) {
-            std::snprintf(l1, sizeof(l1), "%d HP   LD %d%%", hp_i, ld_i);
-        } else if (w.power_unit == PowerUnit::Nm) {
-            std::snprintf(l1, sizeof(l1), "%d Nm   LD %d%%", nm_i, ld_i);
+        if (w.power_unit == PowerUnit::Metric) {
+            const int nm_i = static_cast<int>(std::lround(std::max(0.0f, w.engine_torque_nm)));
+            std::snprintf(l1, sizeof(l1), "%d BHP  %d Nm", hp_i, nm_i);
         } else {
-            std::snprintf(l1, sizeof(l1), "%d HP   %d Nm", hp_i, nm_i);
+            const int lbft_i = static_cast<int>(std::lround(std::max(0.0f, torque_nm_to_lbft(w.engine_torque_nm))));
+            std::snprintf(l1, sizeof(l1), "%d HP  %d lb-ft", hp_i, lbft_i);
         }
 
         // Row 2: Coolant & Peak Brake Rotor Temp
@@ -1253,7 +1252,7 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
         }
         const Rgba l2_c = w.brake_fade ? kRed : (w.brake_hot ? kSportAmber : style.text.with(0.92f));
 
-        // Row 3: Engine Health % & Driven Wheel Slip %
+        // Row 3: Engine Health % & Combined Tire Slip %
         char l3[56];
         const bool has_eng = std::isfinite(w.engine_health_pct) && w.engine_health_pct >= 0.0f;
         const int slp_i = static_cast<int>(std::lround(std::clamp(w.wheel_slip_pct, 0.0f, 100.0f)));
@@ -1265,20 +1264,17 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
         }
         const bool low_eng_crit = has_eng && w.engine_health_pct < 30.0f;
         const bool low_eng_warn = has_eng && w.engine_health_pct < 60.0f;
-        const Rgba l3_c = low_eng_crit ? kRed : ((low_eng_warn || slp_i >= 20) ? kSportAmber : style.text.with(0.88f));
+        const Rgba l3_c = low_eng_crit ? kRed : ((low_eng_warn || slp_i >= 25) ? kSportAmber : style.text.with(0.88f));
 
-        // Row 4: Electrical & Ambient Climate (+ Load % when Both HP & Nm fill Row 1)
+        // Row 4: Engine Load, Battery Volts, & Ambient Climate
         char l4[64];
-        if (w.power_unit == PowerUnit::Both && std::isfinite(w.battery_v) && std::isfinite(w.outside_c)) {
+        if (std::isfinite(w.battery_v) && std::isfinite(w.outside_c)) {
             std::snprintf(l4, sizeof(l4), "LD %d%%  %.1fV  %.0f%s", ld_i, static_cast<double>(w.battery_v),
                           static_cast<double>(conv_t(w.outside_c)), tu);
-        } else if (std::isfinite(w.battery_v) && std::isfinite(w.outside_c)) {
-            std::snprintf(l4, sizeof(l4), "%.1fV   AMB %.0f%s", static_cast<double>(w.battery_v),
-                          static_cast<double>(conv_t(w.outside_c)), tu);
         } else if (std::isfinite(w.battery_v)) {
-            std::snprintf(l4, sizeof(l4), "BATT %.1fV", static_cast<double>(w.battery_v));
+            std::snprintf(l4, sizeof(l4), "LD %d%%  %.1fV", ld_i, static_cast<double>(w.battery_v));
         } else {
-            std::snprintf(l4, sizeof(l4), "SENSORS LIVE");
+            std::snprintf(l4, sizeof(l4), "LD %d%%", ld_i);
         }
 
         const float fs = 0.047f * su;
@@ -1608,7 +1604,7 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         w.now_ms = now_t;
         w.show_sensors = show_sensors;
         w.use_fahrenheit = s.live_temp_unit.load(kRelaxed) == static_cast<std::uint8_t>(TempUnit::Fahrenheit);
-        w.power_unit = static_cast<PowerUnit>(std::min<std::uint8_t>(s.live_power_unit.load(kRelaxed), 2u));
+        w.power_unit = static_cast<PowerUnit>(std::min<std::uint8_t>(s.live_power_unit.load(kRelaxed), 1u));
         w.coolant_c = s.coolant_temp_c.load();
         w.oil_c = s.oil_temp_c.load();
         w.outside_c = s.outside_temp_c.load();
@@ -1620,7 +1616,7 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         w.engine_health_pct = s.engine_health_pct.load(kRelaxed);
         w.engine_torque_nm = s.engine_torque_nm.load();
         w.engine_hp = s.engine_hp.load();
-        w.wheel_slip_pct = s.driven_wheel_slip.load() * 100.0f;
+        w.wheel_slip_pct = s.tire_slip_pct.load();
         w.show_drift = show_drift;
         w.drift_angle_deg = s.drift_angle_deg.load();
         w.drift_timer_sec = s.drift_timer_sec.load();

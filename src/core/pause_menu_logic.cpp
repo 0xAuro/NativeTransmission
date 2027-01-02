@@ -692,9 +692,9 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       true, false, false, true}},
     {PauseRow::HudEngineSensors,
      {"Engine & Climate Sensors", "UNDER-THE-HOOD SENSORS",
-      "Shows live HP/Nm output, coolant and brake rotor temps, engine health %, wheel slip %, battery volts, and "
+      "Shows live HP/lb-ft or BHP/Nm output, coolant and brake temps, engine health %, tire slip %, volts, and "
       "ambient temp.",
-      "Toggle On to choose Temperature Unit and Power Unit (HP / Nm) directly below.", "", false, true, false}},
+      "Toggle On to choose Temperature Unit and Power & Torque Unit directly below.", "", false, true, false}},
     {PauseRow::TempUnitRow,
      {"Temperature Unit", "SENSOR TEMPERATURE UNIT",
       "Choose Celsius (\xC2\xB0"
@@ -703,7 +703,7 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       "Applies immediately to the Engine & Climate Sensors HUD card.", "", false, false, true, true}},
     {PauseRow::PowerUnitRow,
      {"Power & Torque Unit", "ENGINE OUTPUT UNIT",
-      "Choose whether Engine & Climate Sensors displays HP & Nm together, Horsepower (HP), or Torque (Nm).",
+      "Choose US Imperial (HP & lb-ft) or Metric/EU (BHP & Nm) for live engine output.",
       "Applies immediately to the Engine & Climate Sensors HUD card.", "", false, false, true, true}},
     {PauseRow::HudShiftLight,
      {"Shift Light & Launch LED", "SHIFT LIGHT & LAUNCH INDICATOR",
@@ -1799,7 +1799,7 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
             cfg.temp_unit = (cfg.temp_unit == TempUnit::Celsius) ? TempUnit::Fahrenheit : TempUnit::Celsius;
             return true;
         case PauseRow::PowerUnitRow:
-            cfg.power_unit = static_cast<PowerUnit>(cycle_enum(static_cast<std::uint8_t>(cfg.power_unit), dir, 3));
+            cfg.power_unit = (cfg.power_unit == PowerUnit::Imperial) ? PowerUnit::Metric : PowerUnit::Imperial;
             return true;
         default:
             return false;
@@ -2277,7 +2277,7 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
         case PauseRow::TempUnitRow:
             return {cfg.temp_unit == TempUnit::Celsius ? 1u : 2u, 2};
         case PauseRow::PowerUnitRow:
-            return {static_cast<std::size_t>(cfg.power_unit) + 1u, 3};
+            return {cfg.power_unit == PowerUnit::Imperial ? 1u : 2u, 2};
         case PauseRow::HudStartMode:
             return {static_cast<std::size_t>(cfg.hud_start_mode) + 1, 3};
         case PauseRow::HudThemeRow:
@@ -2685,15 +2685,7 @@ std::string format_system_label(const Config& cfg, PauseRow row, bool is_gamepad
                                                       : "Fahrenheit (\xC2\xB0"
                                                         "F)";
         case PauseRow::PowerUnitRow:
-            switch (cfg.power_unit) {
-                case PowerUnit::Hp:
-                    return "HP";
-                case PowerUnit::Nm:
-                    return "Nm";
-                case PowerUnit::Both:
-                default:
-                    return "HP & Nm";
-            }
+            return cfg.power_unit == PowerUnit::Imperial ? "HP & lb-ft" : "BHP & Nm";
         case PauseRow::HudStartMode:
             return gauge_start_label(cfg.hud_start_mode);
         case PauseRow::HudSize:
@@ -2835,8 +2827,7 @@ void append_hud_and_system_ini_updates(const Config& c, std::vector<std::pair<st
     u.emplace_back("hud_fuel_warn_pct", fmt_fixed1(c.hud_fuel_warn_pct));
     u.emplace_back("hud_engine_sensors", ini_bool(c.hud_engine_sensors));
     u.emplace_back("temp_unit", c.temp_unit == TempUnit::Celsius ? "celsius" : "fahrenheit");
-    u.emplace_back("power_unit",
-                   c.power_unit == PowerUnit::Hp ? "hp" : (c.power_unit == PowerUnit::Nm ? "nm" : "both"));
+    u.emplace_back("power_unit", c.power_unit == PowerUnit::Imperial ? "imperial" : "metric");
     u.emplace_back("hud_shift_light", ini_bool(c.hud_shift_light));
     u.emplace_back("hud_pedal_bars", ini_bool(c.hud_pedal_bars));
     u.emplace_back("hud_gforce_globe", ini_bool(c.hud_gforce_globe));

@@ -379,8 +379,9 @@ struct SharedState {
     AtomicFloat battery_volts;                    // battery/alternator voltage (V, NaN = unavailable)
     AtomicFloat engine_load_pct;                  // engine load (0..100%)
     AtomicFloat engine_torque_nm;                 // live delivered engine torque (Nm)
-    AtomicFloat engine_hp;                        // live delivered mechanical horsepower (HP)
+    AtomicFloat engine_hp;                        // live delivered mechanical horsepower (HP/BHP)
     std::atomic<float> engine_health_pct{-1.0f};  // normalized engine health (0..100%, < 0 = unavailable)
+    AtomicFloat tire_slip_pct;                    // combined tire slip % (wheelspin, lockup, lateral drift)
     AtomicFloat g_lat;                            // lateral G-force
     AtomicFloat g_lon;                            // longitudinal G-force
     AtomicFloat drift_angle_deg;                  // current drift slip angle (degrees)
@@ -640,9 +641,6 @@ struct SharedState {
         drift_steer_scale.store(1.0f);
         assist_throttle_cut.store(0.0f);
         driven_wheel_slip.store(0.0f);
-        engine_torque_nm.store(0.0f);
-        engine_hp.store(0.0f);
-        engine_health_pct.store(-1.0f, std::memory_order_relaxed);
         haptic_left_trigger.store(0.0f);
         haptic_right_trigger.store(0.0f);
         haptic_rumble_low.store(0.0f);
@@ -969,6 +967,10 @@ struct SharedState {
         park_req.store(false, std::memory_order_relaxed);
         unpark_req.store(false, std::memory_order_relaxed);
         clear_drivetrain_overrides();
+        engine_torque_nm.store(0.0f);
+        engine_hp.store(0.0f);
+        engine_health_pct.store(-1.0f, std::memory_order_relaxed);
+        tire_slip_pct.store(0.0f);
         forward_speed.store(0.0f);
         forward_speed_valid.store(false, std::memory_order_relaxed);
         gauge_prompt.store(false, std::memory_order_relaxed);
