@@ -198,9 +198,28 @@ AxleBrakeBias detect_axle_brake_bias(std::size_t wheel_count, const std::array<b
     return {0.66f, 0.65f};                                    // RWD / balanced default
 }
 
+struct BrakeEnvParams {
+    float ambient_c = kBrakeAmbientC;
+    float cool_mult = 1.0f;
+};
+
+float brake_wet_cooling_bonus(BrakeFadeMode mode) noexcept {
+    switch (mode) {
+        case BrakeFadeMode::Subtle:  // Carbon Ceramic (C/SiC): high-flow vented/drilled vanes pull mist through fast
+            return 0.15f;
+        case BrakeFadeMode::Realistic:  // Performance Cast Iron (G3000): standard vented street rotor
+            return 0.12f;
+        case BrakeFadeMode::Strong:  // Heavy Heat Soak: poorly vented economy iron traps heat longest
+            return 0.08f;
+        case BrakeFadeMode::Off:
+        default:
+            return 0.0f;
+    }
+}
+
 void step_wheel_2node(float& t_surf, float& t_core, bool grounded, bool is_rear, std::size_t wheel_count,
                       const AxleBrakeBias& bias, float brk, bool rear_hb, float speed, float veh_mass_kg,
-                      float rotor_scale, const BrakeCompoundParams& p, float dt) noexcept {
+                      float rotor_scale, const BrakeCompoundParams& p, const BrakeEnvParams& env, float dt) noexcept {
     const float axle_share = is_rear ? (1.0f - bias.front_share) : bias.front_share;
     const float wheels_on_axle = (wheel_count == 2u) ? 1.0f : (is_rear ? static_cast<float>(wheel_count - 2u) : 2.0f);
     float power_in = 0.0f;
@@ -218,19 +237,42 @@ void step_wheel_2node(float& t_surf, float& t_core, bool grounded, bool is_rear,
     const float c_core = p.c_core * rotor_scale * axle_cap_scale;
     const float area = p.area_m2 * (0.75f + 0.25f * rotor_scale);
     const float ts_k = t_surf + 273.15f;
-    const float ta_k = kBrakeAmbientC + 273.15f;
+    const float ta_k = env.ambient_c + 273.15f;
     const float ts_k2 = ts_k * ts_k;
     const float ta_k2 = ta_k * ta_k;
-    const float p_conv_s = (p.h_still + p.h_air * speed) * area * (t_surf - kBrakeAmbientC);
+    const float p_conv_s = env.cool_mult * (p.h_still + p.h_air * speed) * area * (t_surf - env.ambient_c);
     const float p_rad_s = p.emissivity * kStefanBoltzmann * area * (ts_k2 * ts_k2 - ta_k2 * ta_k2);
     const float p_sc = p.g_sc * rotor_scale * (t_surf - t_core);
-    const float p_conv_c = (p.h_still * 0.50f + p.h_air * 0.55f * speed) * area * (t_core - kBrakeAmbientC);
+    const float p_conv_c =
+        env.cool_mult * (p.h_still * 0.50f + p.h_air * 0.55f * speed) * area * (t_core - env.ambient_c);
 
-    t_surf = std::clamp(t_surf + ((power_in - p_conv_s - p_rad_s - p_sc) / c_surf) * dt, kBrakeAmbientC, kBrakeMaxSimC);
-    t_core = std::clamp(t_core + ((p_sc - p_conv_c) / c_core) * dt, kBrakeAmbientC, kBrakeMaxSimC);
+    t_surf = std::clamp(t_surf + ((power_in - p_conv_s - p_rad_s - p_sc) / c_surf) * dt, env.ambient_c, kBrakeMaxSimC);
+    t_core = std::clamp(t_core + ((p_sc - p_conv_c) / c_core) * dt, env.ambient_c, kBrakeMaxSimC);
 }
 
 }  // namespace
+
+float brake_convective_cooling_mult(BrakeFadeMode mode, float ambient_temp_c, float rain_level, float puddle_level,
+                                    float speed_mps, float water_submerged) noexcept {
+    const float amb = finite_clamped(ambient_temp_c, -20.0f, 50.0f, kBrakeAmbientC);
+    const float rain = finite_clamped(rain_level, 0.0f, 1.0f, 0.0f);
+    const float puddle = finite_clamped(puddle_level, 0.0f, 1.0f, 0.0f);
+    const float sub = finite_clamped(water_submerged, 0.0f, 1.0f, 0.0f);
+    const float speed = finite_clamped(speed_mps, 0.0f, 150.0f, 0.0f);
+    // Ideal-gas air density scaling relative to 25 C (298.15 K): colder denser air carries more heat.
+    const float density_scale = (kBrakeAmbientC + 273.15f) / (amb + 273.15f);
+    // Falling rain cools even at low speed (0.35x); rolling through rain or wet puddles throws mist
+    // across the rotors up to 1.0x full exposure by ~18 m/s (~40 mph).
+    const float roll_u = std::clamp(speed / 18.0f, 0.0f, 1.0f);
+    const float rain_spray = rain * (0.35f + 0.65f * roll_u);
+    const float puddle_spray = puddle * 0.70f * roll_u;
+    const float wet_exposure = std::clamp(std::max(rain_spray, puddle_spray), 0.0f, 1.0f);
+    const float spray_bonus = brake_wet_cooling_bonus(mode) * wet_exposure;
+    // Direct shallow creek / flooded road crossing immerses rotors in liquid water (even in clear weather).
+    const float sub_u = std::clamp((sub - 0.03f) / 0.22f, 0.0f, 1.0f);
+    const float water_bonus = (mode != BrakeFadeMode::Off) ? (1.50f * sub_u * (0.75f + 0.25f * roll_u)) : 0.0f;
+    return density_scale * (1.0f + std::max(spray_bonus, water_bonus));
+}
 
 void BrakeHeatModel::seed_from_native(const std::array<float, 8>& native_temps_c, std::uint8_t count) noexcept {
     const std::size_t n = std::min<std::size_t>(count, temp_c_.size());
@@ -271,26 +313,29 @@ BrakeHeatOutput BrakeHeatModel::step(const BrakeHeatInput& in, float dt_sec) noe
     const float rotor_scale = std::pow(std::clamp(mass / 1600.0f, 0.40f, 2.20f), 0.65f);
     const std::size_t count = std::clamp<std::size_t>(in.wheel_count, 2u, 8u);
     const AxleBrakeBias bias = detect_axle_brake_bias(count, in.driven);
+    const float amb_c = finite_clamped(in.ambient_temp_c, -20.0f, 50.0f, kBrakeAmbientC);
+    const BrakeEnvParams env{amb_c, brake_convective_cooling_mult(in.mode, amb_c, in.rain_level, in.puddle_level, speed,
+                                                                  in.water_submerged)};
 
-    float front_peak = kBrakeAmbientC;
-    float all_peak = kBrakeAmbientC;
+    float front_peak = amb_c;
+    float all_peak = amb_c;
     for (std::size_t i = 0; i < count; ++i) {
         const bool is_rear = (count == 2u) ? (i == 1u) : (i >= 2u);
         step_wheel_2node(temp_c_[i], core_c_[i], in.grounded[i], is_rear, count, bias, brk, rear_hb, speed, mass,
-                         rotor_scale, p, dt);
+                         rotor_scale, p, env, dt);
         out.wheel_temp_c[i] = temp_c_[i];
         out.wheel_glow_c[i] = brake_temp_to_glow_c(temp_c_[i]);
         all_peak = std::max(all_peak, temp_c_[i]);
         if (!is_rear) front_peak = std::max(front_peak, temp_c_[i]);
     }
     for (std::size_t i = count; i < temp_c_.size(); ++i) {
-        temp_c_[i] = kBrakeAmbientC;
-        core_c_[i] = kBrakeAmbientC;
-        out.wheel_temp_c[i] = kBrakeAmbientC;
+        temp_c_[i] = amb_c;
+        core_c_[i] = amb_c;
+        out.wheel_temp_c[i] = amb_c;
         out.wheel_glow_c[i] = 0.0f;
     }
 
-    const float eff_temp = (front_peak > kBrakeAmbientC) ? (0.72f * front_peak + 0.28f * all_peak) : all_peak;
+    const float eff_temp = (front_peak > amb_c) ? (0.72f * front_peak + 0.28f * all_peak) : all_peak;
     const float fade_t = smoothstep(p.fade_start, p.fade_full, eff_temp);
     // Low-speed safety restore (< 5.6 mph) so full stops, hill-hold, and reverse stay crisp.
     const float speed_blend = smoothstep(1.5f, 3.0f, speed);

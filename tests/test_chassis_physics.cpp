@@ -177,3 +177,70 @@ TEST_CASE("BrakeHeatModel heats from kinetic energy, scales with mass, and cools
     CHECK(off_out.brake_mult == doctest::Approx(1.0f));
     CHECK(off_out.peak_temp_c == doctest::Approx(25.0f));
 }
+
+TEST_CASE("BrakeHeatModel scales cooling with ambient temperature, rain, wet puddles, and rotor material") {
+    // Baseline dry normal (25 C) is 1.00x across all three rotor compounds.
+    CHECK(brake_convective_cooling_mult(BrakeFadeMode::Subtle, 25.0f, 0.0f, 0.0f, 25.0f) == doctest::Approx(1.0f));
+    CHECK(brake_convective_cooling_mult(BrakeFadeMode::Realistic, 25.0f, 0.0f, 0.0f, 25.0f) == doctest::Approx(1.0f));
+    CHECK(brake_convective_cooling_mult(BrakeFadeMode::Strong, 25.0f, 0.0f, 0.0f, 25.0f) == doctest::Approx(1.0f));
+
+    // Cold air boosts cooling (> 1.05x); hot air reduces it (< 0.96x).
+    CHECK(brake_convective_cooling_mult(BrakeFadeMode::Realistic, 5.0f, 0.0f, 0.0f, 25.0f) > 1.07f);
+    CHECK(brake_convective_cooling_mult(BrakeFadeMode::Realistic, 40.0f, 0.0f, 0.0f, 25.0f) < 0.96f);
+
+    // Full rain while rolling boosts cooling by +15% (Carbon Ceramic), +12% (Cast Iron), +8% (Heavy Heat Soak).
+    CHECK(brake_convective_cooling_mult(BrakeFadeMode::Subtle, 25.0f, 1.0f, 0.0f, 25.0f) == doctest::Approx(1.15f));
+    CHECK(brake_convective_cooling_mult(BrakeFadeMode::Realistic, 25.0f, 1.0f, 0.0f, 25.0f) == doctest::Approx(1.12f));
+    CHECK(brake_convective_cooling_mult(BrakeFadeMode::Strong, 25.0f, 1.0f, 0.0f, 25.0f) == doctest::Approx(1.08f));
+
+    // Wet road puddles boost cooling when rolling, not when parked stationary.
+    CHECK(brake_convective_cooling_mult(BrakeFadeMode::Realistic, 25.0f, 0.0f, 1.0f, 0.0f) == doctest::Approx(1.0f));
+    CHECK(brake_convective_cooling_mult(BrakeFadeMode::Realistic, 25.0f, 0.0f, 1.0f, 25.0f) == doctest::Approx(1.084f));
+
+    // Shallow creek / flooded road crossings quench rotors even in clear dry weather.
+    CHECK(brake_convective_cooling_mult(BrakeFadeMode::Realistic, 25.0f, 0.0f, 0.0f, 8.0f, 0.02f) ==
+          doctest::Approx(1.0f));
+    CHECK(brake_convective_cooling_mult(BrakeFadeMode::Realistic, 25.0f, 0.0f, 0.0f, 8.0f, 0.14f) > 1.55f);
+    CHECK(brake_convective_cooling_mult(BrakeFadeMode::Realistic, 25.0f, 0.0f, 0.0f, 20.0f, 0.25f) ==
+          doctest::Approx(2.50f));
+    CHECK(brake_convective_cooling_mult(BrakeFadeMode::Realistic, 25.0f, 0.0f, 0.0f, 0.0f, 0.25f) ==
+          doctest::Approx(2.125f));
+
+    // End-to-end rotor cooldown: cold rain cools a 750 C Cast Iron rotor faster than hot dry air,
+    // and crossing shallow water in clear weather cools dramatically faster than dry road at the same speed.
+    BrakeHeatModel hot_dry;
+    BrakeHeatModel cold_rain;
+    BrakeHeatModel dry_slow;
+    BrakeHeatModel creek_cross;
+    const std::array<float, 8> seed = {750.0f, 750.0f, 650.0f, 650.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    hot_dry.seed_from_native(seed, 4);
+    cold_rain.seed_from_native(seed, 4);
+    dry_slow.seed_from_native(seed, 4);
+    creek_cross.seed_from_native(seed, 4);
+
+    BrakeHeatInput dry_in{};
+    dry_in.mode = BrakeFadeMode::Realistic;
+    dry_in.speed_mps = 25.0f;
+    dry_in.grounded = {true, true, true, true, false, false, false, false};
+    dry_in.ambient_temp_c = 40.0f;
+
+    BrakeHeatInput rain_in = dry_in;
+    rain_in.ambient_temp_c = 5.0f;
+    rain_in.rain_level = 1.0f;
+
+    BrakeHeatInput dry_slow_in = dry_in;
+    dry_slow_in.ambient_temp_c = 25.0f;
+    dry_slow_in.speed_mps = 10.0f;
+
+    BrakeHeatInput water_in = dry_slow_in;
+    water_in.water_submerged = 0.25f;
+
+    for (int i = 0; i < 300; ++i) {
+        (void)hot_dry.step(dry_in, 0.1f);
+        (void)cold_rain.step(rain_in, 0.1f);
+        (void)dry_slow.step(dry_slow_in, 0.1f);
+        (void)creek_cross.step(water_in, 0.1f);
+    }
+    CHECK(cold_rain.peak_temp_c() + 20.0f < hot_dry.peak_temp_c());
+    CHECK(creek_cross.peak_temp_c() + 35.0f < dry_slow.peak_temp_c());
+}
