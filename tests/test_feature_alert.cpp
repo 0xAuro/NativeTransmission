@@ -150,3 +150,35 @@ TEST_CASE("returning user backlog caps to latest alerts and retires older entrie
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
 }
+
+TEST_CASE("registered_feature_alerts exposes v0.10.0 announcements for returning users only") {
+    const auto alerts = mt::registered_feature_alerts();
+    REQUIRE(alerts.size() == 2);
+    CHECK(alerts[0].id == "v0_10_0_hud_physics");
+    CHECK(alerts[1].id == "v0_10_0_drivelab_compat");
+    CHECK_FALSE(alerts[0].bypass_fresh_baseline);
+    CHECK_FALSE(alerts[1].bypass_fresh_baseline);
+
+    // Fresh install silently seeds both without showing pop-ups.
+    const auto fresh_root = temp_dir("reg_fresh");
+    const auto fresh_path = mt::feature_alert_state_path(fresh_root);
+    CHECK(mt::prepare_feature_alert_queue(fresh_path, alerts).empty());
+    CHECK(mt::is_feature_seen(fresh_path, "v0_10_0_hud_physics"));
+    CHECK(mt::is_feature_seen(fresh_path, "v0_10_0_drivelab_compat"));
+
+    // Returning user with an existing seen_features.txt gets both pop-ups once.
+    const auto ret_root = temp_dir("reg_returning");
+    const auto ret_path = mt::feature_alert_state_path(ret_root);
+    std::filesystem::create_directories(ret_path.parent_path());
+    {
+        std::ofstream out(ret_path, std::ios::binary);
+    }
+    const auto queued = mt::prepare_feature_alert_queue(ret_path, alerts);
+    REQUIRE(queued.size() == 2);
+    CHECK(queued[0]->id == "v0_10_0_hud_physics");
+    CHECK(queued[1]->id == "v0_10_0_drivelab_compat");
+
+    std::error_code ec;
+    std::filesystem::remove_all(fresh_root, ec);
+    std::filesystem::remove_all(ret_root, ec);
+}

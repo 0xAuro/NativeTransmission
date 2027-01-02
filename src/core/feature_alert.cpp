@@ -21,7 +21,25 @@ std::string_view trim_line(std::string_view line) {
 
 std::span<const FeatureAnnouncement> registered_feature_alerts() {
     // Append FeatureAnnouncement entries here when shipping a new user-facing feature.
-    return {};
+    static constexpr FeatureAnnouncement kFeatureAlerts[] = {
+        {
+            "v0_10_0_hud_physics",
+            "New in NativeTransmission v0.10",
+            "10 HUD designs, Brake Heat & Fade, ABS-CBC, Manual Neutral, and live HP/Torque sensors.",
+            "Customize everything live under Pause Menu, VISE Plugins, Native Transmission.",
+            nullptr,
+            false,
+        },
+        {
+            "v0_10_0_drivelab_compat",
+            "Real-World Tunes Moved to DriveLab",
+            "Per-vehicle real-world tunes are now maintained in standalone DriveLab.",
+            "Install DriveLab alongside NativeTransmission; both mods auto-detect and work together.",
+            nullptr,
+            false,
+        },
+    };
+    return kFeatureAlerts;
 }
 
 std::filesystem::path feature_alert_state_path(const std::filesystem::path& plugin_dir) {
