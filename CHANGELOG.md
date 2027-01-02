@@ -5,6 +5,14 @@ All notable changes to NativeTransmission will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.1](https://github.com/0xAuro/NativeTransmission/compare/v0.10.0...v0.10.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* compatibility patch for newer runners, VISE v1.3.0, Wine/macOS, and DriveLab (works cleanly alongside DriveLab regardless of load order and fixes separated-folder font and version detection) ([9d0c721](https://github.com/0xAuro/NativeTransmission/commit/9d0c721b99906539c2ce6c7d3e42d075d293e847))
+* translate the in-game settings menu into all 13 game languages with automatic language detection and a manual Language selector at the bottom of the Controls tab ([732161e](https://github.com/0xAuro/NativeTransmission/commit/732161e38acde0124e9aa1ec2b80f90d46881346))
+
 ## [0.10.0](https://github.com/0xAuro/NativeTransmission/compare/v0.9.1...v0.10.0) (2027-01-02)
 
 
