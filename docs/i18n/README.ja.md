@@ -32,9 +32,18 @@
   <a href="README.ru.md">Русский</a> | <a href="README.ko.md">한국어</a> | <strong>日本語</strong> | <a href="README.zh.md">简体中文</a> | <a href="README.zh-tw.md">繁體中文</a> | <a href="README.tr.md">Türkçe</a>
 </p>
 
-<p align="center">
-  <a href="#インストール">インストール</a> &nbsp;&middot;&nbsp; <a href="#操作方法">操作方法</a> &nbsp;&middot;&nbsp; <a href="#主な機能">主な機能</a> &nbsp;&middot;&nbsp; <a href="#ゲーム内設定">ゲーム内設定</a> &nbsp;&middot;&nbsp; <a href="#build-from-source">ソースからビルド</a> &nbsp;&middot;&nbsp; <a href="#クレジット">クレジット</a>
-</p>
+<div align="center">
+<table>
+  <tr>
+    <td><a href="#インストール"><strong>インストール</strong></a></td>
+    <td><a href="#操作方法"><strong>操作方法</strong></a></td>
+    <td><a href="#主な機能"><strong>主な機能</strong></a></td>
+    <td><a href="#ゲーム内設定"><strong>ゲーム内設定</strong></a></td>
+    <td><a href="#build-from-source"><strong>ソースからビルド</strong></a></td>
+    <td><a href="#クレジット"><strong>クレジット</strong></a></td>
+  </tr>
+</table>
+</div>
 
 ## インストール
 

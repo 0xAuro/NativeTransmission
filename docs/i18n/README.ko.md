@@ -32,9 +32,18 @@
   <a href="README.ru.md">Русский</a> | <strong>한국어</strong> | <a href="README.ja.md">日本語</a> | <a href="README.zh.md">简体中文</a> | <a href="README.zh-tw.md">繁體中文</a> | <a href="README.tr.md">Türkçe</a>
 </p>
 
-<p align="center">
-  <a href="#설치">설치</a> &nbsp;&middot;&nbsp; <a href="#조작법">조작법</a> &nbsp;&middot;&nbsp; <a href="#주요-기능">주요 기능</a> &nbsp;&middot;&nbsp; <a href="#게임-내-설정">게임 내 설정</a> &nbsp;&middot;&nbsp; <a href="#build-from-source">소스에서 빌드하기</a> &nbsp;&middot;&nbsp; <a href="#크레딧">크레딧</a>
-</p>
+<div align="center">
+<table>
+  <tr>
+    <td><a href="#설치"><strong>설치</strong></a></td>
+    <td><a href="#조작법"><strong>조작법</strong></a></td>
+    <td><a href="#주요-기능"><strong>주요 기능</strong></a></td>
+    <td><a href="#게임-내-설정"><strong>게임 내 설정</strong></a></td>
+    <td><a href="#build-from-source"><strong>소스에서 빌드하기</strong></a></td>
+    <td><a href="#크레딧"><strong>크레딧</strong></a></td>
+  </tr>
+</table>
+</div>
 
 ## 설치
 

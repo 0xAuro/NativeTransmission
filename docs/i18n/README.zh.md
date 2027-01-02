@@ -32,9 +32,18 @@
   <a href="README.ru.md">Русский</a> | <a href="README.ko.md">한국어</a> | <a href="README.ja.md">日本語</a> | <strong>简体中文</strong> | <a href="README.zh-tw.md">繁體中文</a> | <a href="README.tr.md">Türkçe</a>
 </p>
 
-<p align="center">
-  <a href="#安装">安装</a> &nbsp;&middot;&nbsp; <a href="#操作方式">操作方式</a> &nbsp;&middot;&nbsp; <a href="#功能特性">功能特性</a> &nbsp;&middot;&nbsp; <a href="#游戏内设置">游戏内设置</a> &nbsp;&middot;&nbsp; <a href="#build-from-source">从源码构建</a> &nbsp;&middot;&nbsp; <a href="#致谢">致谢</a>
-</p>
+<div align="center">
+<table>
+  <tr>
+    <td><a href="#安装"><strong>安装</strong></a></td>
+    <td><a href="#操作方式"><strong>操作方式</strong></a></td>
+    <td><a href="#功能特性"><strong>功能特性</strong></a></td>
+    <td><a href="#游戏内设置"><strong>游戏内设置</strong></a></td>
+    <td><a href="#build-from-source"><strong>从源码构建</strong></a></td>
+    <td><a href="#致谢"><strong>致谢</strong></a></td>
+  </tr>
+</table>
+</div>
 
 ## 安装
 

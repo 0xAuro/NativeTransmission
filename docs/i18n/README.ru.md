@@ -32,9 +32,18 @@
   <strong>Русский</strong> | <a href="README.ko.md">한국어</a> | <a href="README.ja.md">日本語</a> | <a href="README.zh.md">简体中文</a> | <a href="README.zh-tw.md">繁體中文</a> | <a href="README.tr.md">Türkçe</a>
 </p>
 
-<p align="center">
-  <a href="#установка">Установка</a> &nbsp;&middot;&nbsp; <a href="#управление">Управление</a> &nbsp;&middot;&nbsp; <a href="#возможности">Возможности</a> &nbsp;&middot;&nbsp; <a href="#настройки-в-игре">Настройки в игре</a> &nbsp;&middot;&nbsp; <a href="#build-from-source">Сборка из исходников</a> &nbsp;&middot;&nbsp; <a href="#благодарности">Благодарности</a>
-</p>
+<div align="center">
+<table>
+  <tr>
+    <td><a href="#установка"><strong>Установка</strong></a></td>
+    <td><a href="#управление"><strong>Управление</strong></a></td>
+    <td><a href="#возможности"><strong>Возможности</strong></a></td>
+    <td><a href="#настройки-в-игре"><strong>Настройки в игре</strong></a></td>
+    <td><a href="#build-from-source"><strong>Сборка из исходников</strong></a></td>
+    <td><a href="#благодарности"><strong>Благодарности</strong></a></td>
+  </tr>
+</table>
+</div>
 
 ## Установка
 
