@@ -877,6 +877,17 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
     {PauseRow::PosDragY,
      {"Drag Timers Y", "DRAG & ACCEL TIMERS Y (PIXELS)", "Vertical position in pixels, clamped inside window.",
       "D-Pad Left/Right steps 10 px; Hold A + D-Pad Left/Right steps 50 px.", "", false, false, true, true}},
+    {PauseRow::PosGearOnlyMode,
+     {"Minimal Gauge Placement", "MINIMAL GAUGE (GEAR ONLY) PLACEMENT",
+      "Auto centers the gear-only ring inside the Core Gauge footprint; Custom unlocks free X/Y placement.",
+      "Hides other preview elements while selected so you see the exact Minimal (Gear-Only) view.",
+      "MINIMAL GAUGE (GEAR ONLY)", false, false, true}},
+    {PauseRow::PosGearOnlyX,
+     {"Minimal Gauge X", "MINIMAL GAUGE X (PIXELS)", "Horizontal position of the gear-only ring in pixels.",
+      "D-Pad Left/Right steps 10 px; Hold A + D-Pad Left/Right steps 50 px.", "", false, false, true, true}},
+    {PauseRow::PosGearOnlyY,
+     {"Minimal Gauge Y", "MINIMAL GAUGE Y (PIXELS)", "Vertical position of the gear-only ring in pixels.",
+      "D-Pad Left/Right steps 10 px; Hold A + D-Pad Left/Right steps 50 px.", "", false, false, true, true}},
     {PauseRow::PosCoreScale,
      {"Core Gauge Size", "CORE GAUGE SIZE",
       "Independently scales the circular RPM & Gear dial (0.50x to 2.50x) without resizing other HUD elements.",
@@ -919,6 +930,10 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
      {"Drag Timers Size", "DRAG & ACCEL TIMERS SIZE",
       "Independently scales the Drag & Accel Timers card (0.50x to 2.50x).",
       "Default 1.00x. Saves immediately to NativeTransmission.ini.", "", true, false, false}},
+    {PauseRow::PosGearOnlyScale,
+     {"Minimal Gauge Size", "MINIMAL GAUGE (GEAR ONLY) SIZE",
+      "Independently scales the standalone gear-only ring (0.50x to 2.50x).",
+      "Default 1.00x. Hides other preview elements so you see the exact Minimal view.", "", true, false, false}},
     {PauseRow::PosResetAll,
      {"Reset All HUD Positions", "RESET ALL HUD POSITIONS",
       "Restores RPM & Gear Gauge to default (18.5%, 96.5%) and every other element back to Auto.",
@@ -1110,6 +1125,8 @@ constexpr WidgetPosDescriptor kWidgetPosTable[] = {
      &Config::hud_gforce_x, &Config::hud_gforce_y, &HudLayout::gforce, 16.0f},
     {PauseRow::PosDragMode, PauseRow::PosDragX, PauseRow::PosDragY, PauseRow::PosDragScale, &Config::hud_drag_x,
      &Config::hud_drag_y, &HudLayout::drag, 16.0f},
+    {PauseRow::PosGearOnlyMode, PauseRow::PosGearOnlyX, PauseRow::PosGearOnlyY, PauseRow::PosGearOnlyScale,
+     &Config::hud_gear_only_x, &Config::hud_gear_only_y, &HudLayout::gear_only, 10.0f},
 };
 
 struct WidgetScaleDescriptor {
@@ -1131,6 +1148,7 @@ constexpr WidgetScaleDescriptor kWidgetScaleTable[] = {
     {PauseRow::PosDriftScale, &Config::hud_drift_scale, "hud_drift_scale"},
     {PauseRow::PosGforceScale, &Config::hud_gforce_scale, "hud_gforce_scale"},
     {PauseRow::PosDragScale, &Config::hud_drag_scale, "hud_drag_scale"},
+    {PauseRow::PosGearOnlyScale, &Config::hud_gear_only_scale, "hud_gear_only_scale"},
 };
 
 struct ToggleRowBinding {
@@ -1226,6 +1244,7 @@ constexpr FloatSliderRowBinding kFloatSliderRows[] = {
     {PauseRow::PosDriftScale, &Config::hud_drift_scale, 0.05f, 0.50f, 2.50f},
     {PauseRow::PosGforceScale, &Config::hud_gforce_scale, 0.05f, 0.50f, 2.50f},
     {PauseRow::PosDragScale, &Config::hud_drag_scale, 0.05f, 0.50f, 2.50f},
+    {PauseRow::PosGearOnlyScale, &Config::hud_gear_only_scale, 0.05f, 0.50f, 2.50f},
 };
 
 struct U32SliderRowBinding {
@@ -2895,6 +2914,7 @@ void append_pos_and_binding_ini_updates(const Config& c, std::vector<std::pair<s
         {"hud_drift_x", "hud_drift_y", &Config::hud_drift_x, &Config::hud_drift_y},
         {"hud_gforce_x", "hud_gforce_y", &Config::hud_gforce_x, &Config::hud_gforce_y},
         {"hud_drag_x", "hud_drag_y", &Config::hud_drag_x, &Config::hud_drag_y},
+        {"hud_gear_only_x", "hud_gear_only_y", &Config::hud_gear_only_x, &Config::hud_gear_only_y},
     };
     for (const auto& p : kPosKeys) {
         u.emplace_back(p.x_key, ini_pos(c.*(p.x_member)));

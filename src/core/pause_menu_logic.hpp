@@ -186,6 +186,10 @@ enum class PauseRow : std::size_t {
     PosDragX,
     PosDragY,
     PosDragScale,
+    PosGearOnlyMode,
+    PosGearOnlyX,
+    PosGearOnlyY,
+    PosGearOnlyScale,
     PosResetAll,
 
     // Tab 4: CONTROLS & SYSTEM

@@ -1014,10 +1014,36 @@ void draw_dial_themed(const Painter& p, const HudLayout& lay, const DialScale& d
     }
 }
 
-void draw_gear_only(const Painter& p, std::string_view gear, Rgba ring_color) {
-    p.disc(0.11f, kBlack.with(0.55f));
-    p.ring(0.11f, ring_color.with(0.95f), 0.016f);
-    p.text(gear, 0.5f, 0.5f, 0.15f, ring_color);
+void draw_gear_only(const Painter& p, const HudRect& r, std::string_view gear, Rgba ring_color) {
+    const float radius = std::min(r.w, r.h) * 0.5f;
+    if (!(radius > 1.0f)) return;
+    const float cx = r.x + r.w * 0.5f;
+    const float cy = r.y + r.h * 0.5f;
+    const float ring_w = std::max(1.5f, radius * 0.145f);
+    p.d->draw_rect(p.d->ctx, cx - radius, cy - radius, 2.0f * radius, 2.0f * radius, 0.0f, 0.0f, 0.0f, 0.55f, radius);
+    if (p.d->draw_rect_outline != nullptr) {
+        p.d->draw_rect_outline(p.d->ctx, cx - radius, cy - radius, 2.0f * radius, 2.0f * radius, ring_color.r,
+                               ring_color.g, ring_color.b, 0.95f, radius, ring_w);
+    }
+    p.text_px(gear, cx, cy, radius * 1.36f, ring_color);
+}
+
+// Draws a subtle wireframe safe-zone guide showing where the in-game minimap sits so players
+// positioning Full or Minimal (Gear-Only) HUD elements can see radar clearance immediately.
+void draw_minimap_guide(const Painter& p, float vw, float vh, float alpha) {
+    const HudRect mr = compute_minimap_guide_rect(vw, vh);
+    if (!(mr.w > 12.0f && mr.h > 12.0f)) return;
+    const float a = std::clamp(alpha, 0.0f, 1.0f);
+    const float rad = std::min(10.0f, std::min(mr.w, mr.h) * 0.12f);
+    p.d->draw_rect(p.d->ctx, mr.x, mr.y, mr.w, mr.h, 0.06f, 0.08f, 0.11f, 0.26f * a, rad);
+    if (p.d->draw_rect_outline != nullptr) {
+        p.d->draw_rect_outline(p.d->ctx, mr.x, mr.y, mr.w, mr.h, 0.92f, 0.95f, 1.0f, 0.34f * a, rad, 1.3f);
+    }
+    const float cx = mr.x + mr.w * 0.5f;
+    const float cy = mr.y + mr.h * 0.5f;
+    const float lbl_h = std::clamp(mr.h * 0.11f, 11.0f, 20.0f);
+    p.text_px("N", cx, mr.y + lbl_h * 0.85f, lbl_h * 0.82f, kWhite.with(0.46f * a));
+    p.text_px("MINIMAP", cx, cy, lbl_h, kWhite.with(0.48f * a));
 }
 
 // ---- Crisp geometric vector icons (consistent stroke, zero allocations) -----
@@ -1930,6 +1956,8 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         lay_cfg.hud_gforce_y = s.live_hud_gforce_y.load();
         lay_cfg.hud_drag_x = s.live_hud_drag_x.load();
         lay_cfg.hud_drag_y = s.live_hud_drag_y.load();
+        lay_cfg.hud_gear_only_x = s.live_hud_gear_only_x.load();
+        lay_cfg.hud_gear_only_y = s.live_hud_gear_only_y.load();
         lay_cfg.hud_core_scale = s.live_hud_core_scale.load();
         lay_cfg.hud_speed_scale = s.live_hud_speed_scale.load();
         lay_cfg.hud_speed_unit_scale = s.live_hud_speed_unit_scale.load();
@@ -1942,6 +1970,7 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         lay_cfg.hud_drift_scale = s.live_hud_drift_scale.load();
         lay_cfg.hud_gforce_scale = s.live_hud_gforce_scale.load();
         lay_cfg.hud_drag_scale = s.live_hud_drag_scale.load();
+        lay_cfg.hud_gear_only_scale = s.live_hud_gear_only_scale.load();
         cached_lay = compute_hud_layout(vw, vh, lay_cfg, show_boost, show_fuel, show_sensors, show_drift, show_gforce,
                                         show_drag, show_speed, show_pedals);
         lay_valid = true;
@@ -1956,7 +1985,7 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
 
     const Painter p{d, lay.core.x, lay.core.y, lay.core.w, Painter::prepare_fonts(d, style.font)};
     if (mode == GaugeMode::GearOnly) {
-        draw_gear_only(p, gear_sv, ring);
+        draw_gear_only(p, lay.gear_only, gear_sv, ring);
     } else {
         WidgetSample w{};
         w.show_shift_light = s.live_hud_shift_light.load(kRelaxed);
@@ -2262,8 +2291,19 @@ void hud_draw_layout_preview(const vise_draw_api_v1* d, const Config& cfg, HudLa
     HudStyle style = hud_style_from_config(cfg);
     if (highlight == HudLayoutHighlight::Badges) style.show_badges = true;
     const Painter p{d, lay.core.x, lay.core.y, lay.core.w, Painter::prepare_fonts(d, style.font)};
-    draw_dial_themed(p, lay, dial, kPreviewRpm, "3", kGreen, preview_speed, units, cfg.hud_speedometer, style);
-    draw_telemetry_widgets(p, lay, w, kPreviewTopRpm, kPreviewRpm, unit_of_speed, style);
+
+    // Show the in-game minimap footprint behind both Full and Minimal (Gear-Only) previews
+    // so players immediately see whether any element overlaps the radar.
+    draw_minimap_guide(p, vw, vh, alpha);
+
+    if (highlight == HudLayoutHighlight::GearOnly) {
+        // Minimal (Gear-Only) preview: hide every other HUD widget so players see the exact
+        // standalone gear ring they get in Gear-Only mode.
+        draw_gear_only(p, lay.gear_only, "3", kGreen);
+    } else {
+        draw_dial_themed(p, lay, dial, kPreviewRpm, "3", kGreen, preview_speed, units, cfg.hud_speedometer, style);
+        draw_telemetry_widgets(p, lay, w, kPreviewTopRpm, kPreviewRpm, unit_of_speed, style);
+    }
 
     // Draw a crisp pink selection ring around whichever real element is currently being positioned.
     if (d->draw_rect_outline != nullptr && highlight != HudLayoutHighlight::None) {
@@ -2322,6 +2362,9 @@ void hud_draw_layout_preview(const vise_draw_api_v1* d, const Config& cfg, HudLa
                     break;
                 case HudLayoutHighlight::Drag:
                     hr = lay.drag;
+                    break;
+                case HudLayoutHighlight::GearOnly:
+                    hr = lay.gear_only;
                     break;
                 default:
                     break;

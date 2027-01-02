@@ -32,6 +32,7 @@ struct HudLayout {
     float s_drift = 1.0f;
     float s_gforce = 1.0f;
     float s_drag = 1.0f;
+    float s_gear_only = 1.0f;
     HudRect core{};
     HudRect speed{};
     HudRect speed_unit{};
@@ -45,7 +46,17 @@ struct HudLayout {
     HudRect drift{};
     HudRect gforce{};
     HudRect drag{};
+    HudRect gear_only{};
 };
+
+// Approximate in-game minimap safe-zone rectangle (normalized bottom-left radar bounds
+// measured on 16:9 gameplay frames) drawn as a subtle wireframe guide during HUD previews
+// so players can position elements cleanly without overlapping the radar.
+inline HudRect compute_minimap_guide_rect(float vw, float vh) noexcept {
+    const float safe_vw = std::max(640.0f, vw);
+    const float safe_vh = std::max(360.0f, vh);
+    return {0.016f * safe_vw, 0.818f * safe_vh, 0.157f * safe_vw, 0.155f * safe_vh};
+}
 
 inline float clamp_elem_scale(float v) {
     return v > 0.0f ? std::clamp(v, 0.50f, 2.50f) : 1.0f;
@@ -112,6 +123,7 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     out.s_drift = clamp_elem_scale(cfg.hud_drift_scale);
     out.s_gforce = clamp_elem_scale(cfg.hud_gforce_scale);
     out.s_drag = clamp_elem_scale(cfg.hud_drag_scale);
+    out.s_gear_only = clamp_elem_scale(cfg.hud_gear_only_scale);
 
     // 1. Core RPM & Gear cluster (left edge = hud_x%, bottom edge = hud_y%, theme-aware aspect)
     const ThemeCoreAspect aspect = hud_theme_core_aspect(cfg.hud_theme);
@@ -290,6 +302,13 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
 
     out.drag =
         place_hud_rect(safe_vw, safe_vh, cfg.hud_drag_x, cfg.hud_drag_y, drag_auto_x, col2_y, drag_w, drag_h, pad);
+
+    // Minimal (Gear-Only) standalone gear ring (Auto: centered inside the core dial footprint).
+    const float go_d = 0.22f * out.s_gear_only * unit;
+    const float go_auto_x = core_x + (core_w - go_d) * 0.5f;
+    const float go_auto_y = core_y + (core_h - go_d) * 0.5f;
+    out.gear_only = place_hud_rect(safe_vw, safe_vh, cfg.hud_gear_only_x, cfg.hud_gear_only_y, go_auto_x, go_auto_y,
+                                   go_d, go_d, 10.0f);
 
     return out;
 }

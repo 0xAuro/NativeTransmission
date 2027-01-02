@@ -91,6 +91,8 @@ void set_config(const Config& c) {
     g_shared.live_hud_gforce_y.store(c.hud_gforce_y);
     g_shared.live_hud_drag_x.store(c.hud_drag_x);
     g_shared.live_hud_drag_y.store(c.hud_drag_y);
+    g_shared.live_hud_gear_only_x.store(c.hud_gear_only_x);
+    g_shared.live_hud_gear_only_y.store(c.hud_gear_only_y);
     g_shared.live_hud_core_scale.store(c.hud_core_scale);
     g_shared.live_hud_speed_scale.store(c.hud_speed_scale);
     g_shared.live_hud_speed_unit_scale.store(c.hud_speed_unit_scale);
@@ -103,6 +105,7 @@ void set_config(const Config& c) {
     g_shared.live_hud_drift_scale.store(c.hud_drift_scale);
     g_shared.live_hud_gforce_scale.store(c.hud_gforce_scale);
     g_shared.live_hud_drag_scale.store(c.hud_drag_scale);
+    g_shared.live_hud_gear_only_scale.store(c.hud_gear_only_scale);
     g_shared.live_start_gear.store(static_cast<std::uint8_t>(c.start_gear), std::memory_order_relaxed);
     g_shared.live_auto_park_service_menu.store(c.auto_park_service_menu, std::memory_order_relaxed);
     g_shared.live_require_clutch.store(c.require_clutch_to_shift, std::memory_order_relaxed);

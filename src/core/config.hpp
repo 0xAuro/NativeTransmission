@@ -216,6 +216,8 @@ struct Config {
     float hud_gforce_y = -1.0f;
     float hud_drag_x = -1.0f;
     float hud_drag_y = -1.0f;
+    float hud_gear_only_x = -1.0f;
+    float hud_gear_only_y = -1.0f;
     // Per-component independent scale multipliers (0.50..2.50).
     float hud_core_scale = 1.0f;
     float hud_speed_scale = 1.0f;
@@ -229,6 +231,7 @@ struct Config {
     float hud_drift_scale = 1.0f;
     float hud_gforce_scale = 1.10f;
     float hud_drag_scale = 1.0f;
+    float hud_gear_only_scale = 1.0f;
     std::uint32_t gauge_toggle = button::kB;    // in the hold-hands-off view, in a car: B toggles gauge; 0 = off
     std::uint32_t hands_off_mode_switch = 0u;   // opt-in: hold hands_off + A or R3 in a car to cycle trans mode
     SpeedUnit speed_unit = SpeedUnit::Mph;      // not in Manual-6

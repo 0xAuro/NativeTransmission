@@ -417,7 +417,7 @@ struct NativeWidgetPosSpec {
     const char* section;
 };
 
-constexpr std::array<NativeWidgetPosSpec, 12> kNativeWidgetPos = {{
+constexpr std::array<NativeWidgetPosSpec, 13> kNativeWidgetPos = {{
     {PauseRow::PosSpeedMode, PauseRow::PosSpeedX, PauseRow::PosSpeedY, &Config::hud_speed_x, &Config::hud_speed_y,
      &HudLayout::speed, HudLayoutHighlight::Speed, "SPEEDOMETER"},
     {PauseRow::PosSpeedUnitMode, PauseRow::PosSpeedUnitX, PauseRow::PosSpeedUnitY, &Config::hud_speed_unit_x,
@@ -442,6 +442,8 @@ constexpr std::array<NativeWidgetPosSpec, 12> kNativeWidgetPos = {{
      &HudLayout::gforce, HudLayoutHighlight::Gforce, "G-FORCE GLOBE"},
     {PauseRow::PosDragMode, PauseRow::PosDragX, PauseRow::PosDragY, &Config::hud_drag_x, &Config::hud_drag_y,
      &HudLayout::drag, HudLayoutHighlight::Drag, "DRAG TIMERS"},
+    {PauseRow::PosGearOnlyMode, PauseRow::PosGearOnlyX, PauseRow::PosGearOnlyY, &Config::hud_gear_only_x,
+     &Config::hud_gear_only_y, &HudLayout::gear_only, HudLayoutHighlight::GearOnly, "MINIMAL GAUGE (GEAR ONLY)"},
 }};
 
 struct NativeWidgetScaleSpec {
@@ -449,7 +451,7 @@ struct NativeWidgetScaleSpec {
     float Config::* member;
 };
 
-constexpr std::array<NativeWidgetScaleSpec, 12> kNativeWidgetScale = {{
+constexpr std::array<NativeWidgetScaleSpec, 13> kNativeWidgetScale = {{
     {PauseRow::PosCoreScale, &Config::hud_core_scale},
     {PauseRow::PosSpeedScale, &Config::hud_speed_scale},
     {PauseRow::PosSpeedUnitScale, &Config::hud_speed_unit_scale},
@@ -462,6 +464,7 @@ constexpr std::array<NativeWidgetScaleSpec, 12> kNativeWidgetScale = {{
     {PauseRow::PosDriftScale, &Config::hud_drift_scale},
     {PauseRow::PosGforceScale, &Config::hud_gforce_scale},
     {PauseRow::PosDragScale, &Config::hud_drag_scale},
+    {PauseRow::PosGearOnlyScale, &Config::hud_gear_only_scale},
 }};
 
 HudLayout compute_preview_layout(const Config& c, float vw, float vh) noexcept {
@@ -1184,26 +1187,10 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
             const Config def{};
             c.hud_x = def.hud_x;
             c.hud_y = def.hud_y;
-            c.hud_speed_x = def.hud_speed_x;
-            c.hud_speed_y = def.hud_speed_y;
-            c.hud_speed_unit_x = def.hud_speed_unit_x;
-            c.hud_speed_unit_y = def.hud_speed_unit_y;
-            c.hud_shift_light_x = def.hud_shift_light_x;
-            c.hud_shift_light_y = def.hud_shift_light_y;
-            c.hud_pedals_x = def.hud_pedals_x;
-            c.hud_pedals_y = def.hud_pedals_y;
-            c.hud_boost_x = def.hud_boost_x;
-            c.hud_boost_y = def.hud_boost_y;
-            c.hud_fuel_x = def.hud_fuel_x;
-            c.hud_fuel_y = def.hud_fuel_y;
-            c.hud_sensors_x = def.hud_sensors_x;
-            c.hud_sensors_y = def.hud_sensors_y;
-            c.hud_drift_x = def.hud_drift_x;
-            c.hud_drift_y = def.hud_drift_y;
-            c.hud_gforce_x = def.hud_gforce_x;
-            c.hud_gforce_y = def.hud_gforce_y;
-            c.hud_drag_x = def.hud_drag_x;
-            c.hud_drag_y = def.hud_drag_y;
+            for (const auto& p : kNativeWidgetPos) {
+                c.*(p.x_member) = def.*(p.x_member);
+                c.*(p.y_member) = def.*(p.y_member);
+            }
             for (const auto& s : kNativeWidgetScale) {
                 c.*(s.member) = def.*(s.member);
             }
@@ -1498,7 +1485,7 @@ constexpr std::array<RowSpec, 25> kTabHud = {
     bool_spec(PauseRow::HudDragTimers, true, HudLayoutHighlight::Drag),
 };
 
-constexpr std::array<RowSpec, 50> kTabHudLayout = {
+constexpr std::array<RowSpec, 54> kTabHudLayout = {
     float_spec(PauseRow::PosCoreX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Core, "CORE GAUGE",
                "Core Position X (%)"),
     float_spec(PauseRow::PosCoreY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Core, "", "Core Position Y (%)"),
@@ -1569,6 +1556,14 @@ constexpr std::array<RowSpec, 50> kTabHudLayout = {
     float_spec(PauseRow::PosDragX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Drag, "", "Drag Timers X (%)"),
     float_spec(PauseRow::PosDragY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::Drag, "", "Drag Timers Y (%)"),
     float_spec(PauseRow::PosDragScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::Drag, "", "Drag Timers Size (x)"),
+    bool_spec(PauseRow::PosGearOnlyMode, true, HudLayoutHighlight::GearOnly, "MINIMAL GAUGE (GEAR ONLY)",
+              "Custom Position"),
+    float_spec(PauseRow::PosGearOnlyX, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::GearOnly, "",
+               "Minimal Gauge X (%)"),
+    float_spec(PauseRow::PosGearOnlyY, 0.0f, 100.0f, 0.5f, true, HudLayoutHighlight::GearOnly, "",
+               "Minimal Gauge Y (%)"),
+    float_spec(PauseRow::PosGearOnlyScale, 0.50f, 2.50f, 0.05f, true, HudLayoutHighlight::GearOnly, "",
+               "Minimal Gauge Size (x)"),
 };
 
 constexpr std::array<RowSpec, 19> kTabControls = {
