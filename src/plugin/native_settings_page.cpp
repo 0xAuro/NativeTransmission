@@ -191,6 +191,7 @@ constexpr std::array<const char*, 2> kHudBadgeStyleOpts = {"Text", "Pills"};
 constexpr std::array<const char*, 7> kHudBadgeColorOpts = {"Match Accent", "Pink", "White", "Cyan",
                                                            "Amber",        "Red",  "Green"};
 constexpr std::array<const char*, 2> kTempUnitOpts = {"Celsius (C)", "Fahrenheit (F)"};
+constexpr std::array<const char*, 3> kPowerUnitOpts = {"HP & Nm", "HP", "Nm"};
 // UI display order: Auto (0) -> Gamepad (1) -> Keyboard (2).
 // Mapped explicitly to InputMode enum so NativeTransmission.ini ("auto"/"gamepad"/"keyboard")
 // stays 100% backwards-compatible.
@@ -760,6 +761,8 @@ std::int32_t read_int_from_config(PauseRow row, const Config& c) noexcept {
             return c.hud_engine_sensors ? 1 : 0;
         case PauseRow::TempUnitRow:
             return static_cast<std::int32_t>(c.temp_unit);
+        case PauseRow::PowerUnitRow:
+            return static_cast<std::int32_t>(c.power_unit);
         case PauseRow::HudShiftLight:
             return c.hud_shift_light ? 1 : 0;
         case PauseRow::HudPedalBars:
@@ -1153,6 +1156,9 @@ bool apply_polled_row_to_config(PauseRow row, std::int32_t iv, float fv, Config&
         case PauseRow::TempUnitRow:
             c.temp_unit = static_cast<TempUnit>(std::clamp(iv, 0, 1));
             return false;
+        case PauseRow::PowerUnitRow:
+            c.power_unit = static_cast<PowerUnit>(std::clamp(iv, 0, 2));
+            return false;
         case PauseRow::HudShiftLight:
             c.hud_shift_light = (iv != 0);
             return false;
@@ -1464,7 +1470,7 @@ constexpr std::array<RowSpec, 17> kTabAssists = {
     int_spec(PauseRow::PlaneThrottlePreset, 20, 90, 5),
 };
 
-constexpr std::array<RowSpec, 24> kTabHud = {
+constexpr std::array<RowSpec, 25> kTabHud = {
     list_spec(PauseRow::SpeedUnit, kSpeedUnitOpts, true, HudLayoutHighlight::SpeedUnit),
     list_spec(PauseRow::HudStartMode, kHudStartOpts, true, HudLayoutHighlight::Core),
     list_spec(PauseRow::HudThemeRow, kHudThemeOpts, true, HudLayoutHighlight::Core),
@@ -1484,6 +1490,7 @@ constexpr std::array<RowSpec, 24> kTabHud = {
     int_spec(PauseRow::HudFuelWarnPct, 5, 40, 1, true, HudLayoutHighlight::Fuel),
     bool_spec(PauseRow::HudEngineSensors, true, HudLayoutHighlight::Sensors),
     list_spec(PauseRow::TempUnitRow, kTempUnitOpts, true, HudLayoutHighlight::Sensors),
+    list_spec(PauseRow::PowerUnitRow, kPowerUnitOpts, true, HudLayoutHighlight::Sensors),
     bool_spec(PauseRow::HudShiftLight, true, HudLayoutHighlight::ShiftLight),
     bool_spec(PauseRow::HudPedalBars, true, HudLayoutHighlight::Pedals),
     bool_spec(PauseRow::HudGforceGlobe, true, HudLayoutHighlight::Gforce),

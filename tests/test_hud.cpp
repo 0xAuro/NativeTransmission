@@ -298,6 +298,21 @@ TEST_CASE("hud_layout scales and places status badge strip independently") {
     CHECK(match_cyan.b == doctest::Approx(direct_cyan.b));
     CHECK(hud_font_relative_path(1u) == "NativeTransmission/font_modern.ttf");
     CHECK(hud_font_relative_path(4u) == "NativeTransmission/gauge.ttf");
+
+    // Live engine torque (Nm), mechanical HP, and normalized engine health % helpers
+    const EngineOutput idle_out = compute_live_engine_output(540.0f, 0.0f, 850.0f);
+    CHECK(idle_out.torque_nm == doctest::Approx(0.0f));
+    CHECK(idle_out.horsepower == doctest::Approx(0.0f));
+    const EngineOutput wot_out = compute_live_engine_output(540.0f, 100.0f, 6000.0f);
+    CHECK(wot_out.torque_nm == doctest::Approx(540.0f));
+    CHECK(wot_out.horsepower == doctest::Approx(540.0f * 6000.0f / 7120.89f));
+    const EngineOutput half_out = compute_live_engine_output(540.0f, 50.0f, 6000.0f);
+    CHECK(half_out.torque_nm == doctest::Approx(270.0f));
+    CHECK(half_out.horsepower == doctest::Approx(wot_out.horsepower * 0.5f));
+    CHECK(normalize_engine_health_pct(1.0f) == doctest::Approx(100.0f));
+    CHECK(normalize_engine_health_pct(0.35f) == doctest::Approx(35.0f));
+    CHECK(normalize_engine_health_pct(-0.2f) == doctest::Approx(0.0f));
+    CHECK(normalize_engine_health_pct(std::numeric_limits<float>::quiet_NaN()) < 0.0f);
 }
 
 TEST_CASE("build_telemetry_v1 exports gear, assist flags, and drivetrain state cleanly") {

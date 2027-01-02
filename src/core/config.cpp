@@ -565,6 +565,10 @@ KeyMatch apply_misc_enum_key(Config& cfg, std::string_view key, std::string_view
         };
         return parse_enum_table(cfg.truck_range_splitter, v, kMap);
     }
+    return KeyMatch::NotMatched;
+}
+
+KeyMatch apply_hud_enum_key(Config& cfg, std::string_view key, std::string_view v) {
     if (key == "temp_unit") {
         static constexpr std::pair<std::string_view, TempUnit> kMap[] = {
             {"c", TempUnit::Celsius},
@@ -573,6 +577,13 @@ KeyMatch apply_misc_enum_key(Config& cfg, std::string_view key, std::string_view
             {"fahrenheit", TempUnit::Fahrenheit},
         };
         return parse_enum_table(cfg.temp_unit, v, kMap);
+    }
+    if (key == "power_unit") {
+        static constexpr std::pair<std::string_view, PowerUnit> kMap[] = {
+            {"both", PowerUnit::Both}, {"hp_nm", PowerUnit::Both}, {"hp+nm", PowerUnit::Both},
+            {"hp", PowerUnit::Hp},     {"nm", PowerUnit::Nm},      {"torque", PowerUnit::Nm},
+        };
+        return parse_enum_table(cfg.power_unit, v, kMap);
     }
     if (key == "hud_start_mode") {
         static constexpr std::pair<std::string_view, GaugeMode> kMap[] = {
@@ -590,10 +601,6 @@ KeyMatch apply_misc_enum_key(Config& cfg, std::string_view key, std::string_view
         };
         return parse_enum_table(cfg.speed_unit, v, kMap);
     }
-    return KeyMatch::NotMatched;
-}
-
-KeyMatch apply_hud_enum_key(Config& cfg, std::string_view key, std::string_view v) {
     if (key == "hud_theme") {
         static constexpr std::pair<std::string_view, HudTheme> kMap[] = {
             {"classic", HudTheme::Classic}, {"modern", HudTheme::Modern},   {"minimal", HudTheme::Minimal},
@@ -1105,11 +1112,15 @@ constexpr IniTemplateEntry kIniTemplate[] = {
      "; Low-fuel warning threshold percentage (5 to 40).\n"
      "hud_fuel_warn_pct = 15.0"},
     {"hud_engine_sensors",
-     "; Show under-the-hood engine & climate sensors (coolant, engine load, battery volts, outside temp).\n"
+     "; Show under-the-hood engine & climate sensors (HP/Nm, coolant, brake temp, engine health, wheel slip, volts, "
+     "outside temp).\n"
      "hud_engine_sensors = false"},
     {"temp_unit",
      "; Temperature unit for Engine & Climate Sensors: celsius or fahrenheit.\n"
      "temp_unit = celsius"},
+    {"power_unit",
+     "; Engine output unit for Engine & Climate Sensors: both (HP & Nm), hp, or nm.\n"
+     "power_unit = both"},
     {"hud_shift_light",
      "; Show RPM shift light strip and launch-ready indicator.\n"
      "hud_shift_light = false"},

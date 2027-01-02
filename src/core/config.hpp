@@ -18,6 +18,7 @@ namespace mt {
 // The unit road speed is shown in (the gauge and the log). The game gives m/s.
 enum class SpeedUnit : std::uint8_t { Kmh, Mph };
 enum class TempUnit : std::uint8_t { Celsius = 0, Fahrenheit = 1 };
+enum class PowerUnit : std::uint8_t { Both = 0, Hp = 1, Nm = 2 };
 enum class StartMode : std::uint8_t { NativeAuto = 0, RealAuto = 1, Manual = 2 };
 
 enum class StartGear : std::uint8_t { First = 0, Neutral = 1, Park = 2, Sport = 3 };
@@ -162,8 +163,9 @@ struct Config {
     bool hud_boost_gauge = false;            // turbo boost PSI/bar readout
     bool hud_fuel_gauge = false;             // fuel level bar & percentage
     float hud_fuel_warn_pct = 15.0f;         // 5..40 % low-fuel alert threshold
-    bool hud_engine_sensors = false;         // coolant, oil, ambient temp, battery volts & engine load
-    TempUnit temp_unit = TempUnit::Celsius;  // celsius (°C) or fahrenheit (°F) for engine & climate sensors
+    bool hud_engine_sensors = false;         // coolant, brake temp, engine health, HP/Nm, wheel slip, volts & ambient
+    TempUnit temp_unit = TempUnit::Celsius;  // celsius (°C) or fahrenheit (°F) for engine & brake temperatures
+    PowerUnit power_unit = PowerUnit::Both;  // both (HP & Nm), hp, or nm for live engine output readout
     bool hud_shift_light = false;            // RPM shift bar & launch-ready indicator
     bool hud_pedal_bars = false;             // live throttle, brake & clutch input bars
     bool hud_gforce_globe = false;           // 2D lateral/longitudinal G-force meter

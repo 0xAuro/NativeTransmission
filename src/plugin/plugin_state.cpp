@@ -167,6 +167,7 @@ void set_config(const Config& c) {
     g_shared.live_hud_fuel_warn_pct.store(c.hud_fuel_warn_pct);
     g_shared.live_hud_engine_sensors.store(c.hud_engine_sensors, std::memory_order_relaxed);
     g_shared.live_temp_unit.store(static_cast<std::uint8_t>(c.temp_unit), std::memory_order_relaxed);
+    g_shared.live_power_unit.store(static_cast<std::uint8_t>(c.power_unit), std::memory_order_relaxed);
     g_shared.live_hud_shift_light.store(c.hud_shift_light, std::memory_order_relaxed);
     g_shared.live_hud_pedal_bars.store(c.hud_pedal_bars, std::memory_order_relaxed);
     g_shared.live_hud_gforce_globe.store(c.hud_gforce_globe, std::memory_order_relaxed);

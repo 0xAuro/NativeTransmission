@@ -692,16 +692,18 @@ constexpr PauseRowMetaEntry kPauseRowMetaTable[] = {
       true, false, false, true}},
     {PauseRow::HudEngineSensors,
      {"Engine & Climate Sensors", "UNDER-THE-HOOD SENSORS",
-      "Shows live coolant temp, engine load %, battery voltage, and ambient outside temp.",
-      "Toggle On to choose Celsius (\xC2\xB0"
-      "C) or Fahrenheit (\xC2\xB0"
-      "F) directly below.",
-      "", false, true, false}},
+      "Shows live HP/Nm output, coolant and brake rotor temps, engine health %, wheel slip %, battery volts, and "
+      "ambient temp.",
+      "Toggle On to choose Temperature Unit and Power Unit (HP / Nm) directly below.", "", false, true, false}},
     {PauseRow::TempUnitRow,
      {"Temperature Unit", "SENSOR TEMPERATURE UNIT",
       "Choose Celsius (\xC2\xB0"
       "C) or Fahrenheit (\xC2\xB0"
-      "F) for coolant and ambient temperatures.",
+      "F) for coolant, brake rotor, and ambient temperatures.",
+      "Applies immediately to the Engine & Climate Sensors HUD card.", "", false, false, true, true}},
+    {PauseRow::PowerUnitRow,
+     {"Power & Torque Unit", "ENGINE OUTPUT UNIT",
+      "Choose whether Engine & Climate Sensors displays HP & Nm together, Horsepower (HP), or Torque (Nm).",
       "Applies immediately to the Engine & Climate Sensors HUD card.", "", false, false, true, true}},
     {PauseRow::HudShiftLight,
      {"Shift Light & Launch LED", "SHIFT LIGHT & LAUNCH INDICATOR",
@@ -1332,7 +1334,10 @@ void append_hud_and_system_rows(PauseTab tab, const Config& cfg, std::vector<Pau
                                  PauseRow::HudPassengerMode, PauseRow::HudBoostGauge, PauseRow::HudFuelGauge});
         if (cfg.hud_fuel_gauge) rows.push_back(PauseRow::HudFuelWarnPct);
         rows.push_back(PauseRow::HudEngineSensors);
-        if (cfg.hud_engine_sensors) rows.push_back(PauseRow::TempUnitRow);
+        if (cfg.hud_engine_sensors) {
+            rows.push_back(PauseRow::TempUnitRow);
+            rows.push_back(PauseRow::PowerUnitRow);
+        }
         rows.insert(rows.end(), {PauseRow::HudShiftLight, PauseRow::HudPedalBars, PauseRow::HudGforceGlobe,
                                  PauseRow::HudDriftTelemetry, PauseRow::HudDragTimers, PauseRow::HudEditPositions});
         return;
@@ -1551,6 +1556,9 @@ bool reset_single_pause_row(Config& cfg, PauseRow row) {
             return true;
         case PauseRow::TempUnitRow:
             cfg.temp_unit = def.temp_unit;
+            return true;
+        case PauseRow::PowerUnitRow:
+            cfg.power_unit = def.power_unit;
             return true;
         default:
             return false;
@@ -1789,6 +1797,9 @@ bool apply_enum_action(Config& cfg, PauseRow row, int dir, bool lr, bool accept)
             return true;
         case PauseRow::TempUnitRow:
             cfg.temp_unit = (cfg.temp_unit == TempUnit::Celsius) ? TempUnit::Fahrenheit : TempUnit::Celsius;
+            return true;
+        case PauseRow::PowerUnitRow:
+            cfg.power_unit = static_cast<PowerUnit>(cycle_enum(static_cast<std::uint8_t>(cfg.power_unit), dir, 3));
             return true;
         default:
             return false;
@@ -2265,6 +2276,8 @@ std::pair<std::size_t, std::size_t> PauseMenuState::selector_position(PauseRow r
             return {cfg.speed_unit == SpeedUnit::Mph ? 1u : 2u, 2};
         case PauseRow::TempUnitRow:
             return {cfg.temp_unit == TempUnit::Celsius ? 1u : 2u, 2};
+        case PauseRow::PowerUnitRow:
+            return {static_cast<std::size_t>(cfg.power_unit) + 1u, 3};
         case PauseRow::HudStartMode:
             return {static_cast<std::size_t>(cfg.hud_start_mode) + 1, 3};
         case PauseRow::HudThemeRow:
@@ -2671,6 +2684,16 @@ std::string format_system_label(const Config& cfg, PauseRow row, bool is_gamepad
                                                         "C)"
                                                       : "Fahrenheit (\xC2\xB0"
                                                         "F)";
+        case PauseRow::PowerUnitRow:
+            switch (cfg.power_unit) {
+                case PowerUnit::Hp:
+                    return "HP";
+                case PowerUnit::Nm:
+                    return "Nm";
+                case PowerUnit::Both:
+                default:
+                    return "HP & Nm";
+            }
         case PauseRow::HudStartMode:
             return gauge_start_label(cfg.hud_start_mode);
         case PauseRow::HudSize:
@@ -2812,6 +2835,8 @@ void append_hud_and_system_ini_updates(const Config& c, std::vector<std::pair<st
     u.emplace_back("hud_fuel_warn_pct", fmt_fixed1(c.hud_fuel_warn_pct));
     u.emplace_back("hud_engine_sensors", ini_bool(c.hud_engine_sensors));
     u.emplace_back("temp_unit", c.temp_unit == TempUnit::Celsius ? "celsius" : "fahrenheit");
+    u.emplace_back("power_unit",
+                   c.power_unit == PowerUnit::Hp ? "hp" : (c.power_unit == PowerUnit::Nm ? "nm" : "both"));
     u.emplace_back("hud_shift_light", ini_bool(c.hud_shift_light));
     u.emplace_back("hud_pedal_bars", ini_bool(c.hud_pedal_bars));
     u.emplace_back("hud_gforce_globe", ini_bool(c.hud_gforce_globe));

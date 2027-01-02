@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace mt {
 
@@ -103,5 +104,31 @@ struct DragTimerState {
 
     void reset() { *this = {}; }
 };
+
+// ---- Live Engine Output (Torque Nm / Mechanical HP) & Health ----------------
+struct EngineOutput {
+    float torque_nm = 0.0f;
+    float horsepower = 0.0f;
+};
+
+// Computes live delivered engine torque (Nm) and mechanical horsepower (HP) from
+// available torque (Nm), engine load (0..100%), and RPM.
+// P[W] = T[Nm] * (2 * pi * RPM / 60), 1 mechanical HP = 745.699872 W -> divisor 7120.89.
+[[nodiscard]] inline EngineOutput compute_live_engine_output(float avail_torque_nm, float load_pct,
+                                                             float rpm) noexcept {
+    if (!std::isfinite(avail_torque_nm) || !(avail_torque_nm > 0.0f)) return {};
+    const float tq_cap = std::clamp(avail_torque_nm, 0.0f, 10000.0f);
+    const float load = std::isfinite(load_pct) ? std::clamp(load_pct * 0.01f, 0.0f, 1.0f) : 0.0f;
+    const float safe_rpm = std::isfinite(rpm) ? std::clamp(rpm, 0.0f, 25000.0f) : 0.0f;
+    const float live_tq = tq_cap * load;
+    const float live_hp = (live_tq * safe_rpm) / 7120.89f;
+    return {live_tq, live_hp};
+}
+
+// Normalizes the game's 0.0..1.0 engine health scale into 0..100% (< 0 when unavailable).
+[[nodiscard]] inline float normalize_engine_health_pct(float raw_health) noexcept {
+    if (!std::isfinite(raw_health)) return -1.0f;
+    return std::clamp(raw_health * 100.0f, 0.0f, 100.0f);
+}
 
 }  // namespace mt

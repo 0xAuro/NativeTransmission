@@ -1118,9 +1118,29 @@ InVehicle probe(double dt) {
                         s.engine_load_pct.store(eng_probe.load_pct);
                         s.battery_volts.store(dash.valid && std::isfinite(dash.voltage) ? dash.voltage
                                                                                         : eng_probe.voltage);
+                        const float hook_tq = mid_hooks_last_engine_torque();
+                        const float avail_tq =
+                            (std::isfinite(hook_tq) && hook_tq > 1.0f) ? hook_tq : eng_probe.peak_torque_nm;
+                        const EngineOutput eng_out =
+                            compute_live_engine_output(avail_tq, eng_probe.load_pct, s.rpm.load());
+                        s.engine_torque_nm.store(eng_out.torque_nm);
+                        s.engine_hp.store(eng_out.horsepower);
                     }
                     if (dash.valid) {
                         s.oil_temp_c.store(dash.oil_temp_c);
+                    }
+                }
+            }
+
+            if (want_sensors) {
+                static std::uint64_t last_eng_hp_ms = 0;
+                static std::uint64_t last_eng_hp_veh = 0;
+                if (last_eng_hp_veh != veh_lo || last_eng_hp_ms == 0 || now_t >= last_eng_hp_ms + 250u) {
+                    last_eng_hp_veh = veh_lo;
+                    last_eng_hp_ms = now_t;
+                    float raw_hp = 0.0f;
+                    if (get_vehicle_engine_health(veh_lo, veh_hi, raw_hp)) {
+                        s.engine_health_pct.store(normalize_engine_health_pct(raw_hp), std::memory_order_relaxed);
                     }
                 }
             }
@@ -1839,6 +1859,7 @@ InVehicle probe(double dt) {
                 const float next_hp = apply_engine_damage_floor(hp, g_accum_damage_hp);
                 if (next_hp < hp) {
                     set_vehicle_engine_health(veh_lo, veh_hi, next_hp);
+                    s.engine_health_pct.store(normalize_engine_health_pct(next_hp), std::memory_order_relaxed);
                     const char* cause_str =
                         shift_u > 0
                             ? "bad-shift"

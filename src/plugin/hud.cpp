@@ -1026,11 +1026,19 @@ struct WidgetSample {
     std::uint64_t now_ms = 0;
     bool show_sensors = false;
     bool use_fahrenheit = false;
+    PowerUnit power_unit = PowerUnit::Both;
     float coolant_c = std::numeric_limits<float>::quiet_NaN();
     float oil_c = std::numeric_limits<float>::quiet_NaN();
     float outside_c = std::numeric_limits<float>::quiet_NaN();
     float battery_v = std::numeric_limits<float>::quiet_NaN();
     float load_pct = 0.0f;
+    float brake_temp_c = 0.0f;
+    bool brake_hot = false;
+    bool brake_fade = false;
+    float engine_health_pct = -1.0f;
+    float engine_torque_nm = 0.0f;
+    float engine_hp = 0.0f;
+    float wheel_slip_pct = 0.0f;
     bool show_drift = false;
     float drift_angle_deg = 0.0f;
     float drift_timer_sec = 0.0f;
@@ -1205,7 +1213,7 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
         draw_themed_bar(p, r.x + bar_pad, r.y + r.h * 0.64f, r.w - 2.0f * bar_pad, 0.032f * su, fill, fc, tok);
     }
 
-    // 6. Under-the-Hood Engine & Climate Sensors (°C / °F selectable)
+    // 6. Under-the-Hood Engine & Climate Sensors (°C / °F and HP / Nm selectable)
     if (w.show_sensors) {
         const HudRect& r = lay.sensors;
         const float su = ws * lay.s_sensors * base_u;
@@ -1216,26 +1224,68 @@ void draw_telemetry_widgets(const Painter& p, const HudLayout& lay, const Widget
                                  "C";
         auto conv_t = [use_f](float c) { return use_f ? (c * 9.0f / 5.0f + 32.0f) : c; };
         draw_themed_card(p, r, tok, kSportAmber);
-        char l1[56], l2[56];
-        if (std::isfinite(w.coolant_c) && std::isfinite(w.oil_c) && w.oil_c > 1.0f) {
-            std::snprintf(l1, sizeof(l1), "CLT %.0f%s  OIL %.0f%s", static_cast<double>(conv_t(w.coolant_c)), tu,
-                          static_cast<double>(conv_t(w.oil_c)), tu);
-        } else if (std::isfinite(w.coolant_c)) {
-            std::snprintf(l1, sizeof(l1), "CLT %.0f%s  LD %.0f%%", static_cast<double>(conv_t(w.coolant_c)), tu,
-                          static_cast<double>(w.load_pct));
+
+        // Row 1: Live Power & Torque (respects PowerUnit: Both / HP / Nm)
+        char l1[56];
+        const int hp_i = static_cast<int>(std::lround(std::max(0.0f, w.engine_hp)));
+        const int nm_i = static_cast<int>(std::lround(std::max(0.0f, w.engine_torque_nm)));
+        const int ld_i = static_cast<int>(std::lround(std::clamp(w.load_pct, 0.0f, 100.0f)));
+        if (w.power_unit == PowerUnit::Hp) {
+            std::snprintf(l1, sizeof(l1), "%d HP   LD %d%%", hp_i, ld_i);
+        } else if (w.power_unit == PowerUnit::Nm) {
+            std::snprintf(l1, sizeof(l1), "%d Nm   LD %d%%", nm_i, ld_i);
         } else {
-            std::snprintf(l1, sizeof(l1), "LOAD %.0f%%", static_cast<double>(w.load_pct));
+            std::snprintf(l1, sizeof(l1), "%d HP   %d Nm", hp_i, nm_i);
         }
-        if (std::isfinite(w.battery_v) && std::isfinite(w.outside_c)) {
-            std::snprintf(l2, sizeof(l2), "%.1fV   AMB %.0f%s", static_cast<double>(w.battery_v),
+
+        // Row 2: Coolant & Peak Brake Rotor Temp
+        char l2[56];
+        const bool has_brk = std::isfinite(w.brake_temp_c) && w.brake_temp_c > 1.0f;
+        if (std::isfinite(w.coolant_c) && has_brk) {
+            std::snprintf(l2, sizeof(l2), "CLT %.0f%s  BRK %.0f%s", static_cast<double>(conv_t(w.coolant_c)), tu,
+                          static_cast<double>(conv_t(w.brake_temp_c)), tu);
+        } else if (std::isfinite(w.coolant_c)) {
+            std::snprintf(l2, sizeof(l2), "CLT %.0f%s  BRK --", static_cast<double>(conv_t(w.coolant_c)), tu);
+        } else if (has_brk) {
+            std::snprintf(l2, sizeof(l2), "BRK %.0f%s", static_cast<double>(conv_t(w.brake_temp_c)), tu);
+        } else {
+            std::snprintf(l2, sizeof(l2), "CLT --  BRK --");
+        }
+        const Rgba l2_c = w.brake_fade ? kRed : (w.brake_hot ? kSportAmber : style.text.with(0.92f));
+
+        // Row 3: Engine Health % & Driven Wheel Slip %
+        char l3[56];
+        const bool has_eng = std::isfinite(w.engine_health_pct) && w.engine_health_pct >= 0.0f;
+        const int slp_i = static_cast<int>(std::lround(std::clamp(w.wheel_slip_pct, 0.0f, 100.0f)));
+        if (has_eng) {
+            const int eng_i = static_cast<int>(std::lround(std::clamp(w.engine_health_pct, 0.0f, 100.0f)));
+            std::snprintf(l3, sizeof(l3), "ENG %d%%   SLP %d%%", eng_i, slp_i);
+        } else {
+            std::snprintf(l3, sizeof(l3), "ENG --   SLP %d%%", slp_i);
+        }
+        const bool low_eng_crit = has_eng && w.engine_health_pct < 30.0f;
+        const bool low_eng_warn = has_eng && w.engine_health_pct < 60.0f;
+        const Rgba l3_c = low_eng_crit ? kRed : ((low_eng_warn || slp_i >= 20) ? kSportAmber : style.text.with(0.88f));
+
+        // Row 4: Electrical & Ambient Climate (+ Load % when Both HP & Nm fill Row 1)
+        char l4[64];
+        if (w.power_unit == PowerUnit::Both && std::isfinite(w.battery_v) && std::isfinite(w.outside_c)) {
+            std::snprintf(l4, sizeof(l4), "LD %d%%  %.1fV  %.0f%s", ld_i, static_cast<double>(w.battery_v),
+                          static_cast<double>(conv_t(w.outside_c)), tu);
+        } else if (std::isfinite(w.battery_v) && std::isfinite(w.outside_c)) {
+            std::snprintf(l4, sizeof(l4), "%.1fV   AMB %.0f%s", static_cast<double>(w.battery_v),
                           static_cast<double>(conv_t(w.outside_c)), tu);
         } else if (std::isfinite(w.battery_v)) {
-            std::snprintf(l2, sizeof(l2), "BATT %.1fV", static_cast<double>(w.battery_v));
+            std::snprintf(l4, sizeof(l4), "BATT %.1fV", static_cast<double>(w.battery_v));
         } else {
-            std::snprintf(l2, sizeof(l2), "SENSORS LIVE");
+            std::snprintf(l4, sizeof(l4), "SENSORS LIVE");
         }
-        p.text_px(l1, r.x + r.w * 0.5f, r.y + r.h * 0.33f, 0.055f * su, style.text.with(0.95f));
-        p.text_px(l2, r.x + r.w * 0.5f, r.y + r.h * 0.69f, 0.052f * su, kSportAmber.with(0.92f));
+
+        const float fs = 0.047f * su;
+        p.text_px(l1, r.x + r.w * 0.5f, r.y + r.h * 0.16f, fs * 1.06f, style.text.with(0.97f));
+        p.text_px(l2, r.x + r.w * 0.5f, r.y + r.h * 0.39f, fs, l2_c);
+        p.text_px(l3, r.x + r.w * 0.5f, r.y + r.h * 0.62f, fs, l3_c);
+        p.text_px(l4, r.x + r.w * 0.5f, r.y + r.h * 0.85f, fs * 0.96f, kSportAmber.with(0.92f));
     }
 
     // 8. Drift Angle & Timer (semantic Pink highlight while actively sliding)
@@ -1558,11 +1608,19 @@ void VISE_CALL draw(void* /*user*/, const vise_draw_api_v1* d) {
         w.now_ms = now_t;
         w.show_sensors = show_sensors;
         w.use_fahrenheit = s.live_temp_unit.load(kRelaxed) == static_cast<std::uint8_t>(TempUnit::Fahrenheit);
+        w.power_unit = static_cast<PowerUnit>(std::min<std::uint8_t>(s.live_power_unit.load(kRelaxed), 2u));
         w.coolant_c = s.coolant_temp_c.load();
         w.oil_c = s.oil_temp_c.load();
         w.outside_c = s.outside_temp_c.load();
         w.battery_v = s.battery_volts.load();
         w.load_pct = s.engine_load_pct.load();
+        w.brake_temp_c = s.brake_peak_temp_c.load(kRelaxed);
+        w.brake_hot = s.brake_hot_active.load(kRelaxed);
+        w.brake_fade = s.brake_fade_active.load(kRelaxed);
+        w.engine_health_pct = s.engine_health_pct.load(kRelaxed);
+        w.engine_torque_nm = s.engine_torque_nm.load();
+        w.engine_hp = s.engine_hp.load();
+        w.wheel_slip_pct = s.driven_wheel_slip.load() * 100.0f;
         w.show_drift = show_drift;
         w.drift_angle_deg = s.drift_angle_deg.load();
         w.drift_timer_sec = s.drift_timer_sec.load();
@@ -1784,10 +1842,16 @@ void hud_draw_layout_preview(const vise_draw_api_v1* d, const Config& cfg, HudLa
     w.shift_opt_rpm = 6800.0f;
     w.show_sensors = true;
     w.use_fahrenheit = (cfg.temp_unit == TempUnit::Fahrenheit);
+    w.power_unit = cfg.power_unit;
     w.coolant_c = 92.0f;
     w.outside_c = 24.0f;
     w.battery_v = 14.1f;
     w.load_pct = 58.0f;
+    w.brake_temp_c = 340.0f;
+    w.engine_health_pct = 96.0f;
+    w.engine_torque_nm = 540.0f;
+    w.engine_hp = 412.0f;
+    w.wheel_slip_pct = 8.0f;
     w.show_drift = true;
     w.drift_angle_deg = 18.0f;
     w.drift_timer_sec = 2.4f;

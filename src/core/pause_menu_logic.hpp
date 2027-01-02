@@ -127,6 +127,7 @@ enum class PauseRow : std::size_t {
     HudFuelWarnPct,
     HudEngineSensors,
     TempUnitRow,
+    PowerUnitRow,
     HudShiftLight,
     HudPedalBars,
     HudGforceGlobe,

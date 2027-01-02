@@ -171,7 +171,7 @@ inline HudLayout compute_hud_layout(float vw, float vh, const Config& cfg, bool 
     const float w_fuel = 0.84f * ws * out.s_fuel * unit;
     const float h_fuel = 0.165f * ws * out.s_fuel * unit;
     const float w_sensors = 0.84f * ws * out.s_sensors * unit;
-    const float h_sensors = 0.25f * ws * out.s_sensors * unit;
+    const float h_sensors = 0.42f * ws * out.s_sensors * unit;
     const float w_drift = 0.84f * ws * out.s_drift * unit;
     const float h_drift = 0.14f * ws * out.s_drift * unit;
     const float gr = 0.17f * ws * out.s_gforce * unit;
